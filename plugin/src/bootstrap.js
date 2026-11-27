@@ -23,6 +23,7 @@ const MAX_CANDIDATE_SESSIONS = 12;
 const MAX_RECENT_SESSIONS = 5;
 const SESSION_LIST_TIMEOUT_MS = 8000;
 const QUICK_INIT_TIMEOUT_MS = 15000;
+const MAX_FIX_OUTPUT_EXCERPT_CHARS = 2000;
 
 function resolveBrowserPeer(ctx) {
   const peer = ctx.get?.('connection')?.browserPeer;
@@ -393,5 +394,271 @@ export async function triggerQuickInit(ctx, _store, { workspacePath, sessionId =
   return {
     sessionId: createdSessionId,
     workspacePath: canonical,
+  };
+}
+
+function resolveWorkspaceId(ctx, canonicalWorkspacePath, currentSessionId = '') {
+  const registry = ctx.get?.('workspaceRegistry');
+  const workspaces = registry?.list?.();
+  if (!Array.isArray(workspaces)) return '';
+  const matched =
+    (currentSessionId &&
+      workspaces.find(
+        (ws) => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(currentSessionId)
+      )) ||
+    workspaces.find((ws) => pathsEqual(ws?.path, canonicalWorkspacePath)) ||
+    null;
+  return typeof matched?.id === 'string' ? matched.id : '';
+}
+
+function formatOutputExcerpt(text, maxChars = MAX_FIX_OUTPUT_EXCERPT_CHARS) {
+  const clean = String(text || '').trim().replace(/\r\n/g, '\n');
+  if (!clean) return '';
+  if (clean.length <= maxChars) return clean;
+  const separator = '\n...[output excerpt truncated]...\n';
+  const budget = Math.max(200, maxChars - separator.length);
+  const headLen = Math.floor(budget * 0.4);
+  const tailLen = budget - headLen;
+  return `${clean.slice(0, headLen).trimEnd()}${separator}${clean.slice(-tailLen).trimStart()}`;
+}
+
+/**
+ * Build a compact, bounded fix prompt for one failed verification check or open issue.
+ * Keeps context scoped to the exact failure and instructs the session to re-run the real
+ * verification command until exit code 0 and converge status with `project_progress_report`.
+ *
+ * @param {{
+ *   workspacePath?: string,
+ *   project?: object | null,
+ *   issue?: object | null,
+ *   check?: object | null,
+ *   task?: object | null,
+ *   outputExcerpt?: string
+ * }} params
+ * @returns {string}
+ */
+export function buildFixSessionPrompt({
+  workspacePath = '',
+  project = null,
+  issue = null,
+  check = null,
+  task = null,
+  outputExcerpt = '',
+} = {}) {
+  const targetTitle = issue
+    ? `待修问题「${issue.title || issue.id}」`
+    : (check ? `失败验收记录「${check.title || check.id}」` : '指定项目问题');
+
+  const lines = [
+    workspacePath
+      ? `请在当前工作区（${workspacePath}）定位并修复${targetTitle}，修复后真实重跑验证命令并更新项目进度。`
+      : `请在当前工作区定位并修复${targetTitle}，修复后真实重跑验证命令并更新项目进度。`,
+    '',
+    '## 修复目标与现场上下文',
+  ];
+
+  if (project?.goal) {
+    lines.push(`- 项目目标：${project.goal}`);
+  }
+  if (task?.id) {
+    const prio = task.priority ? `（${task.priority}）` : '';
+    lines.push(`- 关联任务：[taskId: ${task.id}] ${task.title || ''}${prio}`.trim());
+  }
+
+  if (issue) {
+    const sev = issue.severity ? `（${issue.severity}）` : '';
+    lines.push(`- 目标问题：[issueId: ${issue.id}] ${issue.title || ''}${sev}`.trim());
+    if (issue.detail) {
+      lines.push(`- 问题详情：${String(issue.detail).trim()}`);
+    }
+  }
+
+  if (check) {
+    const checkLabel = issue ? '关联失败检查' : '目标失败检查';
+    lines.push(`- ${checkLabel}：[checkId: ${check.id}] ${check.title || ''}`.trim());
+    if (check.command) {
+      lines.push(`- 失败命令：\`${check.command}\``);
+    }
+    if (check.exitCode !== undefined && check.exitCode !== null) {
+      lines.push(`- 退出码：${check.exitCode}`);
+    }
+    if (check.outputSummary) {
+      lines.push(`- 错误摘要：${String(check.outputSummary).trim()}`);
+    }
+  }
+
+  const boundedExcerpt = formatOutputExcerpt(outputExcerpt, MAX_FIX_OUTPUT_EXCERPT_CHARS);
+  if (boundedExcerpt) {
+    lines.push('', '## 失败输出节选', '```', boundedExcerpt, '```');
+  }
+
+  const verifyStep = check?.command
+    ? `真实重新运行验证命令 \`${check.command}\`（以及必要的关联测试），直到实际退出码为 \`0\`。`
+    : '真实运行对应的测试或验证命令，直到实际退出码为 `0`。';
+
+  const reportHints = [];
+  if (task?.id) {
+    reportHints.push(`务必传入 \`taskId: "${task.id}"\` 更新原任务，不要新建重复任务`);
+  }
+  if (check?.id) {
+    reportHints.push(`在 \`checks\` 中以 \`id: "${check.id}"\`、\`state: "passed"\` 和实际执行的命令回报通过结果`);
+  } else {
+    reportHints.push('在 `checks` 中附上本会话真实运行且退出码为 `0` 的验证命令与 `state: "passed"`');
+  }
+  if (issue?.id) {
+    reportHints.push(`在 \`issues\` 中传入 \`{ id: "${issue.id}", status: "resolved", title: "${String(issue.title || '').replace(/"/g, '\\"')}" }\` 将该问题标为已解决`);
+  }
+  reportHints.push('如项目目标与验收标准已存在，请省略 `projectGoal` 与 `acceptanceCriteria`');
+
+  lines.push(
+    '',
+    '## 执行要求',
+    '1. 聚焦本次故障根因进行定位与修复，不要做无关全库重构或无边界扫描。',
+    `2. ${verifyStep}`,
+    '3. 修复并实测通过后，在回复用户前调用 **一次** `project_progress_report` 收敛状态：',
+    ...reportHints.map((hint) => `   - ${hint}；`),
+    '4. 简要汇报根因、修复改动以及真实重跑后的验证结果。'
+  );
+
+  return lines.join('\n');
+}
+
+/**
+ * Create a new DSH session scoped to the active workspace and dispatch a focused fix turn
+ * for an open issue or failed verification check via `typertGateway`.
+ *
+ * @param {object} ctx
+ * @param {ReturnType<import('./store.js').createProjectStore>} store
+ * @param {{ workspacePath: string, sessionId?: string, issueId?: string, checkId?: string }} input
+ */
+export async function triggerFixSession(
+  ctx,
+  store,
+  { workspacePath, sessionId = '', issueId = '', checkId = '' } = {}
+) {
+  const gateway = ctx.get?.('typertGateway');
+  if (!gateway || typeof gateway.invoke !== 'function') {
+    const error = new Error('当前宿主环境未启用会话创建网关，请手动新建会话修复。');
+    error.code = 'slate/fix-dispatch-unavailable';
+    throw error;
+  }
+
+  const canonical = canonicalizeWorkspacePath(workspacePath);
+  if (!canonical) {
+    const error = new Error('未识别当前工作区路径，无法创建修复会话');
+    error.code = 'slate/invalid-workspace';
+    throw error;
+  }
+
+  const cleanIssueId = typeof issueId === 'string' ? issueId.trim() : '';
+  const cleanCheckId = typeof checkId === 'string' ? checkId.trim() : '';
+  if (!cleanIssueId && !cleanCheckId) {
+    const error = new Error('请指定需要修复的 issueId 或 checkId');
+    error.code = 'slate/invalid-params';
+    throw error;
+  }
+
+  const project = await store.read(canonical);
+  let issue = null;
+  let check = null;
+
+  if (cleanIssueId) {
+    issue = project.issues.find((item) => item.id === cleanIssueId) || null;
+    if (!issue) {
+      const error = new Error(`Unknown issue: ${cleanIssueId}`);
+      error.code = 'slate/target-not-found';
+      throw error;
+    }
+  }
+
+  if (cleanCheckId) {
+    check = project.checks.find((item) => item.id === cleanCheckId) || null;
+    if (!check) {
+      const error = new Error(`Unknown check: ${cleanCheckId}`);
+      error.code = 'slate/target-not-found';
+      throw error;
+    }
+  }
+
+  const targetType = issue ? 'issue' : 'check';
+  const targetId = issue ? issue.id : check.id;
+  const relatedTaskId = issue?.taskId || check?.taskId || '';
+  const task = relatedTaskId
+    ? (project.tasks.find((item) => item.id === relatedTaskId) || null)
+    : null;
+
+  if (issue && !check && relatedTaskId) {
+    const relatedFailedChecks = project.checks.filter(
+      (item) => item.taskId === relatedTaskId && item.state === 'failed'
+    );
+    if (relatedFailedChecks.length > 0) {
+      check = relatedFailedChecks.at(-1);
+    }
+  }
+
+  let outputExcerpt = '';
+  if (check?.outputRef && typeof store?.readOutputArtifact === 'function') {
+    try {
+      const artifact = await store.readOutputArtifact(canonical, check.outputRef);
+      if (artifact?.content) {
+        outputExcerpt = formatOutputExcerpt(artifact.content, MAX_FIX_OUTPUT_EXCERPT_CHARS);
+      }
+    } catch {
+      // Ignore missing or unreadable output artifact so fix dispatch still proceeds.
+    }
+  }
+
+  const promptText = buildFixSessionPrompt({
+    workspacePath: canonical,
+    project,
+    issue,
+    check,
+    task,
+    outputExcerpt,
+  });
+
+  const peer = resolveBrowserPeer(ctx);
+  const workspaceId = resolveWorkspaceId(ctx, canonical, sessionId);
+  const createRequest = workspaceId ? { workspaceId } : { cwd: canonical };
+
+  const created = await gateway.invoke({
+    namespace: 'session',
+    method: 'create',
+    args: { request: createRequest },
+    signal: AbortSignal.timeout(QUICK_INIT_TIMEOUT_MS),
+    ...(peer ? { peer } : {}),
+  });
+
+  const createdSessionId =
+    (typeof created?.sessionId === 'string' && created.sessionId) ||
+    (typeof created?.id === 'string' && created.id) ||
+    '';
+
+  if (!createdSessionId) {
+    const error = new Error('新建修复会话失败：宿主未返回 sessionId');
+    error.code = 'slate/fix-dispatch-failed';
+    throw error;
+  }
+
+  await gateway.invoke({
+    namespace: 'session',
+    method: 'prompt',
+    args: {
+      request: {
+        sessionId: createdSessionId,
+        content: [{ type: 'text', text: promptText }],
+        mode: 'queue',
+        requestId: `slate-fix-${randomUUID()}`,
+      },
+    },
+    signal: AbortSignal.timeout(QUICK_INIT_TIMEOUT_MS),
+    ...(peer ? { peer } : {}),
+  });
+
+  return {
+    sessionId: createdSessionId,
+    workspacePath: canonical,
+    targetType,
+    targetId,
   };
 }

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildFixSessionPrompt } from '../src/bootstrap.js';
 import { createRpcDispatcher } from '../src/rpc.js';
-import { createProjectStore } from '../src/store.js';
+import { createProjectStore, workspaceKey } from '../src/store.js';
 import { createReportTool } from '../src/tool.js';
-import { applySessionReport } from '../src/domain.js';
+import { applySessionReport, recordObservedExecution } from '../src/domain.js';
 
 function createMockCtx(extra = {}) {
   const services = new Map(Object.entries(extra));
@@ -153,6 +154,513 @@ test('RPC dispatcher handles getState, mutations, restore, and error responses c
 
     const afterReload = await store.read(ws);
     assert.equal(afterReload.tasks.length, 0);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('FR-11 / AC-10: getCheckOutput returns check & observed artifacts and rejects cross-workspace, missing, or injected paths', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-out-'));
+  try {
+    const dshHome = join(tempRoot, 'dsh-home');
+    const wsA = join(tempRoot, 'repo-a');
+    const wsB = join(tempRoot, 'repo-b');
+    await mkdir(wsA, { recursive: true });
+    await mkdir(wsB, { recursive: true });
+    const store = createProjectStore({ dshHome });
+    const ctx = createMockCtx({
+      workspaceRegistry: {
+        list: () => [
+          { id: 'ws-a', path: wsA, sessionIds: ['ses-a'] },
+          { id: 'ws-b', path: wsB, sessionIds: ['ses-b'] },
+        ],
+      },
+    });
+    const dispatch = createRpcDispatcher(ctx, store);
+
+    const longContent = 'LINE-A '.repeat(80);
+    const hugeContent = 'H'.repeat(70 * 1024);
+
+    // Populate workspace A with one check with outputRef, one check without outputRef, and one observed execution with >64KiB output
+    let obsHugeId = '';
+    await store.mutate(wsA, async (current, helpers) => {
+      const refCheck = await helpers.writeOutput('chk-a-with-out', longContent);
+      const step1 = applySessionReport(
+        current,
+        {
+          task: '构建验证',
+          workStatus: 'done',
+          progressEstimate: 100,
+          nextDeliverable: '发布',
+          summary: '完成检查',
+          checks: [
+            {
+              id: 'chk-a-with-out',
+              title: '带输出检查',
+              state: 'failed',
+              command: 'npm test',
+              exitCode: 1,
+              outputSummary: 'failed',
+              outputRef: refCheck,
+            },
+            {
+              id: 'chk-a-no-out',
+              title: '无输出检查',
+              state: 'todo',
+            },
+          ],
+        },
+        { sessionId: 'ses-a', workspacePath: helpers.workspacePath, now: helpers.now }
+      ).project;
+
+      const refHuge = await helpers.writeOutput('obs-huge-1', hugeContent);
+      const obsRes = recordObservedExecution(
+        step1,
+        {
+          id: 'obs-huge-1',
+          callId: 'call-huge',
+          sessionId: 'ses-a',
+          toolName: 'bash',
+          command: 'npm run verify',
+          status: 'failed',
+          exitCode: 2,
+          outputSummary: 'huge fail',
+          outputRef: refHuge,
+        },
+        helpers.now
+      );
+      obsHugeId = obsRes.observedId;
+      return obsRes.project;
+    });
+
+    // Populate workspace B with its own check + artifact
+    await store.mutate(wsB, async (current, helpers) => {
+      const refB = await helpers.writeOutput('chk-b-secret', 'TOP-SECRET-WS-B');
+      return applySessionReport(
+        current,
+        {
+          task: '另一个仓库任务',
+          workStatus: 'in_progress',
+          progressEstimate: 50,
+          nextDeliverable: '测试',
+          summary: '进行中',
+          checks: [
+            {
+              id: 'chk-b-secret',
+              title: 'B 仓库检查',
+              state: 'failed',
+              command: 'pytest',
+              exitCode: 1,
+              outputRef: refB,
+            },
+          ],
+        },
+        { sessionId: 'ses-b', workspacePath: helpers.workspacePath, now: helpers.now }
+      ).project;
+    });
+
+    // 1. Valid checkId read (ignoring injected path/outputRef fields in payload!)
+    const okCheck = await dispatch('getCheckOutput', {
+      sessionId: 'ses-a',
+      checkId: 'chk-a-with-out',
+      outputRef: '../../../etc/passwd',
+      path: '/etc/passwd',
+      fileName: '../../secret.txt',
+    });
+    assert.equal(okCheck.ok, true);
+    assert.equal(okCheck.value.content, longContent);
+    assert.equal(okCheck.value.truncated, false);
+    assert.equal(okCheck.value.fileName, 'chk-a-with-out.txt');
+    assert.equal(okCheck.value.bytes, Buffer.byteLength(longContent, 'utf8'));
+
+    // 2. Valid observedId read with >64KiB truncation marker
+    const okObs = await dispatch('getCheckOutput', {
+      sessionId: 'ses-a',
+      observedId: obsHugeId,
+    });
+    assert.equal(okObs.ok, true);
+    assert.equal(okObs.value.truncated, true);
+    assert.match(okObs.value.content, /\.\.\.\[truncated at 64KiB\]/);
+
+    // 3. Reject missing checkId & observedId
+    const missingParams = await dispatch('getCheckOutput', { sessionId: 'ses-a' });
+    assert.equal(missingParams.ok, false);
+    assert.equal(missingParams.error.code, 'slate/invalid-params');
+
+    // 4. Reject check without outputRef
+    const noRef = await dispatch('getCheckOutput', {
+      sessionId: 'ses-a',
+      checkId: 'chk-a-no-out',
+      outputRef: `outputs/${workspaceKey(store.canonicalizeWorkspacePath(wsA))}/chk-a-with-out.txt`,
+    });
+    assert.equal(noRef.ok, false);
+    assert.equal(noRef.error.code, 'slate/output-not-found');
+
+    // 5. Reject cross-workspace checkId
+    const crossWs = await dispatch('getCheckOutput', {
+      sessionId: 'ses-a',
+      checkId: 'chk-b-secret',
+    });
+    assert.equal(crossWs.ok, false);
+    assert.equal(crossWs.error.code, 'slate/output-not-found');
+
+    // 6. Reject traversal outputRef if record on disk was corrupted/tampered
+    await store.mutate(wsA, (current) => {
+      const next = structuredClone(current);
+      next.checks.push({
+        id: 'chk-tampered',
+        projectId: next.id,
+        taskId: next.tasks[0].id,
+        title: 'tampered',
+        state: 'failed',
+        outputRef: '../../../etc/passwd',
+        sourceSessionId: 'ses-a',
+      });
+      return next;
+    });
+    const tampered = await dispatch('getCheckOutput', {
+      sessionId: 'ses-a',
+      checkId: 'chk-tampered',
+    });
+    assert.equal(tampered.ok, false);
+    assert.equal(tampered.error.code, 'slate/invalid-output-ref');
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('FR-13 / FR-14: createTask, updateTask(title), archiveTask, attachObservedCheck, dismissObservedCheck & deleteTask prune outputs', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-actions-'));
+  try {
+    const dshHome = join(tempRoot, 'dsh-home');
+    const ws = join(tempRoot, 'repo');
+    await mkdir(ws, { recursive: true });
+    const store = createProjectStore({ dshHome });
+    const ctx = createMockCtx({
+      workspaceRegistry: {
+        list: () => [{ id: 'ws-act', path: ws, sessionIds: ['ses-act-1'] }],
+      },
+    });
+    const dispatch = createRpcDispatcher(ctx, store);
+
+    // 1. createTask rejects blank title and creates manual task on valid input
+    const badCreate = await dispatch('createTask', { sessionId: 'ses-act-1', title: '   ' });
+    assert.equal(badCreate.ok, false);
+    assert.equal(badCreate.error.code, 'slate/invalid-task');
+
+    const createdRes = await dispatch('createTask', {
+      sessionId: 'ses-act-1',
+      title: '订单超时重试',
+      priority: 'P0',
+      nextDeliverable: '补齐单测',
+    });
+    assert.equal(createdRes.ok, true);
+    assert.equal(createdRes.value.tasks.length, 1);
+    const manualTask = createdRes.value.tasks[0];
+    assert.equal(manualTask.origin, 'manual');
+    assert.equal(manualTask.workStatus, 'planned');
+    assert.deepEqual(manualTask.sessionIds, []);
+    assert.equal(manualTask.priority, 'P0');
+    assert.equal(manualTask.nextDeliverable, '补齐单测');
+
+    // 2. updateTask passes optional title and locks manualOverrides.title
+    const editedRes = await dispatch('updateTask', {
+      sessionId: 'ses-act-1',
+      taskId: manualTask.id,
+      title: '订单超时重试机制',
+      priority: 'P1',
+    });
+    assert.equal(editedRes.ok, true);
+    assert.equal(editedRes.value.tasks[0].title, '订单超时重试机制');
+    assert.equal(editedRes.value.tasks[0].manualOverrides.title, true);
+    assert.equal(editedRes.value.tasks[0].priority, 'P1');
+
+    // 3. archiveTask rejects unverified task
+    const unverifiedArchive = await dispatch('archiveTask', {
+      sessionId: 'ses-act-1',
+      taskId: manualTask.id,
+      archived: true,
+    });
+    assert.equal(unverifiedArchive.ok, false);
+    assert.equal(unverifiedArchive.error.code, 'slate/task-not-verified');
+
+    // 4. Seed two observed executions with output artifacts on disk
+    await store.mutate(ws, async (current, helpers) => {
+      const refAttach = await helpers.writeOutput('obs-attach-1', 'PASS '.repeat(100));
+      const refDismiss = await helpers.writeOutput('obs-dismiss-1', 'FAIL '.repeat(100));
+      let proj = recordObservedExecution(
+        current,
+        {
+          id: 'obs-attach-1',
+          callId: 'c-attach',
+          sessionId: 'ses-worker-7',
+          toolName: 'bash',
+          command: 'npm test',
+          status: 'passed',
+          exitCode: 0,
+          outputSummary: 'all passed',
+          outputRef: refAttach,
+        },
+        helpers.now
+      ).project;
+      proj = recordObservedExecution(
+        proj,
+        {
+          id: 'obs-dismiss-1',
+          callId: 'c-dismiss',
+          sessionId: 'ses-worker-7',
+          toolName: 'bash',
+          command: 'npm run lint',
+          status: 'failed',
+          exitCode: 1,
+          outputSummary: 'lint fail',
+          outputRef: refDismiss,
+        },
+        helpers.now
+      ).project;
+      return proj;
+    });
+
+    const canonical = store.canonicalizeWorkspacePath(ws);
+    const outputsDir = join(dshHome, 'storages', 'dsh-slate', 'outputs', workspaceKey(canonical));
+    assert.deepEqual((await readdir(outputsDir)).sort(), ['obs-attach-1.txt', 'obs-dismiss-1.txt']);
+
+    // 5. attachObservedCheck promotes to evidence-backed VerificationCheck and binds sessionId to manual task
+    const attachedRes = await dispatch('attachObservedCheck', {
+      sessionId: 'ses-act-1',
+      observedId: 'obs-attach-1',
+      taskId: manualTask.id,
+      title: '订单单测通过',
+    });
+    assert.equal(attachedRes.ok, true);
+    assert.equal(attachedRes.value.observedExecutions.length, 1);
+    assert.equal(attachedRes.value.checks.length, 1);
+    assert.equal(attachedRes.value.checks[0].title, '订单单测通过');
+    assert.equal(attachedRes.value.checks[0].verifiedBy, 'evidence');
+    assert.equal(attachedRes.value.checks[0].state, 'passed');
+    assert.equal(attachedRes.value.tasks[0].verified, true);
+    assert.deepEqual(attachedRes.value.tasks[0].sessionIds, ['ses-worker-7']);
+
+    // 6. Now verified task can be archived and unarchived
+    const archivedRes = await dispatch('archiveTask', {
+      sessionId: 'ses-act-1',
+      taskId: manualTask.id,
+      archived: true,
+    });
+    assert.equal(archivedRes.ok, true);
+    assert.equal(archivedRes.value.activeTasks.length, 0);
+    assert.equal(archivedRes.value.archivedTasks.length, 1);
+    assert.equal(archivedRes.value.checks.length, 1);
+
+    const unarchivedRes = await dispatch('archiveTask', {
+      sessionId: 'ses-act-1',
+      taskId: manualTask.id,
+      archived: false,
+    });
+    assert.equal(unarchivedRes.ok, true);
+    assert.equal(unarchivedRes.value.activeTasks.length, 1);
+    assert.equal(unarchivedRes.value.archivedTasks.length, 0);
+
+    // 7. dismissObservedCheck removes entry AND prunes its orphan output artifact
+    const dismissedRes = await dispatch('dismissObservedCheck', {
+      sessionId: 'ses-act-1',
+      observedId: 'obs-dismiss-1',
+    });
+    assert.equal(dismissedRes.ok, true);
+    assert.equal(dismissedRes.value.observedExecutions.length, 0);
+    assert.deepEqual(await readdir(outputsDir), ['obs-attach-1.txt']);
+
+    // 8. deleteTask removes task + check AND prunes the check's now-unreferenced output artifact
+    const deletedRes = await dispatch('deleteTask', {
+      sessionId: 'ses-act-1',
+      taskId: manualTask.id,
+    });
+    assert.equal(deletedRes.ok, true);
+    assert.equal(deletedRes.value.tasks.length, 0);
+    assert.equal(deletedRes.value.checks.length, 0);
+    assert.deepEqual(await readdir(outputsDir), []);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('FR-14 / AC-13: dispatchFixSession enforces gateway availability, target lookup, mutually-exclusive create wire, and bounded fix prompt', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-fix-'));
+  try {
+    const dshHome = join(tempRoot, 'dsh-home');
+    const ws = join(tempRoot, 'repo');
+    await mkdir(ws, { recursive: true });
+    const store = createProjectStore({ dshHome });
+    const canonical = store.canonicalizeWorkspacePath(ws);
+
+    const hugeFailureLog = `FAIL test/mobile.test.mjs\n${'stack frame detail line\n'.repeat(180)}AssertionError: expected 200 to equal 500`;
+    let taskId = '';
+    await store.mutate(ws, async (current, helpers) => {
+      const refFail = await helpers.writeOutput('chk-mob-fail', hugeFailureLog);
+      const rep = applySessionReport(
+        current,
+        {
+          projectGoal: '移动端结账稳定性',
+          task: '移动端布局检查',
+          priority: 'P0',
+          workStatus: 'done',
+          progressEstimate: 100,
+          nextDeliverable: '修复移动端溢出',
+          summary: '移动端测试失败',
+          checks: [
+            {
+              id: 'chk-mob-fail',
+              title: '移动端断点测试',
+              state: 'failed',
+              command: 'npm run test:mobile',
+              exitCode: 1,
+              outputSummary: 'AssertionError: expected 200 to equal 500',
+              outputRef: refFail,
+            },
+            {
+              id: 'chk-missing-artifact',
+              title: '缺失日志检查',
+              state: 'failed',
+              command: 'npm run test:smoke',
+              exitCode: 2,
+              outputSummary: 'smoke failed',
+              outputRef: `outputs/${workspaceKey(canonical)}/does-not-exist.txt`,
+            },
+          ],
+          issues: [
+            {
+              id: 'iss-mob-p0',
+              severity: 'P0',
+              title: '窄屏结账按钮溢出',
+              detail: '375px 视口下按钮超出容器右侧 24px',
+            },
+          ],
+        },
+        { sessionId: 'ses-prev-1', workspacePath: helpers.workspacePath, now: helpers.now }
+      );
+      taskId = rep.taskId;
+      return rep.project;
+    });
+
+    // 1. Gateway absent -> slate/fix-dispatch-unavailable
+    const noGwDispatch = createRpcDispatcher(
+      createMockCtx({
+        workspaceRegistry: { list: () => [{ id: 'ws-fix-1', path: ws, sessionIds: ['ses-ui-1'] }] },
+      }),
+      store
+    );
+    const noGwRes = await noGwDispatch('dispatchFixSession', {
+      sessionId: 'ses-ui-1',
+      issueId: 'iss-mob-p0',
+    });
+    assert.equal(noGwRes.ok, false);
+    assert.equal(noGwRes.error.code, 'slate/fix-dispatch-unavailable');
+
+    // 2. Gateway + browserPeer + workspaceId present -> issue dispatch uses workspaceId ONLY (no cwd)
+    const calls = [];
+    const peerMarker = { kind: 'browser-owner', id: 'peer-fix-1' };
+    const gwDispatch = createRpcDispatcher(
+      createMockCtx({
+        workspaceRegistry: { list: () => [{ id: 'ws-fix-1', path: ws, sessionIds: ['ses-ui-1'] }] },
+        connection: { browserPeer: peerMarker },
+        typertGateway: {
+          async invoke(req) {
+            calls.push(req);
+            if (req.namespace === 'session' && req.method === 'create') {
+              return { sessionId: `ses-fix-new-${calls.length}` };
+            }
+            return { accepted: true };
+          },
+        },
+      }),
+      store
+    );
+
+    // Missing both issueId & checkId -> invalid-params
+    const missingId = await gwDispatch('dispatchFixSession', { sessionId: 'ses-ui-1' });
+    assert.equal(missingId.ok, false);
+    assert.equal(missingId.error.code, 'slate/invalid-params');
+
+    // Unknown issueId -> target-not-found
+    const unknownIssue = await gwDispatch('dispatchFixSession', {
+      sessionId: 'ses-ui-1',
+      issueId: 'iss-does-not-exist',
+    });
+    assert.equal(unknownIssue.ok, false);
+    assert.equal(unknownIssue.error.code, 'slate/target-not-found');
+
+    // Dispatch fix for issueId -> embeds taskId, issueId, related failed check + bounded excerpt
+    const fixIssueRes = await gwDispatch('dispatchFixSession', {
+      sessionId: 'ses-ui-1',
+      issueId: 'iss-mob-p0',
+    });
+    assert.equal(fixIssueRes.ok, true);
+    assert.equal(fixIssueRes.value.sessionId, 'ses-fix-new-1');
+    assert.equal(fixIssueRes.value.workspacePath, canonical);
+    assert.equal(fixIssueRes.value.targetType, 'issue');
+    assert.equal(fixIssueRes.value.targetId, 'iss-mob-p0');
+
+    assert.equal(calls.length, 2);
+    const [createCall, promptCall] = calls;
+    assert.equal(createCall.namespace, 'session');
+    assert.equal(createCall.method, 'create');
+    assert.equal(createCall.peer, peerMarker);
+    assert.deepEqual(createCall.args, { request: { workspaceId: 'ws-fix-1' } });
+    assert.equal('cwd' in createCall.args.request, false);
+
+    assert.equal(promptCall.namespace, 'session');
+    assert.equal(promptCall.method, 'prompt');
+    assert.equal(promptCall.peer, peerMarker);
+    assert.equal(promptCall.args.request.sessionId, 'ses-fix-new-1');
+    assert.equal(promptCall.args.request.mode, 'queue');
+    assert.match(promptCall.args.request.requestId, /^slate-fix-/);
+    const promptText = promptCall.args.request.content[0].text;
+    assert.match(promptText, new RegExp(taskId));
+    assert.match(promptText, /iss-mob-p0/);
+    assert.match(promptText, /窄屏结账按钮溢出/);
+    assert.match(promptText, /project_progress_report/);
+    assert.match(promptText, /resolved/);
+
+    // 3. Dispatch for checkId WITHOUT workspaceId in registry -> uses cwd ONLY (no workspaceId) and survives missing artifact file
+    const cwdCalls = [];
+    const cwdDispatch = createRpcDispatcher(
+      createMockCtx({
+        typertGateway: {
+          async invoke(req) {
+            cwdCalls.push(req);
+            if (req.namespace === 'session' && req.method === 'create') {
+              return { id: 'ses-fix-cwd-2' };
+            }
+            return { accepted: true };
+          },
+        },
+      }),
+      store
+    );
+    const fixCheckRes = await cwdDispatch('dispatchFixSession', {
+      workspacePath: ws,
+      checkId: 'chk-missing-artifact',
+    });
+    assert.equal(fixCheckRes.ok, true);
+    assert.equal(fixCheckRes.value.sessionId, 'ses-fix-cwd-2');
+    assert.equal(fixCheckRes.value.targetType, 'check');
+    assert.equal(fixCheckRes.value.targetId, 'chk-missing-artifact');
+    assert.deepEqual(cwdCalls[0].args, { request: { cwd: canonical } });
+    assert.equal('workspaceId' in cwdCalls[0].args.request, false);
+    assert.match(cwdCalls[1].args.request.content[0].text, /npm run test:smoke/);
+    assert.match(cwdCalls[1].args.request.content[0].text, /退出码：2/);
+
+    // 4. buildFixSessionPrompt bounds huge output excerpt (~<=2KB)
+    const bounded = buildFixSessionPrompt({
+      workspacePath: canonical,
+      project: { goal: '测试有界输出' },
+      check: { id: 'chk-mob-fail', title: '移动端断点测试', command: 'npm run test:mobile', exitCode: 1 },
+      task: { id: taskId, title: '移动端布局检查', priority: 'P0' },
+      outputExcerpt: hugeFailureLog,
+    });
+    assert.ok(bounded.length < 3200, `expected bounded prompt (<3200 chars), got ${bounded.length}`);
+    assert.match(bounded, /output excerpt truncated/);
+    assert.match(bounded, /AssertionError: expected 200 to equal 500/);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

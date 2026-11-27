@@ -1,10 +1,19 @@
 # Release notes
 
-See the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md) for the complete changelog, or read below.
+See the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md) for the complete bilingual changelog, or read below.
 
 ## Publishing
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
+
+## v0.2.0 — Workspace Delivery Cockpit *(locally committed; awaiting user acceptance prior to remote push, GitHub Release, and npm publish)*
+
+- **KV-Cache friendly static prompt + `project_progress_get`**: replaced dynamic state injection in `systemPrompt.section` with a 100% static prompt guidance block (zero prompt-cache prefix invalidation) paired with an on-demand `project_progress_get` tool returning authoritative `taskId`s, acceptance criteria, failing/todo checks, and open issues; all tool schemas conform to DSH `0.2.2-rc.5` single-type JSON Schema rules.
+- **Full test output viewer (`outputRef`)**: added `getCheckOutput` RPC with workspace path-traversal protection and an on-demand monochrome scrollable log viewer featuring one-click copy and `64 KiB` truncation indicators.
+- **Reverse-proxy subpath & zero-poll SSE**: switched client requests to relative `api/dsh-slate/*` URLs compatible with `/` and `/dsh/` subpaths; `0` extra `getState` polls while SSE is connected, with exponential backoff (`3s → 6s → 12s`) and hidden-tab pause when degraded.
+- **Passive execution observation & live running state**: zero-token `session/event` capture of unlinked test/build/lint/failed shell commands under **Recent checks (unlinked)** with **Link to task** (`verifiedBy: 'evidence'`), **View output**, and **Dismiss**, plus live graphite **Running** status on active tasks.
+- **Sidebar action cockpit**: one-click **Fix in new session** on failed checks and open issues, manual **+ New task** creation and inline title editing, **Active / All / Verified** filters, auto-collapse for 3 or more verified tasks, and **Archive / Unarchive**.
+- **Full English / Chinese bilingual UI & Markdown export**: 185-key aligned `en`/`zh` i18n with instant **中 / EN** toggle + host locale detection, one-click **Copy summary** separating exit-0 verified evidence from manual confirmation without overall project percentages or local home paths, `schemaVersion: 2` lossless upgrade, and duplicate issue severity prefix cleanup (`sanitizeIssueTitle`).
 
 ## v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 
@@ -21,6 +30,6 @@ Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@ligh
 
 - **Workspace-isolated project store**: per-workspace persistent state under `${DSH_HOME}/storages/dsh-slate/projects/` protected by in-process queues, `O_EXCL` cross-process locks, and atomic writes.
 - **Authoritative identity & shell evidence verification (`project_progress_report`)**: binds real `sessionId` and `cwd` from `exec.agent`, verifies `passed` checks against actual `exitCode === 0` shell runs, clears stale `todo` placeholders and superseded `failed` checks across sessions, reuses the unverified session task on same-session TDD renames, and drops priority alerts for user-verified tasks while preserving honest historical records.
-- **Automatic reporting & compact guidance (`systemPrompt.section`)**: keeps active `taskId`s, locked goals, project acceptance criteria, failing checks, and open issues in context so routine coding/testing sessions update Slate automatically without spamming read-only turns.
-- **Zero-token bootstrap hints & Quick Init**: displays Git state and an expandable full-width vertical list of real sidebar sessions (excluding archived, blank, deleted, and subagent sessions) with 0 model tokens, plus bounded one-click **快速初始化** via `typertGateway`.
-- **Manual overrides & native monochrome DSH sidebar**: protects manual edits with **恢复会话汇报**, supports click-through cross-session navigation, preserves dragged rightbar widths, ships paired light/dark mineral slate icons, and provides localized en/zh plugin-manager pages.
+- **Automatic reporting & compact guidance (`systemPrompt.section`)**: keeps project reporting guidance active in coding/testing sessions without spamming read-only turns.
+- **Zero-token bootstrap hints & Quick Init**: displays Git state and an expandable full-width vertical list of real sidebar sessions (excluding archived, blank, deleted, and subagent sessions) with 0 model tokens, plus bounded one-click **Quick Init** via `typertGateway`.
+- **Manual overrides & native monochrome DSH sidebar**: protects manual edits with **Restore session sync**, supports click-through cross-session navigation, preserves dragged rightbar widths, ships paired light/dark mineral slate icons, and provides localized en/zh plugin-manager pages.

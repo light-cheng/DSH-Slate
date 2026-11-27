@@ -13,8 +13,11 @@ const inject = [
 ];
 
 const TYPE_ID = 'dsh-slate';
-const RPC_ENDPOINT = '/api/dsh-slate/rpc';
-const SSE_ENDPOINT = '/api/dsh-slate/events';
+const RPC_RELATIVE_PATH = 'api/dsh-slate/rpc';
+const SSE_RELATIVE_PATH = 'api/dsh-slate/events';
+const LOCALE_STORAGE_KEY = 'dsh-slate:locale';
+const POLL_BACKOFF_STEPS = [3000, 6000, 12000];
+const COPY_FEEDBACK_MS = 2500;
 
 const EMPTY_VIEW = {
   id: '',
@@ -24,14 +27,18 @@ const EMPTY_VIEW = {
   manualOverrides: { goal: false, acceptanceCriteria: false },
   hasGoalOverride: false,
   tasks: [],
+  activeTasks: [],
+  archivedTasks: [],
   checks: [],
   issues: [],
+  observedExecutions: [],
   activity: [],
   summary: {
     inProgressCount: 0,
     awaitingAcceptanceCount: 0,
     openIssuesCount: 0,
     verifiedCount: 0,
+    archivedCount: 0,
     totalTasks: 0,
   },
   priorityItem: null,
@@ -43,9 +50,152 @@ const EMPTY_VIEW = {
 
 let initialWidthApplied = false;
 
-function workspaceDisplayName(workspacePath) {
+/**
+ * Resolve a document-relative Slate API path (e.g. `api/dsh-slate/rpc`) against the
+ * active deployment prefix so both root (`/`) and reverse-proxy subpaths (`/dsh/`,
+ * `/dsh`, `/dsh/index.html`, `/dsh/session/abc`) resolve without losing the prefix.
+ *
+ * Resolution rules:
+ * 1. If an explicit `<base href>` tag is present, resolve against `document.baseURI`
+ *    (normalizing extensionless directory paths to end with `/`).
+ * 2. Otherwise derive from `window.location.href` (falling back to `document.baseURI`):
+ *    - Strip known DSH SPA session subroutes (`/session/<id>`, `/sessions/<id>`) while
+ *      preserving any prefix before them (`/dsh/session/abc` -> `/dsh/`).
+ *    - Strip trailing HTML/file names (`/dsh/index.html` -> `/dsh/`).
+ *    - Treat extensionless paths without a trailing slash (`/dsh`) as a directory (`/dsh/`).
+ *
+ * @param {string} relativePath
+ * @param {{ baseUrl?: string, hasBaseTag?: boolean }} [env]
+ * @returns {string}
+ */
+function resolveApiUrl(relativePath, env) {
+  const cleanRel = String(relativePath || '').replace(/^\/+/, '');
+  const hasExplicitBase =
+    typeof env?.hasBaseTag === 'boolean'
+      ? env.hasBaseTag
+      : Boolean(
+          typeof document !== 'undefined' &&
+            typeof document.querySelector === 'function' &&
+            document.querySelector('base[href]')
+        );
+
+  const rawBase =
+    (typeof env?.baseUrl === 'string' && env.baseUrl) ||
+    (hasExplicitBase && typeof document !== 'undefined' && document.baseURI) ||
+    (typeof window !== 'undefined' && window.location && window.location.href) ||
+    (typeof location !== 'undefined' && location.href) ||
+    (typeof document !== 'undefined' && document.baseURI) ||
+    '';
+
+  if (!rawBase) {
+    return `/${cleanRel}`;
+  }
+
+  let base;
+  try {
+    base = new URL(rawBase);
+  } catch {
+    return `/${cleanRel}`;
+  }
+
+  base.search = '';
+  base.hash = '';
+
+  if (hasExplicitBase) {
+    if (!base.pathname.endsWith('/')) {
+      const lastSeg = base.pathname.split('/').pop() || '';
+      if (!lastSeg.includes('.')) {
+        base.pathname = `${base.pathname}/`;
+      }
+    }
+    return new URL(cleanRel, base).toString();
+  }
+
+  let pathname = base.pathname || '/';
+  const spaSessionRoute = /\/(?:session|sessions)\/.+$/i;
+  if (spaSessionRoute.test(pathname)) {
+    pathname = pathname.replace(spaSessionRoute, '/');
+  } else if (!pathname.endsWith('/')) {
+    const lastSeg = pathname.split('/').pop() || '';
+    if (/\.[^./]+$/.test(lastSeg)) {
+      pathname = pathname.slice(0, pathname.lastIndexOf('/') + 1) || '/';
+    } else {
+      pathname = `${pathname}/`;
+    }
+  }
+
+  base.pathname = pathname.endsWith('/') ? pathname : `${pathname}/`;
+  return new URL(cleanRel, base).toString();
+}
+
+function readStoredLocale() {
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      return localStorage.getItem(LOCALE_STORAGE_KEY) || '';
+    }
+  } catch {
+    // Ignore storage access restrictions.
+  }
+  return '';
+}
+
+function writeStoredLocale(locale) {
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    }
+  } catch {
+    // Ignore storage write restrictions.
+  }
+}
+
+async function copyTextToClipboard(text) {
+  const value = String(text ?? '');
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback below.
+  }
+
+  try {
+    if (typeof document !== 'undefined' && document.body && typeof document.execCommand === 'function') {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const copied = document.execCommand('copy');
+      ta.remove();
+      return Boolean(copied);
+    }
+  } catch {
+    // Clipboard unavailable.
+  }
+  return false;
+}
+
+function escapeSelectorValue(value) {
+  const str = String(value ?? '');
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(str);
+  }
+  return str.replace(/["\\]/g, '\\$&');
+}
+
+function workspaceDisplayName(workspacePath, t) {
   const clean = String(workspacePath || '').replace(/[/\\]+$/, '');
-  if (!clean) return '当前项目';
+  if (!clean) return t('workspace.fallbackName');
   const parts = clean.split(/[/\\]/).filter(Boolean);
   return parts.at(-1) || clean;
 }
@@ -55,20 +205,19 @@ function formatSessionLabel(id) {
   return clean ? `#${clean.slice(0, 8)}` : '';
 }
 
-function workStatusText(task) {
-  if (task.verified) return '已验收';
-  if (task.hasFailedCheck) return '验收未通过';
-  if (task.workStatus === 'done') return '待验收';
-  if (task.workStatus === 'blocked') return '阻塞中';
-  if (task.workStatus === 'planned') return '待开始';
-  return '进行中';
+function workStatusText(task, t) {
+  if (task.verified) return t('task.status.verified');
+  if (task.hasFailedCheck) return t('task.status.failed');
+  if (task.workStatus === 'done') return t('task.status.awaitingAcceptance');
+  if (task.workStatus === 'blocked') return t('task.status.blocked');
+  if (task.workStatus === 'planned') return t('task.status.planned');
+  return t('task.status.inProgress');
 }
 
 function taskStateClass(task) {
   if (task.verified) return 'is-verified';
   if (task.hasFailedCheck) return 'is-failed';
   if (task.workStatus === 'blocked' || task.workStatus === 'done') return 'is-waiting';
-  if (task.workStatus === 'done') return 'is-done';
   return '';
 }
 
@@ -79,11 +228,242 @@ function checkGlyph(state) {
   return '○';
 }
 
-function checkStateLabel(check) {
-  if (check.state === 'passed') return check.verifiedBy === 'user' ? '已确认' : '已通过';
-  if (check.state === 'failed') return '未通过';
-  if (check.state === 'running') return '验收中';
-  return '未检查';
+function checkStateLabel(check, t) {
+  if (check.state === 'passed') {
+    return check.verifiedBy === 'user' ? t('check.state.confirmed') : t('check.state.passed');
+  }
+  if (check.state === 'failed') return t('check.state.failed');
+  if (check.state === 'running') return t('check.state.running');
+  return t('check.state.todo');
+}
+
+function formatLatestEvidence(evidence, t) {
+  if (evidence === SLATE_I18N.zh['latest.userConfirmedFallback']) {
+    return t('latest.userConfirmedFallback');
+  }
+  if (evidence === SLATE_I18N.zh['latest.evidenceFallback']) {
+    return t('latest.evidenceFallback');
+  }
+  return evidence || t('latest.evidenceFallback');
+}
+
+/**
+ * Reusable on-demand full command output viewer for VerificationChecks (`checkId`)
+ * and ObservedExecutions (`observedId`).
+ *
+ * @param {{
+ *   targetKey: string,
+ *   outputRef: string,
+ *   onLoadOutput: () => Promise<{ content: string, bytes: number, truncated: boolean, fileName?: string }>,
+ *   t: (key: string, vars?: Record<string, unknown>) => string,
+ *   cache?: Map<string, { content: string, bytes: number, truncated: boolean, fileName?: string }>,
+ *   triggerLabel?: string,
+ * }} props
+ */
+function OutputViewer(props) {
+  const { targetKey, outputRef, onLoadOutput, t, cache, triggerLabel } = props;
+  const fallbackCacheRef = useRef(new Map());
+  const cacheMap = cache || fallbackCacheRef.current;
+  const cacheKey = `${targetKey}::${outputRef}`;
+
+  const [viewState, setViewState] = useState(() => ({
+    key: cacheKey,
+    open: false,
+    loading: false,
+    artifact: cacheMap.get(cacheKey) || null,
+    loadError: null,
+    copyStatus: '',
+  }));
+
+  const isCurrentKey = viewState.key === cacheKey;
+  const open = isCurrentKey ? viewState.open : false;
+  const loading = isCurrentKey ? viewState.loading : false;
+  const artifact = isCurrentKey ? viewState.artifact : (cacheMap.get(cacheKey) || null);
+  const loadError = isCurrentKey ? viewState.loadError : null;
+  const copyStatus = isCurrentKey ? viewState.copyStatus : '';
+
+  const reqSeqRef = useRef(0);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    reqSeqRef.current += 1;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setViewState((prev) =>
+      prev.key === cacheKey
+        ? prev
+        : {
+            key: cacheKey,
+            open: false,
+            loading: false,
+            artifact: cacheMap.get(cacheKey) || null,
+            loadError: null,
+            copyStatus: '',
+          }
+    );
+  }, [cacheKey, cacheMap]);
+
+  useEffect(() => {
+    return () => {
+      reqSeqRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleToggle = async () => {
+    if (open) {
+      setViewState((prev) => ({ ...prev, key: cacheKey, open: false }));
+      return;
+    }
+
+    const cached = cacheMap.get(cacheKey);
+    if (cached) {
+      setViewState({
+        key: cacheKey,
+        open: true,
+        loading: false,
+        artifact: cached,
+        loadError: null,
+        copyStatus: '',
+      });
+      return;
+    }
+
+    const seq = ++reqSeqRef.current;
+    setViewState({
+      key: cacheKey,
+      open: true,
+      loading: true,
+      artifact: null,
+      loadError: null,
+      copyStatus: '',
+    });
+    try {
+      const res = await onLoadOutput();
+      if (seq !== reqSeqRef.current) return;
+      const normalized = {
+        content: typeof res?.content === 'string' ? res.content : '',
+        bytes: typeof res?.bytes === 'number' ? res.bytes : 0,
+        truncated: Boolean(res?.truncated),
+        fileName: typeof res?.fileName === 'string' ? res.fileName : '',
+      };
+      cacheMap.set(cacheKey, normalized);
+      setViewState({
+        key: cacheKey,
+        open: true,
+        loading: false,
+        artifact: normalized,
+        loadError: null,
+        copyStatus: '',
+      });
+    } catch (cause) {
+      if (seq !== reqSeqRef.current) return;
+      const code = cause && typeof cause === 'object' ? cause.code : '';
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const nextErr =
+        code === 'slate/output-not-found' ||
+        code === 'slate/invalid-output-ref' ||
+        /output artifact not found/i.test(message)
+          ? { kind: 'missing', message: '' }
+          : { kind: 'error', message };
+      setViewState({
+        key: cacheKey,
+        open: true,
+        loading: false,
+        artifact: null,
+        loadError: nextErr,
+        copyStatus: '',
+      });
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!artifact) return;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    const ok = await copyTextToClipboard(artifact.content || '');
+    if (ok) {
+      setViewState((prev) => (prev.key === cacheKey ? { ...prev, copyStatus: 'copied' } : prev));
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setViewState((prev) => (prev.key === cacheKey ? { ...prev, copyStatus: '' } : prev));
+      }, COPY_FEEDBACK_MS);
+    } else {
+      setViewState((prev) => (prev.key === cacheKey ? { ...prev, copyStatus: 'failed' } : prev));
+    }
+  };
+
+  return h('div', { className: 'sl-output-wrap' },
+    h('button', {
+      type: 'button',
+      className: 'sl-text-btn',
+      'aria-expanded': open,
+      onClick: handleToggle,
+    }, open ? t('output.hide') : (triggerLabel || t('output.viewFull'))),
+    open
+      ? h('div', { className: 'sl-output-panel' },
+          h('div', { className: 'sl-output-toolbar' },
+            artifact
+              ? h('button', {
+                  type: 'button',
+                  className: 'sl-text-btn',
+                  onClick: handleCopy,
+                }, copyStatus === 'copied' ? t('output.copied') : t('output.copy'))
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'sl-text-btn',
+              onClick: () => setViewState((prev) => ({ ...prev, key: cacheKey, open: false })),
+            }, t('output.hide'))
+          ),
+          loading
+            ? h('div', { className: 'sl-output-note', role: 'status' }, t('output.loading'))
+            : loadError
+              ? h(
+                  'div',
+                  {
+                    className: `sl-output-note ${loadError.kind === 'missing' ? 'is-warn' : 'is-error'}`,
+                    role: loadError.kind === 'missing' ? 'status' : 'alert',
+                  },
+                  loadError.kind === 'missing'
+                    ? t('output.missing')
+                    : t('output.loadFailed', { message: loadError.message })
+                )
+              : artifact
+                ? [
+                    artifact.truncated
+                      ? h('div', { key: 'trunc', className: 'sl-output-note is-warn', role: 'status' },
+                          t('output.truncated', { bytes: artifact.bytes })
+                        )
+                      : null,
+                    copyStatus === 'failed'
+                      ? h('div', { key: 'copy-err', className: 'sl-output-note is-warn', role: 'status' },
+                          t('output.copyFailed')
+                        )
+                      : null,
+                    h(
+                      'pre',
+                      {
+                        key: 'viewer',
+                        className: 'sl-output-viewer',
+                        tabIndex: 0,
+                        role: 'region',
+                        'aria-label': t('output.viewerAriaLabel'),
+                      },
+                      artifact.content.length > 0 ? artifact.content : t('output.empty')
+                    ),
+                  ]
+                : null
+        )
+      : null
+  );
 }
 
 function App(props) {
@@ -91,14 +471,28 @@ function App(props) {
     sessionId,
     useTabInfo,
     useSessions,
+    useSessionStatus,
     useWorkspaces,
     callRpc,
     requestWidth,
     openSession,
     isLiveHttp,
+    getLocale,
+    subscribeLocale,
+    toggleLocale,
   } = props;
 
   const { sidebar, panel, tab } = useTabInfo();
+  const [locale, setLocaleState] = useState(() => (getLocale ? getLocale() : 'zh'));
+
+  useEffect(() => {
+    if (!subscribeLocale || !getLocale) return undefined;
+    setLocaleState(getLocale());
+    return subscribeLocale((next) => setLocaleState(next));
+  }, [getLocale, subscribeLocale]);
+
+  const t = useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
+
   const sessionCwd = useSessions ? useSessions((s) => s?.byId?.[sessionId]?.cwd) : '';
   const boundWorkspacePath = useWorkspaces
     ? useWorkspaces((w) => w?.items?.find((item) => item.sessionIds?.includes(sessionId))?.path)
@@ -106,6 +500,7 @@ function App(props) {
   const workspacePath = boundWorkspacePath || sessionCwd || '';
 
   const sessionsById = useSessions ? useSessions((s) => s?.byId) : null;
+  const sessionStatuses = useSessionStatus ? useSessionStatus((s) => s) : null;
   const workspaceItems = useWorkspaces ? useWorkspaces((w) => w?.items) : null;
   const archivedSessionIds = useWorkspaces ? useWorkspaces((w) => w?.archivedSessionIds) : null;
 
@@ -117,6 +512,34 @@ function App(props) {
           : []
       ),
     [archivedSessionIds]
+  );
+
+  const isSessionRunning = useCallback(
+    (id) => {
+      if (!id || archivedSessionSet.has(id)) return false;
+      const fromStatus =
+        typeof sessionStatuses?.get === 'function'
+          ? sessionStatuses.get(id)?.running
+          : sessionStatuses?.[id]?.running;
+      if (typeof fromStatus === 'boolean') return fromStatus;
+      return sessionsById?.[id]?.running === true;
+    },
+    [archivedSessionSet, sessionStatuses, sessionsById]
+  );
+
+  const isTaskRunning = useCallback(
+    (task) => {
+      if (!task || task.archived) return false;
+      const ids = Array.isArray(task.sessionIds) ? task.sessionIds : [];
+      for (const id of ids) {
+        if (isSessionRunning(id)) return true;
+      }
+      if (task.primarySessionId && !ids.includes(task.primarySessionId)) {
+        return isSessionRunning(task.primarySessionId);
+      }
+      return false;
+    },
+    [isSessionRunning]
   );
 
   const hasLiveSessions = Boolean(
@@ -155,19 +578,18 @@ function App(props) {
       if (!summary || summary.blank === true || summary.origin === 'subagent') continue;
       seen.add(id);
       const label = formatSessionLabel(id);
-      const title =
-        String(
-          summary.displayTitle ||
-            summary.projections?.values?.title ||
-            summary.title ||
-            ''
-        ).trim() || `会话 ${label}`;
+      const rawTitle = String(
+        summary.displayTitle ||
+          summary.projections?.values?.title ||
+          summary.title ||
+          ''
+      ).trim();
       const rawTs = summary.updatedAt ?? summary.lastActiveAt ?? summary.createdAt;
       const ts =
         typeof rawTs === 'number' && Number.isFinite(rawTs)
           ? rawTs
           : (typeof rawTs === 'string' && rawTs ? Date.parse(rawTs) || 0 : 0);
-      items.push({ id, label, title, ts });
+      items.push({ id, label, title: rawTitle, ts });
     }
 
     items.sort((a, b) => b.ts - a.ts);
@@ -180,8 +602,13 @@ function App(props) {
   const [project, setProject] = useState(EMPTY_VIEW);
   const [workspaceContext, setWorkspaceContext] = useState(null);
   const [showAllSessions, setShowAllSessions] = useState(false);
-  const [initStatus, setInitStatus] = useState('');
-  const [navNotice, setNavNotice] = useState('');
+  const [initStarted, setInitStarted] = useState(false);
+  const [navNotice, setNavNotice] = useState(null);
+  const [fixStartedNotice, setFixStartedNotice] = useState(false);
+  const [dispatchingFixKey, setDispatchingFixKey] = useState('');
+  const [sseDegraded, setSseDegraded] = useState(false);
+  const [copySummaryStatus, setCopySummaryStatus] = useState('');
+  const [exportFallbackText, setExportFallbackText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -189,17 +616,42 @@ function App(props) {
   const [goalDraft, setGoalDraft] = useState('');
   const [criteriaDraft, setCriteriaDraft] = useState('');
 
+  const [observedExpanded, setObservedExpanded] = useState(true);
+  const [linkingObservedId, setLinkingObservedId] = useState(null);
+  const [linkTaskId, setLinkTaskId] = useState('');
+
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [newTaskDraft, setNewTaskDraft] = useState({ title: '', priority: 'P1', nextDeliverable: '' });
+  const [createTaskError, setCreateTaskError] = useState('');
+
   const [editingTaskId, setEditingTaskId] = useState(null);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState(null);
-  const [taskDraft, setTaskDraft] = useState({ priority: 'P1', progressEstimate: 0, nextDeliverable: '' });
+  const [taskDraft, setTaskDraft] = useState({ title: '', priority: 'P1', progressEstimate: 0, nextDeliverable: '' });
+  const [taskEditError, setTaskEditError] = useState('');
+
+  const [taskFilter, setTaskFilter] = useState('all');
+  const [verifiedGroupExpanded, setVerifiedGroupExpanded] = useState(false);
+  const [archivedGroupExpanded, setArchivedGroupExpanded] = useState(false);
 
   const [openCheckId, setOpenCheckId] = useState(null);
   const [openIssueId, setOpenIssueId] = useState(null);
 
   const rootRef = useRef(null);
+  const exportTextareaRef = useRef(null);
+  const outputCacheRef = useRef(new Map());
   const latestRevisionRef = useRef(-1);
   const latestWorkspaceRef = useRef('');
   const contextSeqRef = useRef(0);
+  const copyResetTimerRef = useRef(null);
+
+  const isSurfaceVisible = Boolean(tab?.visible && sidebar?.expanded);
+  const surfaceVisibleRef = useRef(isSurfaceVisible);
+  surfaceVisibleRef.current = isSurfaceVisible;
+
+  const wasVisibleRef = useRef(
+    Boolean(isSurfaceVisible && (typeof document === 'undefined' || !document.hidden))
+  );
+  const transportControlRef = useRef(null);
 
   const applyView = useCallback((view) => {
     if (!view) return;
@@ -207,7 +659,7 @@ function App(props) {
     latestWorkspaceRef.current = view.workspacePath || '';
     setProject(view);
     if (view.goal || (view.tasks && view.tasks.length > 0)) {
-      setInitStatus('');
+      setInitStarted(false);
     }
   }, []);
 
@@ -238,61 +690,273 @@ function App(props) {
   }, [callRpc, sessionId, workspacePath]);
 
   useEffect(() => {
+    outputCacheRef.current.clear();
     setShowAllSessions(false);
-    setNavNotice('');
+    setNavNotice(null);
+    setFixStartedNotice(false);
+    setDispatchingFixKey('');
     setConfirmDeleteTaskId(null);
     setEditingTaskId(null);
+    setTaskEditError('');
+    setCreatingTask(false);
+    setCreateTaskError('');
+    setNewTaskDraft({ title: '', priority: 'P1', nextDeliverable: '' });
+    setObservedExpanded(true);
+    setLinkingObservedId(null);
+    setLinkTaskId('');
+    setTaskFilter('all');
+    setVerifiedGroupExpanded(false);
+    setArchivedGroupExpanded(false);
+    setOpenCheckId(null);
+    setOpenIssueId(null);
+    setExportFallbackText('');
+    setCopySummaryStatus('');
   }, [sessionId, workspacePath]);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!exportFallbackText) return;
+    const el = exportTextareaRef.current;
+    if (el && typeof el.focus === 'function') {
+      el.focus();
+      if (typeof el.select === 'function') el.select();
+    }
+  }, [exportFallbackText]);
 
   useEffect(() => {
     latestRevisionRef.current = -1;
     setError('');
-    setInitStatus('');
+    setInitStarted(false);
     setWorkspaceContext(null);
     refresh();
     loadWorkspaceContext();
   }, [refresh, loadWorkspaceContext]);
 
+  // SSE-first live sync with exponential backoff fallback (3s -> 6s -> 12s) and visibility pause (FR-12).
   useEffect(() => {
+    let disposed = false;
     let source = null;
-    if (isLiveHttp && workspacePath && typeof EventSource !== 'undefined') {
-      const qs = new URLSearchParams({ sessionId: sessionId || '', workspacePath });
-      source = new EventSource(`${SSE_ENDPOINT}?${qs.toString()}`);
-      source.addEventListener('state', (event) => {
+    let sseHealthy = false;
+    let degraded = false;
+    let backoffIndex = 0;
+    let pollTimer = null;
+    let inFlightPoll = false;
+
+    const canUseSse = Boolean(
+      isLiveHttp && (workspacePath || sessionId) && typeof EventSource !== 'undefined'
+    );
+
+    const clearPollTimer = () => {
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const isCurrentlyVisible = () =>
+      Boolean(surfaceVisibleRef.current && (typeof document === 'undefined' || !document.hidden));
+
+    const openStateCode = () =>
+      typeof EventSource !== 'undefined' && typeof EventSource.OPEN === 'number'
+        ? EventSource.OPEN
+        : 1;
+
+    const closedStateCode = () =>
+      typeof EventSource !== 'undefined' && typeof EventSource.CLOSED === 'number'
+        ? EventSource.CLOSED
+        : 2;
+
+    const markSseHealthy = () => {
+      if (disposed) return;
+      sseHealthy = true;
+      degraded = false;
+      backoffIndex = 0;
+      clearPollTimer();
+      setSseDegraded(false);
+      setError((prev) => (prev ? '' : prev));
+    };
+
+    const runSinglePoll = async () => {
+      if (disposed || inFlightPoll) return false;
+      inFlightPoll = true;
+      try {
+        const next = await callRpc('getState', { sessionId, workspacePath });
+        if (disposed) return false;
+        setError((prev) => (prev ? '' : prev));
+        if (
+          next &&
+          (next.revision !== latestRevisionRef.current ||
+            next.workspacePath !== latestWorkspaceRef.current)
+        ) {
+          applyView(next);
+        }
+        return true;
+      } catch (cause) {
+        if (!disposed) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+        return false;
+      } finally {
+        inFlightPoll = false;
+      }
+    };
+
+    const openEventSource = () => {
+      if (disposed || !canUseSse) return;
+      if (source) {
+        try {
+          source.close();
+        } catch {
+          // Ignore close errors.
+        }
+        source = null;
+      }
+
+      const qs = new URLSearchParams({
+        sessionId: sessionId || '',
+        workspacePath: workspacePath || '',
+      });
+      const sseUrl = `${resolveApiUrl(SSE_RELATIVE_PATH)}?${qs.toString()}`;
+      const es = new EventSource(sseUrl);
+      source = es;
+
+      es.addEventListener('open', () => {
+        if (disposed || source !== es) return;
+        markSseHealthy();
+      });
+
+      es.addEventListener('state', (event) => {
+        if (disposed || source !== es) return;
+        markSseHealthy();
         try {
           const next = JSON.parse(event.data);
           applyView(next);
           setError('');
         } catch {
-          // Ignore malformed SSE chunk; fallback poll keeps state fresh.
+          // Ignore malformed SSE payload.
         }
       });
-      source.addEventListener('error', () => {
-        // Silent reconnect handled by EventSource + fallback interval below.
+
+      es.addEventListener('error', () => {
+        if (disposed || source !== es) return;
+        if (es.readyState === openStateCode()) {
+          // Server-emitted error event on an otherwise open SSE connection; keep stream healthy.
+          return;
+        }
+        enterDegradedMode();
       });
+    };
+
+    const scheduleFallbackPoll = () => {
+      clearPollTimer();
+      if (disposed || sseHealthy || !degraded || !isCurrentlyVisible()) return;
+      const delay = POLL_BACKOFF_STEPS[Math.min(backoffIndex, POLL_BACKOFF_STEPS.length - 1)];
+      pollTimer = setTimeout(async () => {
+        pollTimer = null;
+        if (disposed || sseHealthy || !degraded || !isCurrentlyVisible()) return;
+        const ok = await runSinglePoll();
+        if (disposed || sseHealthy || !degraded) return;
+        if (ok && canUseSse && (!source || source.readyState === closedStateCode())) {
+          // Server responded over RPC while EventSource was permanently CLOSED; re-establish SSE.
+          openEventSource();
+        }
+        if (disposed || sseHealthy || !degraded || !isCurrentlyVisible()) return;
+        backoffIndex = Math.min(backoffIndex + 1, POLL_BACKOFF_STEPS.length - 1);
+        scheduleFallbackPoll();
+      }, delay);
+    };
+
+    const enterDegradedMode = () => {
+      if (disposed) return;
+      sseHealthy = false;
+      if (!degraded) {
+        degraded = true;
+        backoffIndex = 0;
+      }
+      setSseDegraded(canUseSse);
+      if (isCurrentlyVisible() && pollTimer === null) {
+        scheduleFallbackPoll();
+      }
+    };
+
+    const pausePolling = () => {
+      clearPollTimer();
+    };
+
+    const resumeAfterVisible = async () => {
+      if (disposed || !isCurrentlyVisible()) return;
+      clearPollTimer();
+      const ok = await runSinglePoll();
+      if (disposed || !isCurrentlyVisible()) return;
+      if (!sseHealthy && degraded) {
+        if (ok && canUseSse && (!source || source.readyState === closedStateCode())) {
+          openEventSource();
+        }
+        if (!sseHealthy && degraded && isCurrentlyVisible()) {
+          scheduleFallbackPoll();
+        }
+      }
+    };
+
+    transportControlRef.current = { pausePolling, resumeAfterVisible };
+    setSseDegraded(false);
+
+    if (canUseSse) {
+      openEventSource();
+    } else if (workspacePath || sessionId) {
+      enterDegradedMode();
     }
 
-    const timer = setInterval(async () => {
-      try {
-        const next = await callRpc('getState', { sessionId, workspacePath });
-        setError((prev) => (prev ? '' : prev));
-        if (!next) return;
-        if (
-          next.revision !== latestRevisionRef.current ||
-          next.workspacePath !== latestWorkspaceRef.current
-        ) {
-          applyView(next);
-        }
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
-    }, 1500);
-
     return () => {
-      source?.close();
-      clearInterval(timer);
+      disposed = true;
+      clearPollTimer();
+      if (transportControlRef.current?.pausePolling === pausePolling) {
+        transportControlRef.current = null;
+      }
+      if (source) {
+        try {
+          source.close();
+        } catch {
+          // Ignore close errors.
+        }
+        source = null;
+      }
     };
   }, [isLiveHttp, sessionId, workspacePath, callRpc, applyView]);
+
+  // Coordinate document.visibilitychange + sidebar/tab visibility transitions (FR-12).
+  useEffect(() => {
+    const syncVisibility = () => {
+      const nowVisible = Boolean(
+        surfaceVisibleRef.current && (typeof document === 'undefined' || !document.hidden)
+      );
+      if (nowVisible === wasVisibleRef.current) return;
+      wasVisibleRef.current = nowVisible;
+      const controller = transportControlRef.current;
+      if (!controller) return;
+      if (!nowVisible) {
+        controller.pausePolling();
+      } else {
+        void controller.resumeAfterVisible();
+      }
+    };
+
+    syncVisibility();
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', syncVisibility);
+      return () => document.removeEventListener('visibilitychange', syncVisibility);
+    }
+    return undefined;
+  }, [isSurfaceVisible]);
 
   useEffect(() => {
     if (
@@ -348,7 +1012,7 @@ function App(props) {
     try {
       const res = await callRpc('quickInit', { sessionId, workspacePath });
       setError('');
-      setInitStatus('已发起快速初始化，正在读取项目概览…');
+      setInitStarted(true);
       if (res?.sessionId) {
         openSession(res.sessionId);
       }
@@ -358,6 +1022,65 @@ function App(props) {
       setBusy(false);
     }
   }, [callRpc, sessionId, workspacePath, openSession]);
+
+  const runFixSession = useCallback(
+    async ({ checkId = '', issueId = '' }) => {
+      const targetKey = issueId ? `issue:${issueId}` : (checkId ? `check:${checkId}` : '');
+      if (!targetKey || busy) return;
+      setBusy(true);
+      setDispatchingFixKey(targetKey);
+      setFixStartedNotice(false);
+      try {
+        const res = await callRpc('dispatchFixSession', {
+          sessionId,
+          workspacePath,
+          ...(checkId ? { checkId } : {}),
+          ...(issueId ? { issueId } : {}),
+        });
+        setError('');
+        setNavNotice(null);
+        setFixStartedNotice(true);
+        if (res?.sessionId) {
+          openSession(res.sessionId);
+        }
+      } catch (cause) {
+        setFixStartedNotice(false);
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setDispatchingFixKey('');
+        setBusy(false);
+      }
+    },
+    [busy, callRpc, sessionId, workspacePath, openSession]
+  );
+
+  const handleCopySummary = useCallback(async () => {
+    const markdown = SLATE_EXPORT.formatDeliveryMarkdown(project, locale);
+    if (copyResetTimerRef.current !== null) {
+      clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = null;
+    }
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(markdown);
+        setExportFallbackText('');
+        setCopySummaryStatus('copied');
+        copyResetTimerRef.current = setTimeout(() => {
+          copyResetTimerRef.current = null;
+          setCopySummaryStatus('');
+        }, COPY_FEEDBACK_MS);
+        return;
+      }
+    } catch {
+      // Fall through to controlled read-only textarea fallback.
+    }
+    setCopySummaryStatus('');
+    setExportFallbackText(markdown);
+  }, [project, locale]);
 
   const resolveSessionTarget = useCallback(
     (preferredId, fallbackIds = []) => {
@@ -370,7 +1093,7 @@ function App(props) {
         candidates.push(id);
       }
       if (candidates.length === 0) {
-        return { status: 'missing', sessionId: '', label: '' };
+        return { status: 'unlinked', sessionId: '', label: '' };
       }
       if (!hasLiveSessions) {
         return {
@@ -402,75 +1125,170 @@ function App(props) {
     (preferredId, { fallbackIds = [], label = '', allowDeleteHint = false } = {}) => {
       const target = resolveSessionTarget(preferredId, fallbackIds);
       if (target.status === 'openable' || target.status === 'unknown') {
-        setNavNotice('');
+        setNavNotice(null);
         if (!target.sessionId || target.sessionId === sessionId) {
           return;
         }
         openSession(target.sessionId);
         return;
       }
-      const displayLabel = label || target.label || '对应会话';
-      const reason = target.status === 'archived' ? '已归档' : '已删除或不存在';
-      const suffix = allowDeleteHint
-        ? '，无法跳转；如不再需要，可点击该任务下的「删除任务」移除。'
-        : '，无法跳转。';
-      setNavNotice(`会话 ${displayLabel} ${reason}${suffix}`);
+      if (target.status === 'unlinked') {
+        setNavNotice({ kind: 'unlinked' });
+        return;
+      }
+      setNavNotice({
+        kind: 'unavailable',
+        label: label || target.label || '',
+        status: target.status,
+        allowDeleteHint,
+      });
     },
     [resolveSessionTarget, sessionId, openSession]
   );
 
+  const navNoticeText = useMemo(() => {
+    if (!navNotice) return '';
+    if (navNotice.kind === 'unlinked') {
+      return t('task.noSessionNotice');
+    }
+    const reason =
+      navNotice.status === 'archived'
+        ? t('session.reasonArchived')
+        : t('session.reasonMissing');
+    const displayLabel = navNotice.label || t('session.fallbackLabel');
+    return navNotice.allowDeleteHint
+      ? t('nav.sessionUnavailableWithDelete', { label: displayLabel, reason })
+      : t('nav.sessionUnavailable', { label: displayLabel, reason });
+  }, [navNotice, t]);
+
   const startTaskEdit = (task) => {
     setConfirmDeleteTaskId(null);
+    setCreatingTask(false);
+    setTaskEditError('');
     setEditingTaskId(task.id);
     setTaskDraft({
+      title: task.title || '',
       priority: task.priority,
       progressEstimate: task.progressEstimate,
       nextDeliverable: task.nextDeliverable || '',
     });
   };
 
-  const saveTask = () =>
-    runMutation(
+  const saveTask = () => {
+    const cleanTitle = String(taskDraft.title || '').trim();
+    if (!cleanTitle) {
+      setTaskEditError(t('tasks.titleRequired'));
+      return;
+    }
+    setTaskEditError('');
+    return runMutation(
       'updateTask',
       {
         taskId: editingTaskId,
+        title: cleanTitle,
         priority: taskDraft.priority,
         progressEstimate: taskDraft.progressEstimate,
         nextDeliverable: taskDraft.nextDeliverable,
       },
-      () => setEditingTaskId(null)
+      () => {
+        setEditingTaskId(null);
+        setTaskEditError('');
+      }
     );
+  };
+
+  const submitCreateTask = () => {
+    const cleanTitle = String(newTaskDraft.title || '').trim();
+    if (!cleanTitle) {
+      setCreateTaskError(t('tasks.titleRequired'));
+      return;
+    }
+    setCreateTaskError('');
+    return runMutation(
+      'createTask',
+      {
+        title: cleanTitle,
+        priority: newTaskDraft.priority,
+        nextDeliverable: newTaskDraft.nextDeliverable,
+      },
+      () => {
+        setCreatingTask(false);
+        setCreateTaskError('');
+        setNewTaskDraft({ title: '', priority: 'P1', nextDeliverable: '' });
+      }
+    );
+  };
 
   const focusPriorityTarget = (item) => {
     if (!item) return;
     if (item.kind === 'issue') {
       setOpenIssueId(item.id);
       setTimeout(() => {
-        rootRef.current?.querySelector(`[data-issue-id="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: 'center' });
+        rootRef.current?.querySelector(`[data-issue-id="${escapeSelectorValue(item.id)}"]`)?.scrollIntoView({ block: 'center' });
       }, 0);
       return;
     }
     if (item.kind === 'check') {
       setOpenCheckId(item.id);
       setTimeout(() => {
-        rootRef.current?.querySelector(`[data-check-id="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: 'center' });
+        rootRef.current?.querySelector(`[data-check-id="${escapeSelectorValue(item.id)}"]`)?.scrollIntoView({ block: 'center' });
       }, 0);
     }
   };
 
   const tasks = project.tasks || [];
+  const activeTasks = useMemo(() => {
+    if (Array.isArray(project.activeTasks)) return project.activeTasks;
+    return tasks.filter((tk) => !tk.archived);
+  }, [project.activeTasks, tasks]);
+  const archivedTasks = useMemo(() => {
+    if (Array.isArray(project.archivedTasks)) return project.archivedTasks;
+    return tasks.filter((tk) => Boolean(tk.archived));
+  }, [project.archivedTasks, tasks]);
+  const unverifiedActiveTasks = useMemo(
+    () => activeTasks.filter((tk) => !tk.verified),
+    [activeTasks]
+  );
+  const verifiedActiveTasks = useMemo(
+    () => activeTasks.filter((tk) => Boolean(tk.verified)),
+    [activeTasks]
+  );
+  const orderedActiveTasks = useMemo(
+    () => [...unverifiedActiveTasks, ...verifiedActiveTasks],
+    [unverifiedActiveTasks, verifiedActiveTasks]
+  );
+  const observedExecutions = useMemo(
+    () => (project.observedExecutions || []).filter((obs) => obs && !obs.dismissed),
+    [project.observedExecutions]
+  );
   const checks = project.checks || [];
   const issues = project.issues || [];
   const summary = project.summary || EMPTY_VIEW.summary;
 
+  const canDispatchFix = Boolean(isLiveHttp && workspaceContext?.canQuickInit !== false);
+  const showTaskFilter = activeTasks.length > 5;
+  const effectiveTaskFilter = showTaskFilter ? taskFilter : 'all';
+  const shouldCollapseVerified = effectiveTaskFilter === 'all' && verifiedActiveTasks.length >= 3;
+
+  const hasProjectContent = Boolean(
+    (typeof project.goal === 'string' && project.goal.trim()) ||
+    (project.acceptanceCriteria && project.acceptanceCriteria.length > 0) ||
+    tasks.length > 0 ||
+    checks.length > 0 ||
+    issues.length > 0
+  );
+
   const updatedText = useMemo(() => {
-    if (!project.updatedAt) return '等待会话汇报';
-    const time = new Date(project.updatedAt).toLocaleTimeString('zh-CN', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    return `更新于 ${time}`;
-  }, [project.updatedAt]);
+    if (!project.updatedAt) return t('header.waitingForReport');
+    const time = new Date(project.updatedAt).toLocaleTimeString(
+      locale === 'en' ? 'en-US' : 'zh-CN',
+      {
+        hour: '2-digit',
+        minute: '2-digit',
+      }
+    );
+    return t('header.updatedAt', { time });
+  }, [project.updatedAt, locale, t]);
 
   const goalEditor = h('div', {
     className: 'sl-editor sl-goal-editor',
@@ -478,39 +1296,42 @@ function App(props) {
       if (e.key === 'Escape') setGoalEditing(false);
     },
   },
-    h('div', { className: 'sl-editor-head' }, h('span', null, '编辑项目目标')),
+    h('div', { className: 'sl-editor-head' }, h('span', null, t('goal.editorTitle'))),
     h('label', { className: 'sl-field' },
-      '项目目标',
+      t('goal.label'),
       h('textarea', {
         rows: 3,
         value: goalDraft,
-        placeholder: '一句话说明项目要达成的业务目标',
+        placeholder: t('goal.placeholder'),
         onChange: (e) => setGoalDraft(e.target.value),
       })
     ),
     h('label', { className: 'sl-field' },
-      '验收标准（每行一条）',
+      t('goal.criteriaLabel'),
       h('textarea', {
         rows: 3,
         value: criteriaDraft,
-        placeholder: '例如：顾客能下单并正确扣减库存',
+        placeholder: t('goal.criteriaPlaceholder'),
         onChange: (e) => setCriteriaDraft(e.target.value),
       })
     ),
-    h('div', { className: 'sl-editor-note' }, '手动修改后，后续会话汇报不会覆盖目标和验收标准'),
+    h('div', { className: 'sl-editor-note' }, t('goal.editorNote')),
     h('div', { className: 'sl-editor-actions' },
-      h('button', { type: 'button', className: 'sl-btn', disabled: busy, onClick: () => setGoalEditing(false) }, '取消'),
-      h('button', { type: 'button', className: 'sl-btn-primary', disabled: busy, onClick: saveGoal }, '保存目标')
+      h('button', { type: 'button', className: 'sl-btn', disabled: busy, onClick: () => setGoalEditing(false) }, t('common.cancel')),
+      h('button', { type: 'button', className: 'sl-btn-primary', disabled: busy, onClick: saveGoal }, t('goal.save'))
     )
   );
 
   const renderTask = (task) => {
-    const isEditing = editingTaskId === task.id;
+    const isArchived = Boolean(task.archived);
+    const isEditing = !isArchived && editingTaskId === task.id;
     const isConfirmingDelete = confirmDeleteTaskId === task.id;
+    const taskRunning = isTaskRunning(task);
     const fallbackSessionIds = [...(task.sessionIds || [])].reverse();
     const taskNav = resolveSessionTarget(task.primarySessionId, fallbackSessionIds);
+    const isSessionUnlinked = taskNav.status === 'unlinked';
     const isSessionUnavailable = taskNav.status === 'missing' || taskNav.status === 'archived';
-    const statusLabel = workStatusText(task);
+    const statusLabel = workStatusText(task, t);
     const statusClass = task.verified
       ? 'sl-status-verified'
       : task.hasFailedCheck
@@ -518,20 +1339,31 @@ function App(props) {
         : (task.workStatus === 'blocked' || task.workStatus === 'done')
           ? 'sl-status-warn'
           : '';
+    const sessionLabelsText = (task.sessionLabels || []).map((s) => s.label).join(' ') || task.primaryLabel;
 
     return h('article', {
       key: task.id,
-      className: `sl-task ${taskStateClass(task)}`,
+      className: `sl-task ${taskStateClass(task)} ${isArchived ? 'is-archived' : ''}`.trim(),
       'data-task-id': task.id,
+      'data-task-archived': isArchived ? 'true' : undefined,
+      'data-task-running': taskRunning ? 'true' : undefined,
     },
       h('div', { className: 'sl-task-head' },
         h('div', { className: 'sl-task-head-main' },
           h('button', {
             type: 'button',
-            className: `sl-task-title ${isSessionUnavailable ? 'is-unavailable' : ''}`,
-            title: isSessionUnavailable
-              ? `来源会话 ${task.primaryLabel} ${taskNav.status === 'archived' ? '已归档' : '已删除或不存在'}，无法跳转`
-              : `打开会话 ${taskNav.label || task.primaryLabel}`,
+            className: `sl-task-title ${isSessionUnavailable || isSessionUnlinked ? 'is-unavailable' : ''}`,
+            title: isSessionUnlinked
+              ? t('task.noSessionTitle')
+              : isSessionUnavailable
+                ? t('task.sessionUnavailableTitle', {
+                    label: task.primaryLabel,
+                    reason:
+                      taskNav.status === 'archived'
+                        ? t('session.reasonArchived')
+                        : t('session.reasonMissing'),
+                  })
+                : t('task.openSessionTitle', { label: taskNav.label || task.primaryLabel }),
             onClick: () =>
               safeOpenSession(task.primarySessionId, {
                 fallbackIds: fallbackSessionIds,
@@ -541,53 +1373,109 @@ function App(props) {
           }, task.title),
           h('div', { className: 'sl-task-meta', title: (task.sessionIds || []).join(', ') },
             h('span', null, task.priority),
-            h('span', null, '·'),
-            h('span', null, (task.sessionLabels || []).map((s) => s.label).join(' ') || task.primaryLabel),
+            sessionLabelsText
+              ? [
+                  h('span', { key: 'sep-ses' }, '·'),
+                  h('span', { key: 'txt-ses' }, sessionLabelsText),
+                ]
+              : isSessionUnlinked
+                ? [
+                    h('span', { key: 'sep-manual' }, '·'),
+                    h(
+                      'span',
+                      { key: 'txt-manual', className: 'sl-task-badge' },
+                      task.origin === 'manual' ? t('task.manualBadge') : t('task.noSessionTitle')
+                    ),
+                  ]
+                : null,
             h('span', null, '·'),
             h('span', { className: statusClass }, statusLabel),
+            taskRunning
+              ? [
+                  h('span', { key: 'sep-run' }, '·'),
+                  h(
+                    'span',
+                    { key: 'txt-run', className: 'sl-running-badge' },
+                    h('span', { className: 'sl-running-dot', 'aria-hidden': 'true' }),
+                    h('span', null, t('task.running'))
+                  ),
+                ]
+              : null,
+            isArchived
+              ? [
+                  h('span', { key: 'sep-arch' }, '·'),
+                  h('span', { key: 'txt-arch', className: 'sl-task-badge' }, t('task.archivedBadge')),
+                ]
+              : null,
             isSessionUnavailable
               ? [
                   h('span', { key: 'sep-unavail' }, '·'),
-                  h('span', { key: 'txt-unavail', className: 'sl-session-missing' }, taskNav.status === 'archived' ? '会话已归档' : '会话已删除'),
+                  h(
+                    'span',
+                    { key: 'txt-unavail', className: 'sl-session-missing' },
+                    taskNav.status === 'archived'
+                      ? t('session.badgeArchived')
+                      : t('session.badgeDeleted')
+                  ),
                 ]
               : null,
-            task.hasManualOverride ? h('span', { className: 'sl-override-chip' }, '· 手动调整') : null
+            task.hasManualOverride
+              ? h('span', { className: 'sl-override-chip' }, `· ${t('common.manualOverride')}`)
+              : null
           )
         ),
         h('strong', { className: 'sl-task-pct' }, `${task.progressEstimate}%`)
       ),
       h('div', { className: 'sl-deliverable' },
-        h('span', { className: 'sl-deliverable-label' }, '下一交付'),
-        task.nextDeliverable || '待定'
+        h('span', { className: 'sl-deliverable-label' }, t('task.nextDeliverableShort')),
+        task.nextDeliverable || t('common.tbd')
       ),
       h('div', { className: 'sl-track', 'aria-hidden': 'true' },
         h('span', { className: 'sl-track-fill', style: { width: `${task.progressEstimate}%` } })
       ),
       h('div', { className: 'sl-task-actions' },
-        h('button', {
-          type: 'button',
-          className: 'sl-text-btn',
-          disabled: busy,
-          onClick: () => startTaskEdit(task),
-        }, '编辑任务'),
-        task.hasManualOverride ? h('button', {
+        !isArchived
+          ? h('button', {
+              type: 'button',
+              className: 'sl-text-btn',
+              disabled: busy,
+              onClick: () => startTaskEdit(task),
+            }, t('task.action.edit'))
+          : null,
+        !isArchived && task.hasManualOverride ? h('button', {
           type: 'button',
           className: 'sl-text-btn',
           disabled: busy,
           onClick: () => runMutation('restoreTask', { taskId: task.id }),
-        }, '恢复会话汇报') : null,
-        task.workStatus !== 'done' ? h('button', {
+        }, t('common.restoreSessionReport')) : null,
+        !isArchived && task.workStatus !== 'done' ? h('button', {
           type: 'button',
           className: 'sl-text-btn',
           disabled: busy,
           onClick: () => runMutation('completeTask', { taskId: task.id }),
-        }, '标记完成') : null,
-        !task.verified ? h('button', {
+        }, t('task.action.complete')) : null,
+        !isArchived && !task.verified ? h('button', {
           type: 'button',
           className: 'sl-text-btn',
           disabled: busy,
           onClick: () => runMutation('verifyTask', { taskId: task.id }),
-        }, '验收通过') : null,
+        }, t('task.action.verify')) : null,
+        !isArchived && task.verified ? h('button', {
+          type: 'button',
+          className: 'sl-text-btn',
+          disabled: busy,
+          onClick: () =>
+            runMutation('archiveTask', { taskId: task.id, archived: true }, () => {
+              if (editingTaskId === task.id) setEditingTaskId(null);
+              if (confirmDeleteTaskId === task.id) setConfirmDeleteTaskId(null);
+            }),
+        }, t('task.action.archive')) : null,
+        isArchived ? h('button', {
+          type: 'button',
+          className: 'sl-text-btn',
+          disabled: busy,
+          onClick: () => runMutation('archiveTask', { taskId: task.id, archived: false }),
+        }, t('task.action.unarchive')) : null,
         isConfirmingDelete
           ? h('span', { className: 'sl-delete-confirm' },
               h('button', {
@@ -597,16 +1485,16 @@ function App(props) {
                 onClick: () =>
                   runMutation('deleteTask', { taskId: task.id }, () => {
                     setConfirmDeleteTaskId(null);
-                    setNavNotice('');
+                    setNavNotice(null);
                     if (editingTaskId === task.id) setEditingTaskId(null);
                   }),
-              }, '确认删除'),
+              }, t('task.action.confirmDelete')),
               h('button', {
                 type: 'button',
                 className: 'sl-text-btn',
                 disabled: busy,
                 onClick: () => setConfirmDeleteTaskId(null),
-              }, '取消')
+              }, t('common.cancel'))
             )
           : h('button', {
               type: 'button',
@@ -616,34 +1504,56 @@ function App(props) {
                 setEditingTaskId(null);
                 setConfirmDeleteTaskId(task.id);
               },
-            }, '删除任务')
+            }, t('task.action.delete'))
       ),
       isEditing ? h('div', {
         className: 'sl-editor',
         onKeyDown: (e) => {
-          if (e.key === 'Escape') setEditingTaskId(null);
+          if (e.key === 'Escape') {
+            setEditingTaskId(null);
+            setTaskEditError('');
+          }
         },
       },
         h('div', { className: 'sl-editor-head' },
-          h('span', null, '调整任务'),
+          h('span', null, t('task.editorTitle')),
           h('strong', null, `${taskDraft.progressEstimate}%`)
         ),
         h('label', { className: 'sl-field' },
-          '单项预估进度',
+          t('task.field.title'),
+          h('input', {
+            type: 'text',
+            'aria-label': t('task.field.title'),
+            placeholder: t('task.field.titlePlaceholder'),
+            value: taskDraft.title,
+            onChange: (e) => {
+              setTaskDraft({ ...taskDraft, title: e.target.value });
+              if (taskEditError) setTaskEditError('');
+            },
+            onKeyDown: (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                saveTask();
+              }
+            },
+          })
+        ),
+        h('label', { className: 'sl-field' },
+          t('task.field.progressEstimate'),
           h('input', {
             type: 'range',
             min: 0,
             max: 100,
-            'aria-label': '单项预估进度',
+            'aria-label': t('task.field.progressEstimate'),
             value: taskDraft.progressEstimate,
             onChange: (e) => setTaskDraft({ ...taskDraft, progressEstimate: Number(e.target.value) }),
           })
         ),
         h('div', { className: 'sl-field-grid' },
           h('label', { className: 'sl-field' },
-            '优先级',
+            t('task.field.priority'),
             h('select', {
-              'aria-label': '优先级',
+              'aria-label': t('task.field.priority'),
               value: taskDraft.priority,
               onChange: (e) => setTaskDraft({ ...taskDraft, priority: e.target.value }),
             },
@@ -653,77 +1563,146 @@ function App(props) {
             )
           ),
           h('label', { className: 'sl-field' },
-            '下一交付物',
+            t('task.field.nextDeliverable'),
             h('input', {
               type: 'text',
-              'aria-label': '下一交付物',
+              'aria-label': t('task.field.nextDeliverable'),
+              placeholder: t('task.field.nextDeliverablePlaceholder'),
               value: taskDraft.nextDeliverable,
               onChange: (e) => setTaskDraft({ ...taskDraft, nextDeliverable: e.target.value }),
+              onKeyDown: (e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  saveTask();
+                }
+              },
             })
           )
         ),
-        h('div', { className: 'sl-editor-note' }, '手动调整后，后续会话汇报不会覆盖以上字段；可随时恢复会话汇报'),
+        taskEditError
+          ? h('div', { className: 'sl-editor-note is-error', role: 'alert' }, taskEditError)
+          : null,
+        h('div', { className: 'sl-editor-note' }, t('task.editorNote')),
         h('div', { className: 'sl-editor-actions' },
-          h('button', { type: 'button', className: 'sl-btn', disabled: busy, onClick: () => setEditingTaskId(null) }, '取消'),
-          h('button', { type: 'button', className: 'sl-btn-primary', disabled: busy, onClick: saveTask }, '保存调整')
+          h('button', {
+            type: 'button',
+            className: 'sl-btn',
+            disabled: busy,
+            onClick: () => {
+              setEditingTaskId(null);
+              setTaskEditError('');
+            },
+          }, t('common.cancel')),
+          h('button', { type: 'button', className: 'sl-btn-primary', disabled: busy, onClick: saveTask }, t('task.save'))
         )
       ) : null
     );
   };
 
-  return h('div', { className: 'sl-root', ref: rootRef, 'data-slate-workspace': project.workspacePath || workspacePath },
+  return h('div', { className: 'sl-root', ref: rootRef, 'data-slate-workspace': project.workspacePath || workspacePath, 'data-slate-locale': locale },
     h('header', { className: 'sl-mast' },
-      h('h2', { className: 'sl-mast-title' }, '项目进度'),
+      h('h2', { className: 'sl-mast-title' }, t('app.title')),
       h('span', { className: 'sl-workspace-tag', title: project.workspacePath || workspacePath },
-        workspaceDisplayName(project.workspacePath || workspacePath)
+        workspaceDisplayName(project.workspacePath || workspacePath, t)
       ),
-      h('button', {
-        type: 'button',
-        className: 'sl-text-btn sl-refresh',
-        disabled: busy,
-        onClick: () => {
-          setNavNotice('');
-          refresh();
-          loadWorkspaceContext();
-        },
-      }, '刷新')
+      h('div', { className: 'sl-mast-actions' },
+        hasProjectContent
+          ? h('button', {
+              type: 'button',
+              className: 'sl-text-btn',
+              title: t('header.copySummaryTitle'),
+              onClick: handleCopySummary,
+            }, copySummaryStatus === 'copied' ? t('output.copied') : t('header.copySummary'))
+          : null,
+        h('button', {
+          type: 'button',
+          className: 'sl-text-btn sl-refresh',
+          disabled: busy,
+          onClick: () => {
+            setNavNotice(null);
+            setFixStartedNotice(false);
+            refresh();
+            loadWorkspaceContext();
+          },
+        }, t('header.refresh')),
+        h('button', {
+          type: 'button',
+          className: 'sl-locale-btn',
+          'aria-label': t('header.localeToggleLabel'),
+          title: t('header.localeToggleLabel'),
+          onClick: () => toggleLocale?.(),
+        }, t('header.localeToggle'))
+      )
     ),
     error
       ? h('div', { className: 'sl-notice is-error', role: 'alert' }, error)
-      : navNotice
+      : navNoticeText
         ? h('div', { className: 'sl-notice is-warn', role: 'status' },
-            h('span', null, navNotice),
+            h('span', null, navNoticeText),
             h('button', {
               type: 'button',
               className: 'sl-text-btn sl-notice-dismiss',
-              onClick: () => setNavNotice(''),
-            }, '知道了')
+              onClick: () => setNavNotice(null),
+            }, t('common.dismiss'))
           )
-        : h('div', { className: 'sl-notice' }, updatedText),
+        : fixStartedNotice
+          ? h('div', { className: 'sl-notice is-confirm', role: 'status' }, t('fix.started'))
+          : copySummaryStatus === 'copied'
+            ? h('div', { className: 'sl-notice is-confirm', role: 'status' }, t('header.copiedSummary'))
+            : sseDegraded
+              ? h('div', { className: 'sl-notice is-warn', role: 'status' }, t('header.reconnecting'))
+              : h('div', { className: 'sl-notice' }, updatedText),
+
+    exportFallbackText
+      ? h('div', { className: 'sl-export-panel' },
+          h('div', { className: 'sl-export-panel-head' },
+            h('span', null, t('header.copyFallbackTitle')),
+            h('button', {
+              type: 'button',
+              className: 'sl-text-btn sl-notice-dismiss',
+              onClick: () => setExportFallbackText(''),
+            }, t('common.close'))
+          ),
+          h('textarea', {
+            ref: exportTextareaRef,
+            className: 'sl-export-fallback',
+            readOnly: true,
+            rows: 8,
+            'aria-label': t('export.title'),
+            value: exportFallbackText,
+            onFocus: (e) => e.target.select(),
+            onKeyDown: (e) => {
+              if (e.key === 'Escape') setExportFallbackText('');
+            },
+          })
+        )
+      : null,
 
     goalEditing
       ? goalEditor
       : h('section', { className: 'sl-goal' },
           h('div', { className: 'sl-kicker' },
-            h('span', null, '项目目标'),
-            project.hasGoalOverride ? h('span', { className: 'sl-override-chip' }, '· 手动调整') : null,
+            h('span', null, t('goal.sectionTitle')),
+            project.hasGoalOverride
+              ? h('span', { className: 'sl-override-chip' }, `· ${t('common.manualOverride')}`)
+              : null,
             h('div', { className: 'sl-kicker-actions' },
               project.hasGoalOverride ? h('button', {
                 type: 'button',
                 className: 'sl-text-btn',
                 disabled: busy,
                 onClick: restoreGoal,
-              }, '恢复会话汇报') : null,
+              }, t('common.restoreSessionReport')) : null,
               h('button', {
                 type: 'button',
                 className: 'sl-text-btn',
                 disabled: busy,
                 onClick: openGoalEditor,
-              }, '编辑')
+              }, t('common.edit'))
             )
           ),
           h('h1', { className: `sl-goal-title ${project.goal ? '' : 'sl-goal-empty'}` },
-            project.goal || '还没有设置项目目标'
+            project.goal || t('goal.empty')
           ),
           (project.acceptanceCriteria || []).length > 0
             ? h('ul', { className: 'sl-criteria-list' },
@@ -740,43 +1719,53 @@ function App(props) {
                   const visibleSessions = showAllSessions ? historicalSessions : historicalSessions.slice(0, 3);
                   const hiddenSessionCount = Math.max(0, historicalSessions.length - 3);
                   return h('div', { className: 'sl-bootstrap' },
-                    h('p', { className: 'sl-bootstrap-desc' }, '尚未记录项目进度。日常开发与测试会话会自动汇报，也可立即初始化当前工作区：'),
+                    h('p', { className: 'sl-bootstrap-desc' }, t('bootstrap.desc')),
                     (workspaceContext?.git || historicalSessions.length > 0)
                       ? h('div', { className: 'sl-bootstrap-meta' },
                           workspaceContext?.git
                             ? h('div', null, [
-                                `分支 ${workspaceContext.git.branch}`,
-                                workspaceContext.git.latestTag ? `标签 ${workspaceContext.git.latestTag}` : '',
-                                workspaceContext.git.dirtyCount > 0 ? `${workspaceContext.git.dirtyCount} 处未提交改动` : '',
+                                t('bootstrap.gitBranch', { branch: workspaceContext.git.branch }),
+                                workspaceContext.git.latestTag
+                                  ? t('bootstrap.gitTag', { tag: workspaceContext.git.latestTag })
+                                  : '',
+                                workspaceContext.git.dirtyCount > 0
+                                  ? t('bootstrap.gitDirty', { count: workspaceContext.git.dirtyCount })
+                                  : '',
                               ].filter(Boolean).join(' · '))
                             : null,
                           workspaceContext?.git?.recentCommits?.[0]
-                            ? h('div', null, `最近提交：${workspaceContext.git.recentCommits[0].sha} ${workspaceContext.git.recentCommits[0].subject}`)
+                            ? h('div', null, t('bootstrap.gitLatestCommit', {
+                                sha: workspaceContext.git.recentCommits[0].sha,
+                                subject: workspaceContext.git.recentCommits[0].subject,
+                              }))
                             : null,
                           historicalSessions.length > 0
                             ? h('div', { className: 'sl-bootstrap-sessions' },
                                 h('div', { className: 'sl-bootstrap-sessions-head' },
-                                  h('span', null, `已有 ${historicalTotal} 个历史会话`),
+                                  h('span', null, t('bootstrap.historySessions', { count: historicalTotal })),
                                   hiddenSessionCount > 0
                                     ? h('button', {
                                         type: 'button',
                                         className: 'sl-text-btn',
                                         onClick: () => setShowAllSessions((prev) => !prev),
-                                      }, showAllSessions ? '收起' : `展开其余 ${hiddenSessionCount} 个`)
+                                      }, showAllSessions
+                                        ? t('common.collapse')
+                                        : t('bootstrap.expandMoreSessions', { count: hiddenSessionCount }))
                                     : null
                                 ),
                                 h('div', { className: `sl-bootstrap-sessions-list ${showAllSessions ? 'is-expanded' : ''}` },
-                                  visibleSessions.map((item) =>
-                                    h('button', {
+                                  visibleSessions.map((item) => {
+                                    const sessionTitle = item.title || t('session.unnamed', { label: item.label });
+                                    return h('button', {
                                       key: item.id,
                                       type: 'button',
                                       className: 'sl-session-chip',
-                                      title: `${item.title} (${item.label})`,
+                                      title: `${sessionTitle} (${item.label})`,
                                       onClick: () => safeOpenSession(item.id, { label: item.label }),
                                     },
-                                      h('span', { className: 'sl-session-chip-title' }, item.title)
-                                    )
-                                  )
+                                      h('span', { className: 'sl-session-chip-title' }, sessionTitle)
+                                    );
+                                  })
                                 )
                               )
                             : null
@@ -789,62 +1778,79 @@ function App(props) {
                             className: 'sl-btn-primary',
                             disabled: busy,
                             onClick: runQuickInit,
-                          }, '快速初始化')
+                          }, t('bootstrap.quickInit'))
                         : null,
                       h('button', {
                         type: 'button',
                         className: 'sl-btn',
                         disabled: busy,
                         onClick: openGoalEditor,
-                      }, '手动填写目标')
+                      }, t('bootstrap.manualGoal'))
                     ),
-                    initStatus ? h('div', { className: 'sl-editor-note' }, initStatus) : null
+                    initStarted ? h('div', { className: 'sl-editor-note' }, t('bootstrap.initStarted')) : null
                   );
                 })()
-              : h('div', { className: 'sl-editor-note' }, '暂无验收标准，可点击「编辑」补充')
+              : h('div', { className: 'sl-editor-note' }, t('goal.emptyCriteria'))
         ),
 
-    h('section', { className: 'sl-summary', 'aria-label': '任务概况' },
+    h('section', { className: 'sl-summary', 'aria-label': t('summary.ariaLabel') },
       h('div', { className: 'sl-summary-item', 'data-summary-key': 'inProgress' },
         h('strong', null, summary.inProgressCount),
-        h('span', null, '进行中')
+        h('span', null, t('summary.inProgress'))
       ),
       h('div', { className: 'sl-summary-item', 'data-summary-key': 'awaitingAcceptance' },
         h('strong', null, summary.awaitingAcceptanceCount),
-        h('span', null, '待验收')
+        h('span', null, t('summary.awaitingAcceptance'))
       ),
       h('div', { className: 'sl-summary-item', 'data-summary-key': 'openIssues' },
         h('strong', null, summary.openIssuesCount),
-        h('span', null, '待修问题')
+        h('span', null, t('summary.openIssues'))
       )
     ),
 
     project.priorityItem ? h('section', { className: 'sl-focus' },
       h('div', { className: 'sl-focus-head' },
-        h('span', null, '优先处理'),
-        h('span', { className: 'sl-focus-severity' }, project.priorityItem.severity)
+        h('span', null, t('focus.title')),
+        h(
+          'span',
+          { className: 'sl-focus-severity' },
+          project.priorityItem.kind === 'check'
+            ? t('focus.failedSeverity')
+            : project.priorityItem.severity
+        )
       ),
       h('p', { className: 'sl-focus-title' }, project.priorityItem.title),
       h('button', {
         type: 'button',
         className: 'sl-focus-link',
         onClick: () => focusPriorityTarget(project.priorityItem),
-      }, project.priorityItem.kind === 'check' ? '查看检查  →' : '查看问题  →')
+      }, project.priorityItem.kind === 'check' ? t('focus.viewCheck') : t('focus.viewIssue'))
     ) : null,
 
     project.latestVerified ? (() => {
-      const verifiedTask = tasks.find((t) => t.id === project.latestVerified.taskId);
+      const verifiedTask = tasks.find((tk) => tk.id === project.latestVerified.taskId);
       const latestFallbacks = [...(verifiedTask?.sessionIds || [])].reverse();
       const latestNav = resolveSessionTarget(project.latestVerified.sessionId, latestFallbacks);
+      const latestUnlinked = latestNav.status === 'unlinked';
       const latestUnavailable = latestNav.status === 'missing' || latestNav.status === 'archived';
       return h('section', { className: 'sl-latest' },
-        h('span', { className: 'sl-latest-label' }, '最近通过'),
+        h('span', { className: 'sl-latest-label' }, t('latest.title')),
         h('button', {
           type: 'button',
-          className: `sl-latest-link ${latestUnavailable ? 'is-unavailable' : ''}`,
-          title: latestUnavailable
-            ? `来源会话 ${project.latestVerified.sessionLabel || ''} ${latestNav.status === 'archived' ? '已归档' : '已删除或不存在'}，无法跳转`
-            : `打开会话 ${latestNav.label || project.latestVerified.sessionLabel || ''}`,
+          className: `sl-latest-link ${latestUnavailable || latestUnlinked ? 'is-unavailable' : ''}`,
+          title: latestUnlinked
+            ? t('task.noSessionTitle')
+            : latestUnavailable
+              ? t('task.sessionUnavailableTitle', {
+                  label: project.latestVerified.sessionLabel || '',
+                  reason:
+                    latestNav.status === 'archived'
+                      ? t('session.reasonArchived')
+                      : t('session.reasonMissing'),
+                })
+              : t('task.openSessionTitle', {
+                  label: latestNav.label || project.latestVerified.sessionLabel || '',
+                }),
           onClick: () =>
             safeOpenSession(project.latestVerified.sessionId, {
               fallbackIds: latestFallbacks,
@@ -852,30 +1858,388 @@ function App(props) {
               allowDeleteHint: true,
             }),
         }, project.latestVerified.title),
-        h('span', { className: 'sl-latest-evidence' }, project.latestVerified.evidence)
+        h('span', { className: 'sl-latest-evidence' }, formatLatestEvidence(project.latestVerified.evidence, t))
       );
     })() : null,
 
+    observedExecutions.length > 0
+      ? h('section', { className: 'sl-observed', 'data-slate-observed': 'true' },
+          h('button', {
+            type: 'button',
+            className: 'sl-observed-head-btn',
+            'aria-expanded': observedExpanded,
+            onClick: () => setObservedExpanded((prev) => !prev),
+          },
+            h('span', { className: 'sl-group-caret', 'aria-hidden': 'true' }, observedExpanded ? '▾' : '▸'),
+            h('span', { className: 'sl-observed-title' }, t('observed.sectionTitle')),
+            h('span', { className: 'sl-section-count' }, t('common.itemCount', { count: observedExecutions.length }))
+          ),
+          observedExpanded
+            ? h('div', { className: 'sl-observed-list' },
+                observedExecutions.map((obs) => {
+                  const isPassed = obs.status === 'passed';
+                  const isLinking = linkingObservedId === obs.id;
+                  const obsLabel = obs.sourceLabel || formatSessionLabel(obs.sessionId);
+                  const obsNav = resolveSessionTarget(obs.sessionId);
+                  const obsSourceUnavailable = obsNav.status === 'missing' || obsNav.status === 'archived';
+                  const exitText =
+                    obs.exitCode !== undefined && obs.exitCode !== null
+                      ? t('observed.exitCode', { code: obs.exitCode })
+                      : t('observed.exitUnknown');
+                  const effectiveLinkTaskId = activeTasks.some((tk) => tk.id === linkTaskId)
+                    ? linkTaskId
+                    : (orderedActiveTasks[0]?.id || '');
+
+                  return h('article', {
+                    key: obs.id,
+                    className: `sl-observed-item ${isPassed ? 'is-passed' : 'is-failed'}`,
+                    'data-observed-id': obs.id,
+                  },
+                    h('div', { className: 'sl-observed-meta' },
+                      h('span', {
+                        className: `sl-observed-status ${isPassed ? 'is-passed' : 'is-failed'}`,
+                      },
+                        h('span', { 'aria-hidden': 'true' }, isPassed ? '✓' : '×'),
+                        h('span', null, isPassed ? t('observed.passed') : t('observed.failed'))
+                      ),
+                      h('span', { 'aria-hidden': 'true' }, '·'),
+                      h('span', null, exitText),
+                      obs.sessionId || obsLabel
+                        ? [
+                            h('span', { key: 'sep-obs-ses', 'aria-hidden': 'true' }, '·'),
+                            h('button', {
+                              key: 'btn-obs-ses',
+                              type: 'button',
+                              className: 'sl-text-btn',
+                              title: obsSourceUnavailable
+                                ? t('session.sourceUnavailable', {
+                                    label: obsLabel,
+                                    reason:
+                                      obsNav.status === 'archived'
+                                        ? t('session.statusArchivedShort')
+                                        : t('session.statusDeletedShort'),
+                                  })
+                                : t('session.openSource', { label: obsLabel }),
+                              onClick: () => safeOpenSession(obs.sessionId, { label: obsLabel }),
+                            }, obsSourceUnavailable
+                              ? t('session.sourceUnavailable', {
+                                  label: obsLabel,
+                                  reason:
+                                    obsNav.status === 'archived'
+                                      ? t('session.statusArchivedShort')
+                                      : t('session.statusDeletedShort'),
+                                })
+                              : obsLabel),
+                          ]
+                        : null
+                    ),
+                    h('div', { className: 'sl-observed-cmd' }, obs.command),
+                    obs.outputSummary
+                      ? h('div', { className: 'sl-observed-summary' }, obs.outputSummary)
+                      : null,
+                    h('div', { className: 'sl-observed-actions' },
+                      h('button', {
+                        type: 'button',
+                        className: 'sl-text-btn',
+                        disabled: busy,
+                        'aria-expanded': isLinking,
+                        title: activeTasks.length === 0 ? t('observed.noActiveTasks') : undefined,
+                        onClick: () => {
+                          if (isLinking) {
+                            setLinkingObservedId(null);
+                            setLinkTaskId('');
+                          } else {
+                            setLinkingObservedId(obs.id);
+                            setLinkTaskId(orderedActiveTasks[0]?.id || '');
+                          }
+                        },
+                      }, t('observed.linkToTask')),
+                      h('button', {
+                        type: 'button',
+                        className: 'sl-text-btn',
+                        disabled: busy,
+                        onClick: () =>
+                          runMutation('dismissObservedCheck', { observedId: obs.id }, () => {
+                            if (linkingObservedId === obs.id) {
+                              setLinkingObservedId(null);
+                              setLinkTaskId('');
+                            }
+                          }),
+                      }, t('observed.dismiss'))
+                    ),
+                    isLinking
+                      ? h('div', {
+                          className: 'sl-observed-link-box',
+                          onKeyDown: (e) => {
+                            if (e.key === 'Escape') {
+                              setLinkingObservedId(null);
+                              setLinkTaskId('');
+                            }
+                          },
+                        },
+                          orderedActiveTasks.length > 0
+                            ? [
+                                h('select', {
+                                  key: 'sel',
+                                  className: 'sl-observed-link-select',
+                                  'aria-label': t('observed.selectTaskPlaceholder'),
+                                  value: effectiveLinkTaskId,
+                                  disabled: busy,
+                                  onChange: (e) => setLinkTaskId(e.target.value),
+                                },
+                                  !effectiveLinkTaskId
+                                    ? h('option', { value: '' }, t('observed.selectTaskPlaceholder'))
+                                    : null,
+                                  orderedActiveTasks.map((tk) =>
+                                    h('option', { key: tk.id, value: tk.id }, `${tk.priority} · ${tk.title}`)
+                                  )
+                                ),
+                                h('div', { key: 'btns', className: 'sl-observed-link-btns' },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'sl-btn sl-btn-compact',
+                                    disabled: busy,
+                                    onClick: () => {
+                                      setLinkingObservedId(null);
+                                      setLinkTaskId('');
+                                    },
+                                  }, t('common.cancel')),
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'sl-btn-primary sl-btn-compact',
+                                    disabled: busy || !effectiveLinkTaskId,
+                                    onClick: () =>
+                                      runMutation(
+                                        'attachObservedCheck',
+                                        { observedId: obs.id, taskId: effectiveLinkTaskId },
+                                        () => {
+                                          setLinkingObservedId(null);
+                                          setLinkTaskId('');
+                                        }
+                                      ),
+                                  }, t('observed.confirmLink'))
+                                ),
+                              ]
+                            : [
+                                h('div', { key: 'empty-hint', className: 'sl-editor-note' }, t('observed.noActiveTasks')),
+                                h('div', { key: 'empty-btns', className: 'sl-observed-link-btns' },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'sl-btn sl-btn-compact',
+                                    onClick: () => {
+                                      setLinkingObservedId(null);
+                                      setLinkTaskId('');
+                                    },
+                                  }, t('common.cancel')),
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'sl-btn-primary sl-btn-compact',
+                                    disabled: true,
+                                  }, t('observed.confirmLink'))
+                                ),
+                              ]
+                        )
+                      : null,
+                    obs.outputRef
+                      ? h(OutputViewer, {
+                          targetKey: `observed:${obs.id}`,
+                          outputRef: obs.outputRef,
+                          cache: outputCacheRef.current,
+                          t,
+                          triggerLabel: t('observed.viewOutput'),
+                          onLoadOutput: () =>
+                            callRpc('getCheckOutput', {
+                              sessionId,
+                              workspacePath,
+                              observedId: obs.id,
+                            }),
+                        })
+                      : null
+                  );
+                })
+              )
+            : null
+        )
+      : null,
+
     h('section', { className: 'sl-tasks' },
       h('div', { className: 'sl-section-head' },
-        h('h3', null, '任务'),
-        h('span', { className: 'sl-section-count' }, `${tasks.length} 项`)
+        h('h3', null, t('tasks.sectionTitle')),
+        h('div', { className: 'sl-section-head-actions' },
+          h('span', { className: 'sl-section-count' }, t('common.itemCount', { count: activeTasks.length })),
+          h('button', {
+            type: 'button',
+            className: 'sl-text-btn sl-new-task-btn',
+            disabled: busy,
+            'aria-expanded': creatingTask,
+            onClick: () => {
+              setEditingTaskId(null);
+              setConfirmDeleteTaskId(null);
+              setCreateTaskError('');
+              setCreatingTask((prev) => !prev);
+            },
+          }, t('tasks.newTaskBtn'))
+        )
       ),
-      tasks.length > 0
-        ? h('div', { className: 'sl-timeline' }, tasks.map(renderTask))
-        : h('div', { className: 'sl-empty' }, '还没有会话汇报任务')
+      showTaskFilter
+        ? h('div', { className: 'sl-filter-bar', role: 'group', 'aria-label': t('tasks.filter.ariaLabel') },
+            [
+              ['active', t('tasks.filter.active')],
+              ['all', t('tasks.filter.all')],
+              ['verified', t('tasks.filter.verified')],
+            ].map(([filterKey, filterLabel]) =>
+              h('button', {
+                key: filterKey,
+                type: 'button',
+                className: `sl-filter-btn ${effectiveTaskFilter === filterKey ? 'is-active' : ''}`,
+                'aria-pressed': effectiveTaskFilter === filterKey,
+                onClick: () => setTaskFilter(filterKey),
+              }, filterLabel)
+            )
+          )
+        : null,
+      creatingTask
+        ? h('div', {
+            className: 'sl-editor sl-create-task-editor',
+            onKeyDown: (e) => {
+              if (e.key === 'Escape') {
+                setCreatingTask(false);
+                setCreateTaskError('');
+              }
+            },
+          },
+            h('div', { className: 'sl-editor-head' }, h('span', null, t('tasks.createFormTitle'))),
+            h('label', { className: 'sl-field' },
+              t('task.field.title'),
+              h('input', {
+                type: 'text',
+                'aria-label': t('task.field.title'),
+                placeholder: t('task.field.titlePlaceholder'),
+                value: newTaskDraft.title,
+                onChange: (e) => {
+                  setNewTaskDraft({ ...newTaskDraft, title: e.target.value });
+                  if (createTaskError) setCreateTaskError('');
+                },
+                onKeyDown: (e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitCreateTask();
+                  }
+                },
+              })
+            ),
+            h('div', { className: 'sl-field-grid' },
+              h('label', { className: 'sl-field' },
+                t('task.field.priority'),
+                h('select', {
+                  'aria-label': t('task.field.priority'),
+                  value: newTaskDraft.priority,
+                  onChange: (e) => setNewTaskDraft({ ...newTaskDraft, priority: e.target.value }),
+                },
+                  h('option', { value: 'P0' }, 'P0'),
+                  h('option', { value: 'P1' }, 'P1'),
+                  h('option', { value: 'P2' }, 'P2')
+                )
+              ),
+              h('label', { className: 'sl-field' },
+                t('task.field.nextDeliverable'),
+                h('input', {
+                  type: 'text',
+                  'aria-label': t('task.field.nextDeliverable'),
+                  placeholder: t('task.field.nextDeliverablePlaceholder'),
+                  value: newTaskDraft.nextDeliverable,
+                  onChange: (e) => setNewTaskDraft({ ...newTaskDraft, nextDeliverable: e.target.value }),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      submitCreateTask();
+                    }
+                  },
+                })
+              )
+            ),
+            createTaskError
+              ? h('div', { className: 'sl-editor-note is-error', role: 'alert' }, createTaskError)
+              : null,
+            h('div', { className: 'sl-editor-actions' },
+              h('button', {
+                type: 'button',
+                className: 'sl-btn',
+                disabled: busy,
+                onClick: () => {
+                  setCreatingTask(false);
+                  setCreateTaskError('');
+                },
+              }, t('common.cancel')),
+              h('button', {
+                type: 'button',
+                className: 'sl-btn-primary',
+                disabled: busy,
+                onClick: submitCreateTask,
+              }, t('tasks.createSubmit'))
+            )
+          )
+        : null,
+      activeTasks.length === 0
+        ? h('div', { className: 'sl-empty' }, t('tasks.empty'))
+        : effectiveTaskFilter === 'active'
+          ? (unverifiedActiveTasks.length > 0
+              ? h('div', { className: 'sl-timeline' }, unverifiedActiveTasks.map(renderTask))
+              : h('div', { className: 'sl-empty' }, t('tasks.emptyFiltered')))
+          : effectiveTaskFilter === 'verified'
+            ? (verifiedActiveTasks.length > 0
+                ? h('div', { className: 'sl-timeline' }, verifiedActiveTasks.map(renderTask))
+                : h('div', { className: 'sl-empty' }, t('tasks.emptyFiltered')))
+            : shouldCollapseVerified
+              ? [
+                  unverifiedActiveTasks.length > 0
+                    ? h('div', { key: 'active-tl', className: 'sl-timeline' }, unverifiedActiveTasks.map(renderTask))
+                    : null,
+                  h('div', { key: 'verified-grp', className: 'sl-task-group', 'data-task-group': 'verified' },
+                    h('button', {
+                      type: 'button',
+                      className: 'sl-group-toggle',
+                      'aria-expanded': verifiedGroupExpanded,
+                      onClick: () => setVerifiedGroupExpanded((prev) => !prev),
+                    },
+                      h('span', { className: 'sl-group-caret', 'aria-hidden': 'true' }, verifiedGroupExpanded ? '▾' : '▸'),
+                      h('span', null, t('tasks.verifiedGroup', { count: verifiedActiveTasks.length }))
+                    ),
+                    verifiedGroupExpanded
+                      ? h('div', { className: 'sl-timeline sl-timeline-nested' }, verifiedActiveTasks.map(renderTask))
+                      : null
+                  ),
+                ]
+              : h('div', { className: 'sl-timeline' }, orderedActiveTasks.map(renderTask)),
+      archivedTasks.length > 0
+        ? h('div', { className: 'sl-task-group', 'data-task-group': 'archived' },
+            h('button', {
+              type: 'button',
+              className: 'sl-group-toggle',
+              'aria-expanded': archivedGroupExpanded,
+              onClick: () => setArchivedGroupExpanded((prev) => !prev),
+            },
+              h('span', { className: 'sl-group-caret', 'aria-hidden': 'true' }, archivedGroupExpanded ? '▾' : '▸'),
+              h('span', null, t('tasks.archivedGroup', { count: archivedTasks.length }))
+            ),
+            archivedGroupExpanded
+              ? h('div', { className: 'sl-timeline sl-timeline-nested sl-timeline-archived' }, archivedTasks.map(renderTask))
+              : null
+          )
+        : null
     ),
 
     h('section', { className: 'sl-section-rule' },
       h('div', { className: 'sl-section-head' },
-        h('h3', null, '验收记录'),
-        h('span', { className: 'sl-section-count' }, `${checks.length} 项`)
+        h('h3', null, t('checks.sectionTitle')),
+        h('span', { className: 'sl-section-count' }, t('common.itemCount', { count: checks.length }))
       ),
       checks.length > 0
         ? checks.map((check) => {
             const expanded = openCheckId === check.id;
             const checkNav = resolveSessionTarget(check.sourceSessionId);
             const checkSourceUnavailable = checkNav.status === 'missing' || checkNav.status === 'archived';
+            const checkFixKey = `check:${check.id}`;
             return h('div', {
               key: check.id,
               className: `sl-list-row sl-check is-${check.state}`,
@@ -889,34 +2253,66 @@ function App(props) {
               },
                 h('span', { className: 'sl-check-glyph', 'aria-hidden': 'true' }, checkGlyph(check.state)),
                 h('span', { className: 'sl-row-title' }, check.title),
-                h('span', { className: 'sl-row-label' }, checkStateLabel(check))
+                h('span', { className: 'sl-row-label' }, checkStateLabel(check, t))
               ),
               expanded ? h('div', { className: 'sl-detail-panel' },
-                h('div', null, check.outputSummary || '无详细输出'),
+                h('div', null, check.outputSummary || t('checks.noSummary')),
                 check.command ? h('div', { className: 'sl-code-line' }, check.command) : null,
                 h('div', { className: 'sl-detail-meta' },
                   check.exitCode !== undefined && check.exitCode !== null
-                    ? h('span', null, `退出码：${check.exitCode}`)
+                    ? h('span', null, t('checks.exitCode', { code: check.exitCode }))
                     : null,
-                  check.outputRef ? h('span', null, `输出引用：${check.outputRef}`) : null,
-                  h('button', {
-                    type: 'button',
-                    className: 'sl-text-btn',
-                    onClick: () => safeOpenSession(check.sourceSessionId, { label: check.sourceLabel }),
-                  }, checkSourceUnavailable
-                    ? `来源会话 ${check.sourceLabel}（${checkNav.status === 'archived' ? '已归档' : '已删除'}）`
-                    : `打开来源会话 ${check.sourceLabel}`)
-                )
+                  check.sourceSessionId || check.sourceLabel
+                    ? h('button', {
+                        type: 'button',
+                        className: 'sl-text-btn',
+                        onClick: () => safeOpenSession(check.sourceSessionId, { label: check.sourceLabel }),
+                      }, checkSourceUnavailable
+                        ? t('session.sourceUnavailable', {
+                            label: check.sourceLabel,
+                            reason:
+                              checkNav.status === 'archived'
+                                ? t('session.statusArchivedShort')
+                                : t('session.statusDeletedShort'),
+                          })
+                        : t('session.openSource', { label: check.sourceLabel }))
+                    : null
+                ),
+                check.state === 'failed' && canDispatchFix
+                  ? h('div', { className: 'sl-detail-actions' },
+                      h('button', {
+                        type: 'button',
+                        className: 'sl-btn sl-btn-compact',
+                        disabled: busy,
+                        'data-fix-target': checkFixKey,
+                        onClick: () => runFixSession({ checkId: check.id }),
+                      }, dispatchingFixKey === checkFixKey ? t('fix.dispatching') : t('fix.action'))
+                    )
+                  : null,
+                check.outputRef
+                  ? h(OutputViewer, {
+                      targetKey: `check:${check.id}`,
+                      outputRef: check.outputRef,
+                      cache: outputCacheRef.current,
+                      t,
+                      onLoadOutput: () =>
+                        callRpc('getCheckOutput', {
+                          sessionId,
+                          workspacePath,
+                          checkId: check.id,
+                        }),
+                    })
+                  : null
               ) : null
             );
           })
-        : h('div', { className: 'sl-empty' }, '还没有验收记录')
+        : h('div', { className: 'sl-empty' }, t('checks.empty'))
     ),
 
     h('section', { className: 'sl-section-rule' },
       h('div', { className: 'sl-section-head' },
-        h('h3', null, '待修问题'),
-        h('span', { className: 'sl-section-count' }, `${summary.openIssuesCount} 个未解决`)
+        h('h3', null, t('issues.sectionTitle')),
+        h('span', { className: 'sl-section-count' }, t('issues.openCount', { count: summary.openIssuesCount }))
       ),
       issues.length > 0
         ? issues.map((issue) => {
@@ -924,6 +2320,7 @@ function App(props) {
             const isHigh = issue.severity === 'P0' || issue.severity === 'P1';
             const issueNav = resolveSessionTarget(issue.sourceSessionId);
             const issueSourceUnavailable = issueNav.status === 'missing' || issueNav.status === 'archived';
+            const issueFixKey = `issue:${issue.id}`;
             return h('div', {
               key: issue.id,
               className: `sl-list-row sl-issue ${issue.status === 'resolved' ? 'is-resolved' : ''}`,
@@ -937,19 +2334,27 @@ function App(props) {
               },
                 h('span', { className: `sl-issue-sev ${isHigh && issue.status === 'open' ? 'is-high' : 'is-low'}` }, issue.severity),
                 h('span', { className: 'sl-row-title' }, issue.title),
-                h('span', { className: 'sl-row-label' }, issue.status === 'resolved' ? '已解决' : '详情')
+                h('span', { className: 'sl-row-label' }, issue.status === 'resolved' ? t('issues.statusResolved') : t('issues.details'))
               ),
               expanded ? h('div', { className: 'sl-detail-panel' },
-                h('div', null, issue.detail || '无补充说明'),
+                h('div', null, issue.detail || t('issues.noDetail')),
                 h('div', { className: 'sl-detail-meta' },
-                  issue.taskTitle ? h('span', null, `任务：${issue.taskTitle}`) : null,
-                  h('button', {
-                    type: 'button',
-                    className: 'sl-text-btn',
-                    onClick: () => safeOpenSession(issue.sourceSessionId, { label: issue.sourceLabel }),
-                  }, issueSourceUnavailable
-                    ? `来源会话 ${issue.sourceLabel}（${issueNav.status === 'archived' ? '已归档' : '已删除'}）`
-                    : `打开来源会话 ${issue.sourceLabel}`),
+                  issue.taskTitle ? h('span', null, t('issues.linkedTask', { title: issue.taskTitle })) : null,
+                  issue.sourceSessionId || issue.sourceLabel
+                    ? h('button', {
+                        type: 'button',
+                        className: 'sl-text-btn',
+                        onClick: () => safeOpenSession(issue.sourceSessionId, { label: issue.sourceLabel }),
+                      }, issueSourceUnavailable
+                        ? t('session.sourceUnavailable', {
+                            label: issue.sourceLabel,
+                            reason:
+                              issueNav.status === 'archived'
+                                ? t('session.statusArchivedShort')
+                                : t('session.statusDeletedShort'),
+                          })
+                        : t('session.openSource', { label: issue.sourceLabel }))
+                    : null,
                   h('button', {
                     type: 'button',
                     className: 'sl-text-btn',
@@ -958,29 +2363,48 @@ function App(props) {
                       issueId: issue.id,
                       status: issue.status === 'resolved' ? 'open' : 'resolved',
                     }),
-                  }, issue.status === 'resolved' ? '重新打开' : '标记已解决')
-                )
+                  }, issue.status === 'resolved' ? t('issues.reopen') : t('issues.resolve'))
+                ),
+                issue.status === 'open' && canDispatchFix
+                  ? h('div', { className: 'sl-detail-actions' },
+                      h('button', {
+                        type: 'button',
+                        className: 'sl-btn sl-btn-compact',
+                        disabled: busy,
+                        'data-fix-target': issueFixKey,
+                        onClick: () => runFixSession({ issueId: issue.id }),
+                      }, dispatchingFixKey === issueFixKey ? t('fix.dispatching') : t('fix.action'))
+                    )
+                  : null
               ) : null
             );
           })
-        : h('div', { className: 'sl-empty' }, '目前没有待修问题')
+        : h('div', { className: 'sl-empty' }, t('issues.empty'))
     ),
 
     (project.activity || []).length > 0
       ? h('section', { className: 'sl-activity' },
-          h('h3', null, '最近动态'),
+          h('h3', null, t('activity.sectionTitle')),
           project.activity.map((item, idx) => h('div', { key: `${idx}-${item}`, className: 'sl-activity-item' }, item))
         )
       : null
   );
 }
 
-function TabTitle({ useTabInfo }) {
-  const { tab } = useTabInfo();
+function TabTitle({ getLocale, subscribeLocale }) {
+  const [locale, setLocaleState] = useState(() => (getLocale ? getLocale() : 'zh'));
+  useEffect(() => {
+    if (!subscribeLocale || !getLocale) return undefined;
+    setLocaleState(getLocale());
+    return subscribeLocale((next) => setLocaleState(next));
+  }, [getLocale, subscribeLocale]);
+
+  const title = useMemo(() => SLATE_I18N.createTranslator(locale)('app.title'), [locale]);
   const icons = [
     ['light', typeof ICON_LIGHT_DATA_URL === 'string' ? ICON_LIGHT_DATA_URL : ''],
     ['dark', typeof ICON_DARK_DATA_URL === 'string' ? ICON_DARK_DATA_URL : ''],
   ];
+
   return h(
     'span',
     { className: 'sl-tab-title' },
@@ -997,7 +2421,7 @@ function TabTitle({ useTabInfo }) {
           })
         : null
     ),
-    h('span', null, tab?.title || '项目进度')
+    h('span', null, title)
   );
 }
 
@@ -1009,6 +2433,67 @@ function apply(ctx) {
     document.head.appendChild(style);
     return () => style.remove();
   }, 'dsh-slate: monochrome sidebar styles');
+
+  // Client-side locale store: localStorage -> host ctx.locale -> <html lang> -> navigator.language -> 'zh'
+  let hostLocale = ctx.get?.('locale')?.getSnapshot?.()?.active || '';
+  let storedLocale = readStoredLocale();
+
+  const computeEffectiveLocale = () =>
+    SLATE_I18N.detectLocale({
+      storedLocale,
+      hostLocale,
+      docLang: typeof document !== 'undefined' ? document.documentElement?.lang || '' : '',
+      navLang: typeof navigator !== 'undefined' ? navigator.language || '' : '',
+    });
+
+  let currentLocale = computeEffectiveLocale();
+  const localeListeners = new Set();
+
+  const notifyLocaleChange = () => {
+    const next = computeEffectiveLocale();
+    if (next === currentLocale) return;
+    currentLocale = next;
+    for (const fn of [...localeListeners]) {
+      try {
+        fn(currentLocale);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  };
+
+  const getLocale = () => currentLocale;
+  const subscribeLocale = (listener) => {
+    localeListeners.add(listener);
+    return () => {
+      localeListeners.delete(listener);
+    };
+  };
+  const setLocale = (next) => {
+    const normalized = SLATE_I18N.normalizeLocale(next);
+    if (!normalized) return;
+    storedLocale = normalized;
+    writeStoredLocale(normalized);
+    notifyLocaleChange();
+  };
+  const toggleLocale = () => {
+    setLocale(currentLocale === 'zh' ? 'en' : 'zh');
+  };
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['locale'], (locCtx) => {
+      const syncHostLocale = () => {
+        const nextHost = locCtx.locale?.getSnapshot?.()?.active || '';
+        if (nextHost === hostLocale) return;
+        hostLocale = nextHost;
+        notifyLocaleChange();
+      };
+      syncHostLocale();
+      if (typeof locCtx.effect === 'function' && typeof locCtx.locale?.subscribe === 'function') {
+        locCtx.effect(() => locCtx.locale.subscribe(syncHostLocale), 'dsh-slate: locale sync');
+      }
+    });
+  }
 
   let pendingNav = null;
   let retryTimer = null;
@@ -1065,18 +2550,24 @@ function apply(ctx) {
   const isLiveHttp = typeof location !== 'undefined' && /^https?:/.test(location.protocol);
 
   const callRpc = async (endpoint, payload) => {
-    const response = await fetch(RPC_ENDPOINT, {
+    const t = SLATE_I18N.createTranslator(getLocale());
+    const response = await fetch(resolveApiUrl(RPC_RELATIVE_PATH), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ endpoint, payload }),
     });
     if (!response.ok) {
-      throw new Error(`请求失败 (${endpoint}): HTTP ${response.status}`);
+      const err = new Error(t('error.requestFailedHttp', { endpoint, status: response.status }));
+      err.httpStatus = response.status;
+      throw err;
     }
     const res = await response.json();
     if (!res || !res.ok) {
-      throw new Error(res?.error?.message || `请求失败 (${endpoint})`);
+      const err = new Error(res?.error?.message || t('error.requestFailed', { endpoint }));
+      if (res?.error?.code) err.code = res.error.code;
+      if (res?.error?.details) err.details = res.error.details;
+      throw err;
     }
     return res.value;
   };
@@ -1117,14 +2608,14 @@ function apply(ctx) {
       ctx.sidebarRightTabs.register({
         id: TYPE_ID,
         kind: TYPE_ID,
-        title: () => '项目进度',
+        title: () => SLATE_I18N.createTranslator(getLocale())('app.title'),
         keepMounted: true,
         guide: [
           {
             id: 'overview',
             order: 10,
-            title: () => '项目进度',
-            description: () => '项目目标、任务进展、测试验收与待修问题',
+            title: () => SLATE_I18N.createTranslator(getLocale())('app.title'),
+            description: () => SLATE_I18N.createTranslator(getLocale())('app.description'),
           },
         ],
       }),
@@ -1143,6 +2634,10 @@ function apply(ctx) {
               openSession,
               requestWidth,
               isLiveHttp,
+              getLocale,
+              subscribeLocale,
+              setLocale,
+              toggleLocale,
             }),
           },
           App
@@ -1158,6 +2653,10 @@ function apply(ctx) {
           {
             name: 'sidebar.right.pane.tab.title',
             key: TYPE_ID,
+            inject: () => ({
+              getLocale,
+              subscribeLocale,
+            }),
           },
           TabTitle
         )

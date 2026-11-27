@@ -1,8 +1,12 @@
-import { collectWorkspaceContext, triggerQuickInit } from './bootstrap.js';
+import { collectWorkspaceContext, triggerFixSession, triggerQuickInit } from './bootstrap.js';
 import {
+  archiveTask,
+  attachObservedCheck,
   buildProjectView,
   completeTask,
+  createTask,
   deleteTask,
+  dismissObservedExecution,
   restoreGoal,
   restoreTask,
   setIssueStatus,
@@ -120,10 +124,42 @@ export function createRpcDispatcher(ctx, store) {
           return rpcSuccess(buildProjectView(project));
         }
 
+        case 'getCheckOutput': {
+          const checkId = typeof payload.checkId === 'string' ? payload.checkId.trim() : '';
+          const observedId = typeof payload.observedId === 'string' ? payload.observedId.trim() : '';
+          if (!checkId && !observedId) {
+            return rpcFailure('slate/invalid-params', 'Missing checkId or observedId');
+          }
+          const project = await store.read(canonical);
+          let target = null;
+          if (checkId) {
+            target = project.checks.find((item) => item.id === checkId) || null;
+          } else if (observedId) {
+            target = project.observedExecutions.find((item) => item.id === observedId) || null;
+          }
+          if (!target || typeof target.outputRef !== 'string' || !target.outputRef.trim()) {
+            return rpcFailure('slate/output-not-found', 'Output artifact not found for target');
+          }
+          const artifact = await store.readOutputArtifact(canonical, target.outputRef);
+          return rpcSuccess(artifact);
+        }
+
+        case 'createTask': {
+          const { project } = await store.mutate(canonical, (current, helpers) =>
+            createTask(current, {
+              title: payload.title,
+              priority: payload.priority,
+              nextDeliverable: payload.nextDeliverable,
+            }, helpers.now)
+          );
+          return rpcSuccess(buildProjectView(project));
+        }
+
         case 'updateTask': {
           const { project } = await store.mutate(canonical, (current, helpers) =>
             updateTask(current, {
               taskId: String(payload.taskId || ''),
+              ...(payload.title !== undefined ? { title: payload.title } : {}),
               priority: payload.priority,
               progressEstimate: payload.progressEstimate,
               nextDeliverable: payload.nextDeliverable,
@@ -156,10 +192,46 @@ export function createRpcDispatcher(ctx, store) {
           return rpcSuccess(buildProjectView(project));
         }
 
-        case 'deleteTask': {
+        case 'archiveTask': {
           const { project } = await store.mutate(canonical, (current, helpers) =>
-            deleteTask(current, { taskId: String(payload.taskId || '') }, helpers.now)
+            archiveTask(current, {
+              taskId: String(payload.taskId || ''),
+              archived: payload.archived !== false,
+            }, helpers.now)
           );
+          return rpcSuccess(buildProjectView(project));
+        }
+
+        case 'deleteTask': {
+          const { project } = await store.mutate(canonical, async (current, helpers) => {
+            const next = deleteTask(current, { taskId: String(payload.taskId || '') }, helpers.now);
+            await helpers.pruneUnusedOutputs(next).catch(() => {});
+            return next;
+          });
+          return rpcSuccess(buildProjectView(project));
+        }
+
+        case 'attachObservedCheck': {
+          const { project } = await store.mutate(canonical, async (current, helpers) => {
+            const { project: next } = attachObservedCheck(current, {
+              observedId: String(payload.observedId || ''),
+              taskId: String(payload.taskId || ''),
+              ...(payload.title !== undefined ? { title: payload.title } : {}),
+            }, helpers.now);
+            await helpers.pruneUnusedOutputs(next).catch(() => {});
+            return next;
+          });
+          return rpcSuccess(buildProjectView(project));
+        }
+
+        case 'dismissObservedCheck': {
+          const { project } = await store.mutate(canonical, async (current, helpers) => {
+            const { project: next } = dismissObservedExecution(current, {
+              observedId: String(payload.observedId || ''),
+            }, helpers.now);
+            await helpers.pruneUnusedOutputs(next).catch(() => {});
+            return next;
+          });
           return rpcSuccess(buildProjectView(project));
         }
 
@@ -179,6 +251,16 @@ export function createRpcDispatcher(ctx, store) {
             sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : '',
           });
           return rpcSuccess(started);
+        }
+
+        case 'dispatchFixSession': {
+          const dispatched = await triggerFixSession(ctx, store, {
+            workspacePath: canonical,
+            sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : '',
+            issueId: typeof payload.issueId === 'string' ? payload.issueId : '',
+            checkId: typeof payload.checkId === 'string' ? payload.checkId : '',
+          });
+          return rpcSuccess(dispatched);
         }
 
         default:

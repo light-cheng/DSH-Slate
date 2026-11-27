@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_OBSERVED_EXECUTIONS,
+  SCHEMA_VERSION,
   applySessionReport,
+  archiveTask,
+  attachObservedCheck,
   buildProjectView,
   completeTask,
   createEmptyProject,
+  createTask,
   deleteTask,
+  dismissObservedExecution,
+  normalizeProject,
+  recordObservedExecution,
   restoreGoal,
   restoreTask,
   setIssueStatus,
@@ -876,4 +884,443 @@ test('FR-06: sanitizeIssueTitle strips duplicate severity prefixes without mutat
   assert.equal(second.title, 'P2P 同步连接超时');
   assert.equal(legacy.title, '历史遗留重复前缀问题');
   assert.equal(view.priorityItem.title, 'P2P 同步连接超时');
+});
+
+test('Schema v1 -> v2 lossless compatibility: normalizes missing fields on read and upgrades schemaVersion on write', () => {
+  const legacyV1 = {
+    schemaVersion: 1,
+    id: 'proj-legacy001',
+    workspacePath: '/tmp/legacy-v1',
+    goal: 'v1 遗留项目',
+    acceptanceCriteria: ['兼容读取'],
+    manualOverrides: { goal: false, acceptanceCriteria: false },
+    sessionGoal: 'v1 遗留项目',
+    sessionAcceptanceCriteria: ['兼容读取'],
+    tasks: [
+      {
+        id: 'task-v1-1',
+        projectId: 'proj-legacy001',
+        title: '旧任务标题',
+        priority: 'P1',
+        workStatus: 'in_progress',
+        progressEstimate: 50,
+        nextDeliverable: '升级存储',
+        sessionIds: ['session-v1legacy'],
+        primarySessionId: 'session-v1legacy',
+        userVerified: false,
+        userVerifiedAt: null,
+        manualOverrides: { priority: false, progressEstimate: false, nextDeliverable: false },
+        sessionSnapshot: { priority: 'P1', progressEstimate: 50, nextDeliverable: '升级存储' },
+        createdAt: '2026-11-20T01:00:00.000Z',
+        updatedAt: '2026-11-20T01:00:00.000Z',
+      },
+    ],
+    checks: [],
+    issues: [],
+    reportEvents: [],
+    activity: [],
+    revision: 4,
+    createdAt: '2026-11-20T01:00:00.000Z',
+    updatedAt: '2026-11-20T01:00:00.000Z',
+  };
+
+  // Pure read via normalizeProject / buildProjectView must not mutate v1 input
+  const normalized = normalizeProject(legacyV1);
+  assert.equal(normalized.schemaVersion, 1);
+  assert.deepEqual(normalized.observedExecutions, []);
+  assert.equal(normalized.tasks[0].origin, 'session');
+  assert.equal(normalized.tasks[0].archived, false);
+  assert.equal(normalized.tasks[0].archivedAt, null);
+  assert.equal(normalized.tasks[0].manualOverrides.title, false);
+  assert.equal('observedExecutions' in legacyV1, false);
+
+  const viewV1 = buildProjectView(legacyV1);
+  assert.equal(viewV1.schemaVersion, 1);
+  assert.deepEqual(viewV1.observedExecutions, []);
+  assert.equal(viewV1.activeTasks.length, 1);
+  assert.equal(viewV1.archivedTasks.length, 0);
+  assert.equal(viewV1.tasks[0].origin, 'session');
+  assert.equal(viewV1.tasks[0].archived, false);
+
+  // Write operation upgrades schemaVersion to 2 and seeds sessionSnapshot.title for title restore
+  let upgraded = updateTask(
+    legacyV1,
+    { taskId: 'task-v1-1', title: '用户改写标题' },
+    '2026-11-27T01:00:00.000Z'
+  );
+  assert.equal(upgraded.schemaVersion, SCHEMA_VERSION);
+  assert.equal(upgraded.tasks[0].title, '用户改写标题');
+  assert.equal(upgraded.tasks[0].manualOverrides.title, true);
+  assert.equal(buildProjectView(upgraded).tasks[0].hasManualOverride, true);
+
+  upgraded = restoreTask(upgraded, { taskId: 'task-v1-1', fields: ['title'] }, '2026-11-27T01:01:00.000Z');
+  assert.equal(upgraded.tasks[0].title, '旧任务标题');
+  assert.equal(upgraded.tasks[0].manualOverrides.title, false);
+  assert.equal(buildProjectView(upgraded).tasks[0].hasManualOverride, false);
+});
+
+test('FR-14: createTask creates manual task, real session claims it, and title manual override resists overwrite until restored', () => {
+  let project = createEmptyProject('/tmp/proj-manual', '2026-11-27T02:00:00.000Z');
+  assert.equal(project.schemaVersion, SCHEMA_VERSION);
+
+  assert.throws(
+    () => createTask(project, { title: '   ', priority: 'P0' }),
+    (err) => err?.code === 'slate/invalid-task'
+  );
+
+  project = createTask(
+    project,
+    { title: '补齐暗色截图验收', priority: 'P0', nextDeliverable: '产出暗色双语截图' },
+    '2026-11-27T02:01:00.000Z'
+  );
+
+  assert.equal(project.revision, 1);
+  assert.equal(project.tasks.length, 1);
+  const manualTask = project.tasks[0];
+  assert.equal(manualTask.origin, 'manual');
+  assert.equal(manualTask.workStatus, 'planned');
+  assert.equal(manualTask.progressEstimate, 0);
+  assert.deepEqual(manualTask.sessionIds, []);
+  assert.equal(manualTask.primarySessionId, '');
+  assert.equal(project.activity[0], '你新建了任务「补齐暗色截图验收」');
+
+  let view = buildProjectView(project);
+  assert.equal(view.tasks[0].primaryLabel, '');
+  assert.equal(view.tasks[0].origin, 'manual');
+  assert.equal(view.summary.inProgressCount, 1);
+
+  // User locks task title before a session claims it
+  project = updateTask(
+    project,
+    { taskId: manualTask.id, title: '用户锁定：暗色双语验收' },
+    '2026-11-27T02:02:00.000Z'
+  );
+  assert.equal(project.tasks[0].manualOverrides.title, true);
+  assert.equal(project.activity[0], '你手动调整了「用户锁定：暗色双语验收」');
+
+  // Real session claims the manual task via taskId (omitting priority -> preserves P0)
+  ({ project } = applySessionReport(
+    project,
+    {
+      taskId: manualTask.id,
+      task: '会话拟定的新标题',
+      workStatus: 'in_progress',
+      progressEstimate: 60,
+      nextDeliverable: '正在校验双语对比',
+      summary: '认领并推进暗色验收',
+    },
+    { sessionId: 'session-claim999', workspacePath: '/tmp/proj-manual', now: '2026-11-27T02:03:00.000Z' }
+  ));
+
+  view = buildProjectView(project);
+  assert.equal(view.tasks.length, 1);
+  assert.equal(view.tasks[0].origin, 'manual');
+  assert.deepEqual(view.tasks[0].sessionIds, ['session-claim999']);
+  assert.equal(view.tasks[0].primarySessionId, 'session-claim999');
+  assert.equal(view.tasks[0].primaryLabel, '#claim999');
+  assert.equal(view.tasks[0].priority, 'P0');
+  assert.equal(view.tasks[0].workStatus, 'in_progress');
+  assert.equal(view.tasks[0].progressEstimate, 60);
+  assert.equal(view.tasks[0].title, '用户锁定：暗色双语验收'); // manual override resisted!
+  assert.equal(view.tasks[0].hasManualOverride, true);
+
+  // Restoring task title adopts the session snapshot title
+  project = restoreTask(project, { taskId: manualTask.id }, '2026-11-27T02:04:00.000Z');
+  view = buildProjectView(project);
+  assert.equal(view.tasks[0].title, '会话拟定的新标题');
+  assert.equal(view.tasks[0].hasManualOverride, false);
+});
+
+test('FR-14: archiveTask guards unverified tasks, excludes archived tasks from summary/priorityItem/latestVerified, and preserves history', () => {
+  let project = createEmptyProject('/tmp/proj-arch', '2026-11-27T03:00:00.000Z');
+  ({ project } = applySessionReport(
+    project,
+    {
+      projectGoal: '归档测试',
+      task: '订单接口联调',
+      priority: 'P0',
+      workStatus: 'done',
+      progressEstimate: 100,
+      nextDeliverable: '验收',
+      summary: '完成实现',
+      checks: [
+        { id: 'chk-order-pass', title: '订单单测', state: 'passed', command: 'npm test', exitCode: 0, verifiedBy: 'evidence', evidenceMatched: true, note: 'all green' },
+      ],
+      issues: [
+        { id: 'iss-order-note', severity: 'P2', title: '补充日志采样', detail: '低优先级后续优化' },
+      ],
+    },
+    { sessionId: 'session-arch1111', workspacePath: '/tmp/proj-arch', now: '2026-11-27T03:01:00.000Z' }
+  ));
+
+  ({ project } = applySessionReport(
+    project,
+    {
+      task: '进行中任务',
+      priority: 'P1',
+      workStatus: 'in_progress',
+      progressEstimate: 30,
+      nextDeliverable: '补测试',
+      summary: '开发中',
+    },
+    { sessionId: 'session-arch2222', workspacePath: '/tmp/proj-arch', now: '2026-11-27T03:02:00.000Z' }
+  ));
+
+  const verifiedTaskId = project.tasks[0].id;
+  const activeTaskId = project.tasks[1].id;
+
+  // Unverified task cannot be archived
+  assert.throws(
+    () => archiveTask(project, { taskId: activeTaskId, archived: true }),
+    (err) => err?.code === 'slate/task-not-verified'
+  );
+  assert.throws(
+    () => archiveTask(project, { taskId: 'task-nope', archived: true }),
+    (err) => err?.code === 'slate/task-not-found'
+  );
+
+  // Archive verified task
+  project = archiveTask(project, { taskId: verifiedTaskId, archived: true }, '2026-11-27T03:03:00.000Z');
+  let view = buildProjectView(project);
+
+  assert.equal(view.tasks.length, 2);
+  assert.equal(view.activeTasks.length, 1);
+  assert.equal(view.archivedTasks.length, 1);
+  assert.equal(view.archivedTasks[0].id, verifiedTaskId);
+  assert.equal(view.archivedTasks[0].archived, true);
+  assert.equal(view.archivedTasks[0].archivedAt, '2026-11-27T03:03:00.000Z');
+
+  // Summary, latestVerified, and priorityItem exclude archived task while preserving checks & issues traceability
+  assert.equal(view.summary.totalTasks, 1);
+  assert.equal(view.summary.inProgressCount, 1);
+  assert.equal(view.summary.verifiedCount, 0);
+  assert.equal(view.summary.archivedCount, 1);
+  assert.equal(view.latestVerified, null);
+  assert.equal(view.priorityItem, null); // issue on archived task excluded from priority focus
+  assert.equal(view.checks.length, 1);
+  assert.equal(view.checks[0].taskTitle, '订单接口联调');
+  assert.equal(view.issues.length, 1);
+  assert.equal(view.issues[0].taskTitle, '订单接口联调');
+
+  // Unarchiving restores task into active view
+  project = archiveTask(project, { taskId: verifiedTaskId, archived: false }, '2026-11-27T03:04:00.000Z');
+  view = buildProjectView(project);
+  assert.equal(view.activeTasks.length, 2);
+  assert.equal(view.archivedTasks.length, 0);
+  assert.equal(view.summary.verifiedCount, 1);
+  assert.equal(view.latestVerified?.taskId, verifiedTaskId);
+  assert.equal(view.priorityItem?.id, 'iss-order-note');
+});
+
+test('FR-13: recordObservedExecution deduplicates by callId, skips covered checks, caps at 10, and returns evicted outputRefs', () => {
+  let project = createEmptyProject('/tmp/proj-obs', '2026-11-27T04:00:00.000Z');
+
+  // Existing executed check for session-obs1 running `npm run build`
+  ({ project } = applySessionReport(
+    project,
+    {
+      task: '构建检查',
+      workStatus: 'in_progress',
+      progressEstimate: 50,
+      nextDeliverable: '完成构建',
+      summary: '已跑构建',
+      checks: [
+        { title: '构建', state: 'passed', command: 'npm run build', exitCode: 0, verifiedBy: 'evidence', evidenceMatched: true, outputRef: 'outputs/abc/shared.txt' },
+        { title: '待执行单测', state: 'todo', command: 'npm test', note: '尚未跑' },
+      ],
+    },
+    { sessionId: 'session-obs1', workspacePath: '/tmp/proj-obs', now: '2026-11-27T04:01:00.000Z' }
+  ));
+
+  const revBeforeSkip = project.revision;
+  // Already covered by executed check in same session -> skipped
+  const skippedCovered = recordObservedExecution(
+    project,
+    { callId: 'call-build', sessionId: 'session-obs1', toolName: 'bash', command: 'npm run build', status: 'passed', exitCode: 0, outputSummary: 'ok' },
+    '2026-11-27T04:02:00.000Z'
+  );
+  assert.equal(skippedCovered.recorded, false);
+  assert.equal(skippedCovered.project.revision, revBeforeSkip);
+
+  // `todo` check does NOT block observing real execution of `npm test`
+  const longSummary = 'x'.repeat(500);
+  const first = recordObservedExecution(
+    project,
+    {
+      callId: 'call-1',
+      sessionId: 'session-obs1',
+      toolName: 'bash',
+      command: 'npm test',
+      status: 'passed',
+      exitCode: 0,
+      outputSummary: longSummary,
+      outputRef: 'outputs/abc/shared.txt', // also referenced by existing check!
+      finishedAt: '2026-11-27T04:03:01.000Z',
+    },
+    '2026-11-27T04:03:01.000Z'
+  );
+  assert.equal(first.recorded, true);
+  project = first.project;
+  assert.ok(project.observedExecutions[0].outputSummary.length <= 360);
+
+  // Duplicate callId is deduplicated
+  const dup = recordObservedExecution(
+    project,
+    { callId: 'call-1', sessionId: 'session-obs1', toolName: 'bash', command: 'npm test', status: 'passed', exitCode: 0, outputSummary: 'ok' },
+    '2026-11-27T04:03:02.000Z'
+  );
+  assert.equal(dup.recorded, false);
+  assert.equal(dup.project.revision, project.revision);
+
+  // Add 11 more unique executions -> total 12 attempted -> cap at 10, evicting #1 and #2
+  const allEvicted = [];
+  for (let i = 2; i <= 12; i++) {
+    const res = recordObservedExecution(
+      project,
+      {
+        callId: `call-${i}`,
+        sessionId: 'session-obs2',
+        toolName: 'bash',
+        command: `node --test test/suite-${i}.test.js`,
+        status: i % 2 === 0 ? 'failed' : 'passed',
+        exitCode: i % 2 === 0 ? 1 : 0,
+        outputSummary: `suite ${i}`,
+        outputRef: `outputs/abc/obs-${i}.txt`,
+        finishedAt: `2026-11-27T04:04:${String(i).padStart(2, '0')}.000Z`,
+      },
+      `2026-11-27T04:04:${String(i).padStart(2, '0')}.000Z`
+    );
+    assert.equal(res.recorded, true);
+    project = res.project;
+    allEvicted.push(...res.evictedOutputRefs);
+  }
+
+  assert.equal(project.observedExecutions.length, MAX_OBSERVED_EXECUTIONS);
+  // Entry #1's outputRef (`outputs/abc/shared.txt`) is still referenced by a check, so ONLY entry #2's ref is evicted!
+  assert.deepEqual(allEvicted, ['outputs/abc/obs-2.txt']);
+
+  const view = buildProjectView(project);
+  assert.equal(view.observedExecutions.length, MAX_OBSERVED_EXECUTIONS);
+  // Sorted newest-first and includes sourceLabel
+  assert.equal(view.observedExecutions[0].callId, 'call-12');
+  assert.equal(view.observedExecutions[0].sourceLabel, '#obs2');
+});
+
+test('FR-13: attachObservedCheck writes verifiedBy=evidence & binds session, applySessionReport auto-absorbs, and dismissObservedExecution cleans up', () => {
+  let project = createEmptyProject('/tmp/proj-attach', '2026-11-27T05:00:00.000Z');
+  project = createTask(project, { title: '手动验收任务', priority: 'P1', nextDeliverable: '跑单测' }, '2026-11-27T05:01:00.000Z');
+  const manualTaskId = project.tasks[0].id;
+
+  // Record 3 observed executions across 2 sessions
+  let rec = recordObservedExecution(
+    project,
+    {
+      id: 'obs-pass-1',
+      callId: 'c-pass-1',
+      sessionId: 'session-run11111',
+      toolName: 'bash',
+      command: 'node --test test/orders.test.js',
+      status: 'passed',
+      exitCode: 0,
+      outputSummary: '4 passed',
+      outputRef: 'outputs/k/obs-pass-1.txt',
+      finishedAt: '2026-11-27T05:02:00.000Z',
+    },
+    '2026-11-27T05:02:00.000Z'
+  );
+  project = rec.project;
+
+  rec = recordObservedExecution(
+    project,
+    {
+      id: 'obs-absorb-1',
+      callId: 'c-absorb-1',
+      sessionId: 'session-run22222',
+      toolName: 'bash',
+      command: 'npm test',
+      status: 'passed',
+      exitCode: 0,
+      outputSummary: '10 passed',
+      outputRef: 'outputs/k/obs-absorb-1.txt',
+      finishedAt: '2026-11-27T05:02:30.000Z',
+    },
+    '2026-11-27T05:02:30.000Z'
+  );
+  project = rec.project;
+
+  rec = recordObservedExecution(
+    project,
+    {
+      id: 'obs-dismiss-1',
+      callId: 'c-dismiss-1',
+      sessionId: 'session-run33333',
+      toolName: 'bash',
+      command: 'npm test',
+      status: 'failed',
+      exitCode: 1,
+      outputSummary: '1 failed',
+      outputRef: 'outputs/k/obs-dismiss-1.txt',
+      finishedAt: '2026-11-27T05:02:45.000Z',
+    },
+    '2026-11-27T05:02:45.000Z'
+  );
+  project = rec.project;
+
+  // 1. Attach obs-pass-1 to the manual task -> creates evidence-backed check and binds real session
+  const attached = attachObservedCheck(
+    project,
+    { observedId: 'obs-pass-1', taskId: manualTaskId, title: '订单测试' },
+    '2026-11-27T05:03:00.000Z'
+  );
+  project = attached.project;
+
+  const attachedCheck = project.checks.find((c) => c.id === attached.checkId);
+  assert.ok(attachedCheck);
+  assert.equal(attachedCheck.state, 'passed');
+  assert.equal(attachedCheck.verifiedBy, 'evidence');
+  assert.equal(attachedCheck.evidenceMatched, true);
+  assert.equal(attachedCheck.outputRef, 'outputs/k/obs-pass-1.txt');
+  assert.equal(attachedCheck.sourceSessionId, 'session-run11111');
+  assert.equal(project.observedExecutions.some((o) => o.id === 'obs-pass-1'), false);
+
+  let view = buildProjectView(project);
+  assert.equal(view.tasks[0].verified, true);
+  assert.equal(view.tasks[0].verifiedBy, 'evidence');
+  assert.deepEqual(view.tasks[0].sessionIds, ['session-run11111']);
+  assert.equal(view.tasks[0].primarySessionId, 'session-run11111');
+
+  // 2. Session-run22222 reports matching `npm test` check -> auto-absorbs obs-absorb-1, but NOT session-run33333's obs-dismiss-1
+  ({ project } = applySessionReport(
+    project,
+    {
+      task: '全量单测任务',
+      workStatus: 'done',
+      progressEstimate: 100,
+      nextDeliverable: '完成',
+      summary: '运行全量测试通过',
+      checks: [
+        { title: '全量单测', state: 'passed', command: 'npm test', exitCode: 0, verifiedBy: 'evidence', evidenceMatched: true, note: '10 passed' },
+      ],
+    },
+    { sessionId: 'session-run22222', workspacePath: '/tmp/proj-attach', now: '2026-11-27T05:04:00.000Z' }
+  ));
+
+  assert.equal(project.observedExecutions.some((o) => o.id === 'obs-absorb-1'), false);
+  assert.equal(project.observedExecutions.some((o) => o.id === 'obs-dismiss-1'), true);
+
+  // 3. Dismiss obs-dismiss-1 -> removes entry and returns outputRef for pruning
+  const dismissed = dismissObservedExecution(project, { observedId: 'obs-dismiss-1' }, '2026-11-27T05:05:00.000Z');
+  project = dismissed.project;
+  assert.equal(dismissed.dismissedId, 'obs-dismiss-1');
+  assert.equal(dismissed.removedOutputRef, 'outputs/k/obs-dismiss-1.txt');
+  assert.equal(project.observedExecutions.length, 0);
+
+  assert.throws(
+    () => dismissObservedExecution(project, { observedId: 'obs-missing' }),
+    (err) => err?.code === 'slate/observed-not-found'
+  );
+  assert.throws(
+    () => attachObservedCheck(project, { observedId: 'obs-missing', taskId: manualTaskId }),
+    (err) => err?.code === 'slate/observed-not-found'
+  );
 });

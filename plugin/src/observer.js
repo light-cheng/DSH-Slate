@@ -1,0 +1,927 @@
+/**
+ * Zero-token passive shell execution observer (FR-13 / AC-12).
+ *
+ * Subscribes to DSH Host `session/event` with `{ global: true }` and performs a strict
+ * first-line event-type guard so text/reasoning stream chunks and non-tool events never
+ * allocate, clone session history, or trigger disk writes.
+ */
+
+import { recordObservedExecution } from './domain.js';
+import { parseShellOutputStatus, summarizeOutput } from './evidence.js';
+
+export const SHELL_TOOL_NAMES = new Set([
+  'bash',
+  'pwsh',
+  'shell',
+  'powershell',
+  'cmd',
+  'ops_bash',
+  'ops_pwsh',
+  'ops_shell',
+]);
+
+export const MAX_PENDING_CALLS = 200;
+const OUTPUT_ARTIFACT_THRESHOLD = 360;
+
+const INSPECTION_COMMANDS = new Set([
+  'ls',
+  'll',
+  'la',
+  'dir',
+  'cat',
+  'head',
+  'tail',
+  'less',
+  'more',
+  'pwd',
+  'echo',
+  'printf',
+  'find',
+  'fd',
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+  'ag',
+  'sed',
+  'awk',
+  'wc',
+  'stat',
+  'file',
+  'tree',
+  'which',
+  'where',
+  'whereis',
+  'type',
+  'whoami',
+  'id',
+  'uname',
+  'date',
+  'printenv',
+  'set',
+  'export',
+  'unset',
+  'cd',
+  'pushd',
+  'popd',
+  'mkdir',
+  'rmdir',
+  'touch',
+  'cp',
+  'mv',
+  'rm',
+  'ln',
+  'chmod',
+  'chown',
+  'git',
+  'gh',
+  'curl',
+  'wget',
+  'jq',
+  'yq',
+  'ps',
+  'top',
+  'kill',
+  'sleep',
+  'true',
+  'false',
+  'nl',
+  'cut',
+  'sort',
+  'uniq',
+  'tr',
+  'diff',
+  'cmp',
+  'xxd',
+  'hexdump',
+  'base64',
+  'du',
+  'df',
+  'realpath',
+  'readlink',
+  'dirname',
+  'basename',
+  'xargs',
+  'tee',
+]);
+
+const DIRECT_INTERESTING_EXES = new Set([
+  'vitest',
+  'jest',
+  'pytest',
+  'py.test',
+  'mocha',
+  'ava',
+  'tap',
+  'uvu',
+  'jasmine',
+  'karma',
+  'qunit',
+  'playwright',
+  'cypress',
+  'phpunit',
+  'rspec',
+  'ctest',
+  'nosetests',
+  'nose2',
+  'tox',
+  'nox',
+  'bats',
+  'k6',
+  'tsc',
+  'eslint',
+  'oxlint',
+  'biome',
+  'ruff',
+  'flake8',
+  'mypy',
+  'pyright',
+  'basedpyright',
+  'pylint',
+  'bandit',
+  'clippy',
+  'shellcheck',
+  'hadolint',
+  'stylelint',
+  'golangci-lint',
+  'staticcheck',
+  'rubocop',
+  'phpstan',
+  'psalm',
+  'ktlint',
+  'detekt',
+  'swiftlint',
+  'vite',
+  'esbuild',
+  'rollup',
+  'webpack',
+  'parcel',
+  'tsup',
+  'tsdown',
+  'swc',
+  'turbo',
+  'nx',
+  'cmake',
+  'ninja',
+  'msbuild',
+  'buck2',
+  'scons',
+]);
+
+const JS_PM_SUBCOMMANDS = new Set([
+  'test',
+  't',
+  'tst',
+  'build',
+  'check',
+  'verify',
+  'lint',
+  'typecheck',
+  'type-check',
+  'validate',
+  'e2e',
+  'ci',
+]);
+
+const PYTHON_INTERESTING_MODULES = new Set([
+  'pytest',
+  'unittest',
+  'mypy',
+  'ruff',
+  'flake8',
+  'pylint',
+  'pyright',
+  'basedpyright',
+  'bandit',
+  'tox',
+  'nox',
+  'compileall',
+  'py_compile',
+  'doctest',
+  'coverage',
+  'nose',
+  'nose2',
+]);
+
+const INTERESTING_SCRIPT_RE =
+  /(?:^|[:_./-])(?:test|tests|spec|specs|build|check|checks|verify|validate|lint|typecheck|type-check|e2e|smoke|ci|compile|tsc|vitest|jest|pytest|eslint|biome|ruff|format-check)(?:$|[:_./-])/i;
+
+const INTERESTING_PATH_RE =
+  /(?:^|[/_.-])(?:test|tests|spec|specs|verify|validate|check|checks|build|lint|smoke|e2e|ci)(?:$|[/_.-])/i;
+
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+function splitShellSegments(command) {
+  const segments = [];
+  let current = '';
+  let quote = '';
+  let escaped = false;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = '';
+      current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      if (current.trim()) segments.push(current.trim());
+      current = '';
+      continue;
+    }
+    if (ch === '&' && command[i + 1] === '&') {
+      if (current.trim()) segments.push(current.trim());
+      current = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      if (current.trim()) segments.push(current.trim());
+      current = '';
+      if (command[i + 1] === '|') i += 1;
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) segments.push(current.trim());
+  return segments;
+}
+
+function tokenizeSegment(segment) {
+  const tokens = [];
+  let current = '';
+  let quote = '';
+  let escaped = false;
+
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) {
+        quote = '';
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
+    if (!current && ch === '#') {
+      break;
+    }
+    current += ch;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function normalizeExeName(rawToken) {
+  const normalized = String(rawToken || '').replace(/\\+/g, '/');
+  const slash = normalized.lastIndexOf('/');
+  const base = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  return base.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
+}
+
+function unwrapCommandTokens(tokens) {
+  let idx = 0;
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (!tok) {
+      idx += 1;
+      continue;
+    }
+    if (ENV_ASSIGN_RE.test(tok)) {
+      idx += 1;
+      continue;
+    }
+    const exe = normalizeExeName(tok);
+    if (exe === 'env') {
+      idx += 1;
+      while (idx < tokens.length) {
+        const arg = tokens[idx];
+        if (ENV_ASSIGN_RE.test(arg) || arg === '-i' || arg === '-0' || arg === '--') {
+          idx += 1;
+          continue;
+        }
+        if (arg === '-u' || arg === '-C' || arg === '-S') {
+          idx += 2;
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    if (exe === 'cross-env') {
+      idx += 1;
+      while (idx < tokens.length && ENV_ASSIGN_RE.test(tokens[idx])) {
+        idx += 1;
+      }
+      continue;
+    }
+    if (exe === 'timeout') {
+      idx += 1;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) {
+        const flag = tokens[idx];
+        idx += (flag === '-k' || flag === '-s') ? 2 : 1;
+      }
+      if (idx < tokens.length) idx += 1; // duration argument
+      continue;
+    }
+    if (exe === 'nice') {
+      idx += 1;
+      if (tokens[idx] === '-n') idx += 2;
+      continue;
+    }
+    if (exe === 'time' || exe === 'nohup' || exe === 'command' || exe === 'exec' || exe === 'sudo') {
+      idx += 1;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) {
+        idx += 1;
+      }
+      continue;
+    }
+    if (exe === 'npx' || exe === 'pnpx' || exe === 'bunx') {
+      idx += 1;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) {
+        const flag = tokens[idx];
+        idx += (flag === '-p' || flag === '--package') ? 2 : 1;
+      }
+      continue;
+    }
+    if (
+      (exe === 'uv' || exe === 'poetry' || exe === 'pipenv' || exe === 'pdm' || exe === 'hatch' || exe === 'rye') &&
+      tokens[idx + 1] === 'run'
+    ) {
+      idx += 2;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) {
+        const flag = tokens[idx];
+        idx += (flag === '--with' || flag === '--group' || flag === '--python' || flag === '-p') ? 2 : 1;
+      }
+      continue;
+    }
+    if (exe === 'bundle' && tokens[idx + 1] === 'exec') {
+      idx += 2;
+      continue;
+    }
+    if (
+      (exe === 'npm' || exe === 'pnpm' || exe === 'yarn') &&
+      (tokens[idx + 1] === 'exec' || tokens[idx + 1] === 'dlx')
+    ) {
+      idx += 2;
+      while (idx < tokens.length && (tokens[idx].startsWith('-') || tokens[idx] === '--')) {
+        idx += 1;
+      }
+      continue;
+    }
+    break;
+  }
+  return tokens.slice(idx);
+}
+
+function collectPositionalArgs(args, flagsWithValue) {
+  const positionals = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') {
+      positionals.push(...args.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith('-')) {
+      if (flagsWithValue.has(arg)) i += 1;
+      continue;
+    }
+    positionals.push(arg);
+  }
+  return positionals;
+}
+
+function isInterestingSegment(segment, depth) {
+  const rawTokens = tokenizeSegment(segment);
+  const tokens = unwrapCommandTokens(rawTokens);
+  if (tokens.length === 0) return false;
+
+  const rawExe = tokens[0];
+  const exe = normalizeExeName(rawExe);
+  const args = tokens.slice(1);
+
+  if (!exe || INSPECTION_COMMANDS.has(exe)) return false;
+  if (DIRECT_INTERESTING_EXES.has(exe)) return true;
+
+  if (exe === 'prettier') {
+    return args.some((a) => a === '--check' || a === '-c' || a === '--list-different' || a === '-l');
+  }
+
+  if (exe === 'npm' || exe === 'pnpm' || exe === 'yarn' || exe === 'bun') {
+    const pos = collectPositionalArgs(
+      args,
+      new Set(['-C', '--cwd', '--prefix', '--filter', '-F', '--workspace', '-w', '--dir', '--loglevel'])
+    );
+    const sub = (pos[0] || '').toLowerCase();
+    const next = (pos[1] || '').toLowerCase();
+    if (!sub) return false;
+    if (sub === 'run' || sub === 'run-script') {
+      return Boolean(next) && (INTERESTING_SCRIPT_RE.test(next) || DIRECT_INTERESTING_EXES.has(next));
+    }
+    if (JS_PM_SUBCOMMANDS.has(sub) || DIRECT_INTERESTING_EXES.has(sub)) {
+      return true;
+    }
+    if (exe !== 'npm' && INTERESTING_SCRIPT_RE.test(sub)) {
+      return true;
+    }
+    return false;
+  }
+
+  if (exe === 'node') {
+    if (args.some((a) => a === '--test' || a === '--check' || a === '-c')) return true;
+    if (args.some((a) => a === '-e' || a === '--eval' || a === '-p' || a === '--print' || a === '-v' || a === '--version')) {
+      return false;
+    }
+    const pos = collectPositionalArgs(
+      args,
+      new Set(['-r', '--require', '--import', '--loader', '--env-file', '-C', '--conditions'])
+    );
+    return pos.length > 0 && INTERESTING_PATH_RE.test(pos[0]);
+  }
+
+  if (exe === 'python' || exe === 'python3' || exe === 'py') {
+    const mIndex = args.indexOf('-m');
+    if (mIndex >= 0 && args[mIndex + 1]) {
+      const mod = args[mIndex + 1].toLowerCase().split('.')[0];
+      if (PYTHON_INTERESTING_MODULES.has(mod)) return true;
+      if ((mod === 'black' || mod === 'isort') && args.includes('--check')) return true;
+      return false;
+    }
+    if (args.some((a) => a === '-c' || a === '-V' || a === '--version')) return false;
+    const pos = collectPositionalArgs(args, new Set(['-W', '-X']));
+    return pos.length > 0 && INTERESTING_PATH_RE.test(pos[0]);
+  }
+
+  if (exe === 'cargo') {
+    const filtered = args.filter((a) => !a.startsWith('+'));
+    const pos = collectPositionalArgs(filtered, new Set(['--manifest-path', '--color', '--config', '-Z']));
+    const sub = (pos[0] || '').toLowerCase();
+    if (
+      sub === 'test' ||
+      sub === 'nextest' ||
+      sub === 'build' ||
+      sub === 'check' ||
+      sub === 'clippy' ||
+      sub === 'bench' ||
+      sub === 'doc' ||
+      sub === 'verify' ||
+      sub === 'audit' ||
+      sub === 'deny' ||
+      sub === 'tarpaulin' ||
+      sub === 'llvm-cov'
+    ) {
+      return true;
+    }
+    if (sub === 'fmt' && args.includes('--check')) return true;
+    return false;
+  }
+
+  if (exe === 'go') {
+    const pos = collectPositionalArgs(args, new Set(['-C']));
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'test' || sub === 'build' || sub === 'vet' || sub === 'check' || sub === 'generate';
+  }
+
+  if (exe === 'make' || exe === 'gmake' || exe === 'nmake' || exe === 'just' || exe === 'task') {
+    const pos = collectPositionalArgs(args, new Set(['-C', '-f', '-j', '-I', '-o', '-W', '--directory', '--file']))
+      .filter((t) => !ENV_ASSIGN_RE.test(t));
+    return pos.some((target) => target.toLowerCase() === 'all' || INTERESTING_SCRIPT_RE.test(target));
+  }
+
+  if (exe === 'dotnet') {
+    const pos = collectPositionalArgs(args, new Set());
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'test' || sub === 'build' || sub === 'verify' || sub === 'publish';
+  }
+
+  if (exe === 'mvn' || exe === 'mvnw') {
+    const pos = collectPositionalArgs(args, new Set(['-f', '-pl', '-P', '-s', '-T']));
+    return pos.some((goal) =>
+      /(?:^|:)(?:test|verify|compile|test-compile|package|install|check|integration-test)$/i.test(goal)
+    );
+  }
+
+  if (exe === 'gradle' || exe === 'gradlew') {
+    const pos = collectPositionalArgs(args, new Set(['-p', '-b', '-c', '-I', '--project-dir']));
+    return pos.some((task) => {
+      const leaf = task.includes(':') ? task.slice(task.lastIndexOf(':') + 1) : task;
+      return leaf === 'assemble' || leaf === 'classes' || INTERESTING_SCRIPT_RE.test(leaf);
+    });
+  }
+
+  if (exe === 'swift' || exe === 'zig' || exe === 'stack' || exe === 'cabal' || exe === 'bazel') {
+    const pos = collectPositionalArgs(args, new Set());
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'test' || sub === 'build' || sub === 'check' || sub === 'verify';
+  }
+
+  if (exe === 'dart' || exe === 'flutter') {
+    const pos = collectPositionalArgs(args, new Set());
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'test' || sub === 'analyze' || sub === 'build';
+  }
+
+  if (exe === 'deno') {
+    const pos = collectPositionalArgs(args, new Set());
+    const sub = (pos[0] || '').toLowerCase();
+    if (sub === 'test' || sub === 'check' || sub === 'lint' || sub === 'compile') return true;
+    if (sub === 'task' && pos[1]) return INTERESTING_SCRIPT_RE.test(pos[1]);
+    return false;
+  }
+
+  if (exe === 'mix') {
+    const pos = collectPositionalArgs(args, new Set());
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'test' || sub === 'compile' || sub === 'credo' || sub === 'dialyzer' || sub === 'check';
+  }
+
+  if (exe === 'composer') {
+    const pos = collectPositionalArgs(args, new Set(['-d', '--working-dir']));
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'test' || sub === 'check' || sub === 'lint' || sub === 'analyse' || sub === 'analyze' || sub === 'build' || INTERESTING_SCRIPT_RE.test(sub);
+  }
+
+  if (exe === 'rake') {
+    const pos = collectPositionalArgs(args, new Set(['-f', '-C', '-I']));
+    return pos.some((target) => INTERESTING_SCRIPT_RE.test(target));
+  }
+
+  if (
+    exe === 'bash' ||
+    exe === 'sh' ||
+    exe === 'zsh' ||
+    exe === 'dash' ||
+    exe === 'ash' ||
+    exe === 'ksh' ||
+    exe === 'pwsh' ||
+    exe === 'powershell' ||
+    exe === 'cmd'
+  ) {
+    for (let i = 0; i < args.length; i++) {
+      const flag = args[i].toLowerCase();
+      if ((flag === '-c' || flag === '-lc' || flag === '-command' || flag === '/c') && args[i + 1]) {
+        return depth < 3 ? isInterestingShellCommand(args[i + 1], depth + 1) : false;
+      }
+    }
+    const pos = collectPositionalArgs(args, new Set(['-o', '+o']));
+    return pos.length > 0 && INTERESTING_PATH_RE.test(pos[0]);
+  }
+
+  // Direct local script execution (e.g. ./scripts/verify.sh)
+  if ((rawExe.includes('/') || rawExe.includes('\\')) && INTERESTING_PATH_RE.test(rawExe)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Determine whether a passing shell command represents a meaningful test, build,
+ * typecheck, lint, or verification run rather than ordinary workspace inspection.
+ *
+ * @param {string} command
+ * @param {number} [_depth]
+ * @returns {boolean}
+ */
+export function isInterestingShellCommand(command, _depth = 0) {
+  if (typeof command !== 'string' || !command.trim()) return false;
+  const segments = splitShellSegments(command);
+  for (const segment of segments) {
+    if (isInterestingSegment(segment, _depth)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseArgs(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function extractResultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('\n');
+}
+
+function resolveSessionId(session) {
+  if (typeof session?.id === 'string' && session.id.trim()) return session.id.trim();
+  if (typeof session?.header?.id === 'string' && session.header.id.trim()) return session.header.id.trim();
+  return '';
+}
+
+function resolveWorkspacePath(ctx, session, event, call, sessionId) {
+  const headerCwd = typeof session?.header?.cwd === 'string' ? session.header.cwd.trim() : '';
+  if (headerCwd) return headerCwd;
+
+  if (sessionId) {
+    try {
+      const workspaces = ctx?.get?.('workspaceRegistry')?.list?.();
+      if (Array.isArray(workspaces)) {
+        const owner = workspaces.find(
+          (ws) => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(sessionId)
+        );
+        if (typeof owner?.path === 'string' && owner.path.trim()) {
+          return owner.path.trim();
+        }
+      }
+    } catch {
+      // Ignore registry lookup errors.
+    }
+  }
+
+  const metaCwd = typeof event?.data?.meta?.cwd === 'string' ? event.data.meta.cwd.trim() : '';
+  if (metaCwd) return metaCwd;
+
+  return call.workdir || '';
+}
+
+function formatErrorFallback(errorObj) {
+  if (!errorObj || typeof errorObj !== 'object') return '';
+  const code = typeof errorObj.code === 'string' && errorObj.code.trim()
+    ? errorObj.code.trim()
+    : (typeof errorObj.name === 'string' ? errorObj.name.trim() : 'error');
+  const reason = typeof errorObj.reason === 'string' ? errorObj.reason.trim() : '';
+  return reason ? `[error: ${code}] ${reason}` : `[error: ${code}]`;
+}
+
+/**
+ * Create a lightweight passive observer that watches Host `session/event` tool pairs
+ * without ever cloning session history or handling streaming text chunks.
+ *
+ * @param {object} ctx
+ * @param {ReturnType<import('./store.js').createProjectStore>} store
+ */
+export function createPassiveObserver(ctx, store) {
+  const pendingCalls = new Map();
+  const inFlight = new Set();
+
+  function trackPromise(promise) {
+    inFlight.add(promise);
+    promise.finally(() => {
+      inFlight.delete(promise);
+    });
+    return promise;
+  }
+
+  function rememberPendingCall(key, entry) {
+    if (pendingCalls.has(key)) {
+      pendingCalls.delete(key);
+    }
+    pendingCalls.set(key, entry);
+    while (pendingCalls.size > MAX_PENDING_CALLS) {
+      const oldestKey = pendingCalls.keys().next().value;
+      if (oldestKey === undefined) break;
+      pendingCalls.delete(oldestKey);
+    }
+  }
+
+  async function persistObserved(workspacePath, baseExecution, outputText) {
+    await store.mutate(workspacePath, async (current, helpers) => {
+      const probe = recordObservedExecution(current, baseExecution, helpers.now);
+      if (!probe.recorded) {
+        return { project: current, result: probe, skipWrite: true };
+      }
+
+      let outcome = probe;
+      if (outputText.length > OUTPUT_ARTIFACT_THRESHOLD && typeof helpers.writeOutput === 'function') {
+        const outputRef = await helpers.writeOutput(probe.observedId, outputText);
+        outcome = recordObservedExecution(
+          current,
+          { ...baseExecution, id: probe.observedId, outputRef },
+          helpers.now
+        );
+      }
+
+      if (outcome.evictedOutputRefs.length > 0 && typeof helpers.pruneUnusedOutputs === 'function') {
+        await helpers.pruneUnusedOutputs(outcome.project).catch(() => {});
+      }
+
+      return { project: outcome.project, result: outcome };
+    });
+  }
+
+  function handleEvent(session, event) {
+    try {
+      // First-line hard filter: skip all non-tool events (stream chunks, turns, messages) immediately.
+      if (event?.type !== 'tool/call' && event?.type !== 'tool/result') return;
+
+      const sessionId = resolveSessionId(session);
+      if (!sessionId) return;
+
+      if (event.type === 'tool/call') {
+        const data = event.data;
+        if (!data || !SHELL_TOOL_NAMES.has(data.name)) return;
+        const callId = typeof data.callId === 'string' ? data.callId.trim() : '';
+        if (!callId) return;
+
+        const args = parseArgs(data.arguments);
+        const rawCommand = typeof args.command === 'string' ? args.command.trim() : '';
+        const rawScriptPath = typeof args.script_path === 'string' ? args.script_path.trim() : '';
+        const command = rawCommand || (rawScriptPath ? `bash ${rawScriptPath}` : '');
+        if (!command) return;
+
+        const workdir = typeof args.workdir === 'string' && args.workdir.trim()
+          ? args.workdir.trim()
+          : '';
+
+        rememberPendingCall(`${sessionId}::${callId}`, {
+          sessionId,
+          callId,
+          toolName: data.name,
+          command,
+          workdir,
+        });
+        return;
+      }
+
+      // event.type === 'tool/result'
+      const msg = event.data?.message;
+      const resultCallId =
+        (typeof msg?.toolCallId === 'string' && msg.toolCallId.trim()) ||
+        (typeof msg?.source?.callId === 'string' && msg.source.callId.trim()) ||
+        (typeof msg?.callId === 'string' && msg.callId.trim()) ||
+        '';
+      if (!resultCallId) return;
+
+      const key = `${sessionId}::${resultCallId}`;
+      const call = pendingCalls.get(key);
+      if (!call) return;
+      pendingCalls.delete(key);
+
+      const rawOutputText = extractResultText(msg?.content);
+      const isError = Boolean(msg?.isError || event.data?.error);
+      const outputText = rawOutputText || (event.data?.error ? formatErrorFallback(event.data.error) : '');
+      const parsed = parseShellOutputStatus(outputText, isError, call.command);
+
+      if (parsed.status === 'running' || parsed.status === 'masked') return;
+
+      const shouldPersist =
+        parsed.status === 'failed' ||
+        (parsed.status === 'passed' && isInterestingShellCommand(call.command));
+      if (!shouldPersist) return;
+
+      const workspacePath = resolveWorkspacePath(ctx, session, event, call, sessionId);
+      if (!workspacePath) return;
+
+      const finishedAt =
+        typeof event.time === 'number' && Number.isFinite(event.time) && event.time > 0
+          ? new Date(event.time).toISOString()
+          : undefined;
+
+      const baseExecution = {
+        callId: call.callId,
+        sessionId,
+        toolName: call.toolName,
+        command: call.command,
+        status: parsed.status,
+        exitCode: parsed.exitCode,
+        outputSummary: summarizeOutput(outputText),
+        ...(finishedAt ? { finishedAt } : {}),
+      };
+
+      trackPromise(
+        persistObserved(workspacePath, baseExecution, outputText).catch(() => {
+          // Observer errors are intentionally swallowed to guarantee zero Host disruption.
+        })
+      );
+    } catch {
+      // Never throw synchronously into Host session observers.
+    }
+  }
+
+  function handleSessionDisposed(session) {
+    try {
+      const sessionId = resolveSessionId(session);
+      if (!sessionId) return;
+      const prefix = `${sessionId}::`;
+      for (const key of pendingCalls.keys()) {
+        if (key.startsWith(prefix)) {
+          pendingCalls.delete(key);
+        }
+      }
+    } catch {
+      // Never throw into Host on session cleanup.
+    }
+  }
+
+  return {
+    handleEvent,
+    handleSessionDisposed,
+    async flush() {
+      while (inFlight.size > 0) {
+        await Promise.allSettled([...inFlight]);
+      }
+    },
+    getPendingCount() {
+      return pendingCalls.size;
+    },
+  };
+}
+
+/**
+ * Conditionally subscribe the passive shell execution observer when DSH Host
+ * exposes the `sessions` service and event emitter. Degrades silently otherwise.
+ *
+ * @param {object} ctx
+ * @param {ReturnType<import('./store.js').createProjectStore>} store
+ */
+export function registerPassiveObserver(ctx, store) {
+  if (typeof ctx?.inject !== 'function') return;
+
+  try {
+    ctx.inject(['sessions'], (sessionCtx) => {
+      if (typeof sessionCtx?.on !== 'function') return;
+
+      const lookupCtx = typeof sessionCtx.get === 'function' ? sessionCtx : ctx;
+      const observer = createPassiveObserver(lookupCtx, store);
+
+      const bind = () => {
+        const disposeEvent = sessionCtx.on(
+          'session/event',
+          (session, event) => observer.handleEvent(session, event),
+          { global: true }
+        );
+        let disposeDisposed;
+        try {
+          disposeDisposed = sessionCtx.on(
+            'session/disposed',
+            (session) => observer.handleSessionDisposed(session),
+            { global: true }
+          );
+        } catch {
+          // Optional session/disposed hook.
+        }
+        return () => {
+          try {
+            if (typeof disposeEvent === 'function') disposeEvent();
+          } catch {
+            // Ignore cleanup errors.
+          }
+          try {
+            if (typeof disposeDisposed === 'function') disposeDisposed();
+          } catch {
+            // Ignore cleanup errors.
+          }
+        };
+      };
+
+      if (typeof sessionCtx.effect === 'function') {
+        sessionCtx.effect(bind, 'dsh-slate: passive execution observer');
+      } else {
+        bind();
+      }
+    });
+  } catch {
+    // Gracefully degrade when Host cannot mount sessions observer.
+  }
+}

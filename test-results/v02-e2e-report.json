@@ -1,0 +1,159 @@
+{
+  "status": "PASS",
+  "version": "0.2.0",
+  "hostVersion": "0.2.2-rc.5",
+  "model": "magpie / auto/deepseek-v4.1-flash",
+  "existingDshUnchanged": true,
+  "existingDshSnapshot": [
+    {
+      "profile": "desktop",
+      "exists": true,
+      "size": 1566,
+      "sha256": "701ffe4241a9af13cac58df425b1218202ef92d455c9dbcc01ba35d654b4d78e"
+    },
+    {
+      "profile": "web",
+      "exists": true,
+      "size": 489,
+      "sha256": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    }
+  ],
+  "acceptance": {
+    "AC09": {
+      "status": "PASS",
+      "promptSha256": "fa1be5755145241ad19a22e39924f00aae2a81a21755df0488bfba06e61e6c14",
+      "sha256IdenticalAcross4Revisions": true,
+      "followupSessionId": "session-a0febb58-0f32-459d-844e-fd51c8143858",
+      "getCalls": 1,
+      "reportCalls": 1,
+      "reusedTaskId": "task-a520446640",
+      "duplicateTasksCreated": 0
+    },
+    "AC01": {
+      "status": "PASS",
+      "emptySessionId": "session-9b94f23a-2573-4dea-9c02-86f9d36537d2"
+    },
+    "AC11": {
+      "status": "PASS",
+      "proxyPrefix": "/dsh/",
+      "rpc200Count": 3,
+      "sse200Count": 2,
+      "slate404Count": 0,
+      "unprefixedSlateHits": 0,
+      "steady10sGetStatePolls": 0,
+      "degradedFallbackPolls": 1,
+      "postReconnect6sGetStatePolls": 0
+    },
+    "AC03": {
+      "status": "PASS",
+      "protectedTaskPct": "65%",
+      "restoredTaskPct": "100%",
+      "goalProtectedAndRestored": true
+    },
+    "AC05": {
+      "status": "PASS",
+      "navigatedFrom": "session-10e0cf99-0e09-44de-a7d8-06c75cacb080",
+      "navigatedTo": "session-77c643f3-a500-44f5-bba5-4fe647606956",
+      "sidebarStayedOpen": true
+    },
+    "AC10": {
+      "status": "PASS",
+      "fullOutputChars": 2376,
+      "observedOutputChars": 49931,
+      "observedTruncatedInUi": false,
+      "copiedToClipboard": true,
+      "truncated64KiBVerified": true,
+      "maxSummaryLen": 53,
+      "hasFullMarkerInState": false,
+      "traversalOk": false,
+      "traversalCode": "slate/output-not-found",
+      "crossWsOk": false,
+      "crossWsCode": "slate/output-not-found"
+    },
+    "AC12": {
+      "status": "PASS",
+      "liveRunningBadgeObserved": true,
+      "runningClearedAfterTurn": true,
+      "passiveObservedCommand": "sleep 3 && node --test test/shipping.test.js",
+      "linkedCheckId": "chk-0233afde57",
+      "linkedVerifiedBy": "evidence"
+    },
+    "AC13": {
+      "status": "PASS",
+      "manualTaskCreatedId": "task-a82fd03281",
+      "manualTaskClaimedBySession": "session-9b08a238-2726-483f-a27d-1ba81b3aba67",
+      "fixSessionId": "session-790565ec-333d-41a4-8a57-b80b0412193e",
+      "fixedIssueId": "iss-mobile-760px",
+      "independentFullSuiteExitCode": 0,
+      "verifiedAutoCollapseTested": true,
+      "filterBarTested": true,
+      "archiveAndUnarchiveTested": true
+    },
+    "AC15": {
+      "status": "PASS",
+      "enHasEvidenceExit0": true,
+      "enHasManualConfirmed": true,
+      "enHasResolvedIssues": true,
+      "enNoPercent": true,
+      "enNoLocalUserPaths": true,
+      "zhHasEvidenceExit0": true,
+      "zhHasManualConfirmed": true
+    },
+    "AC02": {
+      "status": "PASS",
+      "distinctSessions": [
+        "session-10e0cf99-0e09-44de-a7d8-06c75cacb080",
+        "session-77c643f3-a500-44f5-bba5-4fe647606956",
+        "session-806c8f47-3b96-4fa5-9ba2-4431114acb84"
+      ],
+      "independentOrdersPickupExitCode": 0,
+      "independentMobileBeforeFixExitCode": 1
+    },
+    "AC04": {
+      "status": "PASS",
+      "completedFailedTaskCountedAsAwaiting": true,
+      "neverCountedAsVerified": true
+    },
+    "AC06": {
+      "status": "PASS",
+      "concurrentParallelSessionsLostUpdates": 0,
+      "reloadRecovered": true,
+      "fullServerRestartRecovered": true
+    },
+    "AC07": {
+      "status": "PASS",
+      "unauthenticatedRpcStatus": 401,
+      "initialRightbarWidth": 420,
+      "draggedRightbarWidth": 519,
+      "widthAfterNav": 519,
+      "bodyFontSize": 14,
+      "secondaryFontSize": 12,
+      "keyboardExpandVerified": true,
+      "monochromeLightOk": true,
+      "monochromeDarkOk": true
+    },
+    "AC08": {
+      "status": "PASS",
+      "existingDshUnchanged": true,
+      "tempDirCleaned": true
+    },
+    "AC14": {
+      "status": "PASS",
+      "enLightOk": true,
+      "enDarkOk": true,
+      "zhLightOk": true,
+      "zhDarkOk": true,
+      "browserErrors": 0,
+      "screenshots": [
+        "previews/v02-01-en-light.png",
+        "previews/v02-02-en-dark.png",
+        "previews/v02-03-output-viewer.png",
+        "previews/v02-04-observed-and-cockpit.png",
+        "previews/v02-05-zh-light.png",
+        "previews/v02-06-zh-dark.png"
+      ]
+    }
+  },
+  "browserErrors": [],
+  "capturedAt": "2026-11-27T17:38:14.645Z"
+}
