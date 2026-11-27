@@ -18,10 +18,10 @@
 
 ### 1. 构建、双语/单色门禁、全量单测与打包检查（`cd plugin && npm run verify && npm pack --dry-run`）
 
-- 客户端构建 `lib/client.js` 成功（`163765` bytes），语法解析、发布元数据（`version: "0.2.0"`、`private: false`、`license: MIT`、`keywords` 含 `dsh-plugin`、`publishConfig.access: public`、`cordis.patch.yml` 包名一致）、`icon` / 6 张截图 PNG 幻数、`docs/plugin-page.{en,zh-CN}.md` 无失效相对链接及单色 CSS 校验全部通过。
-- 双语词典门禁：`src/i18n/zh.js` 与 `src/i18n/en.js` 共 `185` 个键与全部 `{var}` 占位符 100% 对齐。
-- **`49/49` 自动化单元与多进程集成测试（6 个测试套件）全部通过**：
-  - `test/domain.test.mjs`（14 项）：空项目零计数、手动覆写锁定与恢复、`FR-05` 证据核对与完成/验收分离、稳定问题 ID 与多会话、`ops_bash` / `dsh-ops` 失败与 Windows 匹配、`sanitizeIssueTitle` 前缀清洗与 `P2P` 保护、Schema `v1 → v2` 无损升级、`createTask` / `archiveTask` / `deleteTask`、`recordObservedExecution` / `attachObservedCheck` / `dismissObservedExecution`。
+- 客户端构建 `lib/client.js` 成功（`166730` bytes），语法解析、发布元数据（`version: "0.2.0"`、`private: false`、`license: MIT`、`keywords` 含 `dsh-plugin`、`publishConfig.access: public`、`cordis.patch.yml` 包名一致）、`icon` / 6 张截图 PNG 幻数、`docs/plugin-page.{en,zh-CN}.md` 无失效相对链接及单色 CSS 校验全部通过。
+- 双语词典门禁：`src/i18n/zh.js` 与 `src/i18n/en.js` 共 `200` 个键与全部 `{var}` 占位符 100% 对齐。
+- **`51/51` 自动化单元与多进程集成测试（6 个测试套件）全部通过**：
+  - `test/domain.test.mjs`（16 项）：空项目零计数、手动覆写锁定与恢复、`FR-05` 证据核对与完成/验收分离、17 项对抗性 FR-05 Shell 防伪用例（省略命令蹭 `pwd`、`; printf`、换行、`||`、无 `pipefail` 管道、`!` 取反、`bash -c` 嵌套、`set -e`/`set +e` 切换、`(...)` 与 `{ ...; }` 分组含重定向、`#` 注释偷渡、`--help` 非执行参数、`cat`/`node -e` 冒充与反向子串绕过）与 4 项合法命令放行（`pytest -v`、引号内 `|`/`;`、`cd ...;`、`set -e`）、稳定问题 ID 与多会话、`ops_bash` / `dsh-ops` 失败与 Windows 匹配、`sanitizeIssueTitle` 前缀清洗与 `P2P` 保护、Schema `v1 → v2` 无损升级、结构化双语 `activityEntries` 与 v1 历史中文动态无损解析、`createTask` / `archiveTask` / `deleteTask`、`recordObservedExecution` / `attachObservedCheck` / `dismissObservedExecution`。
   - `test/i18n-export.test.mjs`（8 项）：185 键对齐、语言标准化与优先级探测、模板插值、中/英 `formatDeliveryMarkdown`（区分实测退出码与人工确认、无总完成度百分比、无本机用户路径泄露）、`lib/client.js` 运行时注入校验。
   - `test/observer.test.mjs`（7 项）：壳命令兴趣过滤、流式/非工具事件 0 写放大、通过/失败/超长输出落盘与掩码跳过、重复 `callId`/已汇报覆盖去重、10 条滑窗淘汰与孤儿日志清理、`pendingCalls` 上限 200 及 `session/disposed` 清理、`{ global: true }` 订阅与异常隔离。
   - `test/prompt-bootstrap.test.mjs`（8 项）：`store.readSync`、`FR-10` 100% 静态 Prompt SHA-256 不变性与工具门控、`project_progress_get` 权威边界与归档过滤、`project_progress_report` 剩余未通过项渲染、双工具注册与销毁、Git/工作区上下文与 Quick Init、`DSH 0.2.2-rc.5` 单一类型 JSON Schema 护栏。
@@ -48,9 +48,19 @@
 | `AC-11` | `/dsh/` 反代子路径与零轮询 SSE | **PASS**（`/dsh/` 前缀下 RPC `200`×3、SSE `200`×2、404 次数 `0`、裸根路径命中 `0`；SSE 稳定 10s 额外 `getState` 轮询 `0` 次；断线降级轮询 `1` 次；重连后 6s 恢复 `0` 次） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
 | `AC-12` | 被动实测感知与实时运行态 | **PASS**（活跃任务实测展示 `Running` 并在结束后消退；未汇报命令 `sleep 3 && node --test test/shipping.test.js` 被被动捕获，一键关联后生成 `chk-0233afde57` 且 `verifiedBy: 'evidence'`） | [v02-04-observed-and-cockpit.png](previews/v02-04-observed-and-cockpit.png) |
 | `AC-13` | 侧栏行动闭环（手动建卡/一键修复/折叠/归档） | **PASS**（手动创建 `task-a82fd03281` 并由真实会话 `session-9b08a238...` 认领；点击失败项「新建会话修复」触发 `session-790565ec...` 修复 `iss-mobile-760px`，独立重跑全套 `11/11` 测试退出码 `0`；≥3 条已验收自动折叠、筛选栏、归档/取消归档均通过） | [v02-04-observed-and-cockpit.png](previews/v02-04-observed-and-cockpit.png)、[v02-05-zh-light.png](previews/v02-05-zh-light.png)、[v02-independent.txt](test-results/v02-independent.txt) |
-| `AC-14` | 中英双语完整性与浅深色单色合规 | **PASS**（185 键 100% 对齐，英文浅/深色与中文浅/深色 4 组实测截图无硬编码混杂、无蓝/绿违规，浏览器 `pageerror`/`console.error` 均为 `0`） | [v02-01-en-light.png](previews/v02-01-en-light.png)、[v02-02-en-dark.png](previews/v02-02-en-dark.png)、[v02-05-zh-light.png](previews/v02-05-zh-light.png)、[v02-06-zh-dark.png](previews/v02-06-zh-dark.png) |
-| `AC-15` | Markdown 交付摘要导出 | **PASS**（中/英导出均准确区分实测退出码 0 证据与人工确认、列出已解问题，无总完成度百分比，无本机用户绝对路径泄露） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-16` | 升版打包、文档同步与仅本地提交门禁 | **PASS**（`plugin/package.json` 升至 `0.2.0`，`npm run verify` `49/49` 与 `npm pack --dry-run` 全绿，文档与截图清单已同步，仅执行本地 `git commit` 无任何远端推送/发布） | `plugin/package.json`、本地 Git 提交 |
+| `AC-14` | 中英双语完整性与浅深色单色合规 | **PASS**（200 键 100% 对齐，英文浅/深色与中文浅/深色 4 组实测截图无硬编码混杂、含最近动态全双语化、无蓝/绿违规，浏览器 `pageerror`/`console.error` 均为 `0`） | [v02-01-en-light.png](previews/v02-01-en-light.png)、[v02-02-en-dark.png](previews/v02-02-en-dark.png)、[v02-05-zh-light.png](previews/v02-05-zh-light.png)、[v02-06-zh-dark.png](previews/v02-06-zh-dark.png) |
+| `AC-15` | Markdown 交付摘要导出 | **PASS**（中/英导出均准确区分实测退出码 0 证据与人工确认、列出未解与已解问题，无总完成度百分比，无本机用户绝对路径泄露） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
+| `AC-16` | 升版打包、文档同步与仅本地提交门禁 | **PASS**（`plugin/package.json` 升至 `0.2.0`，`npm run verify` `51/51` 与 `npm pack --dry-run` 全绿，文档与截图清单已同步，仅执行本地 `git commit` 无任何远端推送/发布） | `plugin/package.json`、本地 Git 提交 |
+
+### 3. 独立 Codex（`gpt-6.1-terra` · `high`）Tarball 全新安装三轮审计与 `v0.1.2 → v0.2.0` 原地升级验证（新执行）
+
+- **真实 Tarball 全新安装**（非 `link:`）：将 `npm pack --ignore-scripts` 产出的 `lightcheng-dsh-slate-0.2.0.tgz`（`39` 个文件）通过 `dsh plugin --profile qa-final-web add <tgz>` 全新安装至独立临时 `DSH_HOME`，DSH Web 启动插件激活警告 `0`，未认证 RPC 返回 HTTP `401`。
+- **前两轮发现并已闭环修复的缺陷**：
+  1. `FR-05` 省略 `command` 时误匹配最近 `pwd` 命令（P1）→ `evidence.js` 对 `state: 'passed'` 强制要求非空命令。
+  2. `FR-05` 复合命令掩盖失败、子 Shell/花括号分组、`set -e`/`set +e` 切换、`#` 注释偷渡及 `--help` 非执行参数（P1）→ `evidence.js` 引入引号感知词法分析器、双向 `errexit`/`pipefail` 状态机、递归分组解析与非执行参数拦截。
+  3. 英文界面最近动态显示插件生成的中文操作文本（P2）→ `domain.js` 落盘结构化 `activityEntries` 并无损解析 v1 历史中文动态，`zh.js`/`en.js` 扩至 `200` 键。
+- **第三轮终局复测结果**：**0 个 P0 / P1 / P2 产品缺陷**；9 种失败掩盖命令、4 种注释/非测试冒充、省略命令均降级 `todo`；5 类合法命令（`&&`、`cd ...;`、`set -e`、`pytest -v`、引号内 `|`/`;`）均认证通过；`/dsh/` 反代 404 为 `0` 且 10s 稳态 SSE 轮询 `0` 次；真实 Magpie 会话被动观察关联、`project_progress_get` 无 ID 续接、中英含未解问题导出、浅/深色 `14px` 单色与 `0` 浏览器错误全部 PASS；`~/.dsh` 两个既有 Profile 校验和纳秒级一致。
+- **真实 `v0.1.2 → v0.2.0` 原地升级实机验证（全隔离 `TMPDIR`/`PNPM_STORE_DIR`/`DSH_HOME`）**：先从 `origin/main` 打包并安装真实 `0.1.2` tarball，调用其 `store.js`/`domain.js` 生成真实 `schemaVersion: 1` 持久化数据（含中文历史动态、锁定目标、通过/失败检查与未解/已解问题），再原地执行 `dsh plugin add lightcheng-dsh-slate-0.2.0.tgz` 升级并在 Playwright 英文界面中验证：`0` 激活警告、`0` 浏览器错误、4 条 v1 中文动态全部渲染为规范英文（`leakedCjkCount: 0`）、触发 `+ New task` 后磁盘无损升级至 `schemaVersion: 2` 且原任务/检查/问题完整保留，临时目录清空且原 `~/.dsh` 一致。
 
 ---
 

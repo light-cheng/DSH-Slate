@@ -172,6 +172,7 @@ export function createEmptyProject(workspacePath, now = new Date().toISOString()
     observedExecutions: [],
     reportEvents: [],
     activity: [],
+    activityEntries: [],
     revision: 0,
     createdAt: now,
     updatedAt: null,
@@ -275,10 +276,81 @@ export function normalizeProject(raw, options = {}) {
       : [],
     reportEvents: Array.isArray(cloned.reportEvents) ? cloned.reportEvents : [],
     activity: Array.isArray(cloned.activity) ? cloned.activity : [],
+    activityEntries: Array.isArray(cloned.activityEntries)
+      ? cloned.activityEntries.map(normalizeActivityEntry).filter(Boolean)
+      : (Array.isArray(cloned.activity) ? cloned.activity.map(parseLegacyActivityEntry).filter(Boolean) : []),
     revision: Number.isFinite(Number(cloned.revision)) ? Number(cloned.revision) : 0,
     createdAt: cloned.createdAt || null,
     updatedAt: cloned.updatedAt ?? null,
   };
+}
+
+function normalizeActivityEntry(entry) {
+  if (typeof entry === 'string') {
+    return parseLegacyActivityEntry(entry);
+  }
+  if (!entry || typeof entry !== 'object') return null;
+  const text = String(entry.text || '').trim();
+  const kind = typeof entry.kind === 'string' && entry.kind.trim() ? entry.kind.trim() : '';
+  const params = entry.params && typeof entry.params === 'object' ? { ...entry.params } : undefined;
+  if (!text && !kind) return null;
+  return {
+    text,
+    ...(kind ? { kind } : {}),
+    ...(params ? { params } : {}),
+  };
+}
+
+function parseLegacyActivityEntry(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  if (text === '你更新了项目目标与验收标准') {
+    return { text, kind: 'goal_updated', params: {} };
+  }
+  if (text === '已恢复项目目标与验收标准的会话汇报值') {
+    return { text, kind: 'goal_restored', params: {} };
+  }
+  let m;
+  if ((m = text.match(/^你新建了任务「(.+)」$/))) {
+    return { text, kind: 'task_created', params: { title: m[1] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你手动调整了「(.+)」$/))) {
+    return { text, kind: 'task_updated', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?已恢复「(.+)」的会话汇报$/))) {
+    return { text, kind: 'task_restored', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你标记「(.+)」已完成工作$/))) {
+    return { text, kind: 'task_completed', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你确认「(.+)」验收通过$/))) {
+    return { text, kind: 'task_verified', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你归档了已验收任务「(.+)」$/))) {
+    return { text, kind: 'task_archived', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你取消归档了任务「(.+)」$/))) {
+    return { text, kind: 'task_unarchived', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你删除了任务「(.+)」$/))) {
+    return { text, kind: 'task_deleted', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?问题「(.+)」已标记为已解决$/))) {
+    return { text, kind: 'issue_resolved', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?问题「(.+)」已标记为待修$/))) {
+    return { text, kind: 'issue_reopened', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?将实测「(.+)」关联到「(.+)」$/))) {
+    return { text, kind: 'observed_attached', params: { label: m[1] || '', checkTitle: m[2], taskTitle: m[3] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?更新「(.+)」$/))) {
+    return { text, kind: 'session_reported_default', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(#\S+)：(.+)$/))) {
+    return { text, kind: 'session_reported', params: { label: m[1], summary: m[2] } };
+  }
+  return { text };
 }
 
 function isOutputRefReferenced(project, outputRef) {
@@ -288,11 +360,21 @@ function isOutputRefReferenced(project, outputRef) {
   return false;
 }
 
-function prependActivity(project, entry) {
+function prependActivity(project, entry, meta = null) {
   if (project.activity[0] === entry) return;
   project.activity.unshift(entry);
   if (project.activity.length > MAX_ACTIVITY_ENTRIES) {
     project.activity.length = MAX_ACTIVITY_ENTRIES;
+  }
+  if (!Array.isArray(project.activityEntries)) {
+    project.activityEntries = [];
+  }
+  const structured = meta && meta.kind
+    ? { text: entry, kind: meta.kind, params: meta.params || {} }
+    : parseLegacyActivityEntry(entry) || { text: entry };
+  project.activityEntries.unshift(structured);
+  if (project.activityEntries.length > MAX_ACTIVITY_ENTRIES) {
+    project.activityEntries.length = MAX_ACTIVITY_ENTRIES;
   }
 }
 
@@ -615,9 +697,8 @@ export function applySessionReport(current, input, context) {
     changedFields.push('issues');
   }
 
-  const summary = typeof input.summary === 'string' && input.summary.trim()
-    ? input.summary.trim()
-    : `更新「${task.title}」`;
+  const customSummary = typeof input.summary === 'string' ? input.summary.trim() : '';
+  const summary = customSummary || `更新「${task.title}」`;
 
   project.reportEvents.push({
     id: `evt-${shortHash(`${sessionId}::${now}::${project.revision + 1}`, 10)}`,
@@ -630,7 +711,13 @@ export function applySessionReport(current, input, context) {
     project.reportEvents.splice(0, project.reportEvents.length - MAX_REPORT_EVENTS);
   }
 
-  prependActivity(project, `${label}：${summary}`);
+  prependActivity(
+    project,
+    `${label}：${summary}`,
+    customSummary
+      ? { kind: 'session_reported', params: { label, summary: customSummary } }
+      : { kind: 'session_reported_default', params: { label, title: task.title } }
+  );
   project.revision += 1;
   project.updatedAt = now;
 
@@ -650,7 +737,7 @@ export function updateGoal(current, { goal, acceptanceCriteria }, now = new Date
     project.acceptanceCriteria = normalizeAcceptanceCriteria(acceptanceCriteria);
     project.manualOverrides.acceptanceCriteria = true;
   }
-  prependActivity(project, '你更新了项目目标与验收标准');
+  prependActivity(project, '你更新了项目目标与验收标准', { kind: 'goal_updated', params: {} });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -669,7 +756,7 @@ export function restoreGoal(current, now = new Date().toISOString()) {
   if (project.sessionAcceptanceCriteria.length > 0) {
     project.acceptanceCriteria = [...project.sessionAcceptanceCriteria];
   }
-  prependActivity(project, '已恢复项目目标与验收标准的会话汇报值');
+  prependActivity(project, '已恢复项目目标与验收标准的会话汇报值', { kind: 'goal_restored', params: {} });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -722,7 +809,7 @@ export function createTask(current, { title, priority, nextDeliverable }, now = 
     updatedAt: now,
   });
 
-  prependActivity(project, `你新建了任务「${cleanTitle}」`);
+  prependActivity(project, `你新建了任务「${cleanTitle}」`, { kind: 'task_created', params: { title: cleanTitle } });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -764,7 +851,10 @@ export function updateTask(
   }
 
   task.updatedAt = now;
-  prependActivity(project, formatTaskActivity(task, `你手动调整了「${task.title}」`));
+  prependActivity(project, formatTaskActivity(task, `你手动调整了「${task.title}」`), {
+    kind: 'task_updated',
+    params: { label: sessionLabel(task.primarySessionId), title: task.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -792,7 +882,10 @@ export function restoreTask(current, { taskId, fields }, now = new Date().toISOS
   }
 
   task.updatedAt = now;
-  prependActivity(project, formatTaskActivity(task, `已恢复「${task.title}」的会话汇报`));
+  prependActivity(project, formatTaskActivity(task, `已恢复「${task.title}」的会话汇报`), {
+    kind: 'task_restored',
+    params: { label: sessionLabel(task.primarySessionId), title: task.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -809,7 +902,10 @@ export function completeTask(current, { taskId }, now = new Date().toISOString()
 
   task.workStatus = 'done';
   task.updatedAt = now;
-  prependActivity(project, formatTaskActivity(task, `你标记「${task.title}」已完成工作`));
+  prependActivity(project, formatTaskActivity(task, `你标记「${task.title}」已完成工作`), {
+    kind: 'task_completed',
+    params: { label: sessionLabel(task.primarySessionId), title: task.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -826,7 +922,10 @@ export function verifyTask(current, { taskId }, now = new Date().toISOString()) 
   task.userVerified = true;
   task.userVerifiedAt = now;
   task.updatedAt = now;
-  prependActivity(project, formatTaskActivity(task, `你确认「${task.title}」验收通过`));
+  prependActivity(project, formatTaskActivity(task, `你确认「${task.title}」验收通过`), {
+    kind: 'task_verified',
+    params: { label: sessionLabel(task.primarySessionId), title: task.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -849,11 +948,17 @@ export function archiveTask(current, { taskId, archived = true }, now = new Date
     }
     task.archived = true;
     task.archivedAt = task.archivedAt || now;
-    prependActivity(project, formatTaskActivity(task, `你归档了已验收任务「${task.title}」`));
+    prependActivity(project, formatTaskActivity(task, `你归档了已验收任务「${task.title}」`), {
+      kind: 'task_archived',
+      params: { label: sessionLabel(task.primarySessionId), title: task.title },
+    });
   } else {
     task.archived = false;
     task.archivedAt = null;
-    prependActivity(project, formatTaskActivity(task, `你取消归档了任务「${task.title}」`));
+    prependActivity(project, formatTaskActivity(task, `你取消归档了任务「${task.title}」`), {
+      kind: 'task_unarchived',
+      params: { label: sessionLabel(task.primarySessionId), title: task.title },
+    });
   }
 
   task.updatedAt = now;
@@ -878,7 +983,10 @@ export function deleteTask(current, { taskId }, now = new Date().toISOString()) 
       issue.taskId = null;
     }
   }
-  prependActivity(project, formatTaskActivity(removed, `你删除了任务「${removed.title}」`));
+  prependActivity(project, formatTaskActivity(removed, `你删除了任务「${removed.title}」`), {
+    kind: 'task_deleted',
+    params: { label: sessionLabel(removed.primarySessionId), title: removed.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -897,7 +1005,10 @@ export function setIssueStatus(current, { issueId, status }, now = new Date().to
   issue.resolvedAt = nextStatus === 'resolved' ? now : null;
   const label = sessionLabel(issue.sourceSessionId);
   const msg = `问题「${issue.title}」已标记为${nextStatus === 'resolved' ? '已解决' : '待修'}`;
-  prependActivity(project, label ? `${label}：${msg}` : msg);
+  prependActivity(project, label ? `${label}：${msg}` : msg, {
+    kind: nextStatus === 'resolved' ? 'issue_resolved' : 'issue_reopened',
+    params: { label, title: issue.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
   return project;
@@ -1087,7 +1198,10 @@ export function attachObservedCheck(current, { observedId, taskId, title }, now 
   task.updatedAt = now;
   const label = sessionLabel(observed.sessionId);
   const msg = `将实测「${checkTitle}」关联到「${task.title}」`;
-  prependActivity(project, label ? `${label}：${msg}` : msg);
+  prependActivity(project, label ? `${label}：${msg}` : msg, {
+    kind: 'observed_attached',
+    params: { label, checkTitle, taskTitle: task.title },
+  });
   project.revision += 1;
   project.updatedAt = now;
 
@@ -1157,7 +1271,7 @@ function selectPriorityFocus(project, tasksById) {
       id: check.id,
       severity: '失败',
       title: check.title,
-      detail: check.outputSummary || '检查未通过',
+      detail: check.outputSummary || '',
       taskId: check.taskId || null,
       taskTitle: ownerTask?.title || '',
       sourceSessionId: check.sourceSessionId,
@@ -1292,6 +1406,7 @@ export function buildProjectView(rawProject) {
     issues: enrichedIssues,
     observedExecutions: enrichedObserved,
     activity: project.activity,
+    activityEntries: project.activityEntries,
     summary: {
       inProgressCount,
       awaitingAcceptanceCount,

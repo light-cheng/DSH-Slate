@@ -355,7 +355,8 @@ export const reportToolParameters = {
           },
           command: {
             type: 'string',
-            description: 'Actual test or check command executed in this session.',
+            description:
+              'Exact test or check command executed in this session. Required when state is passed; omitting command cannot verify passed.',
           },
           note: {
             type: 'string',

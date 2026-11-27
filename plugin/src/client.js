@@ -33,6 +33,7 @@ const EMPTY_VIEW = {
   issues: [],
   observedExecutions: [],
   activity: [],
+  activityEntries: [],
   summary: {
     inProgressCount: 0,
     awaitingAcceptanceCount: 0,
@@ -2382,10 +2383,24 @@ function App(props) {
         : h('div', { className: 'sl-empty' }, t('issues.empty'))
     ),
 
-    (project.activity || []).length > 0
+    ((project.activityEntries && project.activityEntries.length > 0) || (project.activity || []).length > 0)
       ? h('section', { className: 'sl-activity' },
           h('h3', null, t('activity.sectionTitle')),
-          project.activity.map((item, idx) => h('div', { key: `${idx}-${item}`, className: 'sl-activity-item' }, item))
+          (project.activityEntries && project.activityEntries.length > 0
+            ? project.activityEntries
+            : (project.activity || []).map((text) => ({ text }))
+          ).map((entry, idx) => {
+            const kind = entry && typeof entry === 'object' ? entry.kind : '';
+            const params = entry && typeof entry === 'object' && entry.params ? entry.params : {};
+            const key = kind ? `activity.event.${kind}` : '';
+            const hasKey = Boolean(key && SLATE_I18N.zh && Object.prototype.hasOwnProperty.call(SLATE_I18N.zh, key));
+            const label = params.label ? String(params.label) : '';
+            const prefix = label ? (locale === 'en' ? `${label}: ` : `${label}：`) : '';
+            const display = hasKey
+              ? t(key, { ...params, prefix })
+              : (entry && typeof entry === 'object' ? entry.text : String(entry || ''));
+            return h('div', { key: `${idx}-${display}`, className: 'sl-activity-item' }, display);
+          })
         )
       : null
   );

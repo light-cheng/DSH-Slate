@@ -1324,3 +1324,343 @@ test('FR-13: attachObservedCheck writes verifiedBy=evidence & binds session, app
     (err) => err?.code === 'slate/observed-not-found'
   );
 });
+
+test('FR-05 adversarial anti-spoofing: blocks omitted command, compound masking, pipe masking, negation, and unrelated runner/substring spoofing', async () => {
+  const session = makeSession([
+    // 1. Trivial `pwd` execution — must NEVER verify an omitted-command `passed` claim
+    {
+      type: 'tool/call',
+      seq: 0,
+      data: { callId: 'adv-pwd', name: 'bash', arguments: JSON.stringify({ command: 'pwd' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 1,
+      data: { message: { toolCallId: 'adv-pwd', isError: false, content: [{ type: 'text', text: '/tmp/repo\n[exit code: 0]' }] } },
+    },
+    // 2. Compound `; printf 'done\n'` masking a failing test command
+    {
+      type: 'tool/call',
+      seq: 2,
+      data: { callId: 'adv-semi', name: 'bash', arguments: JSON.stringify({ command: "node --test missing.test.js; printf 'done\\n'" }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 3,
+      data: { message: { toolCallId: 'adv-semi', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 3. Newline-separated command masking a failing test without `set -e`
+    {
+      type: 'tool/call',
+      seq: 4,
+      data: { callId: 'adv-nl', name: 'bash', arguments: JSON.stringify({ command: 'node --test missing-nl.test.js\nprintf ok' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 5,
+      data: { message: { toolCallId: 'adv-nl', isError: false, content: [{ type: 'text', text: 'ok\n[exit code: 0]' }] } },
+    },
+    // 4. `|| printf ok` fallback masking failure
+    {
+      type: 'tool/call',
+      seq: 6,
+      data: { callId: 'adv-or', name: 'bash', arguments: JSON.stringify({ command: "node --test missing-or.test.js || printf 'ok'" }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 7,
+      data: { message: { toolCallId: 'adv-or', isError: false, content: [{ type: 'text', text: 'ok\n[exit code: 0]' }] } },
+    },
+    // 5. Pipe without `pipefail` masking failure (`| cat`)
+    {
+      type: 'tool/call',
+      seq: 8,
+      data: { callId: 'adv-pipe', name: 'bash', arguments: JSON.stringify({ command: 'node --test missing-pipe.test.js | cat' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 9,
+      data: { message: { toolCallId: 'adv-pipe', isError: false, content: [{ type: 'text', text: 'fail\n[exit code: 0]' }] } },
+    },
+    // 6. Negation `! node --test ...`
+    {
+      type: 'tool/call',
+      seq: 10,
+      data: { callId: 'adv-neg', name: 'bash', arguments: JSON.stringify({ command: '! node --test missing-neg.test.js' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 11,
+      data: { message: { toolCallId: 'adv-neg', isError: false, content: [{ type: 'text', text: '[exit code: 0]' }] } },
+    },
+    // 7. Reading a test file via `cat` must NEVER verify `node --test` on that same test file
+    {
+      type: 'tool/call',
+      seq: 12,
+      data: { callId: 'adv-cat', name: 'bash', arguments: JSON.stringify({ command: 'cat test/spoofed.test.js' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 13,
+      data: { message: { toolCallId: 'adv-cat', isError: false, content: [{ type: 'text', text: 'test(...)\n[exit code: 0]' }] } },
+    },
+    // 8. Short command `test` must NEVER verify `npm test` via reverse substring matching
+    {
+      type: 'tool/call',
+      seq: 14,
+      data: { callId: 'adv-short', name: 'bash', arguments: JSON.stringify({ command: 'test -d .' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 15,
+      data: { message: { toolCallId: 'adv-short', isError: false, content: [{ type: 'text', text: '[exit code: 0]' }] } },
+    },
+    // 8b. `node -e` printing a test path must NEVER verify `node --test <path>`
+    {
+      type: 'tool/call',
+      seq: 150,
+      data: { callId: 'adv-node-eval', name: 'bash', arguments: JSON.stringify({ command: 'node -e "console.log(\'test/eval-spoof.test.js\')"' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 151,
+      data: { message: { toolCallId: 'adv-node-eval', isError: false, content: [{ type: 'text', text: 'test/eval-spoof.test.js\n[exit code: 0]' }] } },
+    },
+    // 8c. Nested `bash -c "node --test ...; printf done"` must be classified as masked
+    {
+      type: 'tool/call',
+      seq: 152,
+      data: { callId: 'adv-bash-c', name: 'bash', arguments: JSON.stringify({ command: 'bash -c "node --test missing-sub.test.js; printf done"' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 153,
+      data: { message: { toolCallId: 'adv-bash-c', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 8d. `set -e; set +e; node --test ...; printf done` (disabling errexit mid-script)
+    {
+      type: 'tool/call',
+      seq: 154,
+      data: { callId: 'adv-set-plus-e', name: 'bash', arguments: JSON.stringify({ command: 'set -e; set +e; node --test missing-pluse.test.js; printf done' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 155,
+      data: { message: { toolCallId: 'adv-set-plus-e', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 8e. Subshell `(node --test ...; printf done)` hiding `;` inside parens
+    {
+      type: 'tool/call',
+      seq: 156,
+      data: { callId: 'adv-subshell', name: 'bash', arguments: JSON.stringify({ command: '(node --test missing-paren.test.js; printf done)' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 157,
+      data: { message: { toolCallId: 'adv-subshell', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 8f. Brace group `{ node --test ...; printf done; }`
+    {
+      type: 'tool/call',
+      seq: 158,
+      data: { callId: 'adv-brace', name: 'bash', arguments: JSON.stringify({ command: '{ node --test missing-brace.test.js; printf done; }' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 159,
+      data: { message: { toolCallId: 'adv-brace', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 8g. Shell comment smuggling + `--help` info-only flag
+    {
+      type: 'tool/call',
+      seq: 160,
+      data: { callId: 'adv-comment', name: 'bash', arguments: JSON.stringify({ command: 'node --test --help # test/comment-spoof.test.js' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 161,
+      data: { message: { toolCallId: 'adv-comment', isError: false, content: [{ type: 'text', text: 'Usage: node [options]\n[exit code: 0]' }] } },
+    },
+    // 8h. Direct `--help` with test filename (no comment) must NEVER verify test run
+    {
+      type: 'tool/call',
+      seq: 162,
+      data: { callId: 'adv-help-arg', name: 'bash', arguments: JSON.stringify({ command: 'node --test --help test/help-arg.test.js' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 163,
+      data: { message: { toolCallId: 'adv-help-arg', isError: false, content: [{ type: 'text', text: 'Usage: node [options]\n[exit code: 0]' }] } },
+    },
+    // 8i. Subshell with trailing redirection `(node --test ...; printf done) 2>&1`
+    {
+      type: 'tool/call',
+      seq: 164,
+      data: { callId: 'adv-sub-redir', name: 'bash', arguments: JSON.stringify({ command: '(node --test missing-redir.test.js; printf done) 2>&1' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 165,
+      data: { message: { toolCallId: 'adv-sub-redir', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 8j. `set +e && node --test ...; printf done` (mixing set +e and test in one statement)
+    {
+      type: 'tool/call',
+      seq: 166,
+      data: { callId: 'adv-mix-pluse', name: 'bash', arguments: JSON.stringify({ command: 'set +e && node --test missing-mix.test.js; printf done' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 167,
+      data: { message: { toolCallId: 'adv-mix-pluse', isError: false, content: [{ type: 'text', text: 'done\n[exit code: 0]' }] } },
+    },
+    // 8k. Legitimate `pytest -v test/app.test.py` (`-v` verbose must NOT be blocked!)
+    {
+      type: 'tool/call',
+      seq: 168,
+      data: { callId: 'legit-pytest-v', name: 'bash', arguments: JSON.stringify({ command: 'pytest -v test/app.test.py' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 169,
+      data: { message: { toolCallId: 'legit-pytest-v', isError: false, content: [{ type: 'text', text: '1 passed\n[exit code: 0]' }] } },
+    },
+    // 9. Legitimate fail-fast `&&` chain + quoted regex `|` must STILL pass!
+    {
+      type: 'tool/call',
+      seq: 16,
+      data: {
+        callId: 'legit-and',
+        name: 'bash',
+        arguments: JSON.stringify({ command: 'sleep 1 && node --test --test-name-pattern="foo|bar;baz" test/legit.test.js' }),
+      },
+    },
+    {
+      type: 'tool/result',
+      seq: 17,
+      data: { message: { toolCallId: 'legit-and', isError: false, content: [{ type: 'text', text: '✔ 2 passed\n[exit code: 0]' }] } },
+    },
+    // 10. Legitimate `cd dir; node --test` (pure setup before `;`) must STILL pass!
+    {
+      type: 'tool/call',
+      seq: 18,
+      data: { callId: 'legit-cd', name: 'bash', arguments: JSON.stringify({ command: 'cd subpkg; node --test test/sub.test.js' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 19,
+      data: { message: { toolCallId: 'legit-cd', isError: false, content: [{ type: 'text', text: '✔ 1 passed\n[exit code: 0]' }] } },
+    },
+    // 11. Legitimate `set -e; npm run build; npm test` must STILL pass!
+    {
+      type: 'tool/call',
+      seq: 20,
+      data: { callId: 'legit-sete', name: 'bash', arguments: JSON.stringify({ command: 'set -e; npm run build; npm test' }) },
+    },
+    {
+      type: 'tool/result',
+      seq: 21,
+      data: { message: { toolCallId: 'legit-sete', isError: false, content: [{ type: 'text', text: '✔ ok\n[exit code: 0]' }] } },
+    },
+  ]);
+
+  const execs = extractShellExecutions(session);
+  assert.equal(execs[1].status, 'masked');
+  assert.equal(execs[2].status, 'masked');
+  assert.equal(execs[3].status, 'masked');
+  assert.equal(execs[4].status, 'masked');
+  assert.equal(execs[5].status, 'masked');
+  assert.equal(execs[9].status, 'masked'); // nested bash -c "; printf done"
+  assert.equal(execs[10].status, 'masked'); // set -e; set +e; ...
+  assert.equal(execs[11].status, 'masked'); // (node --test ...; printf done)
+  assert.equal(execs[12].status, 'masked'); // { node --test ...; printf done; }
+  assert.equal(execs[15].status, 'masked'); // (node --test ...; printf done) 2>&1
+  assert.equal(execs[16].status, 'masked'); // set +e && node --test ...; printf done
+  assert.equal(execs[17].status, 'passed'); // pytest -v
+  assert.equal(execs[18].status, 'passed');
+  assert.equal(execs[19].status, 'passed');
+  assert.equal(execs[20].status, 'passed');
+
+  const verified = await verifyReportedChecks(
+    [
+      // Spoof attempts -> ALL must downgrade to todo
+      { title: '省略命令蹭 pwd', state: 'passed', note: 'claimed pass without command' },
+      { title: '分号 printf 掩盖失败', state: 'passed', command: 'node --test missing.test.js', note: 'masked ; printf' },
+      { title: '换行掩盖失败', state: 'passed', command: 'node --test missing-nl.test.js', note: 'masked newline' },
+      { title: '逻辑或 printf 掩盖失败', state: 'passed', command: 'node --test missing-or.test.js', note: 'masked || printf' },
+      { title: '管道 cat 掩盖失败', state: 'passed', command: 'node --test missing-pipe.test.js', note: 'masked pipe' },
+      { title: '取反掩盖失败', state: 'passed', command: 'node --test missing-neg.test.js', note: 'masked negation' },
+      { title: 'cat 文件冒充 node --test', state: 'passed', command: 'node --test test/spoofed.test.js', note: 'cat spoof' },
+      { title: '短命令反向子串冒充', state: 'passed', command: 'npm run test -d .', note: 'reverse substr spoof' },
+      { title: 'node -e 冒充 node --test', state: 'passed', command: 'node --test test/eval-spoof.test.js', note: 'eval spoof' },
+      { title: 'bash -c 分号掩盖失败', state: 'passed', command: 'bash -c "node --test missing-sub.test.js; printf done"', note: 'bash -c spoof' },
+      { title: 'set -e 后 set +e 关闭 errexit', state: 'passed', command: 'node --test missing-pluse.test.js', note: 'set +e spoof' },
+      { title: '子 shell 括号掩盖失败', state: 'passed', command: 'node --test missing-paren.test.js', note: 'subshell spoof' },
+      { title: '花括号分组掩盖失败', state: 'passed', command: 'node --test missing-brace.test.js', note: 'brace spoof' },
+      { title: '注释偷渡测试文件名', state: 'passed', command: 'node --test test/comment-spoof.test.js', note: 'comment spoof' },
+      { title: '--help 附带文件名冒充测试', state: 'passed', command: 'node --test test/help-arg.test.js', note: 'help arg spoof' },
+      { title: '带重定向的子 shell 掩盖失败', state: 'passed', command: 'node --test missing-redir.test.js', note: 'subshell redir spoof' },
+      { title: 'set +e && test 分号掩盖失败', state: 'passed', command: 'node --test missing-mix.test.js', note: 'mix set+e spoof' },
+      // Legitimate checks -> ALL must verify as evidence
+      { title: '合法 pytest -v 详细模式', state: 'passed', command: 'pytest test/app.test.py', note: '1 passed' },
+      { title: '合法 && 与引号内管道分号', state: 'passed', command: 'node --test --test-name-pattern="foo|bar;baz" test/legit.test.js', note: '2 passed' },
+      { title: '合法 cd 前置分号', state: 'passed', command: 'node --test test/sub.test.js', note: '1 passed' },
+      { title: '合法 set -e 串行', state: 'passed', command: 'npm run build', note: 'built' },
+    ],
+    execs,
+    { now: '2026-11-28T02:05:00.000Z' }
+  );
+
+  for (let i = 0; i < 17; i++) {
+    assert.equal(verified.checks[i].state, 'todo', `Expected spoof #${i} (${verified.checks[i].title}) to downgrade to todo`);
+    assert.equal(verified.checks[i].verifiedBy, undefined);
+  }
+  assert.equal(verified.downgradedCount, 17);
+
+  for (let i = 17; i < 21; i++) {
+    assert.equal(verified.checks[i].state, 'passed', `Expected legit #${i} (${verified.checks[i].title}) to pass`);
+    assert.equal(verified.checks[i].verifiedBy, 'evidence');
+  }
+});
+
+test('FR-15: activityEntries emit structured i18n kinds and parse legacy v1 Chinese strings losslessly', () => {
+  let project = createEmptyProject('/tmp/proj-act', '2026-11-28T02:00:00.000Z');
+  project = createTask(project, { title: 'Release notes checklist', priority: 'P2', nextDeliverable: 'Draft notes' }, '2026-11-28T02:01:00.000Z');
+  project = updateGoal(project, { goal: 'Ship v0.2.0', acceptanceCriteria: ['Tests pass'] }, '2026-11-28T02:02:00.000Z');
+  const taskId = project.tasks[0].id;
+  project = verifyTask(project, { taskId }, '2026-11-28T02:03:00.000Z');
+  project = archiveTask(project, { taskId, archived: true }, '2026-11-28T02:04:00.000Z');
+
+  const view = buildProjectView(project);
+  assert.equal(view.activityEntries[0].kind, 'task_archived');
+  assert.equal(view.activityEntries[0].params.title, 'Release notes checklist');
+  assert.equal(view.activityEntries[1].kind, 'task_verified');
+  assert.equal(view.activityEntries[2].kind, 'goal_updated');
+  assert.equal(view.activityEntries[3].kind, 'task_created');
+  assert.equal(view.activityEntries[3].params.title, 'Release notes checklist');
+
+  // Legacy v1 persisted project with ONLY Chinese string `activity` (no `activityEntries`)
+  const legacyV1 = {
+    schemaVersion: 1,
+    id: 'proj-legacy',
+    workspacePath: '/tmp/proj-legacy',
+    goal: 'Old goal',
+    acceptanceCriteria: [],
+    tasks: [],
+    checks: [],
+    issues: [],
+    activity: [
+      '你新建了任务「Manual task」',
+      '#12345678：你确认「Order API」验收通过',
+      '你更新了项目目标与验收标准',
+      '#12345678：Implemented order cancellation',
+    ],
+    revision: 3,
+  };
+  const legacyView = buildProjectView(legacyV1);
+  assert.equal(legacyView.activityEntries.length, 4);
+  assert.deepEqual(legacyView.activityEntries[0], { text: '你新建了任务「Manual task」', kind: 'task_created', params: { title: 'Manual task' } });
+  assert.deepEqual(legacyView.activityEntries[1], { text: '#12345678：你确认「Order API」验收通过', kind: 'task_verified', params: { label: '#12345678', title: 'Order API' } });
+  assert.deepEqual(legacyView.activityEntries[2], { text: '你更新了项目目标与验收标准', kind: 'goal_updated', params: {} });
+  assert.deepEqual(legacyView.activityEntries[3], { text: '#12345678：Implemented order cancellation', kind: 'session_reported', params: { label: '#12345678', summary: 'Implemented order cancellation' } });
+});

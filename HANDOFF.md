@@ -1,7 +1,7 @@
 # DSH-Slate · 实施交接
 
 更新时间：2026-11-28  
-当前阶段：**`v0.2.0` 已完成实现、全量隔离验收（`49/49` 单元/并发测试 + `AC-01`–`AC-15` 真实 DSH `0.2.2-rc.5` 端到端验收 + `npm pack --dry-run`）与全套文档同步，当前仅完成本地 Git 提交（未执行任何 `git push`、`gh release create` 或 `npm publish`），待用户亲自验收确认后再决定远端推送与发布。线上最新已发布版本仍为 `v0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` `latest` + GitHub Release `v0.1.2`）。**
+当前阶段：**`v0.2.0` 已完成实现、全量隔离验收（`51/51` 单元/并发测试 + `AC-01`–`AC-15` 真实 DSH `0.2.2-rc.5` 端到端验收 + 独立 Codex `gpt-6.1-terra` `high` 三轮真实 tarball 全新安装审计 0 遗留产品缺陷 + 真实 `v0.1.2 → v0.2.0` 原地升级验证 + `npm pack --dry-run`）与全套文档同步，当前仅完成本地 Git 提交（未执行任何 `git push`、`gh release create` 或 `npm publish`），待用户亲自验收确认后再决定远端推送与发布。线上最新已发布版本仍为 `v0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` `latest` + GitHub Release `v0.1.2`）。**
 
 ## 从这里开始
 
@@ -41,10 +41,13 @@ npm pack --dry-run
 ## 本轮 `v0.2.0` 已验证项（仅本地提交，待用户验收）
 
 - **构建、门禁与打包校验**：
-  - `cd plugin && npm run build && npm run verify && npm pack --dry-run` 全绿：`lib/client.js`（`163765` bytes），`185` 项中英词典键与占位符 100% 对齐，`6` 组共 `49/49` 单元与并发测试通过，打包预览 `lightcheng-dsh-slate-0.2.0.tgz` 文件清单干净。
+  - `cd plugin && npm run build && npm run verify && npm pack --dry-run` 全绿：`lib/client.js`（`166730` bytes），`200` 项中英词典键与占位符 100% 对齐，`6` 组共 `51/51` 单元与并发测试通过，打包预览 `lightcheng-dsh-slate-0.2.0.tgz`（`39` 个文件）清单干净。
 - **隔离真实 DSH `0.2.2-rc.5` 全量端到端验收（`node plugin/scripts/e2e-v02.mjs`）**：
   - `AC-01`–`AC-15` 全部 **PASS**（[v02-e2e-report.json](test-results/v02-e2e-report.json)），独立重跑全套测试 `11/11` 通过（[v02-independent.txt](test-results/v02-independent.txt)），浏览器错误 `0`，`~/.dsh/profiles/{desktop,web}/package.json` SHA-256 校验前后完全一致，临时 `.tmp/` 目录已彻底清理。
   - 6 张实测截图已留档至 `previews/v02-01-en-light.png`–`previews/v02-06-zh-dark.png`，并同步刷新 `plugin/assets/screenshots/01`–`06` 与双端 `screenshots.json`。
+- **独立 Codex（`gpt-6.1-terra` · `high`）Tarball 全新安装三轮审计 + `v0.1.2 → v0.2.0` 原地升级验证**：
+  - 修复了前两轮审计发现的 `FR-05` 省略命令与复合 Shell 掩盖（`;`、`||`、管道、`set +e`、`(...)`、`{...}`、`bash -c`、`#` 注释、`--help` 非执行参数、`cat`/`node -e`）绕过及英文界面动态中文残留；第三轮复测确认 **0 个 P0/P1/P2 产品缺陷**。
+  - 在全隔离环境中完成真实 `0.1.2` tarball → 生成真实 v1 状态 → 原地升级 `0.2.0` tarball → 英文界面无中文残留渲染并无损升级至 `schemaVersion: 2` 实机验证。
 - **文档与版本收口（`FR-17` / `AC-16`）**：
   - `plugin/package.json` 升版至 `0.2.0`；根目录与 `plugin/` 双语 `README`、`docs/plugin-page.{en,zh-CN}.md`、`RELEASE.md`、`TESTING.md`、`SPEC.md` 状态头及本文件全部同步完成。
 
