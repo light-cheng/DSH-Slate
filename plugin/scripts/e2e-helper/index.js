@@ -52,6 +52,16 @@ export function apply(ctx) {
                 const list = get('workspaceRegistry')?.list?.() || [];
                 return Response.json({ ok: true, value: list.map((w) => ({ id: w.id, path: w.path ?? w.workspacePath, sessionIds: w.sessionIds })) });
               }
+              if (body.op === 'events') {
+                // Debugging aid: the last event types of a live session (no payload text).
+                const s = get('sessions')?.get?.(body.sessionId);
+                const list = Array.isArray(s?.events) ? s.events : typeof s?.events?.toArray === 'function' ? s.events.toArray() : [];
+                return Response.json({ ok: true, value: list.slice(-(body.last || 60)).map((e) => ({ seq: e?.seq, type: e?.type, reason: e?.data?.reason?.kind, name: e?.data?.name, id: e?.data?.id, outcome: e?.data?.outcome })) });
+              }
+              if (body.op === 'home') {
+                const os = await import('node:os');
+                return Response.json({ ok: true, value: { homedir: os.homedir(), HOME: process.env.HOME || null } });
+              }
               if (body.op === 'live') {
                 const s = get('sessions')?.get?.(body.sessionId);
                 return Response.json({ ok: true, value: s ? { id: s.id, cwd: s.header?.cwd || null } : null });

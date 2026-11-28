@@ -2,8 +2,10 @@
 //
 // Isolation (AGENTS.md "DSH 测试隔离", SPEC §6.3.3):
 // - every run lives under <repo>/.test-runtime/<label>-<id>/ (git-ignored);
-// - DSH processes get DSH_HOME=<run>/dsh-home and HOME=<run>/home, so the web profile's
-//   default workspace is created inside the run, never in ~/Documents;
+// - DSH processes get DSH_HOME=<run>/dsh-home (and HOME=<run>/home for tools that honour
+//   it). DSH itself resolves the real home directory: the web profile's default workspace
+//   stays ~/Documents/deepseek-harness/default-workspace, so tests never prompt a model to
+//   write anything there; every session that runs commands uses a registered run folder;
 // - the model goes through a local recording proxy in front of the Magpie gateway
 //   (127.0.0.1:3425, fixed model workbuddy/deepseek-v4.1-flash); the gateway takes any
 //   bearer, so no credential is read, stored or printed;
@@ -38,7 +40,9 @@ export function hashRealProfiles() {
 }
 
 export async function createRun(label) {
-  const dir = join(REPO_ROOT, '.test-runtime', `${label}-${Date.now().toString(36)}`);
+  // LIVE_RUN_ROOT puts the run outside this git checkout (needed when a test must see a
+  // home folder that is not inside any repository, e.g. trio T4).
+  const dir = join(process.env.LIVE_RUN_ROOT || join(REPO_ROOT, '.test-runtime'), `${label}-${Date.now().toString(36)}`);
   const run = { dir, dshHome: join(dir, 'dsh-home'), home: join(dir, 'home') };
   await mkdir(run.dshHome, { recursive: true });
   await mkdir(join(run.home, 'Documents'), { recursive: true });
@@ -48,6 +52,9 @@ export async function createRun(label) {
     HOME: run.home,
     MAGPIE_GATEWAY_KEY: 'local-gateway',
     GIT_CONFIG_NOSYSTEM: '1',
+    // The run lives inside this repository's checkout; stop git discovery at the run
+    // folder so the temporary HOME is not mistaken for part of the DSH-Slate repo.
+    GIT_CEILING_DIRECTORIES: dir,
     ...extra,
   });
   run.scrub = (text) => String(text).split(dir).join('<run>').split(homedir()).join('~');
@@ -85,6 +92,8 @@ export async function startModelProxy() {
         rec.stream = Boolean(json.stream);
         rec.messageCount = messages.length;
         rec.systemSha = sha256(system);
+        // Kept in memory only (never written): lets a test report which lines differ.
+        Object.defineProperty(rec, 'systemText', { value: system.slice(0, 60000), enumerable: false });
         rec.systemBytes = Buffer.byteLength(system);
         rec.tools = Array.isArray(json.tools) ? json.tools.map((t) => t?.function?.name || t?.name).filter(Boolean).sort() : [];
         rec.toolsSha = sha256(JSON.stringify(json.tools || []));
@@ -123,7 +132,8 @@ export async function startModelProxy() {
             rec.status = u.statusCode;
             rec.totalMs = Date.now() - t0;
             const pt = [...tail.matchAll(/"prompt_tokens"\s*:\s*(\d+)/g)].at(-1);
-            const ct = [...tail.matchAll(/"cached_tokens"\s*:\s*(\d+)/g)].at(-1);
+            // OpenAI-style `cached_tokens` or DeepSeek-style `prompt_cache_hit_tokens`.
+            const ct = [...tail.matchAll(/"(?:cached_tokens|prompt_cache_hit_tokens)"\s*:\s*(\d+)/g)].at(-1);
             if (pt) rec.promptTokens = Number(pt[1]);
             if (ct) rec.cachedTokens = Number(ct[1]);
             res.end();

@@ -251,11 +251,13 @@ try {
       if (s && ['failing', 'done', 'error', 'idle', 'interrupted'].includes(s.state) && clicks.length > 0) break;
       await sleep(400);
     }
+    // Judge after the host itself says the turn is over (a slow model turn is not a Slate failure).
+    const hostTurnMs = await waitTurnEnd(P, sid, { timeoutMs: 300_000, minMs: 0 });
     await sleep(1500);
     const trail = stateTrail(await P.log(), sid);
     const ok = hasSubsequence(trail, ['running', 'approval', 'running', 'failing']);
     const maxLag = Math.max(...trail.map((t) => t.lagMs));
-    const ev = { sessionId: sid, approvalsClicked: clicks.length, trail: trail.map((t) => ({ state: t.state, lagMs: t.lagMs, line2: t.line2 })), maxLagMs: maxLag };
+    const ev = { sessionId: sid, hostTurnEndedAfterLoopMs: hostTurnMs, approvalsClicked: clicks.length, trail: trail.map((t) => ({ state: t.state, lagMs: t.lagMs, line2: t.line2 })), maxLagMs: maxLag };
     if (!ok && process.env.E2E_DEBUG_DIR) await P.page.screenshot({ path: join(process.env.E2E_DEBUG_DIR, 'ac02.png') }).catch(() => {});
     record('AC-02', ok && maxLag <= 1000 ? 'PASS' : 'FAIL', `trail ${trail.map((t) => t.state).join(' → ')}; max SSE lag ${maxLag} ms`, ev);
   });
@@ -551,11 +553,13 @@ try {
     ev.fixSession = fixSid;
     ev.tabVisibleAfterFix = await root.isVisible();
     let first = null;
-    for (let i = 0; i < 40 && !first; i++) {
+    for (let i = 0; i < 120 && !first; i++) {
       await sleep(500);
-      first = proxy.since(t0).find((r) => r.tools.length > 0 && /npm test/.test(r.lastUser || '')) || null;
+      first = proxy.since(t0).find((r) => r.tools.length > 0 && /npm test/.test(r.allUserText || '')) || null;
     }
-    const prompt = first?.lastUser || '';
+    const prompt = first?.allUserText || '';
+    ev.requestsSinceFix = proxy.since(t0).length;
+    ev.promptHead = prompt.slice(0, 300).replace(/\n/g, ' ');
     ev.prompt = { hasCommand: /npm test/.test(prompt), hasSummary: /exit|退出码|摘要|fail/i.test(prompt), noProjectProgress: !/project_progress/.test(prompt), secretRedacted: !prompt.includes(SECRET), chars: prompt.length };
     if (fixSid) await P.cancel(fixSid).catch(() => {});
     // Dispatch to the idle session (user-aborted, same project).
@@ -566,9 +570,9 @@ try {
       if (!(await idleRow.isVisible().catch(() => false))) await P.openSessionInTree((await P.session(failingSession))?.title || '');
       await idleRow.locator('.sl-row').click();
       await idleRow.locator('[data-action="dispatch"]').click();
-      const box = idleRow.locator('textarea').first();
+      const box = idleRow.locator('[data-dispatch-box] input').first();
       await box.fill('Reply with the single word: dispatched');
-      await idleRow.locator('[data-action="dispatch-send"], button:has-text("Send")').first().click();
+      await box.press('Enter');
       const ran = await P.waitSession(sessionsApp.idle, (s) => s?.state === 'running', 20_000, 200);
       ev.dispatchRunning = ran.ms !== null;
       await waitTurnEnd(P, sessionsApp.idle);

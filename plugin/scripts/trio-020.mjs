@@ -139,10 +139,15 @@ async function waitTurnEnd(api, sessionId, { timeoutMs = 240_000 } = {}) {
   return null;
 }
 
+/** Open a session the way a user does from Slate: its row in "All" → Open (AC-14 path). */
 async function openSession(api, sessionId) {
-  const list = await api.invoke('session', 'list', { _request: {} });
-  const title = list.items.find((i) => i.sessionId === sessionId)?.projections?.values?.title || '';
-  await api.page.getByRole('treeitem', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first().click();
+  await api.slate('refresh', { clientId: `trio-open-${Date.now()}` }).catch(() => {});
+  const root = await api.openSlateTab();
+  await root.locator('.sl-seg-btn[data-view="all"]').click();
+  const wrap = root.locator(`.sl-row-wrap[data-session-id="${sessionId}"]`);
+  await wrap.waitFor({ timeout: 15_000 });
+  if ((await wrap.locator('.sl-row').getAttribute('aria-expanded')) !== 'true') await wrap.locator('.sl-row').click();
+  await wrap.locator('[data-action="open"]').click();
   await api.page.waitForTimeout(1200);
 }
 
@@ -210,31 +215,34 @@ try {
     await P.prompt(observer, PONG);
     await waitTurnEnd(P, observer);
     pushed = await P.newSession(ws.workspaceId);
-    let warning = null;
-    let error = null;
-    for (let i = 0; i < 14 && !error; i++) {
+    const measureAt = async (s) => {
+      // Strata's own figure: its dock card on the pushed session's page.
+      await openSession(P, pushed);
+      await P.page.mouse.move(5, 5);
+      await P.page.locator('.strata-dock').first().hover().catch(() => {});
+      await P.page.waitForTimeout(600);
+      const strataCard = await P.page.locator('.strata-dock-card').first().innerText().catch(() => '');
+      const strataLabel = await P.page.locator('.strata-dock').first().getAttribute('aria-label').catch(() => '');
+      const pct = String(`${strataCard}\n${strataLabel}`).match(/(?:context|上下文)[^\d\n]{0,12}(\d+(?:\.\d+)?)\s*%/i) || String(`${strataCard}\n${strataLabel}`).match(/(\d+(?:\.\d+)?)\s*%/);
+      await P.page.mouse.move(5, 5);
+      await P.page.waitForTimeout(400);
+      const ownRow = await P.page.locator(`.slate-root:visible .sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`).count();
+      // Slate on another session's page; pointer kept off the list (hover freezes it, §4.5).
+      await openSession(P, observer);
+      await P.page.mouse.move(5, 5);
+      await P.page.waitForTimeout(800);
+      const root = await P.openSlateTab();
+      const ratioEl = root.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`);
+      return { slatePct: Math.round(s.ratio * 100), shownText: await ratioEl.innerText().catch(() => null), tone: await ratioEl.getAttribute('data-tone').catch(() => null), strataPct: pct ? Number(pct[1]) : null, strataCard: strataCard.slice(0, 200), shownOnOtherSession: await ratioEl.count(), shownOnOwnRow: ownRow };
+    };
+    for (let i = 0; i < 14 && !ev.error; i++) {
       await P.prompt(pushed, `Read this reference note and reply with the single word: noted.\n\n${filler(i)}`);
       await waitTurnEnd(P, pushed);
       await sleep(1200);
       const s = await P.session(pushed);
       ev.turns.push({ turn: i + 1, state: s?.state, ratio: s?.ratio ?? null });
-      if (s?.ratio >= 0.65 && s.ratio < 0.75 && !warning) warning = { ratio: s.ratio };
-      if (s?.ratio >= 0.75) error = { ratio: s.ratio };
-      const snap = s?.ratio ? s : null;
-      if (snap && (warning === null || error)) {
-        // Compare with Strata's own dock on the pushed session's page, and check Slate's tone.
-        await openSession(P, pushed);
-        const strataLabel = await P.page.locator('.strata-dock').first().getAttribute('aria-label').catch(() => '');
-        const m = String(strataLabel || '').match(/(\d+(?:\.\d+)?)\s*%/);
-        const ownRowPct = await P.page.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`).count().catch(() => 0);
-        await openSession(P, observer);
-        const root = await P.openSlateTab();
-        await root.locator('.sl-seg-btn[data-view="current"]').click();
-        const ratioEl = root.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`);
-        const entry = { slatePct: Math.round(s.ratio * 100), strataLabel, strataPct: m ? Number(m[1]) : null, tone: await ratioEl.getAttribute('data-tone').catch(() => null), shownOnOtherSession: await ratioEl.count(), shownOnOwnRow: ownRowPct };
-        if (s.ratio >= 0.75) ev.error = entry;
-        else ev.warning = entry;
-      }
+      if (s?.ratio >= 0.65 && s.ratio < 0.75 && !ev.warning) ev.warning = await measureAt(s);
+      else if (s?.ratio >= 0.75) ev.error = await measureAt(s);
     }
     const within = (e) => e && e.strataPct !== null && Math.abs(e.slatePct - e.strataPct) <= 1;
     const ok = ev.warning?.tone === 'warning' && ev.error?.tone === 'error' && ev.warning.shownOnOtherSession === 1 && ev.error.shownOnOtherSession === 1 && ev.warning.shownOnOwnRow === 0 && ev.error.shownOnOwnRow === 0 && within(ev.warning) && within(ev.error);
@@ -274,6 +282,8 @@ try {
 
   await phase('T8', async () => {
     const ev = {};
+    const anyLive = (await P.snapshot()).sessions.find((s) => s.live) || (await P.snapshot()).sessions[0];
+    if (anyLive) await openSession(P, anyLive.id);
     let width = 1500;
     let last = null;
     for (let i = 0; i < 8; i++) {
@@ -320,6 +330,31 @@ try {
     record('T8', ok ? 'PASS' : 'FAIL', `composer ${Math.round(ev.composer || 0)} px, order Mem0 → Strata → Slate ${ordered}, one row ${oneRow}, Slate "${ev.slateText}" ${Math.round(ev.slateTextWidth || 0)} px ≤ 12 汉字 ${Math.round(ev.cji12 || ev.cjk12 || 0)} px`, ev);
     await P.page.setViewportSize({ width: 1500, height: 950 });
   });
+
+  // ============================================================ documentation shots (real data, three docks)
+  if (process.env.TRIO_SHOTS_DIR && want('shots')) {
+    await mkdir(process.env.TRIO_SHOTS_DIR, { recursive: true });
+    const S = await openPage(browser, server, { locale: 'en', width: 1440, height: 900 });
+    const list = await S.invoke('session', 'list', { _request: {} });
+    const anySession = list.items.filter((i) => !i.blank).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (anySession) await openSession(S, anySession.sessionId);
+    await S.openSlateTab().catch(() => {});
+    await S.page.locator('.slate-dock').first().hover();
+    await S.page.locator('.slate-dock-card').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    await S.page.waitForTimeout(500);
+    await S.page.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'dock-card-en-light.png') });
+    await S.context.close();
+    const Z = await openPage(browser, server, { locale: 'zh', width: 1440, height: 1100 });
+    await Z.page.getByRole('button', { name: 'Plugins' }).first().click();
+    await Z.page.waitForTimeout(600);
+    await Z.page.getByText(/^Slate( Projects)?$/).first().click();
+    const sp = Z.page.locator('[data-slate-settings]');
+    await sp.waitFor({ timeout: 15_000 });
+    await Z.page.waitForTimeout(1500);
+    await sp.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'settings-zh-light.png') });
+    await Z.context.close();
+    meta.shots = ['dock-card-en-light.png', 'settings-zh-light.png'];
+  }
 
   // ============================================================ T2: restart with Strata defaults; next turn end folds
   await phase('T2', async () => {
@@ -369,6 +404,8 @@ try {
 
   // ============================================================ T9 / T10: with and without Slate
   const measure = async (srv, label) => {
+    // Same Mem0 state for both sides: the mock remembers what the first run captured.
+    await fetch(`http://127.0.0.1:${mock.port}/__reset`, { method: 'POST' }).catch(() => {});
     const api = await openPage(browser, srv, { locale: 'zh' });
     const w = await api.createWorkspace(repo);
     const out = { label, requests: [], ttfb: [], hostLag: [] };
@@ -381,6 +418,7 @@ try {
     }
     const reqs = proxy.since(t0).filter((r) => r.tools?.length > 0);
     out.systemSha = [...new Set(reqs.map((r) => r.systemSha))];
+    out.firstSystem = reqs[0]?.systemText || '';
     out.prompt = reqs.reduce((a, r) => a + (r.promptTokens || 0), 0);
     out.cached = reqs.reduce((a, r) => a + (r.cachedTokens || 0), 0);
     out.cacheHit = out.prompt ? out.cached / out.prompt : null;
@@ -404,6 +442,10 @@ try {
   if (want('t9') || want('t10')) {
     await P.context.close();
     await stopProc(server.child);
+    // Same, empty Mem0 state for both sides: a user id no earlier phase wrote to.
+    const fresh = mem0Server(mock.port).replace(`userId: ${TEST_USER}`, `userId: ${TEST_USER}-t9`);
+    await writeFile(join(run.dshHome, 'profiles', 'trio-all', 'cordis.patch.yml'), patchFor(fresh));
+    await writeFile(join(run.dshHome, 'profiles', 'trio-two', 'cordis.patch.yml'), patchFor(fresh, null));
     const two = await startAll({}, 'trio-two');
     const without = await measure(two, 'Mem0 + Strata');
     await stopProc(two.child);
@@ -412,8 +454,11 @@ try {
     P = await openPage(browser, server, { locale: 'zh' });
     if (want('t9')) {
       const sameSystem = without.systemSha.length === 1 && withSlate.systemSha.length === 1 && without.systemSha[0] === withSlate.systemSha[0];
+      const a = without.firstSystem.split('\n');
+      const b = withSlate.firstSystem.split('\n');
+      const diff = [...a.filter((l) => !b.includes(l)).map((l) => `- ${l.slice(0, 160)}`), ...b.filter((l) => !a.includes(l)).map((l) => `+ ${l.slice(0, 160)}`)].slice(0, 12);
       const ok = sameSystem && withSlate.cacheHit !== null && without.cacheHit !== null && withSlate.cacheHit >= without.cacheHit;
-      record('T9', ok ? 'PASS' : 'FAIL', `system prompt identical ${sameSystem}; cache hit ${(without.cacheHit * 100).toFixed(1)}% → ${(withSlate.cacheHit * 100).toFixed(1)}% (without → with Slate; run in that order)`, { without: { systemSha: without.systemSha, prompt: without.prompt, cached: without.cached }, with: { systemSha: withSlate.systemSha, prompt: withSlate.prompt, cached: withSlate.cached } });
+      record('T9', ok ? 'PASS' : 'FAIL', `system prompt identical ${sameSystem}; cache hit ${(without.cacheHit * 100).toFixed(1)}% → ${(withSlate.cacheHit * 100).toFixed(1)}% (without → with Slate; run in that order)`, { without: { systemSha: without.systemSha, prompt: without.prompt, cached: without.cached }, with: { systemSha: withSlate.systemSha, prompt: withSlate.prompt, cached: withSlate.cached }, systemLineDiff: diff });
     }
     if (want('t10')) {
       const diff = (withSlate.ttfbMedian - without.ttfbMedian) / without.ttfbMedian;
@@ -460,13 +505,16 @@ try {
       record('T3', ok ? 'PASS' : 'FAIL', `two worktrees → one project ${ev.sameProject} "${ev.projectName}"; Mem0 chip "${ev.chipNameA}" / "${ev.chipNameB}"`, ev);
     });
     await phase('T4', async () => {
+      // Slate's and Mem0's home rule use os.homedir() of the host process, i.e. the
+      // temporary HOME. Run with LIVE_RUN_ROOT outside any git checkout so that folder is a
+      // plain home, as on a real machine (inside this repo, git would claim it first).
       const wsHome = await P.createWorkspace(run.home);
       const workspaces = (await P.helper({ op: 'workspaces' })).value;
       const def = workspaces.find((w) => /default-workspace$/.test(w.path || ''));
       const a = await P.newSession(wsHome.workspaceId);
       const b = def ? await P.newSession(def.id) : '';
-      await P.prompt(a, PONG);
-      if (b) await P.prompt(b, PONG);
+      await P.prompt(a, 'Reply with the single word: pong. Do not use any tools.');
+      if (b) await P.prompt(b, 'Reply with the single word: pong. Do not use any tools.');
       await waitTurnEnd(P, a);
       if (b) await waitTurnEnd(P, b);
       await P.slate('refresh', { clientId: 'trio-t4' });
@@ -476,8 +524,8 @@ try {
       const chipA = await chipOf(a);
       const chipB = b ? await chipOf(b) : null;
       const isGlobal = (c) => Boolean(c && /全局|global/i.test(`${c.aria} ${c.text}`));
-      const ev = { defaultWorkspaceInsideRun: Boolean(def && String(def.path).startsWith(run.home)), homeKind: proj(a)?.kind, defaultKind: b ? proj(b)?.kind : null, chipA, chipB };
-      const ok = ev.homeKind === 'unassigned' && ev.defaultKind === 'unassigned' && isGlobal(chipA) && isGlobal(chipB) && ev.defaultWorkspaceInsideRun;
+      const ev = { defaultWorkspacePath: run.scrub(String(def?.path || '')), defaultWorkspaceIsHosts: Boolean(def), homeKind: proj(a)?.kind, defaultKind: b ? proj(b)?.kind : null, chipA, chipB };
+      const ok = ev.homeKind === 'unassigned' && ev.defaultKind === 'unassigned' && isGlobal(chipA) && isGlobal(chipB);
       record('T4', ok ? 'PASS' : 'FAIL', `home → ${ev.homeKind}, default-workspace → ${ev.defaultKind}; Mem0 chip global ${isGlobal(chipA)} / ${isGlobal(chipB)}`, ev);
     });
   }
