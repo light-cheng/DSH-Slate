@@ -805,7 +805,29 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 </svg>
 ```
 
-- 几何以 `.scratch/v0.3-prototypes/family-icons-and-dock.html` 中的 S1 为准。`assets/tab-icon-{light,dark}.png` 由同一 glyph 生成。
+- 64×64 卡片图标的定稿几何（与 Mem0、Strata 同一底卡与墨色渐变，`rx="15"`）：
+
+```svg
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="2" x2="58" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#1e3a5f"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)"/>
+  <g fill="url(#ink)">
+    <rect x="14" y="16"   width="36" height="5.6" rx="2.8" opacity="0.30"/>
+    <rect x="14" y="29.2" width="24" height="5.6" rx="2.8" opacity="0.65"/>
+    <circle cx="46.5" cy="32" r="3.4"/>
+    <rect x="14" y="42.4" width="30" height="5.6" rx="2.8"/>
+  </g>
+</svg>
+```
+
+- 以上两段 SVG 即定稿几何，不再引用任何外部原型文件。`assets/tab-icon-{light,dark}.png` 由 18px glyph 生成。
 - `package.json` 的 `files` 加入 `icon.svg`，`exports["./icon"]` 保持指向 PNG。
 
 ### 4.11 双语文案硬约束
