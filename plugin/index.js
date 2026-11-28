@@ -1,6 +1,16 @@
-import { registerRpc, createEmptySnapshot } from './src/rpc.js';
+import { registerRpc, createEngineEndpoints } from './src/rpc.js';
 import { resolveSettings } from './src/settings.js';
 import { createSlateStore } from './src/store.js';
+import { createColdLog } from './src/coldlog.js';
+import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
+import { interopCapabilities } from './src/interop.js';
+import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
+import { redactBlock, redactSecrets } from './src/redact.js';
+import { buildSnapshotBody, createSnapshotHub } from './src/snapshot.js';
+import { effectiveState } from './src/state-machine.js';
+import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
+import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
+import * as dispatch from './src/dispatch.js';
 
 // The settings page's Config. Loaded apart so a schemastery failure leaves the
 // plugin working with built-in defaults (same pattern as DSH-Strata gate.js).
@@ -14,18 +24,156 @@ export const name = 'dsh-slate';
 export const inject = [];
 
 /**
+ * Assemble the collection engine (SPEC §2.1) on a context that has `connection`.
+ * Host services are always looked up lazily (`ctx.get?.(name)`): most of them become
+ * ready seconds after the plugin starts (§2.3).
+ *
+ * @param {object} ctx
+ * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function }} options
+ */
+export function createSlateEngine(ctx, options) {
+  const now = options.now || Date.now;
+  const getSettings = options.getSettings;
+  const store = options.store || createSlateStore({ dshHome: options.dshHome });
+  const index = createSessionIndex();
+  const outputs = createOutputRing();
+  const coldlog = options.coldlog || createColdLog();
+  const projects = new Map();
+  const presence = createPresence({ now });
+  const get = (n) => {
+    try {
+      return ctx.get?.(n);
+    } catch {
+      return undefined;
+    }
+  };
+  const identity = createIdentityResolver({
+    store,
+    now,
+    git: options.git,
+    defaultWorkspaces: () => dshDefaultWorkspaces(get('workspaceRegistry')),
+  });
+  let eventAt = 0;
+  let hub = null;
+
+  const tracker = createTracker(ctx, {
+    index,
+    outputs,
+    now,
+    onChange: (_rec, info) => {
+      if (info?.at > eventAt) eventAt = info.at;
+      hub.markDirty();
+    },
+    onSessionSeen: (rec) => {
+      if (!rec.cwd) return;
+      identity.resolveCwd(rec.cwd).then((id) => {
+        rec.projectId = id ? id.projectId : UNASSIGNED_ID;
+        if (id && id.projectId !== UNASSIGNED_ID && !projects.has(id.projectId)) {
+          projects.set(id.projectId, { name: id.name, kind: id.kind, goal: null, revision: 0 });
+        }
+        hub.markDirty();
+      }, () => {});
+    },
+  });
+
+  const reconciler = createReconciler({
+    ctx,
+    index,
+    coldlog,
+    identity,
+    store,
+    projects,
+    dshHome: options.dshHome,
+    now,
+    branchOf: options.branchOf,
+    listSessions: options.listSessions,
+    onChange: () => hub.markDirty(),
+  });
+
+  hub = createSnapshotHub({
+    build: () => {
+      const settings = getSettings();
+      const gateway = get('typertGateway');
+      return buildSnapshotBody({
+        records: index.values(),
+        projects,
+        settings,
+        capabilities: {
+          ...interopCapabilities(ctx),
+          coldHistory: coldlog.available,
+          dispatch: typeof gateway?.invoke === 'function',
+        },
+        now: now(),
+        reconciledAt: reconciler.stats.lastReconciledAt,
+        eventAt,
+      });
+    },
+  });
+
+  const scheduler = createScheduler({ reconciler, presence, getSettings, now });
+
+  const endpoints = createEngineEndpoints({
+    ctx,
+    store,
+    index,
+    outputs,
+    coldlog,
+    projects,
+    hub,
+    presence,
+    now,
+    getSettings,
+    refreshNow: () => scheduler.refreshNow(),
+    dispatch,
+    redact: redactSecrets,
+    redactBlock,
+    effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
+  });
+
+  let sseSeq = 0;
+  return {
+    index,
+    tracker,
+    reconciler,
+    scheduler,
+    hub,
+    presence,
+    identity,
+    coldlog,
+    projects,
+    endpoints,
+    store,
+    /** An open SSE stream counts as a visible window until it closes or reports hidden. */
+    onSseOpen(clientId) {
+      const id = clientId || `sse-${(sseSeq += 1)}`;
+      presence.set(id, true);
+      return () => presence.drop(id);
+    },
+    onSettings() {
+      scheduler.reschedule();
+      hub.markDirty();
+    },
+    start() {
+      scheduler.start();
+    },
+    dispose() {
+      tracker.dispose();
+      scheduler.dispose();
+      hub.dispose();
+    },
+  };
+}
+
+/**
  * DSH-Slate Host plugin (0 Token, SPEC §2.2 / §2.3).
  *
  * - Registers no tools, no system-prompt sections, no runtime context.
  * - Everything mounts inside `ctx.inject(['connection'], …)`; a Headless process
  *   (no `connection`) mounts nothing.
- * - Host services (`typertGateway`, `workspaceRegistry`, …) become ready after
- *   construction, so they are always looked up lazily with `ctx.get?.(name)`.
+ * - The live track mounts under `inject(['sessions'])`; the reconcile loop, RPC and the
+ *   global snapshot SSE mount with the connection.
  * - `config` is re-read on `loader/volatile-update` (hot settings; verified on a
- *   real Host in M4).
- *
- * M1 mounts the RPC/SSE skeleton with a placeholder empty snapshot; M2 adds the
- * tracker, reconcile loop and real snapshots.
+ *   real Host in M4); timers are re-armed from the same callback.
  */
 export default class DshSlate {
   static inject = [];
@@ -40,20 +188,52 @@ export default class DshSlate {
         store: createSlateStore(),
         settings: resolveSettings(config),
       };
+      const engine = createSlateEngine(connCtx, { getSettings: () => host.settings, store: host.store });
+      this.engine = engine;
+
       const reloadSettings = () => {
         host.settings = resolveSettings(config);
         this.settings = host.settings;
+        engine.onSettings();
       };
       try {
         connCtx.on?.('loader/volatile-update', reloadSettings);
       } catch {
         // Hot reload is optional; settings stay at their load-time values.
       }
+      try {
+        connCtx.on?.('strata/fold-landed', (payload) => engine.tracker.handleFoldLanded(payload));
+      } catch {
+        // Strata is optional.
+      }
 
       registerRpc(connCtx, {
         store: host.store,
-        getSnapshot: () => createEmptySnapshot({ settings: host.settings }),
+        getSnapshot: () => engine.hub.current(),
+        subscribe: (send) => engine.hub.subscribe(send),
+        extraEndpoints: engine.endpoints,
+        onSseOpen: (clientId) => engine.onSseOpen(clientId),
       });
+
+      try {
+        connCtx.inject?.(['sessions'], (sessionCtx) => {
+          if (typeof sessionCtx?.on !== 'function') return;
+          if (typeof sessionCtx.effect === 'function') {
+            sessionCtx.effect(() => engine.tracker.mount(sessionCtx), 'dsh-slate: live session tracker');
+          } else {
+            engine.tracker.mount(sessionCtx);
+          }
+        });
+      } catch {
+        // No live track: reconcile still reads sessions from disk.
+      }
+
+      const startEngine = () => {
+        engine.start();
+        return () => engine.dispose();
+      };
+      if (typeof connCtx.effect === 'function') connCtx.effect(startEngine, 'dsh-slate: collection engine');
+      else startEngine();
     });
   }
 }

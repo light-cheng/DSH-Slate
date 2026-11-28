@@ -184,3 +184,175 @@ test('registerRpc: POST route (400 on bad body), SSE pushes snapshots, dedupes r
     assert.equal(ctx.routes.size, 0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// M2: §5.2 endpoints on the collection engine (AC-16, AC-19 unit parts)
+// ---------------------------------------------------------------------------
+
+const { createSlateEngine } = await import('../index.js');
+const { fakeHost, ev } = await import('./helpers/session-log.mjs');
+const { DEFAULT_SETTINGS: DEFAULTS } = await import('../src/settings.js');
+const { realpath } = await import('node:fs/promises');
+
+async function withEngine(fn) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-eng-')));
+  const repo = join(home, 'repos', 'App');
+  await mkdir(repo, { recursive: true });
+  const a = { id: 'session-a', header: { cwd: repo } };
+  const b = { id: 'session-b', header: { cwd: repo } };
+  const host = fakeHost({
+    live: [a, b],
+    workspaces: [{ id: 'w', path: repo, sessionIds: ['session-a', 'session-b'] }],
+    list: [a, b].map((s) => ({ sessionId: s.id, updatedAt: Date.now(), cwd: repo, projections: { values: { title: s.id } } })),
+  });
+  const dispatched = [];
+  const engine = createSlateEngine(host.ctx, {
+    getSettings: () => DEFAULTS,
+    dshHome: home,
+    git: async (cwd, args) => (args[0] === 'rev-parse' ? { stdout: `${repo}\n${repo}/.git`, error: null } : { stdout: '', error: 'failed' }),
+    branchOf: async () => ({ branch: 'main' }),
+  });
+  try {
+    await engine.reconciler.run();
+    return await fn({ engine, host, a, b, repo, home, dispatched, rpc: createRpcDispatcher({ store: engine.store, getSnapshot: () => engine.hub.current(), extraEndpoints: engine.endpoints }) });
+  } finally {
+    engine.dispose();
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+test('getSessionDetail / getEvidenceOutput: ring buffer, short output, cross-session and forged ids refused (AC-16)', async () => {
+  await withEngine(async ({ engine, a, b, rpc }) => {
+    const long = `${'line of output with sk-abcdefghijklmnop1234\n'.repeat(3000)}[exit code: 1]`;
+    for (const e of [ev.turnStart(), ev.bash('c1', 'npm test'), ev.result('c1', long), ev.bash('c2', 'npm run lint'), ev.result('c2', 'ok\n[exit code: 0]'), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
+    engine.tracker.handleEvent(b, ev.turnStart());
+    const detail = await rpc('getSessionDetail', { sessionId: 'session-a' });
+    assert.equal(detail.ok, true);
+    assert.equal(detail.value.evidence.length, 2);
+    const [lint, testEv] = detail.value.evidence;
+    assert.equal(lint.command, 'npm run lint');
+    assert.equal(testEv.status, 'failed');
+    assert.equal(JSON.stringify(detail.value).includes('sk-abcdefghijklmnop1234'), false);
+
+    const out = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: testEv.id });
+    assert.equal(out.ok, true);
+    assert.equal(out.value.truncated, true);
+    assert.ok(Buffer.byteLength(out.value.content) <= 64 * 1024);
+    assert.ok(out.value.bytes > 64 * 1024);
+    assert.equal(out.value.content.includes('sk-abcdefghijklmnop1234'), false, 'output is redacted');
+    const short = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: lint.id });
+    assert.deepEqual(short.value, { content: 'ok\n[exit code: 0]', bytes: 17, truncated: false });
+
+    assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-b', evidenceId: testEv.id })).error.code, 'slate/evidence-not-found', 'cross-session id');
+    assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: 'e0000000000000000' })).error.code, 'slate/evidence-not-found');
+    assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: '../../etc/passwd' })).error.code, 'slate/invalid-params');
+    assert.equal((await rpc('getSessionDetail', { sessionId: 'session-nope' })).error.code, 'slate/session-not-found');
+    assert.equal((await rpc('getSessionDetail', { sessionId: { $ne: 1 } })).error.code, 'slate/invalid-params');
+    assert.equal((await rpc('getSessionDetail', { workspacePath: '/etc' })).error.code, 'slate/invalid-params', 'clients cannot pass paths');
+  });
+});
+
+test('cold output: the tool/result is read back from the session log by call id', async () => {
+  const { writeSessionLog } = await import('./helpers/session-log.mjs');
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-cold-')));
+  try {
+    const repo = join(home, 'repos', 'Cold');
+    await mkdir(repo, { recursive: true });
+    const t = Date.now() - 3600e3;
+    const big = `${'x'.repeat(500)}\n[exit code: 2]`;
+    await writeSessionLog(home, repo, 'session-c', [ev.turnStart(1, t), ev.bash('k', 'make test', t), ev.result('k', big, { time: t }), ev.turnEnd({ kind: 'completed' }, t)]);
+    const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ['session-c'] }], list: [{ sessionId: 'session-c', updatedAt: t, cwd: repo, projections: { values: {} } }] });
+    const engine = createSlateEngine(host.ctx, { getSettings: () => DEFAULTS, dshHome: home, git: async () => ({ stdout: '', error: 'failed' }), branchOf: async () => ({}) });
+    await engine.reconciler.run();
+    const detail = await engine.endpoints.getSessionDetail({ sessionId: 'session-c' });
+    assert.equal(detail.evidence[0].source, 'log');
+    const out = await engine.endpoints.getEvidenceOutput({ sessionId: 'session-c', evidenceId: detail.evidence[0].id });
+    assert.equal(out.content, big);
+    engine.dispose();
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('refresh is limited to once per 3 s per client; presence validates clientId; saveMilestone is Phase 2', async () => {
+  await withEngine(async ({ engine, rpc }) => {
+    const first = await rpc('refresh', { clientId: 'win-1' });
+    assert.deepEqual(first.value, { accepted: true });
+    assert.deepEqual((await rpc('refresh', { clientId: 'win-1' })).value, { accepted: false });
+    assert.deepEqual((await rpc('refresh', { clientId: 'win-2' })).value, { accepted: true });
+    assert.deepEqual((await rpc('presence', { clientId: 'win-1', visible: true })).value, {});
+    assert.equal(engine.presence.anyVisible(), true);
+    await rpc('presence', { clientId: 'win-1', visible: false });
+    assert.equal(engine.presence.anyVisible(), false);
+    assert.equal((await rpc('presence', { clientId: '../x', visible: true })).error.code, 'slate/invalid-params');
+    assert.equal((await rpc('saveMilestone', { sessionId: 'session-a' })).error.code, 'slate/unavailable');
+  });
+});
+
+test('setGoal / clearGoal: known projects only, optimistic revision, conflict refreshes the view', async () => {
+  await withEngine(async ({ engine, rpc }) => {
+    const pid = engine.hub.current().projects.find((p) => p.kind !== 'unassigned').projectId;
+    const set = await rpc('setGoal', { projectId: pid, text: 'Ship it', criteria: ['green'], revision: 1 });
+    assert.equal(set.ok, true, JSON.stringify(set));
+    assert.deepEqual(set.value.project.goal, { text: 'Ship it', criteria: ['green'] });
+    assert.equal(set.value.project.revision, 2);
+    assert.deepEqual(engine.hub.current().projects.find((p) => p.projectId === pid).goal, { text: 'Ship it', criteria: ['green'] });
+    const stale = await rpc('setGoal', { projectId: pid, text: 'Other', revision: 1 });
+    assert.equal(stale.error.code, 'slate/conflict');
+    assert.equal((await rpc('setGoal', { projectId: 'p0000000000000000', text: 'x' })).error.code, 'slate/invalid-project');
+    assert.equal((await rpc('setGoal', { projectId: 'unassigned', text: 'x' })).error.code, 'slate/invalid-project');
+    assert.equal((await rpc('setGoal', { projectId: pid, text: '  ' })).error.code, 'slate/invalid-params');
+    const cleared = await rpc('clearGoal', { projectId: pid, revision: 2 });
+    assert.equal(cleared.value.project.goal, null);
+  });
+});
+
+test('dispatchFix / dispatchSession: validated targets, redacted prompts, session/prompt only through dispatch.js', async () => {
+  await withEngine(async ({ engine, host, a, b, rpc }) => {
+    for (const e of [ev.turnStart(), ev.bash('c', 'API_TOKEN=supersecret npm test'), ev.result('c', 'fail with ghp_abcdefghijklmnopqrstuvwxyz\n[exit code: 1]'), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
+    engine.tracker.handleEvent(b, ev.turnStart());
+    const fix = await rpc('dispatchFix', { sessionId: 'session-a' });
+    assert.equal(fix.ok, true, JSON.stringify(fix));
+    assert.equal(fix.value.sessionId, 'session-created-1');
+    const create = host.state.invokes.find((r) => r.method === 'create');
+    assert.deepEqual(create.args.request, { workspaceId: 'w' }, 'workspaceId preferred over cwd');
+    const prompt = host.state.invokes.find((r) => r.method === 'prompt').args.request.content[0].text;
+    assert.match(prompt, /npm test/);
+    assert.equal(/supersecret|ghp_abcdefghijklmnop|project_progress/.test(prompt), false);
+
+    const pid = engine.hub.current().sessions.find((s) => s.id === 'session-a').projectId;
+    assert.equal((await rpc('dispatchSession', { projectId: pid, brief: '' })).error.code, 'slate/invalid-params');
+    assert.equal((await rpc('dispatchSession', { projectId: pid, brief: 'x'.repeat(2001) })).error.code, 'slate/invalid-params');
+    assert.equal((await rpc('dispatchSession', { projectId: pid, brief: 'go', targetSessionId: 'session-b' })).error.code, 'slate/session-busy', 'running target refused');
+    assert.equal((await rpc('dispatchSession', { projectId: pid, brief: 'go', targetSessionId: 'session-zzz' })).error.code, 'slate/session-not-found');
+    engine.tracker.handleEvent(b, ev.turnEnd());
+    const reuse = await rpc('dispatchSession', { projectId: pid, brief: 'Write the changelog', targetSessionId: 'session-b' });
+    assert.deepEqual(reuse.value, { sessionId: 'session-b', reused: true });
+    const fresh = await rpc('dispatchSession', { projectId: pid, brief: 'New thing' });
+    assert.deepEqual(fresh.value, { sessionId: 'session-created-1', reused: false });
+  });
+});
+
+test('SSE: one global snapshot stream per window; an open stream counts as a visible client until it closes', async () => {
+  await withEngine(async ({ engine }) => {
+    const ctx = mockConnCtx();
+    registerRpc(ctx, {
+      store: engine.store,
+      getSnapshot: () => engine.hub.current(),
+      subscribe: (send) => engine.hub.subscribe(send),
+      extraEndpoints: engine.endpoints,
+      onSseOpen: (id) => engine.onSseOpen(id),
+    });
+    assert.equal(engine.presence.anyVisible(), false);
+    const abort = new AbortController();
+    const res = await ctx.routes.get(SSE_PATH).fetch(new Request('http://h/api/dsh-slate/events?clientId=win-9', { signal: abort.signal }));
+    const [first] = await readEvents(res, 1);
+    assert.equal(first.data.v, 3);
+    assert.equal(engine.presence.anyVisible(), true);
+    assert.equal(engine.hub.subscribers, 1);
+    abort.abort();
+    assert.equal(engine.presence.anyVisible(), false);
+    assert.equal(engine.hub.subscribers, 0);
+    for (const dispose of ctx.disposers) dispose();
+  });
+});

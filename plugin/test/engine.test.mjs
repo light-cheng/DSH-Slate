@@ -1,0 +1,349 @@
+// SPEC §2.4 / §2.5 / §5.3 / §5.5: the assembled collection engine against a fake host and
+// real multi-frame zstd logs in a temporary DSH_HOME (AC-02..AC-06 unit parts, AC-22).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createSlateEngine } from '../index.js';
+import { createPresence, createScheduler } from '../src/reconcile.js';
+import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { workspaceKey, canonicalizeWorkspacePath } from '../src/store.js';
+import { ev, fakeHost, writeProjcache, writeSessionLog, appendSessionEvents } from './helpers/session-log.mjs';
+
+const fixture = JSON.parse(await readFile(new URL('./fixtures/snapshot-v3.json', import.meta.url), 'utf8'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function withHome(fn) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-eng-')));
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Fake git: every directory under `repoRoot/<name>` is a repo named <name> with an origin. */
+function fakeGit(repoRoot) {
+  return async (cwd, args) => {
+    if (!cwd.startsWith(`${repoRoot}/`)) return { stdout: '', error: 'failed' };
+    const name = cwd.slice(repoRoot.length + 1).split('/')[0];
+    const top = join(repoRoot, name);
+    if (args[0] === 'rev-parse') return { stdout: `${top}\n${top}/.git`, error: null };
+    if (args[0] === 'config') return { stdout: `git@github.com:acme/${name}.git`, error: null };
+    return { stdout: '', error: 'failed' };
+  };
+}
+
+function engineFor(host, home, extra = {}) {
+  let settings = { ...DEFAULT_SETTINGS, ...(extra.settings || {}) };
+  const engine = createSlateEngine(host.ctx, {
+    getSettings: () => settings,
+    dshHome: home,
+    git: fakeGit(join(home, 'repos')),
+    branchOf: async () => ({ branch: 'feat/x' }),
+    now: extra.now,
+  });
+  engine.setSettings = (s) => { settings = { ...settings, ...s }; engine.onSettings(); };
+  return engine;
+}
+
+const T_OLD = Date.now() - 60 * 60 * 1000;
+
+test('reconcile: cold logs → states, filters, projects; snapshot follows the fixture contract and has no paths', async () => {
+  await withHome(async (home) => {
+    const repo = join(home, 'repos', 'DSH-Slate');
+    const other = join(home, 'repos', 'Other');
+    const homeDir = join(home, 'userhome');
+    for (const d of [repo, other, homeDir]) await mkdir(d, { recursive: true });
+    const t = T_OLD;
+    await writeSessionLog(home, repo, 'session-done', [ev.user('build it', 'user', t), ev.turnStart(1, t), ev.bash('c', 'npm test', t), ev.result('c', '# pass 55\n# fail 0\n[exit code: 0]', { time: t }), ev.turnEnd({ kind: 'completed' }, t + 1000)]);
+    await writeSessionLog(home, repo, 'session-fail', [ev.turnStart(1, t), ev.bash('c', 'npm test', t), ev.result('c', '[stderr]\nnot ok\n[exit code: 1]', { time: t }), ev.turnEnd({ kind: 'completed' }, t)]);
+    await writeSessionLog(home, other, 'session-killed', [ev.turnStart(1, t), ev.bash('c', 'npm run build', t)]);
+    await writeSessionLog(home, other, 'session-err', [ev.turnStart(1, t), ev.turnEnd({ kind: 'error', error: { message: '429 rate limited', code: 'RATE_LIMIT' } }, t)]);
+    await writeSessionLog(home, homeDir, 'session-home', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    await writeSessionLog(home, repo, 'session-machine', [ev.user('[dsh-mem0:delegated review] go', 'user', t), ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    await writeSessionLog(home, repo, 'session-sub', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    await writeSessionLog(home, repo, 'session-blank', []);
+    await writeSessionLog(home, repo, 'session-archived', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    await writeProjcache(home, 'session-done', { cwd: repo, title: 'Vendor project-scope', todos: [{ content: 'a', status: 'completed' }] });
+
+    const item = (id, cwd, extra = {}) => ({ sessionId: id, updatedAt: t, running: false, blank: false, cwd, projections: { values: { title: extra.title ?? null } }, ...extra });
+    const host = fakeHost({
+      workspaces: [
+        { id: 'w1', path: repo, title: 'DSH-Slate', sessionIds: ['session-done', 'session-fail', 'session-machine', 'session-sub', 'session-blank', 'session-archived'] },
+        { id: 'w2', record: { path: other, title: 'Other', sessionIds: ['session-killed', 'session-err'] } },
+        { id: 'w3', path: homeDir, title: 'home', sessionIds: ['session-home'] },
+      ],
+      list: [
+        item('session-done', repo, { title: 'Vendor project-scope' }),
+        item('session-fail', repo),
+        item('session-killed', other),
+        item('session-err', other, { title: 'Fix login' }),
+        item('session-home', homeDir),
+        item('session-machine', repo),
+        item('session-sub', repo, { origin: 'subagent' }),
+        item('session-blank', repo, { blank: true }),
+      ],
+      archived: ['session-archived'],
+    });
+    const engine = engineFor(host, home);
+    engine.identity = engine.identity; // resolver honours homeDir only through vendor rules
+    await engine.reconciler.run();
+    const snap = engine.hub.current();
+    const byId = Object.fromEntries(snap.sessions.map((s) => [s.id, s]));
+
+    assert.deepEqual(Object.keys(byId).sort(), ['session-done', 'session-err', 'session-fail', 'session-home', 'session-killed']);
+    assert.equal(byId['session-done'].state, 'done');
+    assert.equal(byId['session-done'].title, 'Vendor project-scope');
+    assert.deepEqual(byId['session-done'].line2, { kind: 'evidence', text: '55/55 PASS · npm test' });
+    assert.equal(byId['session-done'].branch, 'feat/x');
+    assert.equal(byId['session-fail'].state, 'failing');
+    assert.deepEqual(byId['session-fail'].line2, { kind: 'failing', text: 'exit 1 · npm test' });
+    assert.equal(byId['session-killed'].state, 'interrupted');
+    assert.equal(byId['session-err'].state, 'error');
+    assert.deepEqual(byId['session-err'].line2, { kind: 'error', text: '429 rate limited' });
+    assert.equal(byId['session-fail'].title, '', 'no title known → empty, Client shows 会话 <短ID>');
+
+    const slate = snap.projects.find((p) => p.name === 'dsh-slate');
+    assert.ok(slate, 'origin project name is lower-cased like the Mem0 chip');
+    assert.equal(slate.kind, 'git');
+    assert.deepEqual(slate.counts, { attention: 1, running: 0, done: 1 });
+    assert.equal(byId['session-done'].projectId, slate.projectId);
+    assert.notEqual(byId['session-killed'].projectId, slate.projectId);
+
+    // Contract: every key the snapshot uses exists in the fixture (M3 / M4 build on it).
+    const keys = (o) => Object.keys(o).filter((k) => k !== '$comment').sort();
+    assert.deepEqual(keys(snap), keys(fixture));
+    assert.deepEqual(keys(snap.settings), keys(fixture.settings));
+    assert.deepEqual(keys(snap.capabilities), keys(fixture.capabilities));
+    for (const p of snap.projects) assert.deepEqual(keys(p), keys(fixture.projects[0]));
+    const fixtureSessionKeys = new Set(fixture.sessions.flatMap((s) => Object.keys(s)));
+    for (const s of snap.sessions) for (const k of Object.keys(s)) assert.ok(fixtureSessionKeys.has(k), `session key ${k}`);
+    assert.equal(snap.capabilities.coldHistory, true);
+    assert.equal(snap.capabilities.dispatch, true);
+    assert.equal(snap.capabilities.strata, false);
+    assert.equal(snap.v, 3);
+
+    const text = JSON.stringify(snap);
+    assert.equal(text.includes(home), false, 'no absolute path in the snapshot');
+    assert.ok(Buffer.byteLength(text) <= 64 * 1024);
+    engine.dispose();
+  });
+});
+
+test('reconcile: home is unassigned, legacy goals migrate, unchanged fingerprints skip decoding, appended logs re-decode', async () => {
+  await withHome(async (home) => {
+    const repo = join(home, 'repos', 'App');
+    await mkdir(repo, { recursive: true });
+    const t = T_OLD;
+    const file = await writeSessionLog(home, repo, 'session-a', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    // A 0.1.2 (v1) legacy record for this workspace with a manual goal.
+    const legacyDir = join(home, 'storages', 'dsh-slate', 'projects');
+    await mkdir(legacyDir, { recursive: true });
+    const legacyFile = join(legacyDir, `${workspaceKey(canonicalizeWorkspacePath(repo))}.json`);
+    const legacyRaw = JSON.stringify({ schemaVersion: 1, workspacePath: repo, goal: 'Ship 1.0', acceptanceCriteria: ['tests green'], manualOverrides: { goal: true }, updatedAt: '2026-01-01T00:00:00.000Z' });
+    await writeFile(legacyFile, legacyRaw);
+    const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ['session-a'] }], list: [{ sessionId: 'session-a', updatedAt: t, cwd: repo, projections: { values: { title: 'A' } } }] });
+    const engine = engineFor(host, home);
+    await engine.reconciler.run();
+    let snap = engine.hub.current();
+    const project = snap.projects[0];
+    assert.deepEqual(project.goal, { text: 'Ship 1.0', criteria: ['tests green'] });
+    assert.equal(project.revision, 1);
+    assert.equal(await readFile(legacyFile, 'utf8'), legacyRaw, 'legacy file untouched');
+
+    const decodes = engine.reconciler.stats.decodes;
+    await engine.reconciler.run();
+    assert.equal(engine.reconciler.stats.decodes, decodes, 'fingerprint unchanged → no decode');
+
+    await appendSessionEvents(file, [ev.turnStart(2, Date.now()), ev.bash('c', 'npm test', Date.now())]);
+    await engine.reconciler.run();
+    assert.equal(engine.reconciler.stats.decodes, decodes + 1);
+    snap = engine.hub.current();
+    assert.equal(snap.sessions[0].state, 'running', 'a turn started seconds ago in another process');
+    engine.dispose();
+  });
+});
+
+test('live track: event → pushed snapshot within the 250 ms coalescing window (AC-02 ≤ 1 s); whitelist, pending poll, next-tick changes', async () => {
+  await withHome(async (home) => {
+    const repo = join(home, 'repos', 'Live');
+    await mkdir(repo, { recursive: true });
+    const session = { id: 'session-live', header: { cwd: repo } };
+    let summaryCalls = 0;
+    const host = fakeHost({
+      live: [session],
+      workspaces: [{ id: 'w', path: repo, sessionIds: ['session-live'] }],
+      list: [{ sessionId: 'session-live', updatedAt: Date.now(), cwd: repo, running: true, projections: { values: { title: 'Live one' } } }],
+      services: {
+        workspaceChanges: {
+          summary: (sid, seq) => {
+            summaryCalls += 1;
+            return { turn: 1, cwd: repo, files: [{ path: 'src/a.js', added: 3, deleted: 1 }, { path: `${repo}/abs.txt` }], total: 2, added: 3, deleted: 1 };
+          },
+        },
+      },
+    });
+    const engine = engineFor(host, home);
+    await engine.reconciler.run();
+    const pushes = [];
+    engine.hub.subscribe((s) => pushes.push(s));
+    const states = () => pushes.map((s) => s.sessions.find((x) => x.id === 'session-live')?.state);
+
+    const t0 = Date.now();
+    engine.tracker.handleEvent(session, ev.turnStart(1, Date.now()));
+    await sleep(320);
+    assert.equal(states().at(-1), 'running');
+    assert.ok(Date.now() - t0 < 1000);
+
+    engine.tracker.handleEvent(session, ev.chunk());
+    const before = engine.tracker.stats.handled;
+    engine.tracker.handleEvent(session, { type: 'text/delta', data: {} });
+    assert.equal(engine.tracker.stats.handled, before, 'non-whitelisted events return at the first line');
+
+    engine.tracker.handleEvent(session, ev.changes(1));
+    assert.equal(summaryCalls, 0, 'summary is not read synchronously (P5)');
+    await sleep(5);
+    assert.equal(summaryCalls, 1);
+    const detail = await engine.endpoints.getSessionDetail({ sessionId: 'session-live' });
+    assert.deepEqual(detail.changes, { total: 2, added: 3, deleted: 1, top: ['src/a.js'] }, 'absolute paths dropped');
+
+    host.state.pending = [{ event: 'user-questions/request', agentId: 'session-live' }];
+    assert.equal(engine.tracker.isPolling(), true, 'polling while running');
+    engine.tracker.pollPending();
+    await sleep(300);
+    assert.equal(states().at(-1), 'question');
+    host.state.pending = [];
+    engine.tracker.pollPending();
+    engine.tracker.handleEvent(session, ev.turnEnd({ kind: 'completed' }));
+    await sleep(300);
+    assert.equal(states().at(-1), 'done');
+    const revs = pushes.map((s) => s.revision);
+    assert.deepEqual(revs, [...new Set(revs)].sort((a, b) => a - b), 'revisions strictly increase, none repeated');
+    engine.dispose();
+  });
+});
+
+test('scheduler (AC-04): timed runs only while visible, immediate run on becoming visible, none in manual mode', async () => {
+  let runs = 0;
+  const reconciler = { run: async () => { runs += 1; return { backlog: 0 }; } };
+  const presence = createPresence();
+  let settings = { refreshSeconds: 0.05 };
+  const scheduler = createScheduler({ reconciler, presence, getSettings: () => settings });
+  scheduler.start();
+  await sleep(20);
+  assert.equal(runs, 1, 'start-up run');
+  await sleep(200);
+  assert.equal(runs, 1, 'no window visible → no timed runs');
+  presence.set('client-a', true);
+  await sleep(10);
+  assert.equal(runs, 2, 'becoming visible after more than one period runs immediately');
+  await sleep(200);
+  assert.ok(runs >= 4, `timed runs while visible (${runs})`);
+  presence.set('client-a', false);
+  const hiddenAt = runs;
+  await sleep(200);
+  assert.ok(runs <= hiddenAt + 1, 'hidden → timer stops');
+  settings = { refreshSeconds: 0 };
+  presence.set('client-a', true);
+  scheduler.reschedule();
+  const manualAt = runs;
+  await sleep(200);
+  assert.equal(scheduler.hasTimer(), false, 'manual mode has no timer');
+  assert.ok(runs <= manualAt + 1);
+  await scheduler.refreshNow();
+  assert.ok(runs >= manualAt + 1);
+  scheduler.dispose();
+});
+
+test('cold decode budget: ≤ 20 per cycle, backlog drained by follow-up cycles', async () => {
+  await withHome(async (home) => {
+    const repo = join(home, 'repos', 'Many');
+    await mkdir(repo, { recursive: true });
+    const ids = [];
+    for (let i = 0; i < 45; i += 1) {
+      const id = `session-${String(i).padStart(3, '0')}`;
+      ids.push(id);
+      await writeSessionLog(home, repo, id, [ev.turnStart(1, T_OLD), ev.turnEnd({ kind: 'completed' }, T_OLD)]);
+    }
+    const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ids }], list: ids.map((id) => ({ sessionId: id, updatedAt: T_OLD, cwd: repo, projections: { values: {} } })) });
+    const engine = engineFor(host, home);
+    const r1 = await engine.reconciler.run();
+    assert.equal(engine.reconciler.stats.decodes, 20);
+    assert.equal(r1.backlog, 25);
+    await engine.reconciler.run();
+    await engine.reconciler.run();
+    assert.equal(engine.reconciler.stats.decodes, 45);
+    assert.equal(engine.hub.current().sessions.filter((s) => s.state === 'done').length, 45);
+    engine.dispose();
+  });
+});
+
+test('AC-22 budgets: live events p99 < 1 ms, reconcile CPU median ≤ 30 ms at 200 cached sessions, 500-session cold start ≤ 2 s, snapshot ≤ 64 KiB', async () => {
+  await withHome(async (home) => {
+    const ws = [];
+    for (let p = 0; p < 30; p += 1) {
+      const dir = join(home, 'repos', `proj-${p}`);
+      await mkdir(dir, { recursive: true });
+      ws.push(dir);
+    }
+    const ids = [];
+    const list = [];
+    for (let i = 0; i < 500; i += 1) {
+      const id = `session-${String(i).padStart(4, '0')}`;
+      const cwd = ws[i % ws.length];
+      ids.push(id);
+      const t = Date.now() - (i + 1) * 60 * 1000;
+      await writeSessionLog(home, cwd, id, [ev.user(`Task ${i} 中英混排的超长标题 with a long English tail to stress trimming`, 'user', t), ev.turnStart(1, t), ev.bash('c', 'npm test', t), ev.result('c', '# pass 9\n# fail 0\n[exit code: 0]', { time: t }), ev.turnEnd({ kind: i % 7 === 0 ? 'error' : 'completed', error: { message: 'boom' } }, t)]);
+      list.push({ sessionId: id, updatedAt: t, cwd, projections: { values: { title: `会话标题 ${i} — a deliberately long mixed-language title for the 64 KiB budget` } } });
+    }
+    const workspaces = ws.map((path, k) => ({ id: `w${k}`, path, sessionIds: ids.filter((_, i) => i % ws.length === k) }));
+    const host = fakeHost({ workspaces, list });
+    const engine = engineFor(host, home);
+    engine.reconciler.stats.decodes = 0;
+    // Cold start: drain the backlog the way the scheduler does (back-to-back cycles).
+    const t0 = Date.now();
+    let r;
+    do r = await engine.reconciler.run(); while (r.backlog > 0);
+    const coldMs = Date.now() - t0;
+    assert.ok(coldMs <= 2000, `500-session cold start took ${coldMs} ms`);
+    assert.equal(engine.reconciler.stats.decodes, 500);
+
+    const snap = engine.hub.current();
+    const bytes = Buffer.byteLength(JSON.stringify(snap));
+    assert.ok(bytes <= 64 * 1024, `snapshot ${bytes} bytes`);
+    assert.equal(snap.truncated, true);
+    assert.ok(snap.sessions.some((s) => s.state === 'error'), 'attention sessions survive trimming');
+
+    // 200 cached sessions: reconcile CPU median
+    host.state.list = list.slice(0, 200);
+    host.state.workspaces = workspaces.map((w) => ({ ...w, sessionIds: w.sessionIds.filter((id) => host.state.list.some((x) => x.sessionId === id)) }));
+    await engine.reconciler.run();
+    const cpu = [];
+    for (let i = 0; i < 7; i += 1) {
+      await engine.reconciler.run();
+      cpu.push(engine.reconciler.stats.lastCpuMs);
+    }
+    cpu.sort((a, b) => a - b);
+    assert.ok(cpu[3] <= 30, `reconcile CPU median ${cpu[3]} ms`);
+
+    // Live events over 200 sessions: p99 < 1 ms
+    const times = [];
+    const sessions = ids.slice(0, 200).map((id, i) => ({ id, header: { cwd: ws[i % ws.length] } }));
+    for (let round = 0; round < 10; round += 1) {
+      for (const s of sessions) {
+        const events = [ev.turnStart(round + 1), ev.bash(`c${round}`, 'npm test'), ev.result(`c${round}`, '[exit code: 0]'), ev.turnEnd()];
+        for (const e of events) {
+          const a = process.hrtime.bigint();
+          engine.tracker.handleEvent(s, e);
+          times.push(Number(process.hrtime.bigint() - a) / 1e6);
+        }
+      }
+    }
+    times.sort((a, b) => a - b);
+    const p99 = times[Math.floor(times.length * 0.99)];
+    assert.ok(p99 < 1, `live p99 ${p99.toFixed(3)} ms`);
+    engine.dispose();
+  });
+});

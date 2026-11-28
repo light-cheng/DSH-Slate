@@ -49,6 +49,7 @@ export function createEmptySnapshot(options = {}) {
  * @property {() => object} [getSnapshot] current snapshot (default: empty placeholder)
  * @property {(listener: (snapshot: object) => void) => () => void} [subscribe] snapshot push feed for SSE
  * @property {Record<string, (payload: object, meta: { request?: Request }) => Promise<unknown> | unknown>} [extraEndpoints]
+ * @property {(clientId: string) => (() => void) | void} [onSseOpen] presence hook: an SSE stream counts as a visible client until it closes
  */
 
 /**
@@ -131,6 +132,13 @@ export function registerRpc(connCtx, deps) {
         async fetch(request) {
           const encoder = new TextEncoder();
           let cleanup = null;
+          let clientId = '';
+          try {
+            clientId = new URL(request.url, 'http://localhost').searchParams.get('clientId') || '';
+          } catch {
+            clientId = '';
+          }
+          if (!/^[A-Za-z0-9_-]{1,100}$/.test(clientId)) clientId = '';
 
           const stream = new ReadableStream({
             start(controller) {
@@ -160,6 +168,12 @@ export function registerRpc(connCtx, deps) {
               } catch {
                 unsubscribe = () => {};
               }
+              let closePresence = () => {};
+              try {
+                closePresence = deps?.onSseOpen?.(clientId) || (() => {});
+              } catch {
+                closePresence = () => {};
+              }
 
               const heartbeat = setInterval(() => {
                 if (closed) return;
@@ -179,6 +193,11 @@ export function registerRpc(connCtx, deps) {
                   unsubscribe();
                 } catch {
                   // Ignore unsubscribe errors.
+                }
+                try {
+                  closePresence();
+                } catch {
+                  // Ignore presence errors.
                 }
               };
 
@@ -210,4 +229,270 @@ export function registerRpc(connCtx, deps) {
       }),
     'dsh-slate: authenticated SSE feed'
   );
+}
+
+// ---------------------------------------------------------------------------
+// M2: the §5.2 endpoint table on top of the collection engine
+// ---------------------------------------------------------------------------
+
+export const REFRESH_MIN_INTERVAL_MS = 3000;
+export const BRIEF_MAX_CHARS = 2000;
+
+function rpcError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+const isoOf = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
+
+/**
+ * Endpoints of §5.2 beyond the M1 built-ins. Every handler validates ids against the
+ * SessionIndex: a client never passes a path, and an id that is unknown, filtered or
+ * belongs to another session is refused.
+ * @param {{
+ *   ctx: object,
+ *   store: object,
+ *   index: ReturnType<import('./tracker.js').createSessionIndex>,
+ *   outputs: ReturnType<import('./tracker.js').createOutputRing>,
+ *   coldlog: ReturnType<import('./coldlog.js').createColdLog>,
+ *   projects: Map<string, object>,
+ *   hub: ReturnType<import('./snapshot.js').createSnapshotHub>,
+ *   presence: ReturnType<import('./reconcile.js').createPresence>,
+ *   refreshNow: () => Promise<unknown>,
+ *   getSettings: () => object,
+ *   dispatch?: { triggerFixSession: Function, triggerTaskSession: Function, buildFixSessionPrompt: Function, buildTaskSessionPrompt: Function, formatOutputExcerpt: Function },
+ *   redact: (text: string) => string,
+ *   redactBlock: (text: string, maxBytes: number) => { content: string, bytes: number, truncated: boolean },
+ *   effectiveState: (rec: object) => string,
+ *   now?: () => number,
+ * }} engine
+ */
+export function createEngineEndpoints(engine) {
+  const now = engine.now || Date.now;
+  const lastRefresh = new Map();
+
+  function requireSession(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
+      throw rpcError('slate/invalid-params', 'sessionId is required');
+    }
+    const rec = engine.index.get(sessionId);
+    if (!rec || rec.hidden || !rec.projectId) throw rpcError('slate/session-not-found', 'Unknown session');
+    return rec;
+  }
+
+  function requireProject(projectId) {
+    if (typeof projectId !== 'string' || !/^p[0-9a-f]{16}$/.test(projectId)) {
+      throw rpcError('slate/invalid-project', 'Unknown project');
+    }
+    let seen = false;
+    for (const rec of engine.index.values()) {
+      if (!rec.hidden && rec.projectId === projectId) {
+        seen = true;
+        break;
+      }
+    }
+    if (!seen) throw rpcError('slate/invalid-project', 'Unknown project');
+    return engine.projects.get(projectId) || { name: '', kind: 'cwd', goal: null, revision: 0 };
+  }
+
+  function projectFragment(projectId) {
+    const snap = engine.hub.current();
+    const fromSnap = snap?.projects?.find((p) => p.projectId === projectId);
+    const meta = engine.projects.get(projectId) || {};
+    return {
+      revision: snap?.revision ?? 0,
+      project: {
+        ...(fromSnap || { projectId, name: meta.name || '', kind: meta.kind || 'cwd', background: null, counts: { attention: 0, running: 0, done: 0 } }),
+        goal: meta.goal ? { text: meta.goal.text, criteria: Array.isArray(meta.goal.criteria) ? meta.goal.criteria : [] } : null,
+        revision: meta.revision ?? 0,
+      },
+    };
+  }
+
+  function findEvidence(rec, evidenceId) {
+    if (typeof evidenceId !== 'string' || !/^e[0-9a-f]{16}$/.test(evidenceId)) {
+      throw rpcError('slate/invalid-params', 'evidenceId is invalid');
+    }
+    const ev = rec.evidence.find((e) => e.id === evidenceId);
+    if (!ev) throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
+    return ev;
+  }
+
+  async function outputOf(rec, ev) {
+    const ring = engine.outputs.get(ev.id);
+    if (ring && ring.sessionId === rec.id) return { content: ring.content, bytes: ring.bytes, truncated: ring.truncated };
+    if (typeof ev.output === 'string') {
+      return { content: ev.output, bytes: Buffer.byteLength(ev.output, 'utf8'), truncated: false };
+    }
+    if (!rec.logPath || !engine.coldlog.available) throw rpcError('slate/output-unavailable', 'Output is not available');
+    const found = await engine.coldlog.findToolResult(rec.logPath, ev.callId);
+    if (!found.found) throw rpcError('slate/output-unavailable', 'Output is not available');
+    const content = found.event?.data?.message?.content;
+    const text = typeof content === 'string'
+      ? content
+      : (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => String(b.text || '')).join('\n') : '');
+    return engine.redactBlock(text, 64 * 1024);
+  }
+
+  async function updateGoal(projectId, run) {
+    try {
+      const state = await run();
+      const prev = engine.projects.get(projectId) || {};
+      engine.projects.set(projectId, { ...prev, goal: state?.goal || null, revision: state?.revision ?? prev.revision ?? 0 });
+    } catch (error) {
+      if (error?.code === 'slate/conflict') {
+        try {
+          const fresh = await engine.store.readProject(projectId);
+          const prev = engine.projects.get(projectId) || {};
+          engine.projects.set(projectId, { ...prev, goal: fresh?.goal || null, revision: fresh?.revision ?? 0 });
+          engine.hub.markDirty();
+        } catch {
+          // keep the old view
+        }
+      }
+      throw error;
+    }
+    engine.hub.markDirty();
+    engine.hub.flushNow?.();
+    return projectFragment(projectId);
+  }
+
+  return {
+    getSnapshot: () => engine.hub.current(),
+
+    getSessionDetail(payload) {
+      const rec = requireSession(payload.sessionId);
+      const out = {
+        evidence: rec.evidence.slice().reverse().map((e) => ({
+          id: e.id,
+          status: e.status,
+          exitCode: e.exitCode,
+          command: e.command,
+          summary: e.summary,
+          ...(e.counts ? { counts: e.counts } : {}),
+          at: isoOf(e.at),
+          source: e.source,
+        })),
+        folds: rec.folds.slice().reverse().map((f) => ({ tier: f.tier, topic: f.topic, at: isoOf(f.at) })),
+      };
+      if (rec.changes && rec.live) out.changes = { total: rec.changes.total, added: rec.changes.added, deleted: rec.changes.deleted, top: rec.changes.top.slice(0, 5) };
+      if (rec.todo) out.todo = { done: rec.todo.done, total: rec.todo.total, current: rec.todo.current, items: (rec.todo.items || []).slice(0, 8) };
+      if (rec.progress) out.lastReply = rec.progress;
+      return out;
+    },
+
+    async getEvidenceOutput(payload) {
+      const rec = requireSession(payload.sessionId);
+      const ev = findEvidence(rec, payload.evidenceId);
+      return outputOf(rec, ev);
+    },
+
+    async refresh(payload) {
+      const key = typeof payload.clientId === 'string' && payload.clientId ? payload.clientId.slice(0, 100) : 'default';
+      const t = now();
+      if (t - (lastRefresh.get(key) || 0) < REFRESH_MIN_INTERVAL_MS) return { accepted: false };
+      lastRefresh.set(key, t);
+      while (lastRefresh.size > 200) lastRefresh.delete(lastRefresh.keys().next().value);
+      await engine.refreshNow();
+      engine.hub.flushNow?.();
+      return { accepted: true };
+    },
+
+    presence(payload) {
+      if (typeof payload.clientId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(payload.clientId)) {
+        throw rpcError('slate/invalid-params', 'clientId is required');
+      }
+      engine.presence.set(payload.clientId, payload.visible !== false);
+      return {};
+    },
+
+    async setGoal(payload) {
+      const meta = requireProject(payload.projectId);
+      if (typeof payload.text !== 'string' || !payload.text.trim()) throw rpcError('slate/invalid-params', 'Goal text is required');
+      if (payload.criteria !== undefined && !Array.isArray(payload.criteria)) throw rpcError('slate/invalid-params', 'criteria must be a list');
+      const expectedRevision = Number.isInteger(payload.revision) ? payload.revision : undefined;
+      const kind = ['git', 'root', 'cwd'].includes(meta.kind) ? meta.kind : undefined;
+      return updateGoal(payload.projectId, () => engine.store.setGoal(
+        payload.projectId,
+        { text: payload.text, criteria: payload.criteria },
+        { expectedRevision, name: meta.name || undefined, kind }
+      ));
+    },
+
+    async clearGoal(payload) {
+      requireProject(payload.projectId);
+      const expectedRevision = Number.isInteger(payload.revision) ? payload.revision : undefined;
+      return updateGoal(payload.projectId, () => engine.store.clearGoal(payload.projectId, { expectedRevision }));
+    },
+
+    async dispatchFix(payload) {
+      const rec = requireSession(payload.sessionId);
+      const d = engine.dispatch;
+      if (!d) throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+      let ev = null;
+      if (payload.evidenceId !== undefined && payload.evidenceId !== null && payload.evidenceId !== '') ev = findEvidence(rec, payload.evidenceId);
+      else ev = [...rec.evidence].reverse().find((e) => e.status === 'failed') || null;
+      let excerpt = '';
+      if (ev) {
+        try {
+          excerpt = (await outputOf(rec, ev)).content;
+        } catch {
+          excerpt = ev.summary || '';
+        }
+      }
+      const workspacePath = rec.workspacePath || rec.cwd;
+      if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
+      const goal = engine.projects.get(rec.projectId)?.goal?.text || '';
+      const prompt = engine.redact(d.buildFixSessionPrompt({
+        command: ev?.command || '',
+        exitCode: ev?.exitCode ?? null,
+        summary: ev ? ev.summary : (rec.error?.message || ''),
+        outputExcerpt: d.formatOutputExcerpt(engine.redact(excerpt)),
+        goal,
+      }));
+      const result = await d.triggerFixSession(engine.ctx, { workspacePath, sessionId: rec.id, prompt });
+      return { sessionId: result.sessionId };
+    },
+
+    async dispatchSession(payload) {
+      const meta = requireProject(payload.projectId);
+      const d = engine.dispatch;
+      if (!d) throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+      const brief = typeof payload.brief === 'string' ? payload.brief.trim() : '';
+      if (!brief) throw rpcError('slate/invalid-params', 'brief is required');
+      if (Array.from(brief).length > BRIEF_MAX_CHARS) throw rpcError('slate/invalid-params', 'brief is too long');
+      let target = null;
+      if (payload.targetSessionId !== undefined && payload.targetSessionId !== null && payload.targetSessionId !== '') {
+        target = requireSession(payload.targetSessionId);
+        if (target.projectId !== payload.projectId) throw rpcError('slate/session-workspace-mismatch', 'Target session belongs to another project');
+        const state = engine.effectiveState(target);
+        if (state !== 'idle' && state !== 'done') throw rpcError('slate/session-busy', 'Target session is not idle');
+      }
+      let anchor = target;
+      if (!anchor) {
+        const candidates = [...engine.index.values()].filter((r) => !r.hidden && r.projectId === payload.projectId && (r.workspacePath || r.cwd));
+        candidates.sort((a, b) => (Number(b.live) - Number(a.live)) || (engine.index.activityOf(b) - engine.index.activityOf(a)));
+        anchor = candidates[0] || null;
+      }
+      const workspacePath = anchor ? (anchor.workspacePath || anchor.cwd) : '';
+      if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
+      const prompt = engine.redact(d.buildTaskSessionPrompt({
+        brief: engine.redact(brief),
+        goal: meta.goal?.text || '',
+        criteria: Array.isArray(meta.goal?.criteria) ? meta.goal.criteria : [],
+      }));
+      const result = await d.triggerTaskSession(engine.ctx, {
+        workspacePath,
+        sessionId: anchor?.id || '',
+        prompt,
+        targetSessionId: target ? target.id : '',
+      });
+      return { sessionId: result.sessionId, reused: Boolean(result.reused) };
+    },
+
+    saveMilestone() {
+      throw rpcError('slate/unavailable', 'Saving to memory is not available yet');
+    },
+  };
 }

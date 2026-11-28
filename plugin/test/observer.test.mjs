@@ -295,3 +295,59 @@ test('evidence: exit-code protocol (M0 [exit code: N]), abort, masking and pure 
   assert.equal(pairs[0].exitCode, 2);
   assert.deepEqual(extractShellPairs(undefined), []);
 });
+
+// ---------------------------------------------------------------------------
+// M2: counts recognition and the synchronous live-track pairer (SPEC §2.8)
+// ---------------------------------------------------------------------------
+import { parseTestCounts } from '../src/evidence.js';
+import { classifyExecution, createShellPairer, isAbortedToolResult } from '../src/observer.js';
+
+test('parseTestCounts recognises common runner tallies, else null', () => {
+  const cases = [
+    ['55/55 passed', { passed: 55, total: 55 }],
+    ['12 / 14 tests passed', { passed: 12, total: 14 }],
+    ['Tests:       1 failed, 54 passed, 55 total', { passed: 54, total: 55 }],
+    ['Tests: 9 passed, 9 total', { passed: 9, total: 9 }],
+    [' Tests  2 failed | 40 passed (42)', { passed: 40, total: 42 }],
+    ['ℹ tests 56\nℹ pass 55\nℹ fail 1', { passed: 55, total: 56 }],
+    ['# tests 3\n# pass 3\n# fail 0', { passed: 3, total: 3 }],
+    ['  14 passing (2s)\n  2 failing', { passed: 14, total: 16 }],
+    ['==== 2 failed, 30 passed in 1.2s ====', { passed: 30, total: 32 }],
+    ['======= 7 passed in 0.5s =======', { passed: 7, total: 7 }],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseTestCounts(text), expected, text);
+  for (const text of ['', 'build ok', 'passed the salt', '[exit code: 0]']) assert.equal(parseTestCounts(text), null, text);
+});
+
+test('createShellPairer: M0 result shapes, LRU 200, session cleanup, evidence verdicts', () => {
+  const pairer = createShellPairer();
+  const call = (id, command) => ({ callId: id, name: 'bash', arguments: JSON.stringify({ command }) });
+  const result = (id, text, isError = false) => ({ message: { toolCallId: id, source: { kind: 'tool', callId: id }, content: [{ type: 'text', text }], isError } });
+
+  assert.equal(pairer.onCall('s', call('a', 'npm test')), true);
+  const failed = pairer.onResult('s', result('a', '[stderr]\nnpm ERR! Test failed\n[exit code: 1]'));
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.exitCode, 1);
+  assert.equal(failed.evidence, true);
+  assert.equal(failed.interesting, true);
+  assert.equal(pairer.onResult('s', result('a', 'again')), null, 'one result per call');
+
+  pairer.onCall('s', call('b', 'npm test'));
+  const aborted = pairer.onResult('s', result('b', 'Error: tool call aborted', true));
+  assert.equal(aborted.evidence, false);
+  assert.equal(isAbortedToolResult('Error: tool call aborted', true), true);
+  assert.equal(isAbortedToolResult('Error: tool call aborted', false), false);
+
+  assert.equal(pairer.onCall('s', { callId: 'x', name: 'read', arguments: '{}' }), false, 'non-shell tools are not tracked');
+  for (let i = 0; i < 250; i += 1) pairer.onCall('s', call(`c${i}`, 'npm test'));
+  assert.equal(pairer.size(), 200);
+  pairer.onCall('t', call('z', 'npm test'));
+  pairer.dropSession('s');
+  assert.equal(pairer.size(), 1);
+
+  assert.equal(classifyExecution('npm test', { status: 'masked' }), null);
+  assert.equal(classifyExecution('npm test', { status: 'running' }), null);
+  assert.equal(classifyExecution('ls nope', { status: 'failed' }), null);
+  assert.equal(classifyExecution('ls', { status: 'passed' }), null);
+  assert.deepEqual(classifyExecution('npm publish', { status: 'failed' }), { interesting: false });
+});
