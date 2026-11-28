@@ -117,7 +117,8 @@ for (const [rel, text] of gateSources) {
 }
 // X4 (dictionary part): banned UI words in zh/en dictionaries and locale metadata.
 // M4: add the one settings-page note key that may say "Token" to X4_TOKEN_ALLOWED_KEYS.
-const X4_TOKEN_ALLOWED_KEYS = new Set();
+// M4: the refresh note on the settings page is the plugin's only mention of tokens (SPEC §4.9.2).
+const X4_TOKEN_ALLOWED_KEYS = new Set(['settings.refreshHint']);
 const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
 const x4Entries = [
   ...Object.entries(zh).map(([k, v]) => [`zh:${k}`, k, v]),
@@ -132,6 +133,74 @@ for (const [label, key, value] of x4Entries) {
   if (/Token/i.test(value) && !X4_TOKEN_ALLOWED_KEYS.has(key)) gateFailures.push(`X4 ${label}: mentions Token`);
 }
 assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFailures.join('\n')}`);
+
+// ---- M4: Dock, settings page and icon gates (SPEC §4.8–§4.10, X10 / X11 static halves) ----
+{
+  const m4Failures = [];
+  const dockCss = await readFile(join(root, 'src', 'dock.css'), 'utf8');
+  const rules = [...dockCss.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
+  const dockRule = rules.find((r) => r.selector === '.slate-dock');
+  if (!dockRule) m4Failures.push('X10 dock.css: missing .slate-dock rule');
+  else {
+    if (!/border:\s*0\b/.test(dockRule.body)) m4Failures.push('X10 .slate-dock must have border: 0');
+    if (!/background:\s*transparent/.test(dockRule.body)) m4Failures.push('X10 .slate-dock must have a transparent background');
+    if (/font-weight/.test(dockRule.body)) m4Failures.push('X10 .slate-dock must not be bold');
+  }
+  // X5 / X10: the two ice-blue values only inside `.slate-glyph.is-success`; no other blue / green literals.
+  for (const r of rules) {
+    if (/#7dd3fc|#38bdf8/i.test(r.body) && !/\.slate-glyph\.is-success$/.test(r.selector)) m4Failures.push(`X5 dock.css: ice blue outside .slate-glyph.is-success (${r.selector})`);
+    for (const hex of r.body.match(/#[0-9a-f]{3,8}\b/gi) || []) {
+      if (/^#(?:7dd3fc|38bdf8)$/i.test(hex)) continue;
+      m4Failures.push(`X5 dock.css: colour literal ${hex} in ${r.selector} (host tokens only)`);
+    }
+    if (/gradient\(/i.test(r.body)) m4Failures.push(`X11 dock.css: gradient in ${r.selector}`);
+  }
+  // X10: short lines obey the length limits and never name the product.
+  const widthOf = (text) => [...text].reduce((sum, ch) => sum + (/[　-鿿＀-￯]/.test(ch) ? 1 : 0.5), 0);
+  const cjkOf = (text) => [...text].filter((ch) => /[　-鿿＀-￯]/.test(ch)).length;
+  for (const key of Object.keys(zh).filter((k) => k.startsWith('dock.short.'))) {
+    const z = zh[key].replace('{n}', '999');
+    const e = en[key].replace('{n}', '999');
+    if (cjkOf(z) > 12 || widthOf(z) > 12) m4Failures.push(`X10 zh:${key} too wide: ${z}`);
+    if ([...e].length > 16) m4Failures.push(`X10 en:${key} longer than 16: ${e}`);
+    if (/slate/i.test(z) || /slate/i.test(e)) m4Failures.push(`X10 ${key}: short line names the product`);
+  }
+  // X11: settings page has no hero, gradient, header icon, internal key names, version or width setting.
+  const page = await readFile(join(root, 'src', 'settings-page.js'), 'utf8');
+  if (/h\(\s*'img'|SlateGlyph|ICON_(?:DARK|LIGHT)_DATA_URL/.test(page)) m4Failures.push('X11 settings page: image or icon in the page');
+  if (/hero|gradient/i.test(page)) m4Failures.push('X11 settings page: hero or gradient');
+  if (/pkg\.version|\.version\b|rightbar|Width/i.test(page)) m4Failures.push('X11 settings page: version or width setting');
+  const settingsKeys = ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory'];
+  for (const [lang, dict] of [['zh', zh], ['en', en]]) {
+    for (const [key, value] of Object.entries(dict)) {
+      if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;
+      if (settingsKeys.some((k) => value.includes(k))) m4Failures.push(`X11 ${lang}:${key} shows an internal key name`);
+      if (/\b\d+\.\d+\.\d+\b|\bv\d/.test(value)) m4Failures.push(`X11 ${lang}:${key} shows a version`);
+    }
+  }
+  // §4.11: no implementation jargon in Dock / settings copy (Token only in the allowed note).
+  const JARGON = [/状态机/, /对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
+  for (const [lang, dict] of [['zh', zh], ['en', en]]) {
+    for (const [key, value] of Object.entries(dict)) {
+      if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;
+      for (const re of JARGON) if (re.test(value)) m4Failures.push(`§4.11 ${lang}:${key} matches ${re}`);
+    }
+  }
+  // FR-20: S1 icon assets and package files.
+  const iconSvg = await readFile(join(root, 'icon.svg'), 'utf8');
+  if (!/viewBox="0 0 64 64"/.test(iconSvg) || !/#dbeafe/i.test(iconSvg) || !/#1e3a5f/i.test(iconSvg)) m4Failures.push('FR-20 icon.svg is not the S1 card icon');
+  if (!pkg.files.includes('icon.svg')) m4Failures.push('FR-20 package.json files must include icon.svg');
+  if (pkg.exports?.['./icon'] !== './icon.png') m4Failures.push('FR-20 exports["./icon"] must stay ./icon.png');
+  const pngSize = (buf) => [buf.readUInt32BE(16), buf.readUInt32BE(20)];
+  for (const rel of ['icon.png', 'assets/icon-light.png', 'assets/icon-dark.png', 'assets/tab-icon-light.png', 'assets/tab-icon-dark.png']) {
+    const [w, hgt] = pngSize(await readFile(join(root, rel)));
+    if (w !== hgt || w < 36) m4Failures.push(`FR-20 ${rel}: unexpected size ${w}x${hgt}`);
+  }
+  if (!builtClient.includes("name: 'conversation.composer.dock', id: DOCK_SLOT_ID, order: 0")) m4Failures.push('FR-15 dock slot must register with order 0');
+  if (!builtClient.includes("name: 'plugins.bundle.config', key: DOCK_PKG")) m4Failures.push('FR-16 settings page must register on plugins.bundle.config');
+  if ((builtClient.match(/new EventSource\(/g) || []).length !== 1) m4Failures.push('FR-17 the bundle must open exactly one EventSource');
+  assert.deepEqual(m4Failures, [], `M4 gates failed:\n${m4Failures.join('\n')}`);
+}
 
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))
@@ -148,4 +217,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X6 over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X6 + M4 X10/X11-static over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

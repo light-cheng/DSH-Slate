@@ -1,0 +1,271 @@
+/* Composer Dock UI (SPEC §4.8) and the S1 glyph (§4.10).
+ *
+ * Client-only script fragment. scripts/build.mjs places it, together with
+ * src/dock-model.js and src/settings-page.js, inside one closure after
+ * src/client.js, so `React`, `h` and `SLATE_I18N` come from the bundle scope and
+ * the dock-model functions are in scope. It is never imported by Node.
+ *
+ * Data: the module-level snapshot feed from client.js (one SSE per window),
+ * passed in as `feed`. The dock never opens its own stream.
+ */
+
+const DOCK_TYPE_ID = 'dsh-slate';
+const DOCK_PKG = '@lightcheng/dsh-slate';
+const DOCK_SLOT_ID = 'dsh-slate-status';
+const DOCK_LOCALE_NS = 'dsh-slate.dock';
+
+/**
+ * Window-wide "recent" list for the hover card (§4.8): newest first, ≤ 5,
+ * Client memory only, so a reload or a DSH restart clears it.
+ */
+const dockRecentMemory = { list: [], keys: new Set(), listeners: new Set() };
+
+function dockRememberTrigger(trigger) {
+  const key = `${trigger.kind}|${trigger.sessionId || (trigger.members || []).map((m) => m.sessionId).join(',')}|${trigger.at}`;
+  // Two docks (two composers) seeing the same change write it once.
+  if (dockRecentMemory.keys.has(key)) return;
+  dockRecentMemory.keys.add(key);
+  if (dockRecentMemory.keys.size > 200) dockRecentMemory.keys = new Set([...dockRecentMemory.keys].slice(-50));
+  dockRecentMemory.list = dockPushRecent(dockRecentMemory.list, trigger);
+  for (const fn of [...dockRecentMemory.listeners]) {
+    try {
+      fn();
+    } catch {
+      // Isolate subscriber errors.
+    }
+  }
+}
+
+/** The 18px S1 glyph: three tracks and a pulse node, `fill="currentColor"`. */
+function SlateGlyph({ className = 'slate-glyph', success = false, running = false, state } = {}) {
+  const cls = [className, success ? 'is-success' : '', running ? 'is-running' : '', state === 'unavailable' ? 'is-unavailable' : '']
+    .filter(Boolean)
+    .join(' ');
+  return h(
+    'svg',
+    { className: cls, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
+    h('rect', { x: 5, y: 7, width: 22, height: 3.2, rx: 1.6, opacity: 0.34 }),
+    h('rect', { x: 5, y: 14.4, width: 14, height: 3.2, rx: 1.6, opacity: 0.72 }),
+    h('circle', { className: 'slate-pulse', cx: 24.5, cy: 16, r: 2.4 }),
+    h('rect', { x: 5, y: 21.8, width: 18, height: 3.2, rx: 1.6 })
+  );
+}
+
+function useDockLocale(getLocale, subscribeLocale) {
+  const [locale, setLocale] = React.useState(() => (getLocale ? getLocale() : 'zh'));
+  React.useEffect(() => {
+    if (!getLocale || !subscribeLocale) return undefined;
+    setLocale(getLocale());
+    return subscribeLocale((next) => setLocale(next));
+  }, [getLocale, subscribeLocale]);
+  return locale;
+}
+
+function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, sessionId }) {
+  const locale = useDockLocale(getLocale, subscribeLocale);
+  const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
+  const tRef = React.useRef(t);
+  tRef.current = t;
+  const [feedState, setFeedState] = React.useState(() => feed.getState());
+  const [dwell, setDwell] = React.useState(null);
+  const [lastTrigger, setLastTrigger] = React.useState(null);
+  const [flashUntil, setFlashUntil] = React.useState(0);
+  const [announce, setAnnounce] = React.useState('');
+  const [recent, setRecent] = React.useState(() => dockRecentMemory.list);
+  const [frozen, setFrozen] = React.useState(null);
+  const [, setTick] = React.useState(0);
+  const hovered = React.useRef(false);
+  const memo = React.useRef(null);
+  const seenSnapshot = React.useRef(null);
+
+  React.useEffect(() => {
+    const sync = () => setFeedState(feed.getState());
+    const unsubscribe = feed.subscribe(sync);
+    sync();
+    return unsubscribe;
+  }, [feed]);
+
+  React.useEffect(() => {
+    const sync = () => setRecent(dockRecentMemory.list);
+    dockRecentMemory.listeners.add(sync);
+    return () => {
+      dockRecentMemory.listeners.delete(sync);
+    };
+  }, []);
+
+  // Another session in this composer: start over silently.
+  React.useEffect(() => {
+    memo.current = null;
+    seenSnapshot.current = null;
+    setDwell(null);
+    setLastTrigger(null);
+    setFlashUntil(0);
+  }, [sessionId]);
+
+  // Observe each new snapshot once (§4.8 triggers; the first one only records).
+  React.useEffect(() => {
+    const snapshot = feedState.snapshot;
+    if (!snapshot || snapshot === seenSnapshot.current) return;
+    seenSnapshot.current = snapshot;
+    const now = Date.now();
+    const observed = dockObserve(memo.current, snapshot, { t: tRef.current, currentSessionId: sessionId || null, now });
+    memo.current = observed.memo;
+    if (observed.flash) setFlashUntil(now + DOCK_SHOW_MS);
+    const trigger = observed.trigger;
+    if (!trigger) return;
+    dockRememberTrigger(trigger);
+    setLastTrigger(trigger);
+    setAnnounce(trigger.text);
+    if (snapshot.settings?.dockDetails === true) setDwell(null);
+    else setDwell((current) => dockNextDwell(current, trigger, now, hovered.current));
+  }, [feedState.snapshot, sessionId]);
+
+  // Settle on time (end of the dwell or of the flash), not on the next snapshot.
+  React.useEffect(() => {
+    const now = Date.now();
+    const ends = [];
+    if (dwell && dwell.left == null && dwell.until > now) ends.push(dwell.until);
+    if (flashUntil > now) ends.push(flashUntil);
+    if (!ends.length) return undefined;
+    const timer = setTimeout(() => setTick((value) => value + 1), Math.min(...ends) - now + 20);
+    return () => clearTimeout(timer);
+  }, [dwell, flashUntil]);
+
+  const now = Date.now();
+  const view = dockView(t, { snapshot: feedState.snapshot, currentSessionId: sessionId || null, failures: feedState.failures, now, dwell, lastTrigger, flashUntil });
+  if (view.hidden) return null;
+  // The card holds still while it is open; it takes the latest data once the pointer leaves.
+  const card = frozen || { view, recent };
+
+  const openPanel = () => {
+    try {
+      if (sessionId) ctx.sidebarRight?.openTabIn?.(sessionId, DOCK_TYPE_ID);
+    } catch {
+      // Navigation is optional.
+    }
+  };
+  const openSettings = () => {
+    try {
+      ctx.get?.('pluginNavigation')?.openBundle?.(DOCK_PKG);
+    } catch {
+      // Navigation is optional.
+    }
+  };
+  const goTo = (targetId) => {
+    if (targetId) openSession(targetId);
+    else openPanel();
+  };
+  const pause = () => {
+    if (hovered.current) return;
+    hovered.current = true;
+    setDwell((current) => dockPauseDwell(current, Date.now()));
+    setFrozen({ view, recent });
+  };
+  const resume = () => {
+    if (!hovered.current) return;
+    hovered.current = false;
+    setDwell((current) => dockResumeDwell(current, Date.now()));
+    setFrozen(null);
+  };
+  const onBlur = (event) => {
+    if (event.currentTarget.contains?.(event.relatedTarget)) return;
+    resume();
+  };
+
+  const cardId = `slate-dock-card-${sessionId || 'none'}`;
+  const cardView = card.view;
+  return h(
+    'span',
+    { className: 'slate-dock-wrap', 'data-state': view.state, onMouseEnter: pause, onMouseLeave: resume, onFocus: pause, onBlur, lang: locale },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'slate-dock',
+        'aria-label': view.full,
+        'aria-describedby': cardId,
+        onClick: openPanel,
+        'data-state': view.state,
+        'data-dwell': view.dwelling ? 'true' : undefined,
+        'data-details': view.details ? 'true' : undefined,
+      },
+      h(SlateGlyph, { success: view.success, running: view.running, state: view.state }),
+      // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).
+      h('span', { key: view.label, className: 'slate-dock-text', 'aria-hidden': 'true' }, view.label)
+    ),
+    h('span', { className: 'slate-sr', role: 'status', 'aria-live': 'polite' }, announce),
+    h(
+      'span',
+      { id: cardId, className: 'slate-dock-card', 'data-frozen': frozen ? 'true' : undefined },
+      h('span', { className: 'slate-dock-card-title' }, t('dock.card.title')),
+      h('span', { className: 'slate-dock-card-lead' }, cardView.full),
+      cardView.state === 'unavailable' ? h('span', { className: 'slate-dock-card-line' }, t('dock.unavailableHint')) : null,
+      card.recent.length
+        ? h(
+            'span',
+            { className: 'slate-dock-card-recent', 'data-slate-recent': 'true' },
+            card.recent.map((entry, index) =>
+              h('button', { key: `${entry.at}-${index}`, type: 'button', className: 'slate-dock-card-item', onClick: () => goTo(entry.sessionId) }, entry.text)
+            )
+          )
+        : null,
+      cardView.attentionRows.length
+        ? h(
+            'span',
+            { className: 'slate-dock-card-attention' },
+            cardView.attentionRows.map((row) =>
+              h('button', { key: row.sessionId, type: 'button', className: 'slate-dock-card-item', 'data-state': row.state, onClick: () => goTo(row.sessionId) }, row.text)
+            )
+          )
+        : null,
+      cardView.state === 'unavailable' ? null : h('span', { className: 'slate-dock-card-line' }, cardView.summaryLine),
+      h(
+        'span',
+        { className: 'slate-dock-card-foot' },
+        h('button', { type: 'button', className: 'slate-dock-link', onClick: openPanel }, t('dock.card.openPanel')),
+        h('button', { type: 'button', className: 'slate-dock-link', onClick: openSettings }, t('dock.card.settings'))
+      )
+    )
+  );
+}
+
+function mountSlateStyles(ctx, tagId, cssText, label) {
+  ctx.effect(() => {
+    if (typeof document === 'undefined' || !cssText) return undefined;
+    if (document.querySelector(`style[data-plugin-css=${JSON.stringify(tagId)}]`) !== null) return undefined;
+    const tag = document.createElement('style');
+    tag.dataset.plugin = DOCK_TYPE_ID;
+    tag.dataset.pluginCss = tagId;
+    tag.textContent = cssText;
+    document.head.appendChild(tag);
+    return () => tag.remove();
+  }, label);
+}
+
+function dictionariesWithPrefix(prefix) {
+  const pick = (dict) => Object.fromEntries(Object.entries(dict).filter(([key]) => key.startsWith(prefix)));
+  return { zh: pick(SLATE_I18N.zh), en: pick(SLATE_I18N.en) };
+}
+
+/** `conversation.composer.dock`, order 0: after Mem0 (-1) and Strata (-0.5). */
+function mountSlateDock(ctx, { feed, openSession, getLocale, subscribeLocale }) {
+  mountSlateStyles(ctx, 'dsh-slate/dock.css', typeof DOCK_CSS === 'string' ? DOCK_CSS : '', 'dsh-slate: dock and settings styles');
+  try {
+    const localeService = ctx.get?.('locale');
+    if (typeof localeService?.register === 'function') {
+      ctx.effect(() => localeService.register(DOCK_LOCALE_NS, dictionariesWithPrefix('dock.')), 'dsh-slate: dock dictionaries');
+    }
+  } catch {
+    // The dock carries its own dictionaries; host registration is optional.
+  }
+  ctx.effect(
+    () =>
+      ctx.slots.inject('conversation.composer.dock', () =>
+        ctx.slots.register(
+          { name: 'conversation.composer.dock', id: DOCK_SLOT_ID, order: 0, locale: DOCK_LOCALE_NS },
+          (props) => h(SlateDock, { ctx, feed, openSession, getLocale, subscribeLocale, sessionId: props?.sessionId })
+        )
+      ),
+    'dsh-slate: composer dock'
+  );
+}

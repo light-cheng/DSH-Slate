@@ -131,3 +131,76 @@ test('static: no tool names, tool / prompt registration or followups anywhere in
     assert.equal(/tools\.register|systemPrompt|system-prompt\/assemble|agent\.followup/.test(text), false, `${rel}: X2`);
   }
 });
+
+// ---- M4: config section (SPEC §4.9.3 / FR-16) ----
+// lib/config.js needs `@deepseek-ai/schemastery`, which the Host provides at run
+// time. Here it is resolved from this checkout, or else from a sibling DSH-Strata
+// checkout; with neither, the schema checks are skipped (the fallback test still runs).
+import { createRequire, registerHooks } from 'node:module';
+import { existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+function findSchemastery() {
+  try {
+    return createRequire(join(ROOT, 'package.json')).resolve('@deepseek-ai/schemastery');
+  } catch {}
+  for (const base of [resolve(ROOT, '..', '..', '..', '..', '..', 'DSH-Strata'), resolve(ROOT, '..', '..', 'DSH-Strata')]) {
+    if (!existsSync(join(base, 'node_modules', '@deepseek-ai', 'schemastery'))) continue;
+    try {
+      return createRequire(join(base, 'package.json')).resolve('@deepseek-ai/schemastery');
+    } catch {}
+  }
+  return null;
+}
+
+async function loadConfig() {
+  const target = findSchemastery();
+  if (!target) return null;
+  if (typeof registerHooks === 'function') {
+    registerHooks({
+      resolve(specifier, context, next) {
+        if (specifier === '@deepseek-ai/schemastery') return { url: pathToFileURL(target).href, shortCircuit: true };
+        return next(specifier, context);
+      },
+    });
+  }
+  return (await import('../lib/config.js')).Config;
+}
+
+test('config: lib/config.js schema has the patch defaults, the allowed choices, and is volatile', async (t) => {
+  const { DEFAULT_SETTINGS, REFRESH_SECONDS_CHOICES, RECENT_DONE_HOURS_CHOICES } = await import('../src/settings.js');
+  const Config = await loadConfig();
+  if (!Config) {
+    t.skip('@deepseek-ai/schemastery not resolvable here');
+    return;
+  }
+  const { unwrapConfig } = await import('../src/settings.js');
+  const live = (raw) => unwrapConfig(Config(raw));
+  const ref = Config({});
+  assert.equal(typeof ref.get, 'function', 'volatile: the plugin receives a live reference, re-read on loader/volatile-update');
+  assert.deepEqual({ ...live({}) }, { ...DEFAULT_SETTINGS }, 'empty config resolves to the defaults');
+  for (const value of REFRESH_SECONDS_CHOICES) assert.equal(live({ refreshSeconds: value }).refreshSeconds, value);
+  for (const value of RECENT_DONE_HOURS_CHOICES) assert.equal(live({ recentDoneHours: value }).recentDoneHours, value);
+  assert.throws(() => live({ refreshSeconds: 7 }), 'refreshSeconds outside the choices is rejected');
+  assert.throws(() => live({ recentDoneHours: 5 }));
+  assert.throws(() => live({ dockDetails: 'yes' }));
+  const zhDesc = Config.dict?.dockDetails?.meta?.description;
+  if (zhDesc && typeof zhDesc === 'object') assert.match(String(zhDesc.zh || ''), /停留 8 秒/);
+});
+
+test('config: the plugin still loads with built-in defaults when lib/config.js cannot load', async () => {
+  const source = await readFile(join(ROOT, 'index.js'), 'utf8');
+  assert.match(source, /try \{\s*SlateConfig = \(await import\('\.\/lib\/config\.js'\)\)\.Config;\s*\} catch \{\}/);
+  const { resolveSettings, DEFAULT_SETTINGS } = await import('../src/settings.js');
+  assert.deepEqual(resolveSettings(undefined), { ...DEFAULT_SETTINGS });
+  assert.deepEqual(resolveSettings({ get: () => { throw new Error('volatile gone'); } }), { ...DEFAULT_SETTINGS });
+});
+
+test('config: the Client never reads configForms outside the settings page (§4.9.3)', async () => {
+  const client = await readFile(join(ROOT, 'src', 'client.js'), 'utf8');
+  const dock = await readFile(join(ROOT, 'src', 'dock.js'), 'utf8');
+  assert.equal(/configForms/.test(client), false);
+  assert.equal(/configForms/.test(dock), false);
+  const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
+  assert.match(page, /ctx\.inject\(\['configForms'\]/);
+});
