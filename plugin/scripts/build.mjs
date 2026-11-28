@@ -6,8 +6,25 @@ import en from '../src/i18n/en.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const css = await readFile(join(root, 'src', 'styles.css'), 'utf8');
-const body = await readFile(join(root, 'src', 'client.js'), 'utf8');
+// Client sources, concatenated in order into one factory scope. `src/client.js` comes
+// first (it defines `React`, `h` and `apply`); later files may use those names.
+// ESM files (`esm: true`) are pure helpers that unit tests import; their import/export
+// syntax is stripped. M4: append `src/dock.js` / `src/settings-page.js` here and
+// `src/dock.css` to CSS_SOURCES.
+const CLIENT_SOURCES = [
+  { path: 'src/client.js' },
+  { path: 'src/ui/model.js', esm: true },
+  { path: 'src/ui/sidebar.js' },
+];
+const CSS_SOURCES = ['src/styles.css'];
+
+const css = (await Promise.all(CSS_SOURCES.map((rel) => readFile(join(root, rel), 'utf8')))).join('\n');
+const bodyParts = [];
+for (const src of CLIENT_SOURCES) {
+  const text = await readFile(join(root, src.path), 'utf8');
+  bodyParts.push(`// ---- ${src.path}\n${src.esm ? stripEsmModuleSyntax(text) : text.replace(/\n$/, '')}`);
+}
+const body = bodyParts.join('\n\n');
 const i18nIndexSource = await readFile(join(root, 'src', 'i18n', 'index.js'), 'utf8');
 const iconDarkDataUrl = `data:image/png;base64,${(await readFile(join(root, 'assets', 'tab-icon-dark.png'))).toString('base64')}`;
 const iconLightDataUrl = `data:image/png;base64,${(await readFile(join(root, 'assets', 'tab-icon-light.png'))).toString('base64')}`;

@@ -327,9 +327,9 @@ function useFeedState(feed) {
 }
 
 /**
- * Empty "Projects" tab shell (M1). M3 replaces the body; the props contract
- * (`feed`, `callRpc`, `openSession`, `requestWidth`, `getLocale`, `subscribeLocale`)
- * stays as the mount point.
+ * "Projects" tab (M3, SPEC §4.2–§4.7). The body lives in `src/ui/sidebar.js`
+ * (`SlateSidebar`); this wrapper keeps the M1 props contract and the first-open width
+ * request (never overriding a width the user dragged).
  */
 function App(props) {
   const { useTabInfo, feed, requestWidth, getLocale, subscribeLocale } = props;
@@ -358,18 +358,17 @@ function App(props) {
     return requestWidth(INITIAL_RIGHTBAR_WIDTH);
   }, [tab.visible, sidebar.expanded, sidebar.fullscreen, panel.isFloating, panel.isSoleDockedPane, requestWidth]);
 
-  const sessions = Array.isArray(feedState.snapshot?.sessions) ? feedState.snapshot.sessions : [];
-  let message;
-  if (feedState.failures >= 2) message = t('shell.unavailable');
-  else if (!feedState.snapshot) message = t('shell.loading');
-  else if (sessions.length === 0) message = t('shell.empty');
-  else message = '';
-
-  return h(
-    'div',
-    { className: 'slate-root', 'data-slate-shell': 'projects', lang: locale },
-    message ? h('p', { className: 'slate-empty' }, message) : null
-  );
+  return h(SlateSidebar, {
+    t,
+    locale,
+    feed,
+    feedState,
+    callRpc: props.callRpc,
+    openSession: props.openSession,
+    sessionId: props.sessionId,
+    useSessions: props.useSessions,
+    useWorkspaces: props.useWorkspaces,
+  });
 }
 
 function TabTitle({ getLocale, subscribeLocale }) {

@@ -133,6 +133,68 @@ for (const [label, key, value] of x4Entries) {
 }
 assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFailures.join('\n')}`);
 
+// ---- M3 block: SPEC §4.12 static gates X5 / X7 / X8 (same file scope as above).
+{
+  const m3Failures = [];
+  const parseColor = (lit) => {
+    let m = lit.match(/^#([0-9a-f]{3,8})$/i);
+    if (m) {
+      let hex = m[1];
+      if (hex.length === 3 || hex.length === 4) hex = hex.slice(0, 3).split('').map((c) => c + c).join('');
+      if (hex.length !== 6 && hex.length !== 8) return null;
+      return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    }
+    m = lit.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const hueOf = ([r, g, b]) => (g > r + 14 && g > b + 14 ? 'green' : b > r + 14 && b > g + 10 ? 'blue' : '');
+  const ICE_BLUE = /#(?:7dd3fc|38bdf8)\b/i;
+  const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi;
+  for (const [rel, text] of gateSources) {
+    const isCss = rel.endsWith('.css');
+    const isBuilt = rel.startsWith(`lib${'/'}`) || rel.startsWith('lib\\');
+    if (isCss) {
+      // X5: parse flat / @media-nested rules; colours are checked per declaration block.
+      const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selector = m[1].trim();
+        for (const lit of m[2].match(COLOR_LITERAL) || []) {
+          if (ICE_BLUE.test(lit)) {
+            if (!/\.slate-glyph\.is-success\b/.test(selector) || selector.split(',').some((part) => !/\.slate-glyph\.is-success\b/.test(part))) {
+              m3Failures.push(`X5 ${rel}: ${lit} outside .slate-glyph.is-success (${selector})`);
+            }
+            continue;
+          }
+          const rgb = parseColor(lit);
+          const hue = rgb ? hueOf(rgb) : '';
+          if (hue) m3Failures.push(`X5 ${rel}: ${hue} colour ${lit} in ${selector}`);
+        }
+        // X7: no progress / meter / bar-fill styling.
+        const bareSelector = selector.replace(/\[[^\]]*\]/g, '');
+        if (/(?:^|[\s>+~,.#(])[\w-]*(?:progress|meter|bar-fill)/i.test(bareSelector)) m3Failures.push(`X7 ${rel}: progress-like selector ${selector}`);
+      }
+    } else if (!isBuilt && /\.m?js$/.test(rel)) {
+      // X5 (source JS): no ice blue and no blue / green literal outside CSS files.
+      for (const m of text.matchAll(/['"`](#[0-9a-f]{6})\b/gi)) {
+        const rgb = parseColor(m[1]);
+        if (ICE_BLUE.test(m[1]) || (rgb && hueOf(rgb))) m3Failures.push(`X5 ${rel}: colour literal ${m[1]}`);
+      }
+    }
+    if (/\.m?js$/.test(rel)) {
+      // X7: progress elements / roles.
+      if (/<progress\b|createElement\(\s*['"]progress['"]|\bh\(\s*['"](?:progress|meter)['"]|progressbar|aria-valuenow/.test(text)) {
+        m3Failures.push(`X7 ${rel}: progress element or role`);
+      }
+      // X8: no left navigation, standalone page, message or session-header slots.
+      // Slot names are matched as string literals; `session.header` as a data field is fine.
+      if (/['"`](?:conversation\.message|conversation\.header|session\.header|sidebar\.left)[\w.]*['"`]|\bsidebarLeft\w*|\b(?:pages|routes|navigation)\.register\b/.test(text)) {
+        m3Failures.push(`X8 ${rel}: left navigation / page / message / header slot`);
+      }
+    }
+  }
+  assert.deepEqual(m3Failures, [], `SPEC §4.12 static gates (M3: X5/X7/X8) failed:\n${m3Failures.join('\n')}`);
+}
+
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))
   .filter((file) => file.endsWith('.test.mjs'))
@@ -148,4 +210,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X6 over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
