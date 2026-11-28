@@ -116,7 +116,7 @@ export function formatProgressGetMarkdown(value) {
 
   if (isCompletelyEmpty) {
     lines.push('- No project progress recorded for this workspace yet.');
-    lines.push('- After substantive progress, call `project_progress_report` with a concise one-sentence `projectGoal`, 2-5 verifiable `acceptanceCriteria`, and your current task.');
+    lines.push('- Initialize this workspace via `project_progress_report` before your final reply with a concise one-sentence `projectGoal`, 2-5 verifiable `acceptanceCriteria`, an initial planned/active task, and any concrete risks or issues found.');
     if (observedExecutionsCount > 0) {
       lines.push(`- Unattached recent command executions observed: ${observedExecutionsCount}`);
     }
@@ -414,7 +414,7 @@ export function createProgressGetTool(ctx, store) {
   return {
     name: 'project_progress_get',
     description:
-      'Read the current workspace project goal, acceptance criteria, active tasks, failed/pending checks, and open issues with their stable IDs (taskId, checkId, issueId). Workspace scope is bound automatically by the host. Call once before multi-step work, fixing failures, or your first progress report.',
+      'Read the current workspace project goal, acceptance criteria, active tasks, failed/pending checks, and open issues with their stable IDs (taskId, checkId, issueId). Workspace scope is bound automatically by the host. Call once when reviewing workspace files/docs, planning, starting work, fixing failures, or before your first progress report.',
     parameters: progressGetToolParameters,
     output: {
       schema: {

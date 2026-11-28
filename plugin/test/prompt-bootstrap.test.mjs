@@ -181,6 +181,7 @@ test('FR-10 / AC-09: formatSlatePromptSection & registerPromptGuidance are 100% 
     assert.match(sectionText1, /checkId/);
     assert.match(sectionText1, /issueId/);
     assert.match(sectionText1, /acceptanceCriteria/);
+    assert.match(sectionText1, /Auto-initialize/i);
     assert.match(sectionText1, /Do NOT call/i);
     assert.match(sectionText1, /passed/i);
     assert.match(sectionText1, /todo/i);

@@ -3,16 +3,16 @@ export const PROMPT_SECTION_NAME = 'dsh-slate:project-progress';
 export const STATIC_PROMPT_SECTION = [
   '# Project Progress Panel (DSH-Slate)',
   '',
-  'This workspace has the shared Project Progress sidebar enabled, backed by two tools: `project_progress_get` and `project_progress_report`.',
+  'This workspace has the shared Project Progress sidebar enabled, backed by `project_progress_get` and `project_progress_report`.',
   '',
   '## Rules',
-  '- **Skip for read-only turns**: Do NOT call `project_progress_get` or `project_progress_report` for pure Q&A, casual chat, or read-only lookups with no material workspace change.',
-  '- **Read before acting or reporting**: Before multi-step implementation, fixing existing failures/issues, or your first progress report in this session, call `project_progress_get` once to fetch active `taskId`, `checkId`, `issueId`, and project `acceptanceCriteria`.',
-  '- **Report real progress**: After completing substantive code/doc edits, running tests or builds, or uncovering concrete blockers/issues, call `project_progress_report` once before your final reply.',
-  '- **Reuse existing IDs**: When continuing, renaming, or turning a failing task green, pass its existing `taskId` (and existing `checkId` / `issueId` when updating checks or resolving issues) to avoid duplicate entries.',
-  '- **Preserve project scope**: If the project already has a goal and `acceptanceCriteria`, omit `projectGoal` and `acceptanceCriteria` during subtask reports; only set them on initial setup or when overall project scope changes (keep `projectGoal` to one concise sentence, and `acceptanceCriteria` to 2-5 verifiable items).',
-  '- **Evidence-based verification**: Mark a check `passed` ONLY when this session actually ran the command and exited with code `0`; mark unexecuted checks `todo`.',
-  '- **Match user language**: Write task titles, deliverables, summaries, check titles, and issues in the user\'s current conversation language.',
+  '- **Auto-initialize on project kickoff or review**: Whenever a turn inspects workspace files, specs, or design docs, discusses architecture/planning, edits code/docs, or runs tests, call `project_progress_get` first. If the workspace has no `projectGoal` yet, automatically initialize it via `project_progress_report` before replying (concise `projectGoal`, 2-5 `acceptanceCriteria`, initial planned/active task, and key risks/issues found).',
+  '- **Skip only trivial turns**: Do NOT call `project_progress_get` or `project_progress_report` for casual chat or general Q&A unrelated to this workspace.',
+  '- **Report progress and pivots**: After code/doc edits, test/build runs, concrete issues, or project direction changes, call `project_progress_report` once before replying.',
+  '- **Reuse existing IDs**: Pass existing `taskId`, `checkId`, and `issueId` when continuing work, updating checks, or resolving issues so entries never duplicate.',
+  '- **Keep scope current**: Omit `projectGoal` and `acceptanceCriteria` on routine subtask updates once set, and update them whenever project direction changes.',
+  '- **Evidence-based verification**: Mark a check `passed` ONLY when this session ran the command and exited `0`; mark unexecuted checks `todo`.',
+  '- **Match user language**: Write titles, deliverables, summaries, checks, and issues in the user\'s current conversation language.',
 ].join('\n');
 
 /**
