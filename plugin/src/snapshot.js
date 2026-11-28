@@ -1,0 +1,249 @@
+/**
+ * Aggregated read-only snapshot (SPEC §5.3, FR-07) and its push hub (§5.1 / §5.3).
+ *
+ * Contract: `test/fixtures/snapshot-v3.json`. The snapshot never carries an absolute
+ * path; `cwd` stays in Host memory. Text that needs a localized prefix is sent bare and
+ * the Client adds the prefix from `line2.kind` (`待审批：`, `报错：`, `阶段：`, …); an
+ * empty `title` means "no title known" and the Client shows `会话 <短ID>`; the
+ * unassigned project has `name: ''` and `kind: 'unassigned'`.
+ */
+
+import { compactCommandTitle } from './legacy.js';
+import { ATTENTION_STATES, STATE_PRIORITY, effectiveState } from './state-machine.js';
+import { RATIO_SHOW_MIN } from './interop.js';
+import { UNASSIGNED_ID } from './identity.js';
+
+export const SNAPSHOT_MAX_BYTES = 64 * 1024;
+export const PUSH_COALESCE_MS = 250;
+export const DONE_KEEP_ON_TRIM = 30;
+
+const iso = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
+
+function shortCommand(cmd) {
+  return compactCommandTitle(cmd || '', 48);
+}
+
+/** Display title by §2.5.1 priority ('' when none is known). */
+export function titleOf(rec) {
+  const candidates = [rec.listTitle, rec.projcacheTitle, rec.eventTitle];
+  for (const c of candidates) if (typeof c === 'string' && c.trim()) return c.trim();
+  if (typeof rec.firstUserText === 'string' && rec.firstUserText.trim()) return Array.from(rec.firstUserText.trim()).slice(0, 40).join('');
+  return '';
+}
+
+/** Second row (§4.3), as `{ kind, text }`. */
+export function line2Of(rec, state) {
+  if (state === 'approval') return { kind: 'approval', text: rec.approval?.command || rec.approval?.toolName || '' };
+  if (state === 'question') return { kind: 'question', text: rec.question?.text || '' };
+  if (state === 'error') return { kind: 'error', text: rec.error?.message || rec.error?.code || '' };
+  if (state === 'failing') {
+    const failed = [...rec.evidence].reverse().find((e) => e.status === 'failed' && e.interesting) || [...rec.evidence].reverse().find((e) => e.status === 'failed');
+    if (failed) {
+      const code = typeof failed.exitCode === 'number' ? `exit ${failed.exitCode} · ` : '';
+      return { kind: 'failing', text: `${code}${shortCommand(failed.command)}` };
+    }
+    return { kind: 'failing', text: '' };
+  }
+  if (state === 'interrupted') return { kind: 'interrupted', text: '' };
+  const last = rec.evidence[rec.evidence.length - 1];
+  if (last) {
+    const head = last.counts
+      ? `${last.counts.passed}/${last.counts.total} ${last.status === 'passed' ? 'PASS' : 'FAIL'}`
+      : `exit ${typeof last.exitCode === 'number' ? last.exitCode : (last.status === 'passed' ? 0 : '?')}`;
+    return { kind: 'evidence', text: `${head} · ${shortCommand(last.command)}` };
+  }
+  if (rec.todo && rec.todo.total > 0) {
+    return { kind: 'todo', text: `todo ${rec.todo.done}/${rec.todo.total}${rec.todo.current ? ` · ${rec.todo.current}` : ''}` };
+  }
+  if (rec.progress) return { kind: 'progress', text: rec.progress };
+  const fold = rec.folds[rec.folds.length - 1];
+  if (fold?.topic) return { kind: 'milestone', text: fold.topic };
+  return { kind: 'none', text: '' };
+}
+
+/**
+ * Build the snapshot body (everything except `revision`).
+ * @param {{
+ *   records: Iterable<object>,
+ *   projects: Map<string, { name: string, kind: string, goal: object | null, revision: number }>,
+ *   settings: object,
+ *   capabilities: object,
+ *   now: number,
+ *   reconciledAt: number,
+ *   eventAt: number,
+ * }} input
+ */
+export function buildSnapshotBody(input) {
+  const { settings, capabilities, now } = input;
+  const sessions = [];
+  const counts = new Map();
+  for (const rec of input.records) {
+    if (!rec.projectId || rec.hidden) continue;
+    const state = effectiveState(rec, now, settings.recentDoneHours);
+    const lastActivity = Math.max(rec.lastEventAt || 0, rec.updatedAt || 0, rec.logMtime || 0);
+    const entry = {
+      id: rec.id,
+      projectId: rec.projectId,
+      title: titleOf(rec),
+      branch: rec.branch || null,
+      state,
+      stateAt: iso(rec.stateAt || lastActivity),
+      lastActivityAt: iso(lastActivity),
+      live: Boolean(rec.live),
+      line2: line2Of(rec, state),
+      doneAt: state === 'done' ? iso(rec.doneAt) : null,
+      milestoneSaved: false,
+    };
+    const ratio = rec.ratio?.ratio;
+    if (capabilities.strata && settings.showContextLevel && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
+      entry.ratio = Math.round(ratio * 100) / 100;
+    }
+    sessions.push(entry);
+    const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };
+    if (ATTENTION_STATES.has(state)) c.attention += 1;
+    else if (state === 'running') c.running += 1;
+    else if (state === 'done') c.done += 1;
+    counts.set(rec.projectId, c);
+  }
+  sessions.sort((a, b) => (STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state]) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
+
+  const projects = [];
+  for (const [projectId, c] of counts) {
+    const meta = input.projects.get(projectId) || {};
+    const unassigned = projectId === UNASSIGNED_ID;
+    projects.push({
+      projectId,
+      name: unassigned ? '' : String(meta.name || ''),
+      kind: unassigned ? 'unassigned' : (meta.kind || 'cwd'),
+      goal: !unassigned && meta.goal ? { text: meta.goal.text, criteria: Array.isArray(meta.goal.criteria) ? meta.goal.criteria : [] } : null,
+      revision: unassigned ? 0 : (Number.isInteger(meta.revision) ? meta.revision : 0),
+      background: null,
+      counts: c,
+    });
+  }
+  projects.sort((a, b) => (a.projectId === UNASSIGNED_ID) - (b.projectId === UNASSIGNED_ID) || (b.counts.attention - a.counts.attention) || a.name.localeCompare(b.name));
+
+  const body = {
+    v: 3,
+    reconciledAt: iso(input.reconciledAt),
+    eventAt: iso(input.eventAt),
+    truncated: false,
+    settings: { ...settings },
+    capabilities: { ...capabilities },
+    projects,
+    sessions,
+  };
+  return trimSnapshot(body);
+}
+
+function byteSize(value) {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
+/**
+ * Keep the snapshot within 64 KiB (§5.3): drop `idle`, then `done` beyond 30, then cut
+ * each project's session list; `truncated: true` when anything was dropped.
+ */
+export function trimSnapshot(body, maxBytes = SNAPSHOT_MAX_BYTES) {
+  if (byteSize({ ...body, revision: 0 }) <= maxBytes) return body;
+  let sessions = body.sessions.filter((s) => s.state !== 'idle');
+  const fits = () => byteSize({ ...body, sessions, revision: 0 }) <= maxBytes;
+  if (!fits()) {
+    let done = 0;
+    sessions = sessions.filter((s) => s.state !== 'done' || (done += 1) <= DONE_KEEP_ON_TRIM);
+  }
+  let perProject = 200;
+  while (!fits() && perProject > 0) {
+    perProject = Math.floor(perProject * 0.75);
+    const kept = new Map();
+    sessions = sessions.filter((s) => {
+      const n = (kept.get(s.projectId) || 0) + 1;
+      kept.set(s.projectId, n);
+      return n <= perProject;
+    });
+  }
+  const remaining = new Set(sessions.map((s) => s.projectId));
+  return { ...body, truncated: true, sessions, projects: body.projects.filter((p) => remaining.has(p.projectId)) };
+}
+
+/**
+ * Snapshot hub: owns the revision, coalesces changes for 250 ms, never pushes a
+ * repeated revision.
+ * @param {{ build: () => object, coalesceMs?: number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} deps
+ */
+export function createSnapshotHub(deps) {
+  const coalesceMs = deps.coalesceMs ?? PUSH_COALESCE_MS;
+  const setTimer = deps.setTimer || setTimeout;
+  const clearTimer = deps.clearTimer || clearTimeout;
+  const listeners = new Set();
+  let revision = 0;
+  let current = null;
+  let currentKey = '';
+  let dirty = true;
+  let timer = null;
+  const stats = { builds: 0, pushes: 0 };
+
+  function rebuild() {
+    dirty = false;
+    let body;
+    try {
+      body = deps.build();
+    } catch {
+      return current;
+    }
+    stats.builds += 1;
+    // reconciledAt is part of the key: a finished reconcile moves the header's
+    // "updated" time even when no session changed.
+    const key = JSON.stringify(body);
+    if (!current || key !== currentKey) {
+      revision += 1;
+      current = { ...body, revision };
+      currentKey = key;
+    }
+    return current;
+  }
+
+  function flush() {
+    timer = null;
+    const before = current?.revision;
+    const snap = rebuild();
+    if (!snap || snap.revision === before) return;
+    stats.pushes += 1;
+    for (const fn of [...listeners]) {
+      try {
+        fn(snap);
+      } catch {
+        // a broken subscriber must not stop the others
+      }
+    }
+  }
+
+  return {
+    markDirty() {
+      dirty = true;
+      if (timer) return;
+      timer = setTimer(flush, coalesceMs);
+      timer?.unref?.();
+    },
+    current() {
+      return dirty || !current ? rebuild() : current;
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    flushNow() {
+      if (timer) clearTimer(timer);
+      flush();
+    },
+    dispose() {
+      if (timer) clearTimer(timer);
+      timer = null;
+      listeners.clear();
+    },
+    get subscribers() {
+      return listeners.size;
+    },
+    stats,
+  };
+}

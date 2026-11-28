@@ -11,7 +11,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { archivedSessionIds, pathsEqual, resolveBrowserPeer } from './discovery.js';
+import { archivedSessionIds, pathsEqual, resolveBrowserPeer, workspacePathOf, workspaceSessionIdsOf } from './discovery.js';
 import { canonicalizeWorkspacePath } from './store.js';
 
 export { resolveBrowserPeer } from './discovery.js';
@@ -72,9 +72,9 @@ export function resolveWorkspaceId(ctx, canonicalWorkspacePath, currentSessionId
   const matched =
     (currentSessionId &&
       workspaces.find(
-        (ws) => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(currentSessionId)
+        (ws) => workspaceSessionIdsOf(ws).includes(currentSessionId)
       )) ||
-    workspaces.find((ws) => pathsEqual(ws?.path, canonicalWorkspacePath)) ||
+    workspaces.find((ws) => pathsEqual(workspacePathOf(ws), canonicalWorkspacePath)) ||
     null;
   return typeof matched?.id === 'string' ? matched.id : '';
 }
@@ -162,10 +162,10 @@ export async function assertExistingSessionBelongsToWorkspace(ctx, canonical, ta
   const workspaces = ctx.get?.('workspaceRegistry')?.list?.();
   if (Array.isArray(workspaces) && workspaces.length > 0) {
     const ownerWs = workspaces.find(
-      (ws) => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(targetSessionId)
+      (ws) => workspaceSessionIdsOf(ws).includes(targetSessionId)
     );
     if (ownerWs) {
-      if (!pathsEqual(ownerWs.path, canonical)) throw mismatch();
+      if (!pathsEqual(workspacePathOf(ownerWs), canonical)) throw mismatch();
       return;
     }
   }

@@ -5,7 +5,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import DshSlate, * as entry from '../index.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+// The engine reads $DSH_HOME on mount: never let a test touch the real ~/.dsh.
+const TMP_HOME = mkdtempSync(join(tmpdir(), 'dsh-slate-zt-'));
+process.env.DSH_HOME = TMP_HOME;
+process.on('exit', () => rmSync(TMP_HOME, { recursive: true, force: true }));
+const { default: DshSlate, ...entry } = await import('../index.js');
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -80,7 +87,9 @@ test('With connection: only RPC + SSE routes mount; 0 tools.register, 0 systemPr
   assert.equal(calls.followup, 0);
   assert.equal(calls.sessionPrompt, 0);
   assert.equal(calls.on.includes('system-prompt/assemble'), false);
-  assert.deepEqual(calls.on, ['loader/volatile-update']);
+  // Host events only: settings hot reload and the optional Strata fold event (SPEC §3.2).
+  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed']);
+  plugin.engine?.dispose();
   assert.equal(plugin.settings.refreshSeconds, 30);
   assert.equal(plugin.settings.dockDetails, true);
 });

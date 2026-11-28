@@ -643,3 +643,52 @@ export function runnerSignature(looseCmd) {
   }
   return head;
 }
+
+/**
+ * Recognise common test-runner tallies in shell output (SPEC §2.8 `counts`).
+ * Returns `{ passed, total }`, or null when no known format is found.
+ * Formats: `N/M passed`, Jest/Vitest `Tests: … N passed … M total`, mocha `N passing` /
+ * `M failing`, node --test `# pass N` / `# fail M` (or `ℹ pass N`), pytest `N passed, M failed`.
+ * @param {string} text
+ * @returns {{ passed: number, total: number } | null}
+ */
+export function parseTestCounts(text) {
+  const src = String(text || '');
+  if (!src) return null;
+  const num = (m) => (m ? Number(m[1]) : null);
+  let match = src.match(/(\d+)\s*\/\s*(\d+)\s+(?:tests?\s+)?pass(?:ed|ing)?\b/i);
+  if (match) return { passed: Number(match[1]), total: Number(match[2]) };
+
+  const jest = src.match(/^\s*Tests:\s+(.*)$/im);
+  if (jest) {
+    const passed = num(jest[1].match(/(\d+)\s+passed/i));
+    const total = num(jest[1].match(/(\d+)\s+total/i));
+    const failed = num(jest[1].match(/(\d+)\s+failed/i)) || 0;
+    if (passed !== null) return { passed, total: total ?? passed + failed };
+  }
+  const vitest = src.match(/^\s*Tests\s+(?:(\d+)\s+failed\s*\|\s*)?(\d+)\s+passed\s*\((\d+)\)/im);
+  if (vitest) return { passed: Number(vitest[2]), total: Number(vitest[3]) };
+
+  const nodePass = src.match(/^[#ℹ]\s*pass\s+(\d+)\s*$/im);
+  if (nodePass) {
+    const failed = num(src.match(/^[#ℹ]\s*fail\s+(\d+)\s*$/im)) || 0;
+    const tests = num(src.match(/^[#ℹ]\s*tests\s+(\d+)\s*$/im));
+    const passed = Number(nodePass[1]);
+    return { passed, total: tests ?? passed + failed };
+  }
+  const mocha = src.match(/^\s*(\d+)\s+passing\b/im);
+  if (mocha) {
+    const failed = num(src.match(/^\s*(\d+)\s+failing\b/im)) || 0;
+    const passed = Number(mocha[1]);
+    return { passed, total: passed + failed };
+  }
+  const pytest = src.match(/=+\s*(?:(\d+)\s+failed,\s*)?(\d+)\s+passed(?:,\s*(\d+)\s+failed)?[^=\n]*=+/i);
+  if (pytest) {
+    const passed = Number(pytest[2]);
+    const failed = Number(pytest[1] || pytest[3] || 0);
+    return { passed, total: passed + failed };
+  }
+  match = src.match(/^\s*Tests:\s*(\d+)\s+passed\b/im);
+  if (match) return { passed: Number(match[1]), total: Number(match[1]) };
+  return null;
+}
