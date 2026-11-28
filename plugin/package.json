@@ -16,6 +16,7 @@
   "files": [
     "index.js",
     "icon.png",
+    "icon.svg",
     "assets/",
     "locale/*.json",
     "docs/plugin-page.en.md",

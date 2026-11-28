@@ -53,3 +53,26 @@ export function resolveSettings(raw) {
     offerSaveToMemory: pickBool('offerSaveToMemory'),
   };
 }
+
+/** Keys the settings page edits, in page order (SPEC §4.9.2). */
+export const SETTINGS_KEYS = Object.freeze(Object.keys(DEFAULT_SETTINGS));
+
+/**
+ * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's
+ * page): unchanged keys are skipped; a value equal to its default is `unset` so a
+ * later default applies; anything else is `set`.
+ * @returns {{ op: 'set' | 'unset', path: string[], value?: unknown }[]}
+ */
+export function settingsSaveOps(draft, initial) {
+  const ops = [];
+  for (const key of SETTINGS_KEYS) {
+    if (draft[key] === initial[key]) continue;
+    ops.push(draft[key] === DEFAULT_SETTINGS[key] ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: draft[key] });
+  }
+  return ops;
+}
+
+/** "Restore defaults": every key unset. */
+export function settingsResetOps() {
+  return SETTINGS_KEYS.map((key) => ({ op: 'unset', path: [key] }));
+}

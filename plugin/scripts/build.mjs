@@ -38,6 +38,21 @@ const i18nHelperBlock = [
   '    })();',
 ].join('\n');
 
+// ---- M4: Composer Dock, settings page and S1 glyph (SPEC §4.8–§4.10) ----
+// One closure after src/client.js: it uses the bundle's React / h / SLATE_I18N and
+// exposes SLATE_M4 = { SlateGlyph, mountSlateDock, mountSlateSettings } to apply().
+const m4Css = await readFile(join(root, 'src', 'dock.css'), 'utf8');
+const m4Parts = await Promise.all(
+  ['settings.js', 'dock-model.js', 'dock.js', 'settings-page.js'].map((file) => readFile(join(root, 'src', file), 'utf8'))
+);
+const m4Block = [
+  '    const SLATE_M4 = (() => {',
+  `      const DOCK_CSS = ${JSON.stringify(m4Css)};`,
+  ...m4Parts.map((part) => indentBlock(stripEsmModuleSyntax(part), 6)),
+  '      return { SlateGlyph, mountSlateDock, mountSlateSettings };',
+  '    })();',
+].join('\n');
+
 const artifact = [
   'window.__ModuleLoader__.load({',
   `  id: ${JSON.stringify(pkg.name)},`,
@@ -49,6 +64,7 @@ const artifact = [
   `    const ICON_LIGHT_DATA_URL = ${JSON.stringify(iconLightDataUrl)};`,
   i18nHelperBlock,
   body.replace(/\n$/, ''),
+  m4Block,
   '    return module.exports;',
   '  }',
   '});',
