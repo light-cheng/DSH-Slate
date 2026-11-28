@@ -1,0 +1,387 @@
+{
+  "meta": {
+    "model": "workbuddy/deepseek-v4.1-flash",
+    "host": "DSH 0.2.2-rc.5",
+    "startedAt": "2026-11-28T17:54:51.785Z",
+    "profileHashesBefore": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "tarball": "lightcheng-dsh-slate-0.2.0.tgz",
+    "errors-en-light": [],
+    "errors-en-dark": [],
+    "errors-zh-light": [],
+    "errors-zh-dark": [],
+    "screenshots": [
+      "slate-en-light-project.png",
+      "slate-en-light-all.png",
+      "slate-en-dock-card.png",
+      "slate-en-light-settings.png",
+      "slate-en-dark-project.png",
+      "slate-en-dark-all.png",
+      "slate-en-dark-settings.png",
+      "slate-zh-light-project.png",
+      "slate-zh-light-all.png",
+      "slate-zh-dock-card.png",
+      "slate-zh-light-settings.png",
+      "slate-zh-dark-project.png",
+      "slate-zh-dark-all.png",
+      "slate-zh-dark-settings.png"
+    ],
+    "slateErrorsMainPage": [],
+    "hostOutputErrors": [],
+    "upgradeRunRemoved": true,
+    "runRemoved": true,
+    "profileHashesAfter": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "realProfilesUnchanged": true,
+    "finishedAt": "2026-11-28T18:15:57.499Z",
+    "composition": {
+      "full run": [
+        "2026-11-28T17:54:51.785Z",
+        "2026-11-28T18:15:57.499Z"
+      ],
+      "AC-15 from targeted rerun": "2026-11-28T18:21:03.085Z",
+      "AC-08 from confirmation rerun after fix a8a0509": "2026-11-28T18:37:53.563Z"
+    },
+    "profileHashesAfterAllRuns": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    }
+  },
+  "results": {
+    "AC-01": {
+      "status": "PASS",
+      "detail": "system prompt / tools / context segments identical; 600 s idle with the Projects tab open: 0 model requests, 60 reconciles",
+      "evidence": {
+        "without": {
+          "systemSha": "2f43f10348037177a9510e27f9a36206cd6880d4f3f91d68752c3f84645c1835",
+          "systemBytes": 5965,
+          "toolsSha": "7d72e7f801f74304285db06d0ffbf6aa54db7208d02edb97fb56c4939c9a864a",
+          "tools": 31,
+          "preUserSegments": 3,
+          "messageCount": 5
+        },
+        "with": {
+          "systemSha": "2f43f10348037177a9510e27f9a36206cd6880d4f3f91d68752c3f84645c1835",
+          "systemBytes": 5965,
+          "toolsSha": "7d72e7f801f74304285db06d0ffbf6aa54db7208d02edb97fb56c4939c9a864a",
+          "tools": 31,
+          "preUserSegments": 3,
+          "messageCount": 5
+        },
+        "samePromptToolsContext": true,
+        "idle": {
+          "seconds": 600,
+          "modelRequests": 0,
+          "reconcilesSeen": 60,
+          "pageOpen": true
+        }
+      }
+    },
+    "AC-19": {
+      "status": "PARTIAL",
+      "detail": "401 rpc/sse 401/401; 1 window → 1 EventSource; 10 s extra polls 0; /dsh/: tab true, 404 0, SSE true, RPC true; dsh-app:// not covered (needs the Desktop app; ~/.dsh is off limits)",
+      "evidence": {
+        "unauthRpc": 401,
+        "unauthSse": 401,
+        "slateEventSources": 1,
+        "extraPollsIn10s": 0,
+        "subpath": {
+          "tabOpened": true,
+          "slateRequests": 3,
+          "slate404": 0,
+          "outsidePrefix": 0,
+          "sseOpened": true,
+          "rpcOk": true,
+          "esCount": 1
+        },
+        "desktopProtocol": "not covered: dsh-app:// needs the Desktop app; the web runs cover http:"
+      }
+    },
+    "AC-02": {
+      "status": "PASS",
+      "detail": "trail running → approval → running → failing; max SSE lag 251 ms",
+      "evidence": {
+        "sessionId": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05",
+        "approvalsClicked": 1,
+        "trail": [
+          {
+            "state": "running",
+            "lagMs": 251,
+            "line2": {
+              "kind": "none",
+              "text": ""
+            }
+          },
+          {
+            "state": "approval",
+            "lagMs": 245,
+            "line2": {
+              "kind": "approval",
+              "text": "touch ../outside-approved.txt"
+            }
+          },
+          {
+            "state": "running",
+            "lagMs": 251,
+            "line2": {
+              "kind": "progress",
+              "text": "I'll touch the file outside the workspace (needs your approval), then run `npm test` once."
+            }
+          },
+          {
+            "state": "failing",
+            "lagMs": 215,
+            "line2": {
+              "kind": "failing",
+              "text": "exit 1 · npm test"
+            }
+          }
+        ],
+        "maxLagMs": 251
+      }
+    },
+    "AC-16": {
+      "status": "PARTIAL",
+      "detail": "memory true/true, copy 998 chars, forged → slate/evidence-not-found, cross-session → slate/evidence-not-found, cold after restart true; >64 KiB: not reachable live (DSH caps the tool result at 49953 B), unit-tested",
+      "evidence": {
+        "memory": {
+          "ok": true,
+          "bytes": 1020,
+          "truncated": false,
+          "hasTestName": true,
+          "secretRedacted": true
+        },
+        "uiShown": true,
+        "copied": 998,
+        "forged": "slate/evidence-not-found",
+        "crossSession": "slate/evidence-not-found",
+        "big": {
+          "found": true,
+          "bytes": 49953,
+          "truncated": false,
+          "contentBytes": 49953,
+          "hostCapped": true
+        },
+        "cold": {
+          "ok": true,
+          "hasTestName": true,
+          "secretRedacted": true
+        }
+      }
+    },
+    "AC-14": {
+      "status": "PASS",
+      "detail": "row → true, attention → true, dock → true, archived notice \"This session is archived and cannot be opened\"",
+      "evidence": {
+        "rowOpen": {
+          "mounted": "session-363c8469-0d80-4d0f-b33f-f364f9e5655e",
+          "tabVisible": true,
+          "notice": []
+        },
+        "attentionOpen": {
+          "mounted": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05",
+          "tabVisible": true
+        },
+        "dockOpen": {
+          "before": "session-363c8469-0d80-4d0f-b33f-f364f9e5655e",
+          "mounted": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05",
+          "tabVisible": true
+        },
+        "archived": {
+          "notice": "This session is archived and cannot be opened",
+          "mounted": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05"
+        }
+      }
+    },
+    "AC-08": {
+      "status": "PASS",
+      "detail": "retry3:ok, userAbort:ok, orTrue:ok, lsFail:ok, failThenPass:ok",
+      "evidence": {
+        "retry3": {
+          "sessionId": "session-180eaa83-1a81-4639-9234-2c127b7f9419",
+          "state": "done",
+          "trail": [
+            "running",
+            "done"
+          ],
+          "evidence": [],
+          "injected": 3
+        },
+        "userAbort": {
+          "sessionId": "session-e661fbf2-5b63-4032-a429-c8307393b2fa",
+          "state": "idle",
+          "trail": [
+            "running",
+            "idle"
+          ],
+          "evidence": [],
+          "injected": 0
+        },
+        "orTrue": {
+          "sessionId": "session-d6b88a27-7423-498c-9472-26602812376f",
+          "state": "done",
+          "trail": [
+            "running",
+            "done"
+          ],
+          "evidence": [],
+          "injected": 0
+        },
+        "lsFail": {
+          "sessionId": "session-9c46a8ac-e8fe-4119-bfb0-634f5298f868",
+          "state": "done",
+          "trail": [
+            "running",
+            "done"
+          ],
+          "evidence": [],
+          "injected": 0
+        },
+        "failThenPass": {
+          "sessionId": "session-2a785a0c-65b9-4779-91bb-43a8c9e2f666",
+          "state": "done",
+          "trail": [
+            "running",
+            "done"
+          ],
+          "evidence": [],
+          "injected": 0
+        },
+        "checks": {
+          "retry3": true,
+          "userAbort": true,
+          "orTrue": true,
+          "lsFail": true,
+          "failThenPass": true
+        }
+      },
+      "note": "In this run the model wrapped npm test as `npm test 2>&1; echo \"[exit code: $?]\"`; that is masked and (after fix a8a0509) ignored in both directions, so the session ends done with no recorded check. The recorded fail-then-pass path is unit-tested (state-machine.test)."
+    },
+    "AC-06": {
+      "status": "PASS",
+      "detail": "delegated hidden true, blank hidden true, archived hidden true, subagent sessions 1 hidden true; runtime-context invariance is unit-tested (state-machine.test)",
+      "evidence": {
+        "delegatedHidden": true,
+        "blankHidden": true,
+        "archivedHidden": true,
+        "subagentSessions": 1,
+        "subagentHidden": true,
+        "parentListed": true
+      }
+    },
+    "AC-03": {
+      "status": "FAIL",
+      "detail": "headless done seen 5940 ms after exit (period 10 s); SIGKILL → interrupted after 127225 ms (2-minute rule of §2.7.2, not the next period)",
+      "evidence": {
+        "headlessDone": {
+          "sid": "session-72f084fa-10a0-4c97-a38d-3ef6d3261feb",
+          "code": 0,
+          "state": "done",
+          "msAfterExit": 5940
+        },
+        "killed": {
+          "sid": "session-a94b218b-c6ae-4046-a4f0-fab20f33e19b",
+          "killed": true,
+          "sig": "SIGKILL",
+          "state": "interrupted",
+          "msAfterKill": 127225
+        },
+        "specConflict": "AC-03 asks for interrupted in the next period; §2.7.2 waits 2 min after the last event"
+      },
+      "note": "SPEC conflict: AC-03 asks for interrupted in the next period; §2.7.2 marks a cold open turn interrupted 2 minutes after its last event. session/list.running is false for other processes and session.lock is an empty OS lock, so there is no portable liveness signal."
+    },
+    "AC-04": {
+      "status": "PASS",
+      "detail": "visible 2 reconciles/24 s; hidden 60 s: 0 timed reconciles, live session updated; shown → reconcile in 97 ms; manual applied in 8 ms, 0 reconciles/25 s",
+      "evidence": {
+        "visibleReconcilesIn24s": 2,
+        "hiddenTimedReconciles": 0,
+        "hiddenLiveSessionInSnapshot": true,
+        "reconcileAfterShowMs": 97,
+        "manualAppliedMs": 8,
+        "manualReconcilesIn25s": 0
+      }
+    },
+    "AC-15": {
+      "status": "PASS",
+      "detail": "fix → new session created; prompt has command true, redacted true, no project_progress true; dispatch → running true",
+      "evidence": {
+        "fixSession": "session-270532d9-e2b0-4fda-bda5-30d199321e3e",
+        "tabVisibleAfterFix": true,
+        "requestsSinceFix": 2,
+        "promptHead": "请在当前工作区定位并修复这条失败的验证命令：`npm test`。  ## 现场 - 失败命令：`npm test` - 退出码：1 - 错误摘要：debug token=[REDACTED] ✖ cart total adds prices (0.853292ms) ℹ tests 1 ... [stderr] npm notice run test npm notice run node --test [exit code: 1]  ## 失败输出节选 ``` debug token=[REDACTED] ✖ cart total adds prices (0.853292ms) ℹ te",
+        "prompt": {
+          "hasCommand": true,
+          "hasSummary": true,
+          "noProjectProgress": true,
+          "secretRedacted": true,
+          "chars": 4388
+        },
+        "dispatchRunning": true
+      }
+    },
+    "AC-10": {
+      "status": "PASS",
+      "detail": "0.1.2 tarball → v1 (schema 1, 1 task); in-place 0.2.0: goal source legacy, criteria 2; v1 bytes unchanged true; export 382 chars, no paths true; v2 readable true",
+      "evidence": {
+        "oldTarball": "lightcheng-dsh-slate-0.1.2.tgz",
+        "v1": {
+          "schemaVersion": 1,
+          "goal": "Ship the 0.2 upgrade safely",
+          "tasks": 1,
+          "manual": {
+            "goal": true,
+            "acceptanceCriteria": true
+          }
+        },
+        "activationWarnings": false,
+        "snapshotGoal": {
+          "text": "Ship the 0.2 upgrade safely",
+          "criteria": [
+            "Goal migrates",
+            "Old file untouched"
+          ]
+        },
+        "v3Goal": {
+          "text": "Ship the 0.2 upgrade safely",
+          "criteria": [
+            "Goal migrates",
+            "Old file untouched"
+          ],
+          "source": "legacy",
+          "updatedAt": "2026-11-28T18:15:53.489Z"
+        },
+        "v1Unchanged": true,
+        "listLegacy": [
+          {
+            "folder": "legacy-repo",
+            "tasks": 1,
+            "issues": 0
+          },
+          {
+            "folder": "local-v2-folder",
+            "tasks": 0,
+            "issues": 0
+          }
+        ],
+        "export": {
+          "chars": 382,
+          "hasGoal": true,
+          "noAbsolutePath": true
+        },
+        "settingsShowsLegacy": true,
+        "uiCopy": {
+          "chars": 382,
+          "hasGoal": true,
+          "noAbsolutePath": true
+        },
+        "v2Readable": true,
+        "slateErrors": []
+      }
+    }
+  }
+}

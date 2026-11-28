@@ -8,18 +8,20 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
-### v0.2.0 — Workspace Delivery Cockpit *(locally committed; awaiting user acceptance prior to remote push, GitHub Release, and npm publish)*
+### v0.2.0 — Session status across projects *(not released yet: local commits only, waiting for the owner's own test and go-ahead)*
 
-- **KV-Cache friendly static prompt + `project_progress_get` (`FR-10`)**: replaced dynamic workspace state injection inside `systemPrompt.section` with a 100% static prompt guidance block (zero KV-cache prefix invalidation across revisions) paired with an on-demand `project_progress_get` tool returning authoritative `taskId`s, acceptance criteria, failing/todo checks, and open issues; `project_progress_report` now also echoes remaining failed checks and open issues in its rendered response. Tool parameters and output schemas enforce single-type JSON Schema compatible with DSH `0.2.2-rc.5` `assertSupportedJsonSchema`.
-- **Full test output viewer (`FR-11`)**: added `getCheckOutput` RPC with canonical path containment inside the active workspace's `outputs/<hash>/` directory (rejecting path traversal and cross-workspace probes) and a monochrome scrollable log viewer in the sidebar with one-click copy and explicit `64 KiB` truncation indicators.
-- **Reverse-proxy subpath & zero-poll SSE (`FR-12`)**: switched client transport to relative `api/dsh-slate/*` URLs compatible with both `/` and `/dsh/` reverse-proxy subpaths; steady SSE connections issue `0` extra `getState` polls, degrading with exponential backoff (`3s → 6s → 12s`) and hidden-tab pause when disconnected; server-side `watchWorkspace` reduces fallback polling to `5000ms` when `fs.watch` is healthy.
-- **Passive real execution observation & live running state (`FR-13`)**: added zero-token `session/event` (`{ global: true }`) passive observation of unlinked test/build/lint/failed shell commands into `observedExecutions` (sliding cap of 10 with automatic orphan output cleanup), surfaced under **Recent checks (unlinked)** with **Link to task** (`verifiedBy: 'evidence'`), **View output**, and **Dismiss**, alongside live graphite **Running** indicators on active tasks.
-- **Sidebar action cockpit (`FR-14`)**: added one-click **Fix in new session** (`triggerFixSession`) on failed checks and open issues, manual **+ New task** creation and inline task title editing (`createTask`, `updateTask`), **Active / All / Verified** filter tabs, auto-collapse for 3 or more verified tasks, and **Archive / Unarchive** (`archiveTask`) preserving history.
-- **Full English / Chinese bilingual UI (`FR-15`)**: built a 200-key verified `en`/`zh` i18n layer (including structured `activityEntries` with lossless legacy v1 activity translation) with instant header **中 / EN** switching and automatic locale detection (`localStorage` → DSH `ctx.locale` → `<html lang>` → `navigator.language`).
-- **Hardened FR-05 evidence verification**: requires an explicit `command` to certify `state: 'passed'` and uses a quote-aware shell analyzer tracking `#` comments, `set -e`/`set +e`, `pipefail`, subshells `(...)`, brace groups `{ ...; }`, nested `bash -c`/`pwsh -Command`, pipes, and non-executing flags (`--help`, `--dry-run`, `--collect-only`, `--no-run`) so masked or non-test commands cannot forge evidence passes.
-- **Markdown delivery summary export (`FR-16`)**: added one-click **Copy summary** (`formatDeliveryMarkdown`) cleanly separating exit-0 verified evidence from manual confirmation and listing open/resolved issues, with zero overall project completion percentage and zero local home-directory path leakage.
-- **Schema v2 & issue title cleanup**: introduced lossless `schemaVersion: 1 → 2` state normalization/upgrade and `sanitizeIssueTitle` to strip redundant `[P0]`–`[P2]` severity prefixes without altering titles such as `P2P ...`.
-- **Documentation & installation guide (`FR-17`)**: refreshed v0.2.0 screenshots and bilingual documentation with a `desktop` vs `web` Profile installation comparison table, macOS/Windows `dsh` executable path examples, reverse-proxy `--trusted-host` notes, and a 30-second troubleshooting self-check.
+A rewrite. Slate no longer asks the model to report progress; it watches sessions from the host side and makes no model calls.
+
+- **Removed:** the `project_progress_report` / `project_progress_get` tools, the `dsh-slate:project-progress` system-prompt section, the task / check / issue board, Quick Init and the passive "unlinked checks" list. Slate now adds nothing to the system prompt, tools or conversation.
+- **Projects tab:** *This project* (your goal and acceptance criteria, sessions that need you, the project's other sessions) and *All* (Needs you / Running / Recently done across projects). Two-line rows with the most relevant line for each state; details with checks and full output, changed files, to-dos and context folds; **Fix in new session** and **Send to this session…**; the list holds still while the pointer is over it.
+- **Live and periodic updates:** sessions in this process update within a second from host events (approval, question, error, turn end, tool results, to-dos, file changes). Every session on the machine, including other processes and `dsh headless`, is reconciled every 60 s by default from the session list, projcache and multi-frame zstd session logs, only while a window is visible.
+- **Session states:** running, needs approval, needs an answer, error, failing check, interrupted, done, idle, with guards against false alarms (retried requests, user stops, masked exit codes, probe commands, a failure fixed later in the same turn).
+- **Projects:** grouped with the same rules as DSH-Mem0 (git origin, then the shared git directory, then the folder); worktrees merge; home and the default workspace go under *No project*.
+- **Status bar** next to the composer (`conversation.composer.dock`), with an 8-second notice, a hover card with a recent list, and a one-time ice-blue flash when a session finishes.
+- **Settings page** (Plugins → Slate): refresh interval, how long done sessions stay, status-bar options and the Strata context display; saved changes apply without a restart.
+- **DSH-Strata and DSH-Mem0:** optional. With Strata, other sessions' context use from 65% and fold topics; project names match the Mem0 chip. Missing plugins leave no placeholders.
+- **Upgrade from 0.1.2:** goals and acceptance criteria are migrated once per project into the new `v3` state; the old files stay byte-for-byte unchanged and can be copied as Markdown from the settings page.
+- **Communication:** authenticated RPC and SSE under `api/dsh-slate/*`, one stream per window shared by the tab and the status bar, relative paths that work under a `/dsh/` reverse-proxy sub-path, secrets masked before anything is kept in memory, no absolute paths in snapshots.
 
 ### v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 
@@ -51,18 +53,20 @@ Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm a
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
 
-### v0.2.0 — 工作区交付驾驶舱 *（已仅做本地提交；待用户亲自验收后再决定远端推送、GitHub Release 与 npm 发布）*
+### v0.2.0 — 按项目看全部会话的状态 *（尚未发布：仅本地提交，等待用户亲测并下令）*
 
-- **KV-Cache 友好的静态 Prompt + `project_progress_get`（`FR-10`）**：将 `systemPrompt.section` 改造为 100% 静态引导段（状态更新期间零前缀缓存失效），新增按需查询工具 `project_progress_get` 返回权威 `taskId`、项目验收标准、未通过/待检记录与开放问题；`project_progress_report` 返回文本同步附带剩余未通过检查与开放问题索引。全部工具 Schema 遵循 DSH `0.2.2-rc.5` `assertSupportedJsonSchema` 单一类型约束。
-- **完整测试输出查看器（`FR-11`）**：新增 `getCheckOutput` RPC（严格限制于当前工作区专属 `outputs/<hash>/` 目录，拒绝路径穿越与跨工作区探测），并在侧栏提供单色可滚动日志查看器、一键复制与 `64 KiB` 截断提示。
-- **反向代理子路径与零轮询 SSE（`FR-12`）**：客户端切换为相对路径 `api/dsh-slate/*`，同时兼容 `/` 与 `/dsh/` 反代子路径；SSE 稳定建连期间额外 `getState` 轮询为 `0` 次，断线时自动指数退避（`3s → 6s → 12s`）并在隐藏标签页暂停；服务端 `watchWorkspace` 在 `fs.watch` 正常时将兜底轮询降至 `5000ms`。
-- **轻量被动实测感知与实时运行态（`FR-13`）**：新增 `session/event`（`{ global: true }`）零 token 被动观察器，自动捕获未主动汇报的测试/构建/检查/失败命令进入 `observedExecutions`（上限 10 条并自动清理淘汰输出文件），在侧栏 **最近实测（未归档）** 支持一键 **关联到任务**（`verifiedBy: 'evidence'`）、**查看输出** 与 **忽略**，同时在活跃任务上展示石墨色 **运行中** 指示。
-- **侧栏行动闭环（`FR-14`）**：失败检查与待修问题均支持一键 **新建会话修复**（`triggerFixSession`）；支持手动 **+ 新建任务** 与行内标题编辑（`createTask` / `updateTask`）、**进行中 / 全部 / 已验收** 筛选、≥3 条已验收任务自动折叠，以及 **归档 / 取消归档**（`archiveTask`）保留历史。
-- **完整中英双语界面（`FR-15`）**：内置 200 键严格对齐的 `en`/`zh` 双语词典（含结构化 `activityEntries` 及 v1 历史中文动态自动英文化），提供顶栏 **中 / EN** 即时切换与宿主语言自动识别（`localStorage` → DSH `ctx.locale` → `<html lang>` → `navigator.language`）。
-- **FR-05 证据防伪加固**：`state: 'passed'` 强制要求提供实际执行命令，并引入引号感知 Shell 词法分析器，完整识别 `#` 注释、`set -e`/`set +e`、`pipefail`、`(...)` / `{ ...; }` 分组、嵌套 `bash -c` / `pwsh -Command`、无 `pipefail` 管道及 `--help` / `--dry-run` / `--collect-only` / `--no-run` 等非执行参数，防止未执行或失败被掩盖的命令误标为通过。
-- **Markdown 交付摘要导出（`FR-16`）**：顶栏新增一键 **复制摘要**（`formatDeliveryMarkdown`），准确区分真实退出码 0 证据通过与人工确认、列出未解与已解问题，不含项目总完成度百分比，不泄露本机用户目录绝对路径。
-- **Schema v2 与问题标题去重**：新增 `schemaVersion: 1 → 2` 无损读取升级，并随本版合入 `sanitizeIssueTitle` 清洗问题标题重复携带的 `[P0]`–`[P2]` 前缀（不误伤 `P2P ...`）。
-- **文档与安装排查升级（`FR-17`）**：刷新 v0.2.0 实测截图，补充 `desktop` vs `web` Profile 安装对照表、macOS/Windows `dsh` 可执行路径示例、反代 `--trusted-host` 说明与 30 秒安装自检指南。
+整体重写。Slate 不再让模型汇报进度，而是从宿主侧观察会话，不调用模型。
+
+- **移除：**`project_progress_report` / `project_progress_get` 工具、`dsh-slate:project-progress` 系统提示段、任务 / 检查 / 问题看板、快速初始化和被动「未关联检查」列表。Slate 不再往系统提示词、工具列表或对话里加任何内容。
+- **「项目」Tab：**「当前项目」（你的目标与验收标准、需要你处理的会话、本项目其他会话）和「全部」（跨项目的需介入 / 运行中 / 近期完成）。每行两行字，按状态显示最要紧的一句；详情里有检查记录与完整输出、改动文件、待办和上下文折叠；支持「新建会话修复」和「发给这个会话…」；鼠标悬停时列表保持不动。
+- **实时与定时更新：**本进程内的会话由宿主事件（审批、提问、报错、轮次结束、工具结果、待办、文件改动）在 1 秒内更新。本机全部会话（包括其他进程和 `dsh headless`）默认每 60 秒依据会话列表、projcache 和多帧 zstd 会话日志核对一次，且只在有窗口可见时进行。
+- **会话状态：**运行中、待审批、待回答、报错、测试未通过、中断、已完成、空闲，并防误报（请求重试、用户中止、掩盖退出码、探测类命令、同一轮内先失败后修好）。
+- **项目：**与 DSH-Mem0 同一规则归并（git origin → 共享 git 目录 → 文件夹）；worktree 合并；主目录和默认工作区归入「未归属项目」。
+- **底部栏**（`conversation.composer.dock`）：新提示停留 8 秒、悬停浮窗带「最近」列表、会话完成时图标闪一次冰蓝。
+- **设置页**（插件 → Slate）：刷新频率、近期完成保留时长、底部栏选项和 Strata 上下文显示；保存后无需重启即生效。
+- **DSH-Strata 与 DSH-Mem0：**均为可选。有 Strata 时显示其他会话 65% 以上的上下文用量和折叠主题；项目名与 Mem0 chip 一致。缺插件时不留占位。
+- **从 0.1.2 升级：**目标和验收标准按项目迁移一次到新的 `v3` 状态；旧文件逐字节不变，可在设置页复制为 Markdown。
+- **通信：**`api/dsh-slate/*` 下的已鉴权 RPC 与 SSE，每个窗口一条连接（Tab 与底部栏共用），相对路径兼容 `/dsh/` 反代子路径，密钥在进入内存前遮盖，快照不含绝对路径。
 
 ### v0.1.2 — 兼容 `ops_bash` 证据核验与 Windows 命令匹配
 

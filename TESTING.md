@@ -1,68 +1,75 @@
 # 测试基线与隔离验收报告
 
-> **证据区分说明**：本文件严格区分三类证据——**本轮 `v0.2.0` 正式实现的新执行验收结果（`v02-*`）**、**历史已发布正式版本基线（`v0.1.0`–`v0.1.2`：`v1-*` / `v2-*` / `v3-*`）** 与 **早期原型阶段（`prototype-plugin/`）的历史基线**，绝不以旧版或原型结果冒充本轮验收。
+> **证据区分**：本文件区分三类证据：**本轮 0.2.0 重构（M5，2026-11-29 新执行，`v020-*`）**、**被重构取代的旧版本地 0.2.0 草案（工具汇报模型，`v02-*`，仅作历史）**、**已发布版本 `v0.1.0`–`v0.1.2` 与早期原型的基线**。不以旧结果冒充本轮验收。
 
-## 隔离测试环境规范
+## 隔离测试环境规范（本轮）
 
-正式插件（`plugin/`）的自动化端到端验收通过 `node plugin/scripts/e2e-v02.mjs`（全量 `v0.2.0` `AC-01`–`AC-15`）、`node plugin/scripts/e2e-dsh.mjs` 与 `node plugin/scripts/e2e-autoflow.mjs` 运行，严格遵守以下隔离边界：
+- **宿主**：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（`0.2.2-rc.5`）。
+- **独立环境**：实机脚本在 `.test-runtime/<label>-<id>/` 下新建临时 `DSH_HOME` 和 `HOME`（`HOME` 影响宿主进程的 `os.homedir()` 与 Mem0 OSS 路径；**DSH 的默认工作区不受影响，仍是真实的 `~/Documents/deepseek-harness/default-workspace`，所以测试不在默认工作区执行任何命令**），从 `web` / `headless` 模板新建 Profile；Slate 一律用 `npm pack` 的 **tarball** 安装（加 `@deepseek-ai/schemastery`），不用 `link:`。
+- **网络与模型**：`127.0.0.1` 随机端口、`--no-open`。模型固定 **`workbuddy/deepseek-v4.1-flash`**，经本机 Magpie 网关（`127.0.0.1:3425`）；脚本在网关前放一个记录代理（只记哈希、计数、TTFB、usage，不存正文），本机网关接受任意 bearer，**未读取、未保存任何凭据**。
+- **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
+- **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
-- **宿主 CLI**：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（`0.2.2-rc.5`）。
-- **独立环境**：每次运行在 `.tmp/e2e-*` 下新建临时 `DSH_HOME`、全新 Profile（`slate-web` 与 `slate-headless`）及临时项目目录（`workspace-empty`、`workspace-bookstore`），通过 `link:` 仅挂载到临时 Profile。
-- **零污染约束**：脚本启动前记录 `~/.dsh/profiles/desktop/package.json` 与 `~/.dsh/profiles/web/package.json` 的大小、修改时间与 SHA-256 哈希，结束后核对完全一致（`existingDshUnchanged: true`）。
-- **网络与模型**：临时 Web 服务绑定 `127.0.0.1`、随机空闲端口并传 `--no-open`；反向代理测试启动临时本地 `/dsh/` 代理并向 DSH 传入 `--trusted-host <proxy-host:port>`；模型通过进程环境变量注入 `MAGPIE_GATEWAY_KEY` 使用 Magpie 默认 DeepSeek 路由组 `auto/deepseek-v4.1-flash`，凭据不落盘、不输出、不截图。
-- **轮次清理**：结束时关闭浏览器、反代与临时 DSH 服务进程，递归删除 `.tmp/e2e-*`。
+## 本轮 0.2.0 重构验收（M5，分支 `claude/slate-020-m5-5f3479`）
 
----
+### 1. 构建、门禁、单测、UI 压测、打包
 
-## 本轮 `v0.2.0` 正式实现验收结果（`plugin/` · 新执行）
+| 命令 | 结果 |
+|---|---|
+| `npm run build` | `lib/client.js` 约 166 KB |
+| `npm run verify` | 中英 196 键一致；静态门禁 X1/X2/X3/X4（词典）/X5/X6/X7/X8 与 M4 的 X10/X11 静态部分、图标、单条 EventSource 全过；15 个套件 **129/129** |
+| `npm run test:ui-stress` | **40 项全过，浏览器错误 0**（真实 DSH web，360/420/600 px × 中/英 × 浅/深，X4–X7、X12–X15、AC-11–AC-15 的 Client 侧，悬停冻结 5 次推送 DOM 不变、离开 160 ms 内应用） |
+| `node scripts/dock-ui-test.mjs` | **15 项全过**（AC-17、AC-18、X10/X11 运行时、热生效 61 ms、三兄弟并排不换行；临时 DSH，`~/.dsh` 不变） |
+| `npm pack --dry-run` | `lightcheng-dsh-slate-0.2.0.tgz`，56 个文件，不含 `scripts/`、`test/`、`.test-runtime/`、已删除的旧文件；版本仍为 `0.2.0` |
 
-### 1. 构建、双语/单色门禁、全量单测与打包检查（`cd plugin && npm run verify && npm pack --dry-run`）
+### 2. 隔离实机验收 `node plugin/scripts/e2e-020.mjs`（SPEC §6.3.3）
 
-- 客户端构建 `lib/client.js` 成功（`166730` bytes），语法解析、发布元数据（`version: "0.2.0"`、`private: false`、`license: MIT`、`keywords` 含 `dsh-plugin`、`publishConfig.access: public`、`cordis.patch.yml` 包名一致）、`icon` / 6 张截图 PNG 幻数、`docs/plugin-page.{en,zh-CN}.md` 无失效相对链接及单色 CSS 校验全部通过。
-- 双语词典门禁：`src/i18n/zh.js` 与 `src/i18n/en.js` 共 `200` 个键与全部 `{var}` 占位符 100% 对齐。
-- **`51/51` 自动化单元与多进程集成测试（6 个测试套件）全部通过**：
-  - `test/domain.test.mjs`（16 项）：空项目零计数、手动覆写锁定与恢复、`FR-05` 证据核对与完成/验收分离、17 项对抗性 FR-05 Shell 防伪用例（省略命令蹭 `pwd`、`; printf`、换行、`||`、无 `pipefail` 管道、`!` 取反、`bash -c` 嵌套、`set -e`/`set +e` 切换、`(...)` 与 `{ ...; }` 分组含重定向、`#` 注释偷渡、`--help` 非执行参数、`cat`/`node -e` 冒充与反向子串绕过）与 4 项合法命令放行（`pytest -v`、引号内 `|`/`;`、`cd ...;`、`set -e`）、稳定问题 ID 与多会话、`ops_bash` / `dsh-ops` 失败与 Windows 匹配、`sanitizeIssueTitle` 前缀清洗与 `P2P` 保护、Schema `v1 → v2` 无损升级、结构化双语 `activityEntries` 与 v1 历史中文动态无损解析、`createTask` / `archiveTask` / `deleteTask`、`recordObservedExecution` / `attachObservedCheck` / `dismissObservedExecution`。
-  - `test/i18n-export.test.mjs`（8 项）：185 键对齐、语言标准化与优先级探测、模板插值、中/英 `formatDeliveryMarkdown`（区分实测退出码与人工确认、无总完成度百分比、无本机用户路径泄露）、`lib/client.js` 运行时注入校验。
-  - `test/observer.test.mjs`（7 项）：壳命令兴趣过滤、流式/非工具事件 0 写放大、通过/失败/超长输出落盘与掩码跳过、重复 `callId`/已汇报覆盖去重、10 条滑窗淘汰与孤儿日志清理、`pendingCalls` 上限 200 及 `session/disposed` 清理、`{ global: true }` 订阅与异常隔离。
-  - `test/prompt-bootstrap.test.mjs`（8 项）：`store.readSync`、`FR-10` 100% 静态 Prompt SHA-256 不变性与工具门控、`project_progress_get` 权威边界与归档过滤、`project_progress_report` 剩余未通过项渲染、双工具注册与销毁、Git/工作区上下文与 Quick Init、`DSH 0.2.2-rc.5` 单一类型 JSON Schema 护栏。
-  - `test/rpc.test.mjs`（5 项）：`FR-02` 权威身份拒绝伪造入参、RPC 状态读写与恢复、`FR-11` `getCheckOutput` 越界与跨工作区拒绝、`FR-13`/`FR-14` 任务创建/改名/归档/被动关联与清理、`dispatchFixSession` 网关校验与受控修复提示。
-  - `test/store.test.mjs`（7 项）：工作区隔离与软链 `realpath` 规范化、6 进程并发 0 丢更新、`store.mutate` 异常队列健康性、`readOutputArtifact` 正常/截断与穿越拒绝、`pruneUnusedOutputs`、`v1 → v2` 落盘升级、`watchWorkspace` `5000ms` / `1500ms` 动态兜底轮询。
-- `npm pack --dry-run` 校验：`lightcheng-dsh-slate-0.2.0.tgz` 仅包含正式生产文件，不含 `.scratch/`、`.tmp/` 或任何凭据。
+报告：[v020-e2e-report.json](test-results/v020-e2e-report.json)（2026-11-29 完整一轮，AC-15 取其后的定向重跑，AC-08 取解析修复后的确认重跑）。截图：`previews/v020-*.png`。
 
-### 2. 真实 DSH `0.2.2-rc.5` + Magpie（`auto/deepseek-v4.1-flash`）全量 `AC-01`–`AC-15` 隔离验收（`node plugin/scripts/e2e-v02.mjs`）
+| AC | 结果 | 实测 |
+|---|---|---|
+| AC-01 0 Token | **PASS** | 装与不装 Slate：系统提示词 SHA-256 相同（`2f43f103…`，5965 B）、tools 相同（31 个，`7d72e7f8…`）、runtime context 段数相同（3）；Projects Tab 打开、周期 10 s 空闲 **600 s：模型请求 0 次**，期间对账 60 次 |
+| AC-02 实时状态 | **PASS** | 真实 web 会话：`running → approval → running → failing`，每次变化到达浏览器 ≤ 254 ms（审批行 `touch ../outside-approved.txt`，结束行 `exit 1 · npm test`） |
+| AC-03 跨进程与冷会话 | **FAIL（SPEC 冲突）** | Headless 完成后 5.9 s 显示 `done`（周期 10 s）✔；强杀运行中的 Headless 后 **127 s** 才显示 `interrupted`。这正是 §2.7.2「冷读尾部 `turn/start` 无 `turn/end` 且最后事件早于 2 分钟」的规则；AC-03 要求「下一周期」。`session/list.running` 对其他进程的会话恒为 `false`，`session.lock` 为空文件（系统级锁），没有不依赖平台的存活信号。需主控在「改 AC-03 措辞」与「加锁探测」之间定 |
+| AC-04 节律与暂停 | **PASS** | 可见时 24 s 内对账 2 次；页面隐藏 60 s：定时对账 **0** 次，实时会话照常进入快照；恢复可见后 **97 ms** 对账；设置页改「手动」**8 ms** 生效，25 s 内对账 0 次 |
+| AC-06 过滤 | **PASS** | `[dsh-mem0:delegated review]`、空白草稿、已归档、真实 subagent 会话（1 个）都不出现，父会话正常；runtime-context 不改状态由 `state-machine.test` 覆盖 |
+| AC-08 防误报 | **PASS** | `llm/retry` 注入 3 次 503 后成功 → `done`、从未 `error`；用户中止 → `idle`；`npm test \|\| true` → 不 `failing`；`ls does-not-exist` → 无证据；先失败后修好再通过 → `done`。一次重跑暴露并修复了退出码解析缺陷（见下文「本轮修复」）。修复后的确认重跑中模型用 `npm test 2>&1; echo "[exit code: $?]"`，被正确视为掩盖、两次都不记证据，会话为 `done`；有记录的「先失败后通过」由 `state-machine.test` 覆盖 |
+| AC-10 0.1.2 升级 | **PASS** | 用 npm 上的 `@lightcheng/dsh-slate@0.1.2` tarball 与其 `store.js`/`domain.js` 生成 v1 状态（手填目标 + 1 个任务），原地装 0.2.0：目标与 2 条验收标准迁入 v3（`source: legacy`）；v1 文件 SHA-256 不变；设置页「旧版记录」列出并「复制为 Markdown」（382 字符，无绝对路径）；合成的本地 v2 文件可读 |
+| AC-14 导航 | **PASS** | 会话行（跨工作区）、需介入行、Dock 悬停卡条目都打开目标会话，侧栏保持在「项目」Tab；已归档会话就地提示「This session is archived and cannot be opened」，不跳转 |
+| AC-15 派发与修复 | **PASS** | 「新建会话修复」真实建会话并跳转，Tab 保持；提示词含失败命令、退出码与摘要，测试输出里的 `token=ghp_…` 变为 `[REDACTED]`，不含 `project_progress`；向空闲会话派发后它进入 `running` |
+| AC-16 输出查看 | **PARTIAL** | 内存命中与冷日志（重启服务后按 callId 读）都显示完整输出并可复制（998 字符），密钥已遮盖；伪造 id 与跨会话 id 都返回 `slate/evidence-not-found`。**> 64 KiB 截断无法实机触发**：DSH 0.2.2-rc.5 的 bash 工具把单次结果限制在约 49 KB（80 KB 输出得到 49 953 B），截断逻辑由 `test/rpc.test.mjs` 覆盖 |
+| AC-19 通信 | **PARTIAL** | 未认证 RPC / SSE 均 401；一个窗口 1 条 EventSource（Tab 与 Dock 共用）；SSE 稳定 10 s 额外轮询 0 次；`/dsh/` 反代子路径（`--trusted-host`）下 Tab 打开、Slate 请求 404 为 0、SSE 与 RPC 均 200。**Desktop `dsh-app://` 未覆盖**：需要桌面应用，而本轮禁止改动 `~/.dsh` |
 
-汇总报告：[v02-e2e-report.json](test-results/v02-e2e-report.json) ｜ 独立完整测试重跑记录：[v02-independent.txt](test-results/v02-independent.txt)（`11/11` 通过）
+浏览器侧 Slate 相关 console 错误 0，Host 输出无 Slate 报错。
 
-| 验收编号 | 场景 | 实测结果 | 证据文件 / 截图 |
-|---|---|---|---|
-| `AC-01` | 空项目真实空状态与工作区隔离 | **PASS**（空会话 `session-9b94f23a...` 零计数、隐藏优先处理与最近通过，与活跃工作区完全隔离） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-02` | 多会话真实项目与权威汇报 | **PASS**（3 个真实会话：`session-10e0cf99...`、`session-77c643f3...`、`session-806c8f47...`；独立重跑订单+自取退出码 `0`，修复前移动端检查退出码 `1`） | [v02-01-en-light.png](previews/v02-01-en-light.png)、[v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-03` | 手动覆写锁定与「恢复会话汇报」 | **PASS**（单项预估锁为 `65%` 且目标锁定后抗拒后续汇报，点击恢复后立即复原至 `100%` 与会话目标） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-04` | 完成与验收失败分离 | **PASS**（标记完成但实测失败的任务计入待验收，绝不计入已验收） | [v02-01-en-light.png](previews/v02-01-en-light.png)、[v02-03-output-viewer.png](previews/v02-03-output-viewer.png) |
-| `AC-05` | 跨会话导航与侧栏持久化 | **PASS**（从 `session-10e0cf99...` 跳转至 `session-77c643f3...`，右侧栏保持打开） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-06` | 并行会话、刷新与整服务重启恢复 | **PASS**（并行会话 0 丢更新，`page.reload()` 与完整重启临时 DSH 服务后完整恢复） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-07` | 鉴权、单色、栏宽保持与键盘可达 | **PASS**（未认证 RPC 返回 HTTP `401`；初始栏宽 `420px`，拖宽至 `519px` 跨导航仍保持 `519px`；正文 `14px`、辅助 `12px`；键盘展开及浅/深色单色合规全部通过） | [v02-01-en-light.png](previews/v02-01-en-light.png)、[v02-02-en-dark.png](previews/v02-02-en-dark.png) |
-| `AC-08` | 隔离零污染与临时环境清理 | **PASS**（`~/.dsh/profiles/desktop/package.json` `701ffe42...` 与 `web/package.json` `57ab3190...` SHA-256 前后一致，临时 `.tmp/` 目录已清空） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-09` | KV-Cache 静态 Prompt 与 `project_progress_get` | **PASS**（4 次 `revision` 变更期间 Prompt 文本 SHA-256 恒为 `fa1be5755145241ad19a22e39924f00aae2a81a21755df0488bfba06e61e6c14`；续接会话 `session-a0febb58...` 调用 `project_progress_get` 1 次、`project_progress_report` 1 次，准确复用 `task-a520446640`，重复任务 `0`） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-10` | 完整测试输出查看器与路径安全 | **PASS**（失败检查展示 `2376` 字符、被动实测展示 `49931` 字符、剪贴板复制与 `64 KiB` 截断提示均通过；`state.json` 摘要最大 `53` 字符无正文落库；目录穿越与跨工作区请求均返回 `slate/output-not-found`） | [v02-03-output-viewer.png](previews/v02-03-output-viewer.png) |
-| `AC-11` | `/dsh/` 反代子路径与零轮询 SSE | **PASS**（`/dsh/` 前缀下 RPC `200`×3、SSE `200`×2、404 次数 `0`、裸根路径命中 `0`；SSE 稳定 10s 额外 `getState` 轮询 `0` 次；断线降级轮询 `1` 次；重连后 6s 恢复 `0` 次） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-12` | 被动实测感知与实时运行态 | **PASS**（活跃任务实测展示 `Running` 并在结束后消退；未汇报命令 `sleep 3 && node --test test/shipping.test.js` 被被动捕获，一键关联后生成 `chk-0233afde57` 且 `verifiedBy: 'evidence'`） | [v02-04-observed-and-cockpit.png](previews/v02-04-observed-and-cockpit.png) |
-| `AC-13` | 侧栏行动闭环（手动建卡/一键修复/折叠/归档） | **PASS**（手动创建 `task-a82fd03281` 并由真实会话 `session-9b08a238...` 认领；点击失败项「新建会话修复」触发 `session-790565ec...` 修复 `iss-mobile-760px`，独立重跑全套 `11/11` 测试退出码 `0`；≥3 条已验收自动折叠、筛选栏、归档/取消归档均通过） | [v02-04-observed-and-cockpit.png](previews/v02-04-observed-and-cockpit.png)、[v02-05-zh-light.png](previews/v02-05-zh-light.png)、[v02-independent.txt](test-results/v02-independent.txt) |
-| `AC-14` | 中英双语完整性与浅深色单色合规 | **PASS**（200 键 100% 对齐，英文浅/深色与中文浅/深色 4 组实测截图无硬编码混杂、含最近动态全双语化、无蓝/绿违规，浏览器 `pageerror`/`console.error` 均为 `0`） | [v02-01-en-light.png](previews/v02-01-en-light.png)、[v02-02-en-dark.png](previews/v02-02-en-dark.png)、[v02-05-zh-light.png](previews/v02-05-zh-light.png)、[v02-06-zh-dark.png](previews/v02-06-zh-dark.png) |
-| `AC-15` | Markdown 交付摘要导出 | **PASS**（中/英导出均准确区分实测退出码 0 证据与人工确认、列出未解与已解问题，无总完成度百分比，无本机用户绝对路径泄露） | [v02-e2e-report.json](test-results/v02-e2e-report.json) |
-| `AC-16` | 升版打包、文档同步与仅本地提交门禁 | **PASS**（`plugin/package.json` 升至 `0.2.0`，`npm run verify` `51/51` 与 `npm pack --dry-run` 全绿，文档与截图清单已同步，仅执行本地 `git commit` 无任何远端推送/发布） | `plugin/package.json`、本地 Git 提交 |
+### 3. 三件套联合测试 `node plugin/scripts/trio-020.mjs`（SPEC §6.3.4，Phase 1）
 
-### 3. 独立 Codex（`gpt-6.1-terra` · `high`）Tarball 全新安装三轮审计与 `v0.1.2 → v0.2.0` 原地升级验证（新执行）
+报告：[v020-trio-report.json](test-results/v020-trio-report.json)。安装：Slate tarball、`@lightcheng/dsh-strata@0.5.1`（`../DSH-Strata` @ `741acd4` 打包）、`dsh-mem0@0.4.1`（`../DSH-Mem0` @ `6b9d5bf` 打包）；两个兄弟仓库只读，未改动。Mem0 用 `scripts/mock-mem0-server.mjs`（`backend: server`，`translateMemories`/`hygieneEnabled` 关），T3/T4 改用临时 HOME 下的一次性 OSS 存储（本地确定性 embedding 替身）；测试 user id `dsh-slate-trio-test-user`，未读写真实记忆。模型窗口设为 40K、Strata 压缩余量 1024，以便实测 65% / 75%。
 
-- **真实 Tarball 全新安装**（非 `link:`）：将 `npm pack --ignore-scripts` 产出的 `lightcheng-dsh-slate-0.2.0.tgz`（`39` 个文件）通过 `dsh plugin --profile qa-final-web add <tgz>` 全新安装至独立临时 `DSH_HOME`，DSH Web 启动插件激活警告 `0`，未认证 RPC 返回 HTTP `401`。
-- **前两轮发现并已闭环修复的缺陷**：
-  1. `FR-05` 省略 `command` 时误匹配最近 `pwd` 命令（P1）→ `evidence.js` 对 `state: 'passed'` 强制要求非空命令。
-  2. `FR-05` 复合命令掩盖失败、子 Shell/花括号分组、`set -e`/`set +e` 切换、`#` 注释偷渡及 `--help` 非执行参数（P1）→ `evidence.js` 引入引号感知词法分析器、双向 `errexit`/`pipefail` 状态机、递归分组解析与非执行参数拦截。
-  3. 英文界面最近动态显示插件生成的中文操作文本（P2）→ `domain.js` 落盘结构化 `activityEntries` 并无损解析 v1 历史中文动态，`zh.js`/`en.js` 扩至 `200` 键。
-- **第三轮终局复测结果**：**0 个 P0 / P1 / P2 产品缺陷**；9 种失败掩盖命令、4 种注释/非测试冒充、省略命令均降级 `todo`；5 类合法命令（`&&`、`cd ...;`、`set -e`、`pytest -v`、引号内 `|`/`;`）均认证通过；`/dsh/` 反代 404 为 `0` 且 10s 稳态 SSE 轮询 `0` 次；真实 Magpie 会话被动观察关联、`project_progress_get` 无 ID 续接、中英含未解问题导出、浅/深色 `14px` 单色与 `0` 浏览器错误全部 PASS；`~/.dsh` 两个既有 Profile 校验和纳秒级一致。
-- **真实 `v0.1.2 → v0.2.0` 原地升级实机验证（全隔离 `TMPDIR`/`PNPM_STORE_DIR`/`DSH_HOME`）**：先从 `origin/main` 打包并安装真实 `0.1.2` tarball，调用其 `store.js`/`domain.js` 生成真实 `schemaVersion: 1` 持久化数据（含中文历史动态、锁定目标、通过/失败检查与未解/已解问题），再原地执行 `dsh plugin add lightcheng-dsh-slate-0.2.0.tgz` 升级并在 Playwright 英文界面中验证：`0` 激活警告、`0` 浏览器错误、4 条 v1 中文动态全部渲染为规范英文（`leakedCjkCount: 0`）、触发 `+ New task` 后磁盘无损升级至 `schemaVersion: 2` 且原任务/检查/问题完整保留，临时目录清空且原 `~/.dsh` 一致。
+| T | 结果 | 实测 |
+|---|---|---|
+| T1 水位 | **PARTIAL** | 65% 档符合：另一会话行显示 `67%`（warning 色），当前会话自己那一行不显示。Slate 在轮次结束时采样到 81%，但 Strata 随即清理了上下文（「cleared outdated runtime context, freeing ~5.2K」）；读取时 Slate 显示 `68%`、Strata 卡片为 `67.8%`（差 ≤ 1 个百分点）。≥ 75% 的 error 数字只持续到下一次对账。Strata 的轮次结束整理晚于 Slate 的 `turn/end` 采样，需主控确认这是否符合 T1 的本意 |
+| T2 阶段 | **PASS** | Strata 自动摘要折叠落地（tier 1，「automatic digest (3 messages)」），该会话详情出现 3 条折叠主题；在 Slate 存储、快照与详情中 grep 不到 summary 原文（5 段比对） |
+| T3 worktree | **PASS** | 带 origin 的仓库与其 worktree 各一个会话：Slate 只有一个项目 `trio-shared`；两个会话的 Mem0 chip 均为「project trio-shared」，逐字相等 |
+| T4 主目录与默认工作区 | **PASS** | 主目录会话与默认工作区会话都归入「未归属项目」；Mem0 chip 均为「global」。需要把临时 HOME 放在任何 git 仓库之外且路径不含软链（`LIVE_RUN_ROOT=/private/tmp/...`），原因见下 |
+| T5 server 后端 | **PASS** | `mem0Context` 为 false；无项目背景、无「存入记忆」、无 `—`/`0%`/未安装占位；console 错误 0 |
+| T8 三个 Dock | **PASS** | 右侧栏打开、composer 560 px：Mem0 → Strata → Slate 同一行、不重叠；Slate 短句「待命」宽 22 px（12 个汉字 132 px） |
+| T9 前缀缓存 | **PARTIAL** | 相同的全新 Mem0 状态下，只装 Mem0+Strata 与三者都装时系统提示词字节相同。本机网关不返回缓存命中字段，命中率 0 对 0，无法比较。（第一次跑时提示词不同，差异行全部来自 Mem0 召回的记忆，Slate 没有新增任何一行） |
+| T10 并发 TTFT | **FAIL** | 3 会话并发、Slate 周期 10 s：上游 TTFT 中位数 1065 → 1136 ms（+6.7%，n=9/9；另一轮 +8.1%），单次样本在 662–1699 ms 之间，网络噪声远大于 2%。Slate 可能影响的宿主侧「投递 → 首个模型请求」中位数 48 → 42 ms（另一轮 45 → 43 ms）。建议主控把 T10 改为宿主侧指标 |
 
----
+**测试环境发现**：DSH 的默认工作区固定在真实 `~/Documents/deepseek-harness/default-workspace`，不随 `HOME` 变；而宿主进程的 `os.homedir()`（Slate 与 Mem0 的主目录规则都用它）跟随 `HOME`。实机测试从不让模型在默认工作区里执行命令；本轮唯一一次误写（探索阶段的 `touch approved.txt`）已当场删除，该目录现为空。另：会话 cwd 经 `realpath`，`os.homedir()` 不经，主目录路径含软链时「主目录」规则会失效（Slate 与 Mem0 的 vendor 规则相同），列为后续项。
+
+### 4. 本轮修复（联调与验收中发现）
+
+- 侧栏 `setGoal`/`clearGoal` 发 `revision`（原发 `expectedRevision`，Host 读不到，AC-09 冲突无法产生）；`refresh` 带 `clientId`（3 秒限流按窗口）。
+- 窗口隐藏 / 显示时上报 `presence`；SSE 持有的窗口不再在 150 s 后过期（原先只有 SSE 的窗口会悄悄停掉定时对账）。AC-04 实机通过即验证了这两点。
+- 新端点 `resolveProject({ sessionId })`：侧栏挂在空白草稿上时也能得到「当前项目」（草稿按 §2.5.3 不进快照），该项目以 0 会话留在快照里。**§5.2 的新增项，待主控确认写入 SPEC。**
+- `getSessionDetail.changes` 读 M2 的 `{ total, deleted, top }`；无标题会话显示「会话 <短 ID>」；Dock 浮窗给未归属项目命名。
+- 证据解析取**最后一个** `[exit code: N]`（宿主追加的那个）：模型自己 `echo "[exit code: $?]"` 时，原实现失败算 failed、修好后却被当成掩盖忽略，会话停在 `failing`。
+
+## 被重构取代的旧版本地 0.2.0 草案（历史，仅作对照）
+
+工具汇报模型（`project_progress_report` / `project_progress_get`）时期的 `e2e-v02.mjs` 结果与截图仍在 [v02-e2e-report.json](test-results/v02-e2e-report.json)、`previews/v02-*.png`。该实现与脚本已在 M1 删除，结果不代表当前 0.2.0。
 
 ## 历史正式版本验收基线（`v0.1.0`–`v0.1.2` · 已发布基线）
 

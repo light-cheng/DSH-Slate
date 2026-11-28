@@ -1,28 +1,28 @@
 {
   "screenshots": [
     {
-      "path": "plugin/assets/screenshots/01-light-overview.png",
-      "alt": "DSH-Slate English light mode showing workspace goal, vertical task axis, evidence-verified checks, open issues, bilingual toggle, and Copy summary button"
+      "path": "plugin/assets/screenshots/01-project-en-light.png",
+      "alt": "Projects tab, This project view in English light mode: locked goal, a failing session that needs you, and the project's other sessions as two-line rows"
     },
     {
-      "path": "plugin/assets/screenshots/02-dark-overview.png",
-      "alt": "DSH-Slate English dark mode with graphite monochrome hierarchy and mineral slate tab icon"
+      "path": "plugin/assets/screenshots/02-all-en-dark.png",
+      "alt": "Projects tab, All view in English dark mode with Needs you / Running / Recently done groups and a failing session's details: checks, output and Fix in new session"
     },
     {
-      "path": "plugin/assets/screenshots/03-empty-bootstrap.png",
-      "alt": "Empty workspace zero-token Git and historical session hints with one-click Quick Init"
+      "path": "plugin/assets/screenshots/03-project-zh-light.png",
+      "alt": "「项目」Tab 当前项目视图（中文浅色）：锁定目标、需介入的会话和本项目其他会话"
     },
     {
-      "path": "plugin/assets/screenshots/04-edit-neutral.png",
-      "alt": "Passive real execution observation (Recent checks (unlinked)) with exit code, Link to task, View output, and Dismiss actions alongside the task cockpit"
+      "path": "plugin/assets/screenshots/04-all-zh-dark.png",
+      "alt": "「项目」Tab 全部视图（中文深色）：需介入 / 运行中 / 近期完成三组，以及一个未通过会话的详情"
     },
     {
-      "path": "plugin/assets/screenshots/05-evidence-detail.png",
-      "alt": "Expanded failed check detail with real command, exit code, one-click Fix in new session, and monochrome scrollable full output viewer"
+      "path": "plugin/assets/screenshots/05-dock-card-en-light.png",
+      "alt": "Status bar next to the composer with its hover card: sessions that need you and a summary of running and done sessions"
     },
     {
-      "path": "plugin/assets/screenshots/06-navigation.png",
-      "alt": "Chinese light mode after Fix in new session resolved the issue, showing filter tabs (Active/All/Verified), manual task creation, and auto-collapsed Verified tasks group"
+      "path": "plugin/assets/screenshots/06-settings-zh-light.png",
+      "alt": "设置页（中文浅色）：刷新频率、近期完成保留、底部栏与联动选项"
     }
   ]
 }

@@ -6,14 +6,16 @@ See the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/bl
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
-## v0.2.0 — Workspace Delivery Cockpit *(locally committed; awaiting user acceptance prior to remote push, GitHub Release, and npm publish)*
+## v0.2.0 — Session status across projects *(not released yet: local commits only, waiting for the owner's own test and go-ahead)*
 
-- **KV-Cache friendly static prompt + `project_progress_get`**: replaced dynamic state injection in `systemPrompt.section` with a 100% static prompt guidance block (zero prompt-cache prefix invalidation) paired with an on-demand `project_progress_get` tool returning authoritative `taskId`s, acceptance criteria, failing/todo checks, and open issues; all tool schemas conform to DSH `0.2.2-rc.5` single-type JSON Schema rules.
-- **Full test output viewer (`outputRef`)**: added `getCheckOutput` RPC with workspace path-traversal protection and an on-demand monochrome scrollable log viewer featuring one-click copy and `64 KiB` truncation indicators.
-- **Reverse-proxy subpath & zero-poll SSE**: switched client requests to relative `api/dsh-slate/*` URLs compatible with `/` and `/dsh/` subpaths; `0` extra `getState` polls while SSE is connected, with exponential backoff (`3s → 6s → 12s`) and hidden-tab pause when degraded.
-- **Passive execution observation & live running state**: zero-token `session/event` capture of unlinked test/build/lint/failed shell commands under **Recent checks (unlinked)** with **Link to task** (`verifiedBy: 'evidence'`), **View output**, and **Dismiss**, plus live graphite **Running** status on active tasks.
-- **Sidebar action cockpit**: one-click **Fix in new session** on failed checks and open issues, manual **+ New task** creation and inline title editing, **Active / All / Verified** filters, auto-collapse for 3 or more verified tasks, and **Archive / Unarchive**.
-- **Full English / Chinese bilingual UI, Markdown export & hardened FR-05 verification**: 200-key aligned `en`/`zh` i18n (including structured bilingual activity logs and legacy v1 activity translation) with instant **中 / EN** toggle + host locale detection, one-click **Copy summary** separating exit-0 verified evidence from manual confirmation without overall project percentages or local home paths, `schemaVersion: 2` lossless upgrade, duplicate issue severity prefix cleanup (`sanitizeIssueTitle`), and quote-aware FR-05 shell evidence hardening blocking omitted commands, compound/subshell/pipe masking, comments, and info-only flags.
+A rewrite: Slate now watches sessions from the host side and makes no model calls.
+
+- **Removed:** the `project_progress_report` / `project_progress_get` tools, the system-prompt section, the task / check / issue board and Quick Init.
+- **Projects tab:** *This project* (goal, sessions that need you, other sessions) and *All* (Needs you / Running / Recently done); two-line rows; details with checks, full output, changed files, to-dos and folds; **Fix in new session** and **Send to this session…**.
+- **Updates:** host events within a second for this process; every session on the machine (other processes, `dsh headless`, cold logs) reconciled every 60 s by default while a window is visible.
+- **Status bar** next to the composer and a **settings page** under Plugins → Slate (hot-applied).
+- **DSH-Strata / DSH-Mem0:** optional; Strata context use from 65% on other sessions' rows, fold topics in details, project names matching the Mem0 chip.
+- **Upgrade from 0.1.2:** goals and acceptance criteria migrate once per project; old files stay unchanged and can be copied as Markdown from the settings page.
 
 ## v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 

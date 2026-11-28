@@ -1,0 +1,370 @@
+{
+  "meta": {
+    "model": "workbuddy/deepseek-v4.1-flash",
+    "host": "DSH 0.2.2-rc.5",
+    "startedAt": "2026-11-28T18:31:56.945Z",
+    "profileHashesBefore": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "packages": {
+      "slate": "lightcheng-dsh-slate-0.2.0.tgz",
+      "strata": "lightcheng-dsh-strata-0.5.1.tgz",
+      "mem0": "dsh-mem0-0.4.1.tgz"
+    },
+    "siblingHeads": {
+      "strata": "741acd4",
+      "mem0": "6b9d5bf"
+    },
+    "activationWarnings": false,
+    "slateErrors": [],
+    "mockMem0Log": {
+      "requests": 13,
+      "memories": 12
+    },
+    "runRemoved": true,
+    "profileHashesAfter": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "realProfilesUnchanged": true,
+    "finishedAt": "2026-11-28T18:34:16.371Z",
+    "composition": {
+      "T2,T5,T10(otherRun)": "2026-11-28T18:24:12.576Z",
+      "T3,T8,shots": "2026-11-28T18:28:22.358Z",
+      "T1,T9,T10": "2026-11-28T18:31:56.945Z",
+      "T4": "2026-11-28T18:37:21.076Z"
+    },
+    "profileHashesAfterAllRuns": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    }
+  },
+  "results": {
+    "T2": {
+      "status": "PASS",
+      "detail": "fold tier 1 \"automatic digest (3 messages)\" → detail folds 3; summary found in Slate storage 0, in snapshot/detail false",
+      "evidence": {
+        "turns": [
+          {
+            "turn": 1,
+            "folds": 3
+          }
+        ],
+        "detailFolds": [
+          {
+            "tier": 1,
+            "topic": "automatic digest (2 messages)",
+            "at": "2026-11-28T18:25:45.139Z"
+          },
+          {
+            "tier": 1,
+            "topic": "automatic digest (16 messages)",
+            "at": "2026-11-28T18:25:45.131Z"
+          },
+          {
+            "tier": 1,
+            "topic": "automatic digest (3 messages)",
+            "at": "2026-11-28T18:25:45.119Z"
+          }
+        ],
+        "fold": {
+          "tier": 1,
+          "topic": "automatic digest (3 messages)",
+          "summaryChars": 341
+        },
+        "summaryInSlateStorage": 0,
+        "summaryInSnapshotOrDetail": false,
+        "needles": 5
+      }
+    },
+    "T5": {
+      "status": "PASS",
+      "detail": "mem0Context false, background 0, save-to-memory items 0, placeholders 0, console errors 0",
+      "evidence": {
+        "capabilities": {
+          "strata": true,
+          "mem0Context": false,
+          "mem0Milestone": false,
+          "coldHistory": true,
+          "dispatch": true
+        },
+        "backgroundBlock": 0,
+        "saveToMemory": [],
+        "menuItems": [],
+        "placeholders": 0,
+        "consoleErrors": 0,
+        "consoleErrorsSample": [],
+        "mentionsBackground": false
+      }
+    },
+    "T3": {
+      "status": "PASS",
+      "detail": "two worktrees → one project true \"trio-shared\"; Mem0 chip \"trio-shared\" / \"trio-shared\"",
+      "evidence": {
+        "sameProject": true,
+        "projectName": "trio-shared",
+        "projectsNamedLikeRepo": 1,
+        "chipA": {
+          "aria": "Mem0 memory partition: project trio-shared",
+          "text": "Project"
+        },
+        "chipB": {
+          "aria": "Mem0 memory partition: project trio-shared",
+          "text": "Project"
+        },
+        "chipNameA": "trio-shared",
+        "chipNameB": "trio-shared"
+      }
+    },
+    "T8": {
+      "status": "PASS",
+      "detail": "composer 560 px, order Mem0 → Strata → Slate true, one row true, Slate \"待命\" 22 px ≤ 12 汉字 132 px",
+      "evidence": {
+        "mem0": {
+          "left": 296,
+          "right": 382.984375,
+          "top": 876,
+          "bottom": 894,
+          "width": 86.984375
+        },
+        "strata": {
+          "left": 394.984375,
+          "right": 481.359375,
+          "top": 876,
+          "bottom": 894,
+          "width": 86.375
+        },
+        "slate": {
+          "left": 493.359375,
+          "right": 542.359375,
+          "top": 876,
+          "bottom": 894,
+          "width": 49
+        },
+        "composer": 560,
+        "slateText": "待命",
+        "slateTextWidth": 22,
+        "cjk12": 132,
+        "viewport": 1299
+      }
+    },
+    "T1": {
+      "status": "PARTIAL",
+      "detail": "warning 67% (warning) vs Strata null%; error 81% (warning) vs Strata 67.8%; own row shows none",
+      "evidence": {
+        "turns": [
+          {
+            "turn": 1,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 2,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 3,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 4,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 5,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 6,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 7,
+            "state": "done",
+            "ratio": 0.67
+          },
+          {
+            "turn": 8,
+            "state": "done",
+            "ratio": 0.81
+          }
+        ],
+        "warning": {
+          "slatePct": 67,
+          "shownText": "67%",
+          "tone": "warning",
+          "strataPct": null,
+          "strataCard": "",
+          "shownOnOtherSession": 1,
+          "shownOnOwnRow": 0
+        },
+        "error": {
+          "slatePct": 81,
+          "shownText": "68%",
+          "tone": "warning",
+          "strataPct": 67.8,
+          "strataCard": "Strata · Session savings\n~4.4K saved this session (tidied 6×)\nLast: 02:33 cleared outdated runtime context, freeing ~5.2K\nNow: the context is about 67.8% full (27.1K / 40.0K)\nNext: at about 82.2% it t",
+          "shownOnOtherSession": 1,
+          "shownOnOwnRow": 0
+        }
+      },
+      "note": "Warning step as specified (67 %, warning tone, other session only, none on its own row). Slate sampled 81 % at turn end, but Strata tidied the context right after turn end; when read, Slate showed 68 % and Strata 67.8 % (within 1 point). The error (>= 75 %) number lasted only until the next reconcile."
+    },
+    "T9": {
+      "status": "PARTIAL",
+      "detail": "system prompt identical true; cache hit 0.0% → 0.0% (without → with Slate; run in that order)",
+      "evidence": {
+        "without": {
+          "systemSha": [
+            "a7cd276371d2c144142bb1bc7ff74e2752a883211363d3e880a0d6d0d0047f02"
+          ],
+          "prompt": 34596,
+          "cached": 0
+        },
+        "with": {
+          "systemSha": [
+            "a7cd276371d2c144142bb1bc7ff74e2752a883211363d3e880a0d6d0d0047f02"
+          ],
+          "prompt": 34595,
+          "cached": 0
+        },
+        "systemLineDiff": []
+      },
+      "note": "System prompt byte-identical with the same fresh Mem0 state. The local gateway reports no cached-token fields, so cache-hit rate is 0 vs 0 and not measurable here."
+    },
+    "T10": {
+      "status": "FAIL",
+      "detail": "TTFT median 1065 ms → 1136 ms (6.7%, n=9/9); prompt → first model request median 48 → 42 ms (-6 ms)",
+      "evidence": {
+        "without": {
+          "ttfb": [
+            1065,
+            1057,
+            1360,
+            793,
+            744,
+            1006,
+            1299,
+            1365,
+            1482
+          ],
+          "hostLag": [
+            48,
+            56,
+            60,
+            46,
+            47,
+            48,
+            45,
+            47,
+            48
+          ]
+        },
+        "with": {
+          "ttfb": [
+            1136,
+            1051,
+            1199,
+            1593,
+            759,
+            1590,
+            662,
+            1462,
+            797
+          ],
+          "hostLag": [
+            43,
+            47,
+            50,
+            41,
+            42,
+            42,
+            37,
+            41,
+            42
+          ]
+        }
+      },
+      "otherRun": {
+        "status": "FAIL",
+        "detail": "TTFT median 1037 ms → 1121 ms (8.1%, n=9/9); prompt → first model request median 45 → 43 ms (-2 ms)",
+        "evidence": {
+          "without": {
+            "ttfb": [
+              855,
+              1025,
+              1301,
+              1037,
+              891,
+              758,
+              1129,
+              1699,
+              1551
+            ],
+            "hostLag": [
+              59,
+              60,
+              61,
+              37,
+              45,
+              48,
+              38,
+              41,
+              42
+            ]
+          },
+          "with": {
+            "ttfb": [
+              1444,
+              1301,
+              933,
+              1279,
+              1262,
+              1064,
+              883,
+              936,
+              1121
+            ],
+            "hostLag": [
+              38,
+              55,
+              60,
+              40,
+              45,
+              47,
+              37,
+              40,
+              43
+            ]
+          }
+        }
+      },
+      "note": "Upstream TTFT noise (single samples 662-1699 ms) is far above 2 %; host-side prompt -> first model request median 48 -> 42 ms (first run 45 -> 43 ms)."
+    },
+    "T4": {
+      "status": "PASS",
+      "detail": "home → unassigned, default-workspace → unassigned; Mem0 chip global true / true",
+      "evidence": {
+        "defaultWorkspacePath": "~/Documents/deepseek-harness/default-workspace",
+        "defaultWorkspaceIsHosts": true,
+        "homeKind": "unassigned",
+        "defaultKind": "unassigned",
+        "chipA": {
+          "aria": "Mem0 memory partition: global",
+          "text": "Global"
+        },
+        "chipB": {
+          "aria": "Mem0 memory partition: global",
+          "text": "Global"
+        }
+      },
+      "note": "Run with LIVE_RUN_ROOT=/private/tmp/... : the temporary HOME must be outside any git checkout and free of symlinks (see /tmp -> /private/tmp note)."
+    }
+  }
+}
