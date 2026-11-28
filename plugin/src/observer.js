@@ -103,6 +103,127 @@ const INSPECTION_COMMANDS = new Set([
   'basename',
   'xargs',
   'tee',
+  'mdfind',
+  'xcode-select',
+  'xcrun',
+  'sw_vers',
+  'sysctl',
+  'defaults',
+  'pkgutil',
+  'plutil',
+  'command',
+  'test',
+  '[',
+  '[[',
+  'env',
+  'hostname',
+  'brew',
+  'lsof',
+  'pgrep',
+  'pkill',
+  'killall',
+  'read',
+  'findstr',
+  'shasum',
+  'sha256sum',
+  'sha1sum',
+  'md5',
+  'md5sum',
+  'cksum',
+  'openssl',
+  'tar',
+  'zip',
+  'unzip',
+  'gzip',
+  'gunzip',
+  'bzip2',
+  'xz',
+  'hdiutil',
+  'codesign',
+  'spctl',
+  'otool',
+  'nm',
+  'strings',
+  'lipo',
+  'launchctl',
+  'netstat',
+  'ss',
+  'nc',
+  'dig',
+  'nslookup',
+  'ping',
+  'open',
+  'pbcopy',
+  'pbpaste',
+  'column',
+  'paste',
+  'fold',
+  'fmt',
+  'rev',
+  'seq',
+  'expr',
+  'bc',
+  'perl',
+  'sqlite3',
+  'iconv',
+  'mktemp',
+  'uptime',
+  'free',
+  'vm_stat',
+  'ioreg',
+  'system_profiler',
+  'diskutil',
+  'security',
+  'scutil',
+  'networksetup',
+  'ssh',
+  'scp',
+  'rsync',
+  'exit',
+  'return',
+  'local',
+  'declare',
+  'typeset',
+  'readonly',
+  'shift',
+  'trap',
+  'wait',
+  'eval',
+  'source',
+  '.',
+  ':',
+  'alias',
+  'unalias',
+  'hash',
+  'umask',
+  'ulimit',
+  'builtin',
+]);
+
+const SHELL_FLOW_KEYWORDS = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'fi',
+  'do',
+  'done',
+  'while',
+  'until',
+  'esac',
+  '!',
+]);
+
+const VERSION_OR_HELP_FLAGS = new Set([
+  '-v',
+  '-V',
+  '-version',
+  '--version',
+  'version',
+  '-h',
+  '-help',
+  '--help',
+  'help',
 ]);
 
 const DIRECT_INTERESTING_EXES = new Set([
@@ -554,6 +675,20 @@ function isInterestingSegment(segment, depth) {
     return sub === 'test' || sub === 'build' || sub === 'check' || sub === 'verify';
   }
 
+  if (exe === 'xcodebuild') {
+    return args.some((a) => {
+      const lower = a.toLowerCase();
+      return (
+        lower === 'test' ||
+        lower === 'build' ||
+        lower === 'build-for-testing' ||
+        lower === 'test-without-building' ||
+        lower === 'analyze' ||
+        lower === 'archive'
+      );
+    });
+  }
+
   if (exe === 'dart' || exe === 'flutter') {
     const pos = collectPositionalArgs(args, new Set());
     const sub = (pos[0] || '').toLowerCase();
@@ -631,6 +766,96 @@ export function isInterestingShellCommand(command, _depth = 0) {
     }
   }
   return false;
+}
+
+function stripShellWrapperTokens(tokens) {
+  const cleaned = [];
+  for (const raw of tokens) {
+    let tok = String(raw || '');
+    while (tok.startsWith('(') || tok.startsWith('{')) tok = tok.slice(1);
+    while (tok.endsWith(')') || tok.endsWith('}')) tok = tok.slice(0, -1);
+    if (tok) cleaned.push(tok);
+  }
+  let idx = 0;
+  while (idx < cleaned.length && SHELL_FLOW_KEYWORDS.has(cleaned[idx])) {
+    idx += 1;
+  }
+  return cleaned.slice(idx);
+}
+
+function isPureInspectionSegment(segment, depth) {
+  const rawTokens = tokenizeSegment(segment);
+  const stripped = stripShellWrapperTokens(rawTokens);
+  if (stripped.length === 0) return true;
+
+  // Shell loop/branch headers (`for x in ...`, `case $x in`) are control-flow scaffolding, not checks.
+  if (stripped[0] === 'for' || stripped[0] === 'case') return true;
+
+  const tokens = unwrapCommandTokens(stripped);
+  if (tokens.length === 0) return true;
+
+  const exe = normalizeExeName(tokens[0]);
+  const args = tokens.slice(1);
+  if (!exe) return true;
+  if (INSPECTION_COMMANDS.has(exe)) return true;
+
+  // Bare version/help probes (e.g. `swift --version`, `xcodebuild -version`, `go version`, `node -v`)
+  if (args.length > 0 && args.every((a) => VERSION_OR_HELP_FLAGS.has(a))) {
+    return true;
+  }
+
+  // Ad-hoc inline eval one-liners (`node -e`, `python3 -c`, `ruby -e`, `php -r`) are workspace probes, not test suites.
+  if (exe === 'node' && args.some((a) => a === '-e' || a === '--eval' || a === '-p' || a === '--print')) {
+    return true;
+  }
+  if ((exe === 'python' || exe === 'python3' || exe === 'py') && args.includes('-c')) {
+    return true;
+  }
+  if (exe === 'ruby' && args.includes('-e')) {
+    return true;
+  }
+  if (exe === 'php' && args.includes('-r')) {
+    return true;
+  }
+
+  // Nested shell wrapper (`bash -c "ls ... | grep ..."`) is inspection iff its inner body is pure inspection.
+  if (
+    exe === 'bash' ||
+    exe === 'sh' ||
+    exe === 'zsh' ||
+    exe === 'dash' ||
+    exe === 'ash' ||
+    exe === 'ksh' ||
+    exe === 'pwsh' ||
+    exe === 'powershell' ||
+    exe === 'cmd'
+  ) {
+    for (let i = 0; i < args.length; i++) {
+      const flag = args[i].toLowerCase();
+      if ((flag === '-c' || flag === '-lc' || flag === '-command' || flag === '/c') && args[i + 1]) {
+        return depth < 3 ? isPureInspectionCommand(args[i + 1], depth + 1) : false;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Determine whether a shell command consists solely of read-only environment
+ * probing / file searching (`ls`, `grep`, `rg`, `find`, `mdfind`, `which`, `cat`,
+ * etc.) whose non-zero exit code (e.g. `grep` 0 matches -> exit 1) is routine
+ * search noise rather than a failed build/test/execution check.
+ *
+ * @param {string} command
+ * @param {number} [_depth]
+ * @returns {boolean}
+ */
+export function isPureInspectionCommand(command, _depth = 0) {
+  if (typeof command !== 'string' || !command.trim()) return true;
+  const segments = splitShellSegments(command);
+  if (segments.length === 0) return true;
+  return segments.every((segment) => isPureInspectionSegment(segment, _depth));
 }
 
 function parseArgs(raw) {
@@ -805,9 +1030,10 @@ export function createPassiveObserver(ctx, store) {
 
       if (parsed.status === 'running' || parsed.status === 'masked') return;
 
+      const interesting = isInterestingShellCommand(call.command);
       const shouldPersist =
-        parsed.status === 'failed' ||
-        (parsed.status === 'passed' && isInterestingShellCommand(call.command));
+        (parsed.status === 'passed' && interesting) ||
+        (parsed.status === 'failed' && (interesting || !isPureInspectionCommand(call.command)));
       if (!shouldPersist) return;
 
       const workspacePath = resolveWorkspacePath(ctx, session, event, call, sessionId);

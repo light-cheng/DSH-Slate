@@ -8,10 +8,14 @@ import {
   attachObservedCheck,
   buildProjectView,
   completeTask,
+  compactCommandTitle,
   createEmptyProject,
   createTask,
+  deleteCheck,
+  deleteIssue,
   deleteTask,
   dismissObservedExecution,
+  linkTaskSession,
   normalizeProject,
   recordObservedExecution,
   restoreGoal,
@@ -1663,4 +1667,174 @@ test('FR-15: activityEntries emit structured i18n kinds and parse legacy v1 Chin
   assert.deepEqual(legacyView.activityEntries[1], { text: '#12345678：你确认「Order API」验收通过', kind: 'task_verified', params: { label: '#12345678', title: 'Order API' } });
   assert.deepEqual(legacyView.activityEntries[2], { text: '你更新了项目目标与验收标准', kind: 'goal_updated', params: {} });
   assert.deepEqual(legacyView.activityEntries[3], { text: '#12345678：Implemented order cancellation', kind: 'session_reported', params: { label: '#12345678', summary: 'Implemented order cancellation' } });
+});
+
+test('attachObservedCheck compacts long command titles and deleteCheck removes a single check cleanly', () => {
+  let project = createEmptyProject('/tmp/proj-check-del', '2026-11-28T03:00:00.000Z');
+  project = createTask(
+    project,
+    { title: '发布质量核验', priority: 'P1', nextDeliverable: '通过全部单测' },
+    '2026-11-28T03:01:00.000Z'
+  );
+  const taskId = project.tasks[0].id;
+
+  const longCmd = 'swift test --filter EasyRightTests --parallel --verbose --scratch-path /tmp/custom-build-dir --disable-sandbox';
+  assert.equal(compactCommandTitle('npm test'), 'npm test');
+  const compacted = compactCommandTitle(longCmd);
+  assert.ok(compacted.length <= 72, `expected compacted title <= 72 chars, got ${compacted.length}`);
+  assert.ok(compacted.endsWith('…'));
+
+  // Seed two observed checks: one passed, one failed long command
+  ({ project } = recordObservedExecution(
+    project,
+    {
+      id: 'obs-pass-short',
+      callId: 'call-pass',
+      sessionId: 'session-chk11111',
+      toolName: 'bash',
+      command: 'npm test',
+      status: 'passed',
+      exitCode: 0,
+      outputSummary: 'ok',
+    },
+    '2026-11-28T03:02:00.000Z'
+  ));
+  ({ project } = recordObservedExecution(
+    project,
+    {
+      id: 'obs-fail-long',
+      callId: 'call-fail',
+      sessionId: 'session-chk11111',
+      toolName: 'bash',
+      command: longCmd,
+      status: 'failed',
+      exitCode: 1,
+      outputSummary: 'exit 1',
+    },
+    '2026-11-28T03:03:00.000Z'
+  ));
+
+  let passCheckId;
+  let failCheckId;
+  ({ project, checkId: passCheckId } = attachObservedCheck(
+    project,
+    { observedId: 'obs-pass-short', taskId },
+    '2026-11-28T03:04:00.000Z'
+  ));
+  ({ project, checkId: failCheckId } = attachObservedCheck(
+    project,
+    { observedId: 'obs-fail-long', taskId },
+    '2026-11-28T03:05:00.000Z'
+  ));
+
+  const failCheck = project.checks.find((c) => c.id === failCheckId);
+  assert.equal(failCheck.title, compacted);
+  assert.equal(failCheck.command, longCmd); // Full raw command preserved!
+
+  // Failed check blocks task verification and surfaces in priorityItem
+  let view = buildProjectView(project);
+  assert.equal(view.checks.length, 2);
+  assert.equal(view.tasks[0].hasFailedCheck, true);
+  assert.equal(view.tasks[0].verified, false);
+  assert.equal(view.priorityItem?.id, failCheckId);
+
+  // Unknown checkId throws slate/check-not-found
+  assert.throws(
+    () => deleteCheck(project, { checkId: 'chk-missing' }),
+    (err) => err?.code === 'slate/check-not-found'
+  );
+
+  // Deleting the failed check restores task verification via remaining passed check
+  project = deleteCheck(project, { checkId: failCheckId }, '2026-11-28T03:06:00.000Z');
+  view = buildProjectView(project);
+  assert.equal(view.checks.length, 1);
+  assert.equal(view.checks[0].id, passCheckId);
+  assert.equal(view.tasks[0].hasFailedCheck, false);
+  assert.equal(view.tasks[0].verified, true);
+  assert.equal(view.priorityItem, null);
+  assert.equal(view.activityEntries[0].kind, 'check_deleted');
+  assert.equal(view.activityEntries[0].params.label, '#chk11111');
+
+  // Legacy Chinese parser also recognizes check_deleted
+  const legacyCheckDel = buildProjectView({
+    ...project,
+    activityEntries: undefined,
+  });
+  assert.equal(legacyCheckDel.activityEntries[0].kind, 'check_deleted');
+  assert.equal(legacyCheckDel.activityEntries[0].params.label, '#chk11111');
+});
+
+test('deleteIssue removes a single issue cleanly, recalculates openIssuesCount and priorityItem, and emits structured activity', () => {
+  let project = createEmptyProject('/tmp/proj-issue-del', '2026-11-28T04:00:00.000Z');
+  ({ project } = applySessionReport(
+    project,
+    {
+      task: '发布核验',
+      workStatus: 'in_progress',
+      progressEstimate: 50,
+      nextDeliverable: '核对哈希',
+      summary: '上报两条问题',
+      issues: [
+        { id: 'iss-p0', severity: 'P0', title: 'SHA-256 不一致', detail: '需要更新 Cask' },
+        { id: 'iss-p2', severity: 'P2', title: '文档示例路径过旧', detail: '可后续修正' },
+      ],
+    },
+    { sessionId: 'session-iss22222', workspacePath: '/tmp/proj-issue-del', now: '2026-11-28T04:01:00.000Z' }
+  ));
+
+  let view = buildProjectView(project);
+  assert.equal(view.summary.openIssuesCount, 2);
+  assert.equal(view.priorityItem?.id, 'iss-p0');
+
+  assert.throws(
+    () => deleteIssue(project, { issueId: 'iss-nope' }),
+    (err) => err?.code === 'slate/issue-not-found'
+  );
+
+  project = deleteIssue(project, { issueId: 'iss-p0' }, '2026-11-28T04:02:00.000Z');
+  view = buildProjectView(project);
+  assert.equal(view.issues.length, 1);
+  assert.equal(view.issues[0].id, 'iss-p2');
+  assert.equal(view.summary.openIssuesCount, 1);
+  assert.equal(view.priorityItem?.id, 'iss-p2');
+  assert.equal(view.activityEntries[0].kind, 'issue_deleted');
+  assert.equal(view.activityEntries[0].params.label, '#iss22222');
+
+  const legacyIssueDel = buildProjectView({ ...project, activityEntries: undefined });
+  assert.equal(legacyIssueDel.activityEntries[0].kind, 'issue_deleted');
+  assert.equal(legacyIssueDel.activityEntries[0].params.label, '#iss22222');
+});
+
+test('linkTaskSession binds dispatched session onto manual task, flips planned -> in_progress, and emits task_dispatched activity', () => {
+  let project = createEmptyProject('/tmp/proj-dispatch', '2026-11-28T05:00:00.000Z');
+  project = createTask(
+    project,
+    { title: '交付一个项目 icon', priority: 'P1', nextDeliverable: '生成浅色与深色 PNG 图标' },
+    '2026-11-28T05:01:00.000Z'
+  );
+  const taskId = project.tasks[0].id;
+  assert.equal(project.tasks[0].workStatus, 'planned');
+  assert.deepEqual(project.tasks[0].sessionIds, []);
+
+  assert.throws(
+    () => linkTaskSession(project, { taskId: 'task-nope', sessionId: 'session-disp1111' }),
+    (err) => err?.code === 'slate/task-not-found'
+  );
+  assert.throws(
+    () => linkTaskSession(project, { taskId, sessionId: '   ' }),
+    (err) => err?.code === 'slate/invalid-params'
+  );
+
+  project = linkTaskSession(project, { taskId, sessionId: 'session-disp1111' }, '2026-11-28T05:02:00.000Z');
+  const view = buildProjectView(project);
+  assert.equal(view.tasks[0].workStatus, 'in_progress');
+  assert.equal(view.tasks[0].primarySessionId, 'session-disp1111');
+  assert.deepEqual(view.tasks[0].sessionIds, ['session-disp1111']);
+  assert.equal(view.activityEntries[0].kind, 'task_dispatched');
+  assert.equal(view.activityEntries[0].params.label, '#disp1111');
+  assert.equal(view.activityEntries[0].params.title, '交付一个项目 icon');
+
+  const legacyDisp = buildProjectView({ ...project, activityEntries: undefined });
+  assert.equal(legacyDisp.activityEntries[0].kind, 'task_dispatched');
+  assert.equal(legacyDisp.activityEntries[0].params.label, '#disp1111');
 });

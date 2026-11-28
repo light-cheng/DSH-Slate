@@ -376,4 +376,71 @@ test('built lib/client.js injects working SLATE_I18N and SLATE_EXPORT with zero 
   assert.equal(exported.name, 'dsh-slate');
   assert.equal(typeof exported.apply, 'function');
   assert.ok(Array.isArray(exported.inject));
+
+  // Regression test: DeepSeek Harness Desktop uses Electron custom scheme `dsh-app://app/`.
+  // `isLiveHttp` MUST be true for `dsh-app:`, `http:`, and `https:` (enabling SSE & Fix-in-new-session),
+  // and `resolveApiUrl` MUST route `dsh-app://app/session/<id>` -> `dsh-app://app/api/dsh-slate/rpc`.
+  const runOriginProbe = async (originHref, protocol) => {
+    const prevLocation = globalThis.location;
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const prevFetch = globalThis.fetch;
+    const capturedUrls = [];
+    let injectedTabProps = null;
+
+    globalThis.location = { protocol, href: originHref };
+    globalThis.window = { location: globalThis.location };
+    globalThis.document = {
+      head: { appendChild: () => {} },
+      createElement: () => ({ dataset: {}, textContent: '', remove: () => {} }),
+      querySelector: () => null,
+      baseURI: originHref,
+      documentElement: { lang: 'zh-CN' },
+    };
+    globalThis.fetch = async (url) => {
+      capturedUrls.push(String(url));
+      return { ok: true, json: async () => ({ ok: true, value: { revision: 1 } }) };
+    };
+
+    try {
+      const mockCtx = {
+        effect: (fn) => {
+          try { fn(); } catch {}
+        },
+        get: () => null,
+        sidebarRightTabs: { register: () => {} },
+        sidebarRight: {},
+        uiWorkspace: { openSession: () => {} },
+        layout: {},
+        slots: {
+          inject: (_name, cb) => cb(),
+          register: (def) => {
+            if (def.name === 'sidebar.right.pane.tab' && typeof def.inject === 'function') {
+              injectedTabProps = def.inject();
+            }
+          },
+        },
+      };
+      exported.apply(mockCtx);
+      assert.ok(injectedTabProps, `Expected tab props for ${originHref}`);
+      await injectedTabProps.callRpc('getState', { workspacePath: '/tmp/ws' });
+      return { isLiveHttp: injectedTabProps.isLiveHttp, fetchedUrl: capturedUrls[0] || '' };
+    } finally {
+      globalThis.location = prevLocation;
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+      globalThis.fetch = prevFetch;
+    }
+  };
+
+  const desktopRes = await runOriginProbe('dsh-app://app/session/ses-desktop-1', 'dsh-app:');
+  assert.equal(desktopRes.isLiveHttp, true, 'Desktop dsh-app://app/ must enable live SSE & Fix in new session');
+  assert.equal(desktopRes.fetchedUrl, 'dsh-app://app/api/dsh-slate/rpc');
+
+  const webRes = await runOriginProbe('https://proxy.example/dsh/session/ses-web-1', 'https:');
+  assert.equal(webRes.isLiveHttp, true, 'HTTPS subpath web deployment must enable live transport');
+  assert.equal(webRes.fetchedUrl, 'https://proxy.example/dsh/api/dsh-slate/rpc');
+
+  const fileRes = await runOriginProbe('file:///tmp/offline-preview.html', 'file:');
+  assert.equal(fileRes.isLiveHttp, false, 'Offline file:// preview must keep live transport disabled');
 });

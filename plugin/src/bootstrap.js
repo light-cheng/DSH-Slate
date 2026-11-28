@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { sessionLabel } from './domain.js';
+import { linkTaskSession, sessionLabel } from './domain.js';
 import { canonicalizeWorkspacePath } from './store.js';
 
 const execFileAsync = promisify(execFile);
@@ -660,5 +660,286 @@ export async function triggerFixSession(
     workspacePath: canonical,
     targetType,
     targetId,
+  };
+}
+
+/**
+ * Build a concise, bounded execution prompt for dispatching a task (manual or active)
+ * to a newly created DSH session.
+ *
+ * @param {{
+ *   workspacePath?: string,
+ *   project?: object | null,
+ *   task?: object | null,
+ *   relatedChecks?: Array<object>,
+ *   relatedIssues?: Array<object>
+ * }} params
+ * @returns {string}
+ */
+export function buildTaskSessionPrompt({
+  workspacePath = '',
+  project = null,
+  task = null,
+  relatedChecks = [],
+  relatedIssues = [],
+} = {}) {
+  const title = String(task?.title || task?.id || '当前任务').trim();
+  const lines = [
+    workspacePath
+      ? `请在当前工作区（${workspacePath}）推进并完成任务「${title}」，完成后运行必要验证并更新项目进度。`
+      : `请在当前工作区推进并完成任务「${title}」，完成后运行必要验证并更新项目进度。`,
+    '',
+    '## 任务上下文',
+  ];
+
+  if (project?.goal) {
+    lines.push(`- 项目目标：${project.goal}`);
+  }
+  if (Array.isArray(project?.acceptanceCriteria) && project.acceptanceCriteria.length > 0) {
+    lines.push(`- 项目验收标准：${project.acceptanceCriteria.join('；')}`);
+  }
+  if (task?.id) {
+    const prio = task.priority ? `（${task.priority}）` : '';
+    lines.push(`- 目标任务：[taskId: ${task.id}] ${title}${prio}`.trim());
+  }
+  if (task?.nextDeliverable && String(task.nextDeliverable).trim()) {
+    lines.push(`- 期望交付物：${String(task.nextDeliverable).trim()}`);
+  }
+
+  const failedChecks = (relatedChecks || []).filter((c) => c?.state === 'failed');
+  if (failedChecks.length > 0) {
+    lines.push(
+      `- 关联未通过检查：${failedChecks
+        .slice(0, 3)
+        .map((c) => `[checkId: ${c.id}] ${c.title || c.command || c.id}`)
+        .join('；')}`
+    );
+  }
+  const openIssues = (relatedIssues || []).filter((i) => i?.status === 'open');
+  if (openIssues.length > 0) {
+    lines.push(
+      `- 关联未解决问题：${openIssues
+        .slice(0, 3)
+        .map((i) => `[issueId: ${i.id}] ${i.severity || 'P1'} ${i.title || i.id}`)
+        .join('；')}`
+    );
+  }
+
+  const reportHints = [];
+  if (task?.id) {
+    reportHints.push(`务必传入 \`taskId: "${task.id}"\` 更新当前任务，不要新建重复任务`);
+  }
+  reportHints.push('如有相关验证/测试命令，请真实执行并仅在退出码为 `0` 时将检查标为 `passed`');
+  reportHints.push('如项目目标与验收标准已存在，请省略 `projectGoal` 与 `acceptanceCriteria`');
+
+  lines.push(
+    '',
+    '## 执行要求',
+    '1. 先阅读完成该任务所需的最小范围文件，明确实现或交付方案后直接落地。',
+    '2. 完成后执行对应检查或验证，确认产物可用且未破坏既有功能。',
+    '3. 在最终回复用户前调用 **一次** `project_progress_report` 更新任务进展：',
+    ...reportHints.map((hint) => `   - ${hint}；`),
+    '4. 简要汇报本次交付内容与验证结果。'
+  );
+
+  return lines.join('\n');
+}
+
+/**
+ * Validate that an existing `targetSessionId` is not archived and belongs to `canonical`
+ * workspace (rejecting cross-workspace session injection).
+ *
+ * @param {object} ctx
+ * @param {string} canonical
+ * @param {string} targetSessionId
+ * @param {string} currentSessionId
+ */
+async function assertExistingSessionBelongsToWorkspace(ctx, canonical, targetSessionId, currentSessionId) {
+  const registry = ctx.get?.('workspaceRegistry');
+  const archivedRaw = registry?.archivedSessionIds;
+  const archivedSet = new Set(
+    archivedRaw && typeof archivedRaw[Symbol.iterator] === 'function' ? [...archivedRaw] : []
+  );
+  if (archivedSet.has(targetSessionId)) {
+    const error = new Error('目标会话已归档，请选择其他会话或新建会话');
+    error.code = 'slate/session-unavailable';
+    throw error;
+  }
+
+  const workspaces = registry?.list?.();
+  if (Array.isArray(workspaces) && workspaces.length > 0) {
+    const ownerWs = workspaces.find(
+      (ws) => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(targetSessionId)
+    );
+    if (ownerWs) {
+      if (!pathsEqual(ownerWs.path, canonical)) {
+        const error = new Error('目标会话不属于当前工作区，无法派发');
+        error.code = 'slate/session-workspace-mismatch';
+        throw error;
+      }
+      return;
+    }
+  }
+
+  const sessions = ctx.get?.('sessions');
+  const live = sessions?.get?.(targetSessionId);
+  if (live?.header?.cwd) {
+    if (!pathsEqual(live.header.cwd, canonical)) {
+      const error = new Error('目标会话不属于当前工作区，无法派发');
+      error.code = 'slate/session-workspace-mismatch';
+      throw error;
+    }
+    return;
+  }
+
+  const persistence = ctx.get?.('sessionPersistence');
+  if (typeof persistence?.readHeader === 'function') {
+    try {
+      const header = await persistence.readHeader(targetSessionId);
+      if (header?.cwd) {
+        if (!pathsEqual(header.cwd, canonical)) {
+          const error = new Error('目标会话不属于当前工作区，无法派发');
+          error.code = 'slate/session-workspace-mismatch';
+          throw error;
+        }
+        return;
+      }
+    } catch {
+      // Ignore missing persisted header when checking blank live sessions below.
+    }
+  }
+
+  if (currentSessionId && targetSessionId === currentSessionId) {
+    return;
+  }
+
+  if (Array.isArray(workspaces) && workspaces.length > 0) {
+    const error = new Error(`找不到目标会话：${targetSessionId}`);
+    error.code = 'slate/session-unavailable';
+    throw error;
+  }
+}
+
+/**
+ * Create a new DSH session (or reuse a validated existing workspace session), dispatch an
+ * execution turn for `taskId`, and immediately bind the session ID onto the task so it
+ * reflects live running state.
+ *
+ * @param {object} ctx
+ * @param {ReturnType<import('./store.js').createProjectStore>} store
+ * @param {{ workspacePath: string, sessionId?: string, taskId: string, targetSessionId?: string }} input
+ */
+export async function triggerTaskSession(
+  ctx,
+  store,
+  { workspacePath, sessionId = '', taskId = '', targetSessionId = '' } = {}
+) {
+  const gateway = ctx.get?.('typertGateway');
+  if (!gateway || typeof gateway.invoke !== 'function') {
+    const error = new Error('当前宿主环境未启用会话创建网关，请手动新建会话执行。');
+    error.code = 'slate/task-dispatch-unavailable';
+    throw error;
+  }
+
+  const canonical = canonicalizeWorkspacePath(workspacePath);
+  if (!canonical) {
+    const error = new Error('未识别当前工作区路径，无法派发任务会话');
+    error.code = 'slate/invalid-workspace';
+    throw error;
+  }
+
+  const cleanTaskId = typeof taskId === 'string' ? taskId.trim() : '';
+  if (!cleanTaskId) {
+    const error = new Error('请指定需要派发的 taskId');
+    error.code = 'slate/invalid-params';
+    throw error;
+  }
+
+  const cleanTargetId = typeof targetSessionId === 'string' ? targetSessionId.trim() : '';
+  const reuseExisting = Boolean(cleanTargetId && cleanTargetId !== '__new__');
+
+  const project = await store.read(canonical);
+  const task = project.tasks.find((item) => item.id === cleanTaskId) || null;
+  if (!task) {
+    const error = new Error(`Unknown task: ${cleanTaskId}`);
+    error.code = 'slate/task-not-found';
+    throw error;
+  }
+  if (task.archived) {
+    const error = new Error('已归档任务无法直接派发，请先取消归档');
+    error.code = 'slate/task-archived';
+    throw error;
+  }
+
+  if (reuseExisting) {
+    await assertExistingSessionBelongsToWorkspace(ctx, canonical, cleanTargetId, sessionId);
+  }
+
+  const relatedChecks = project.checks.filter((c) => c.taskId === task.id);
+  const relatedIssues = project.issues.filter((i) => i.taskId === task.id);
+  const promptText = buildTaskSessionPrompt({
+    workspacePath: canonical,
+    project,
+    task,
+    relatedChecks,
+    relatedIssues,
+  });
+
+  const peer = resolveBrowserPeer(ctx);
+  let resolvedSessionId = cleanTargetId;
+
+  if (!reuseExisting) {
+    const workspaceId = resolveWorkspaceId(ctx, canonical, sessionId);
+    const createRequest = workspaceId ? { workspaceId } : { cwd: canonical };
+
+    const created = await gateway.invoke({
+      namespace: 'session',
+      method: 'create',
+      args: { request: createRequest },
+      signal: AbortSignal.timeout(QUICK_INIT_TIMEOUT_MS),
+      ...(peer ? { peer } : {}),
+    });
+
+    resolvedSessionId =
+      (typeof created?.sessionId === 'string' && created.sessionId) ||
+      (typeof created?.id === 'string' && created.id) ||
+      '';
+
+    if (!resolvedSessionId) {
+      const error = new Error('新建任务执行会话失败：宿主未返回 sessionId');
+      error.code = 'slate/task-dispatch-failed';
+      throw error;
+    }
+  }
+
+  await gateway.invoke({
+    namespace: 'session',
+    method: 'prompt',
+    args: {
+      request: {
+        sessionId: resolvedSessionId,
+        content: [{ type: 'text', text: promptText }],
+        mode: 'queue',
+        requestId: `slate-task-${randomUUID()}`,
+      },
+    },
+    signal: AbortSignal.timeout(QUICK_INIT_TIMEOUT_MS),
+    ...(peer ? { peer } : {}),
+  });
+
+  const { project: updatedProject } = await store.mutate(canonical, (current, helpers) =>
+    linkTaskSession(
+      current,
+      { taskId: task.id, sessionId: resolvedSessionId, reused: reuseExisting },
+      helpers.now
+    )
+  );
+
+  return {
+    sessionId: resolvedSessionId,
+    workspacePath: canonical,
+    taskId: task.id,
+    reused: reuseExisting,
+    project: updatedProject,
   };
 }

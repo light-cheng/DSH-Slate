@@ -207,13 +207,14 @@
 ### FR-13 轻量被动实测感知与实时运行态
 
 - **任务实时运行态**：复用 `useSessions` 活跃运行态标识，在关联活跃会话运行期间于任务行展示石墨单色指示点与 `运行中` / `Running` 文案。
-- **Host 轻量被动实测监听（0 Token，条件挂载）**：通过 `ctx.inject(['sessions'], ...)` 条件挂载；入口第一行过滤非 `tool/call` / `tool/result` 事件，严禁处理流式文本/思考 chunk 或克隆整会话；仅追踪 `SHELL_TOOL_NAMES`，命中测试/构建/检查特征或失败命令时在命令结束落盘至 `observedExecutions`（最多 10 条滑动窗口，长输出落盘为 `outputRef`）；后续 `project_progress_report` 汇报匹配命令时自动吸收去重；宿主无事件接口时静默降级。
-- **侧栏「最近实测（未归档）」**：仅在存在未吸收且未忽略条目时展示，支持「关联到任务」（RPC `attachObservedCheck`，Host 直接写入 `verifiedBy: 'evidence'`）、「查看输出」与「忽略」（RPC `dismissObservedCheck`）。
+- **Host 轻量被动实测监听（0 Token，条件挂载）**：通过 `ctx.inject(['sessions'], ...)` 条件挂载；入口第一行过滤非 `tool/call` / `tool/result` 事件，严禁处理流式文本/思考 chunk 或克隆整会话；仅追踪 `SHELL_TOOL_NAMES`，命中测试/构建/检查特征或非纯探测的失败命令（过滤 `ls`/`grep`/`rg`/`mdfind`/`if`/`for`/版本探测/`node -e`/`python -c` 等只读环境查询噪声）时在命令结束落盘至 `observedExecutions`（最多 10 条滑动窗口，长输出落盘为 `outputRef`）；后续 `project_progress_report` 汇报匹配命令时自动吸收去重；宿主无事件接口时静默降级。
+- **侧栏「最近实测（未归档）」**：仅在存在未吸收且未忽略条目时展示，支持「关联到任务」（RPC `attachObservedCheck`，Host 直接写入 `verifiedBy: 'evidence'` 并压缩过长命令标题至 ≤72 字）、「查看输出」与「忽略」（RPC `dismissObservedCheck`）。
 
-### FR-14 侧栏行动闭环（修复会话 / 手动建卡 / 已验收折叠与归档）
+### FR-14 侧栏行动闭环（修复会话 / 任务派发 / 手动建卡 / 单条清理 / 已验收折叠与归档）
 
-- **一键「新建会话修复」**：在未解决待修问题与失败验收记录详情中（`canQuickInit` 可用时）提供「新建会话修复」按钮，通过 RPC `dispatchFixSession` 复用 `typertGateway`（`session/create` + `session/prompt` + `browserPeer`）带入目标 `taskId`、`issueId`/`checkId`、失败命令与错误摘要，创建后跳转新会话并保持右侧栏展开。
-- **手动新建任务**：任务轴头部提供灰阶行内表单（标题、优先级、下一交付物），通过 RPC `createTask` 创建 `origin: 'manual'` 任务；编辑任务支持修订标题。
+- **一键「新建会话修复」**：在未解决待修问题与失败验收记录详情中（`canQuickInit` 可用且处于在线宿主协议 `http:` / `https:` / `dsh-app:` 时）提供「新建会话修复」按钮，通过 RPC `dispatchFixSession` 复用 `typertGateway`（`session/create` + `session/prompt` + `browserPeer`）带入目标 `taskId`、`issueId`/`checkId`、失败命令与错误摘要，创建后跳转新会话并保持右侧栏展开。
+- **任务派发（新会话或已有会话）**：所有未验收且未归档的任务支持「派发任务」（RPC `dispatchTaskSession`），行内可选择派发至「新建会话」、当前会话或同工作区其他未归档活跃会话（Host 严格校验归属工作区并拒绝已归档或跨工作区会话）；派发后即时绑定会话 ID 并将 `planned` 转为 `in_progress`；新建任务表单同时提供「创建任务」与「创建并派发」。
+- **手动新建任务与单条清理**：任务轴头部提供灰阶行内表单（标题、优先级、下一交付物），通过 RPC `createTask` 创建 `origin: 'manual'` 任务；编辑任务支持修订标题；验收记录与待修问题均支持行内两步确认单条删除（RPC `deleteCheck` / `deleteIssue`，并同步清理孤立输出文件）。
 - **已验收折叠、筛选与归档**：未验收任务优先排序；已验收任务 `>= 3` 条时默认折叠进底部「已验收任务（N）」；任务总数 `> 5` 时显示轻量筛选（`待处理` / `全部` / `已验收`）；已验收任务支持行内「归档 / 取消归档」（RPC `archiveTask`）。
 
 ### FR-15 完整中/英双语 UI 与工具引导（i18n）

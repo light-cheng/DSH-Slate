@@ -335,11 +335,23 @@ function parseLegacyActivityEntry(raw) {
   if ((m = text.match(/^(?:(#\S+)：)?你删除了任务「(.+)」$/))) {
     return { text, kind: 'task_deleted', params: { label: m[1] || '', title: m[2] } };
   }
+  if ((m = text.match(/^(?:(#\S+)：)?已将任务「(.+)」派发至新会话$/))) {
+    return { text, kind: 'task_dispatched', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?已将任务「(.+)」派发至已有会话$/))) {
+    return { text, kind: 'task_dispatched_existing', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你删除了验收记录「(.+)」$/))) {
+    return { text, kind: 'check_deleted', params: { label: m[1] || '', title: m[2] } };
+  }
   if ((m = text.match(/^(?:(#\S+)：)?问题「(.+)」已标记为已解决$/))) {
     return { text, kind: 'issue_resolved', params: { label: m[1] || '', title: m[2] } };
   }
   if ((m = text.match(/^(?:(#\S+)：)?问题「(.+)」已标记为待修$/))) {
     return { text, kind: 'issue_reopened', params: { label: m[1] || '', title: m[2] } };
+  }
+  if ((m = text.match(/^(?:(#\S+)：)?你删除了问题「(.+)」$/))) {
+    return { text, kind: 'issue_deleted', params: { label: m[1] || '', title: m[2] } };
   }
   if ((m = text.match(/^(?:(#\S+)：)?将实测「(.+)」关联到「(.+)」$/))) {
     return { text, kind: 'observed_attached', params: { label: m[1] || '', checkTitle: m[2], taskTitle: m[3] } };
@@ -968,6 +980,66 @@ export function archiveTask(current, { taskId, archived = true }, now = new Date
 }
 
 /**
+ * Bind a newly dispatched execution session onto an existing task so the task
+ * immediately reflects its live session ID, switches `planned` -> `in_progress`,
+ * and shows live running state in the sidebar.
+ *
+ * @param {object} current
+ * @param {{ taskId: string, sessionId: string }} input
+ * @param {string} [now]
+ * @returns {object}
+ */
+export function linkTaskSession(current, { taskId, sessionId, reused = false }, now = new Date().toISOString()) {
+  const project = normalizeProject(current, { upgradeSchema: true });
+  const task = project.tasks.find((item) => item.id === taskId);
+  if (!task) throw createDomainError('slate/task-not-found', `Unknown task: ${taskId}`);
+  const cleanSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!cleanSessionId) {
+    throw createDomainError('slate/invalid-params', 'Session ID is required');
+  }
+
+  if (!task.sessionIds.includes(cleanSessionId)) {
+    task.sessionIds.push(cleanSessionId);
+  }
+  if (!task.primarySessionId) {
+    task.primarySessionId = cleanSessionId;
+  }
+  if (task.workStatus === 'planned') {
+    task.workStatus = 'in_progress';
+  }
+  task.updatedAt = now;
+
+  const label = sessionLabel(cleanSessionId);
+  const msg = reused
+    ? `已将任务「${task.title}」派发至已有会话`
+    : `已将任务「${task.title}」派发至新会话`;
+  prependActivity(project, label ? `${label}：${msg}` : msg, {
+    kind: reused ? 'task_dispatched_existing' : 'task_dispatched',
+    params: { label, title: task.title },
+  });
+  project.revision += 1;
+  project.updatedAt = now;
+  return project;
+}
+
+/**
+ * Compact a multi-line or chained shell command into a concise single-line title
+ * suitable for check rows and activity logs without altering the stored raw command.
+ *
+ * @param {string} command
+ * @param {number} [maxLen=72]
+ * @returns {string}
+ */
+export function compactCommandTitle(command, maxLen = 72) {
+  const singleLine = String(command || '').replace(/\s+/g, ' ').trim();
+  if (!singleLine || singleLine.length <= maxLen) return singleLine;
+  const slice = singleLine.slice(0, Math.max(1, maxLen - 1));
+  const cut = slice.lastIndexOf(' ');
+  const prefix = cut >= Math.floor(maxLen * 0.5) ? slice.slice(0, cut) : slice;
+  return `${prefix.replace(/[;|&,\s]+$/, '')}…`;
+}
+
+/**
  * Delete a task and remove its attached verification checks while preserving
  * workspace issues (detaching any matching `issue.taskId` back to `null`).
  */
@@ -993,6 +1065,34 @@ export function deleteTask(current, { taskId }, now = new Date().toISOString()) 
 }
 
 /**
+ * Delete a single verification check record while keeping the parent task,
+ * other checks, and issues intact. Derived task verification and priority focus
+ * recalculate automatically from remaining checks.
+ *
+ * @param {object} current
+ * @param {{ checkId: string }} input
+ * @param {string} [now]
+ * @returns {object}
+ */
+export function deleteCheck(current, { checkId }, now = new Date().toISOString()) {
+  const project = normalizeProject(current, { upgradeSchema: true });
+  const index = project.checks.findIndex((item) => item.id === checkId);
+  if (index < 0) throw createDomainError('slate/check-not-found', `Unknown check: ${checkId}`);
+
+  const [removed] = project.checks.splice(index, 1);
+  const label = sessionLabel(removed.sourceSessionId);
+  const displayTitle = compactCommandTitle(removed.title || removed.command || removed.id, 60);
+  const msg = `你删除了验收记录「${displayTitle}」`;
+  prependActivity(project, label ? `${label}：${msg}` : msg, {
+    kind: 'check_deleted',
+    params: { label, title: displayTitle },
+  });
+  project.revision += 1;
+  project.updatedAt = now;
+  return project;
+}
+
+/**
  * Toggle issue resolution status (`open` or `resolved`).
  */
 export function setIssueStatus(current, { issueId, status }, now = new Date().toISOString()) {
@@ -1008,6 +1108,32 @@ export function setIssueStatus(current, { issueId, status }, now = new Date().to
   prependActivity(project, label ? `${label}：${msg}` : msg, {
     kind: nextStatus === 'resolved' ? 'issue_resolved' : 'issue_reopened',
     params: { label, title: issue.title },
+  });
+  project.revision += 1;
+  project.updatedAt = now;
+  return project;
+}
+
+/**
+ * Delete a single issue record while preserving tasks, checks, and other issues.
+ *
+ * @param {object} current
+ * @param {{ issueId: string }} input
+ * @param {string} [now]
+ * @returns {object}
+ */
+export function deleteIssue(current, { issueId }, now = new Date().toISOString()) {
+  const project = normalizeProject(current, { upgradeSchema: true });
+  const index = project.issues.findIndex((item) => item.id === issueId);
+  if (index < 0) throw createDomainError('slate/issue-not-found', `Unknown issue: ${issueId}`);
+
+  const [removed] = project.issues.splice(index, 1);
+  const label = sessionLabel(removed.sourceSessionId);
+  const displayTitle = compactCommandTitle(removed.title || removed.id, 60);
+  const msg = `你删除了问题「${displayTitle}」`;
+  prependActivity(project, label ? `${label}：${msg}` : msg, {
+    kind: 'issue_deleted',
+    params: { label, title: displayTitle },
   });
   project.revision += 1;
   project.updatedAt = now;
@@ -1169,7 +1295,9 @@ export function attachObservedCheck(current, { observedId, taskId, title }, now 
     return true;
   });
 
-  const checkTitle = typeof title === 'string' && title.trim() ? title.trim() : observed.command;
+  const checkTitle = typeof title === 'string' && title.trim()
+    ? title.trim()
+    : compactCommandTitle(observed.command);
   let seq = 0;
   let checkId = '';
   do {

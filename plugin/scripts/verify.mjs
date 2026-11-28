@@ -91,6 +91,7 @@ new Function('window', builtClient);
 
 const css = await readFile(join(root, 'src', 'styles.css'), 'utf8');
 assert.equal(/#(?:338a65|4e745d|4176e6|5268c7|f5f1e9)/i.test(css), false, 'styles.css must not retain prototype green, blue, or paper colors');
+assert.equal(/word-break\s*:\s*break-all/i.test(css), false, 'styles.css must not use word-break: break-all (use overflow-wrap: break-word; word-break: normal)');
 
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))

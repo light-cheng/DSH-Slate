@@ -470,7 +470,26 @@ test('FR-13 / FR-14: createTask, updateTask(title), archiveTask, attachObservedC
     assert.equal(dismissedRes.value.observedExecutions.length, 0);
     assert.deepEqual(await readdir(outputsDir), ['obs-attach-1.txt']);
 
-    // 8. deleteTask removes task + check AND prunes the check's now-unreferenced output artifact
+    // 7b. deleteCheck removes a single check AND prunes its orphan output artifact while keeping the task
+    const attachedCheckId = attachedRes.value.checks[0].id;
+    const missingCheckDel = await dispatch('deleteCheck', {
+      sessionId: 'ses-act-1',
+      checkId: 'chk-does-not-exist',
+    });
+    assert.equal(missingCheckDel.ok, false);
+    assert.equal(missingCheckDel.error.code, 'slate/check-not-found');
+
+    const delCheckRes = await dispatch('deleteCheck', {
+      sessionId: 'ses-act-1',
+      checkId: attachedCheckId,
+    });
+    assert.equal(delCheckRes.ok, true);
+    assert.equal(delCheckRes.value.checks.length, 0);
+    assert.equal(delCheckRes.value.tasks.length, 1);
+    assert.equal(delCheckRes.value.tasks[0].verified, false);
+    assert.deepEqual(await readdir(outputsDir), []);
+
+    // 8. deleteTask removes remaining task cleanly
     const deletedRes = await dispatch('deleteTask', {
       sessionId: 'ses-act-1',
       taskId: manualTask.id,
@@ -478,6 +497,29 @@ test('FR-13 / FR-14: createTask, updateTask(title), archiveTask, attachObservedC
     assert.equal(deletedRes.ok, true);
     assert.equal(deletedRes.value.tasks.length, 0);
     assert.equal(deletedRes.value.checks.length, 0);
+
+    // 9. deleteIssue removes a single issue cleanly and guards unknown IDs
+    await store.mutate(ws, (current, helpers) =>
+      applySessionReport(
+        current,
+        {
+          task: '问题清理任务',
+          workStatus: 'in_progress',
+          progressEstimate: 20,
+          nextDeliverable: '修问题',
+          summary: '上报问题',
+          issues: [{ id: 'iss-rpc-1', severity: 'P1', title: '临时重复问题', detail: '误报' }],
+        },
+        { sessionId: 'ses-act-1', workspacePath: helpers.workspacePath, now: helpers.now }
+      ).project
+    );
+    const badIssueDel = await dispatch('deleteIssue', { sessionId: 'ses-act-1', issueId: 'iss-missing' });
+    assert.equal(badIssueDel.ok, false);
+    assert.equal(badIssueDel.error.code, 'slate/issue-not-found');
+    const okIssueDel = await dispatch('deleteIssue', { sessionId: 'ses-act-1', issueId: 'iss-rpc-1' });
+    assert.equal(okIssueDel.ok, true);
+    assert.equal(okIssueDel.value.issues.length, 0);
+    assert.equal(okIssueDel.value.summary.openIssuesCount, 0);
     assert.deepEqual(await readdir(outputsDir), []);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
@@ -661,6 +703,130 @@ test('FR-14 / AC-13: dispatchFixSession enforces gateway availability, target lo
     assert.ok(bounded.length < 3200, `expected bounded prompt (<3200 chars), got ${bounded.length}`);
     assert.match(bounded, /output excerpt truncated/);
     assert.match(bounded, /AssertionError: expected 200 to equal 500/);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('dispatchTaskSession creates a new workspace session, prompts with taskId, links session onto task, and guards archived/missing tasks', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-task-dispatch-'));
+  try {
+    const dshHome = join(tempRoot, 'dsh-home');
+    const ws = join(tempRoot, 'repo');
+    await mkdir(ws, { recursive: true });
+    const store = createProjectStore({ dshHome });
+    const peerMarker = { kind: 'browser-peer-task' };
+
+    const calls = [];
+    const ctx = createMockCtx({
+      workspaceRegistry: {
+        list: () => [
+          { id: 'ws-task-1', path: ws, sessionIds: ['ses-orig-1', 'ses-existing-2', 'ses-archived-3'] },
+          { id: 'ws-other-2', path: join(tempRoot, 'other-repo'), sessionIds: ['ses-other-ws'] },
+        ],
+        archivedSessionIds: new Set(['ses-archived-3']),
+      },
+      connection: { browserPeer: peerMarker },
+      typertGateway: {
+        async invoke(req) {
+          calls.push(req);
+          if (req.namespace === 'session' && req.method === 'create') {
+            return { sessionId: 'session-exec9999' };
+          }
+          if (req.namespace === 'session' && req.method === 'prompt') {
+            return { accepted: true };
+          }
+          throw new Error(`Unexpected call: ${req.namespace}/${req.method}`);
+        },
+      },
+    });
+    const dispatch = createRpcDispatcher(ctx, store);
+
+    // 1. Create a manual task
+    const created = await dispatch('createTask', {
+      sessionId: 'ses-orig-1',
+      title: '交付一个项目 icon',
+      priority: 'P1',
+      nextDeliverable: '产出 icon.png 并通过图标检查',
+    });
+    assert.equal(created.ok, true);
+    const taskId = created.value.tasks[0].id;
+
+    // 2. Reject missing taskId and unknown taskId
+    const badMissing = await dispatch('dispatchTaskSession', { sessionId: 'ses-orig-1' });
+    assert.equal(badMissing.ok, false);
+    assert.equal(badMissing.error.code, 'slate/invalid-params');
+
+    const badUnknown = await dispatch('dispatchTaskSession', { sessionId: 'ses-orig-1', taskId: 'task-nope' });
+    assert.equal(badUnknown.ok, false);
+    assert.equal(badUnknown.error.code, 'slate/task-not-found');
+
+    // 3. Dispatch task to new session
+    const dispatched = await dispatch('dispatchTaskSession', {
+      sessionId: 'ses-orig-1',
+      taskId,
+    });
+    assert.equal(dispatched.ok, true);
+    assert.equal(dispatched.value.sessionId, 'session-exec9999');
+    assert.equal(dispatched.value.reused, false);
+    assert.equal(dispatched.value.taskId, taskId);
+    assert.equal(dispatched.value.view.tasks[0].workStatus, 'in_progress');
+    assert.equal(dispatched.value.view.tasks[0].primarySessionId, 'session-exec9999');
+    assert.deepEqual(dispatched.value.view.tasks[0].sessionIds, ['session-exec9999']);
+    assert.equal(dispatched.value.view.activityEntries[0].kind, 'task_dispatched');
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0].args, { request: { workspaceId: 'ws-task-1' } });
+    assert.equal(calls[0].peer, peerMarker);
+    assert.equal(calls[1].args.request.sessionId, 'session-exec9999');
+    assert.match(calls[1].args.request.requestId, /^slate-task-/);
+    const promptText = calls[1].args.request.content[0].text;
+    assert.match(promptText, new RegExp(taskId));
+    assert.match(promptText, /交付一个项目 icon/);
+    assert.match(promptText, /产出 icon\.png/);
+    assert.match(promptText, /project_progress_report/);
+
+    // 3b. Dispatch to an EXISTING workspace session skips session/create and queues prompt directly
+    calls.length = 0;
+    const reusedRes = await dispatch('dispatchTaskSession', {
+      sessionId: 'ses-orig-1',
+      taskId,
+      targetSessionId: 'ses-existing-2',
+    });
+    assert.equal(reusedRes.ok, true);
+    assert.equal(reusedRes.value.sessionId, 'ses-existing-2');
+    assert.equal(reusedRes.value.reused, true);
+    assert.equal(calls.length, 1, 'Reusing existing session must NOT call session/create');
+    assert.equal(calls[0].namespace, 'session');
+    assert.equal(calls[0].method, 'prompt');
+    assert.equal(calls[0].args.request.sessionId, 'ses-existing-2');
+    assert.equal(calls[0].args.request.mode, 'queue');
+    assert.deepEqual(reusedRes.value.view.tasks[0].sessionIds, ['session-exec9999', 'ses-existing-2']);
+    assert.equal(reusedRes.value.view.activityEntries[0].kind, 'task_dispatched_existing');
+
+    // 3c. Reject archived targetSessionId and cross-workspace targetSessionId
+    const archivedTarget = await dispatch('dispatchTaskSession', {
+      sessionId: 'ses-orig-1',
+      taskId,
+      targetSessionId: 'ses-archived-3',
+    });
+    assert.equal(archivedTarget.ok, false);
+    assert.equal(archivedTarget.error.code, 'slate/session-unavailable');
+
+    const crossWsTarget = await dispatch('dispatchTaskSession', {
+      sessionId: 'ses-orig-1',
+      taskId,
+      targetSessionId: 'ses-other-ws',
+    });
+    assert.equal(crossWsTarget.ok, false);
+    assert.equal(crossWsTarget.error.code, 'slate/session-workspace-mismatch');
+
+    // 4. Verified + archived task cannot be dispatched
+    await dispatch('verifyTask', { sessionId: 'ses-orig-1', taskId });
+    await dispatch('archiveTask', { sessionId: 'ses-orig-1', taskId, archived: true });
+    const archivedRes = await dispatch('dispatchTaskSession', { sessionId: 'ses-orig-1', taskId });
+    assert.equal(archivedRes.ok, false);
+    assert.equal(archivedRes.error.code, 'slate/task-archived');
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

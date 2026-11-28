@@ -1,10 +1,12 @@
-import { collectWorkspaceContext, triggerFixSession, triggerQuickInit } from './bootstrap.js';
+import { collectWorkspaceContext, triggerFixSession, triggerQuickInit, triggerTaskSession } from './bootstrap.js';
 import {
   archiveTask,
   attachObservedCheck,
   buildProjectView,
   completeTask,
   createTask,
+  deleteCheck,
+  deleteIssue,
   deleteTask,
   dismissObservedExecution,
   restoreGoal,
@@ -211,6 +213,15 @@ export function createRpcDispatcher(ctx, store) {
           return rpcSuccess(buildProjectView(project));
         }
 
+        case 'deleteCheck': {
+          const { project } = await store.mutate(canonical, async (current, helpers) => {
+            const next = deleteCheck(current, { checkId: String(payload.checkId || '') }, helpers.now);
+            await helpers.pruneUnusedOutputs(next).catch(() => {});
+            return next;
+          });
+          return rpcSuccess(buildProjectView(project));
+        }
+
         case 'attachObservedCheck': {
           const { project } = await store.mutate(canonical, async (current, helpers) => {
             const { project: next } = attachObservedCheck(current, {
@@ -245,6 +256,13 @@ export function createRpcDispatcher(ctx, store) {
           return rpcSuccess(buildProjectView(project));
         }
 
+        case 'deleteIssue': {
+          const { project } = await store.mutate(canonical, (current, helpers) =>
+            deleteIssue(current, { issueId: String(payload.issueId || '') }, helpers.now)
+          );
+          return rpcSuccess(buildProjectView(project));
+        }
+
         case 'quickInit': {
           const started = await triggerQuickInit(ctx, store, {
             workspacePath: canonical,
@@ -261,6 +279,22 @@ export function createRpcDispatcher(ctx, store) {
             checkId: typeof payload.checkId === 'string' ? payload.checkId : '',
           });
           return rpcSuccess(dispatched);
+        }
+
+        case 'dispatchTaskSession': {
+          const dispatched = await triggerTaskSession(ctx, store, {
+            workspacePath: canonical,
+            sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : '',
+            taskId: typeof payload.taskId === 'string' ? payload.taskId : '',
+            targetSessionId: typeof payload.targetSessionId === 'string' ? payload.targetSessionId : '',
+          });
+          return rpcSuccess({
+            sessionId: dispatched.sessionId,
+            workspacePath: dispatched.workspacePath,
+            taskId: dispatched.taskId,
+            reused: Boolean(dispatched.reused),
+            view: buildProjectView(dispatched.project),
+          });
         }
 
         default:

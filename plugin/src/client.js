@@ -129,6 +129,11 @@ function resolveApiUrl(relativePath, env) {
   return new URL(cleanRel, base).toString();
 }
 
+function isLiveHostOrigin(loc) {
+  const proto = typeof loc?.protocol === 'string' ? loc.protocol.toLowerCase() : '';
+  return proto === 'http:' || proto === 'https:' || proto === 'dsh-app:';
+}
+
 function readStoredLocale() {
   try {
     if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
@@ -604,10 +609,18 @@ function App(props) {
   const [workspaceContext, setWorkspaceContext] = useState(null);
   const [showAllSessions, setShowAllSessions] = useState(false);
   const [initStarted, setInitStarted] = useState(false);
+  const [quickInitPending, setQuickInitPending] = useState(false);
   const [navNotice, setNavNotice] = useState(null);
   const [fixStartedNotice, setFixStartedNotice] = useState(false);
   const [dispatchingFixKey, setDispatchingFixKey] = useState('');
+  const [taskDispatchNotice, setTaskDispatchNotice] = useState('');
+  const [dispatchingTaskId, setDispatchingTaskId] = useState('');
+  const [pickingDispatchTaskId, setPickingDispatchTaskId] = useState(null);
+  const [dispatchTargetSessionId, setDispatchTargetSessionId] = useState('__new__');
+  const [createDispatchPending, setCreateDispatchPending] = useState(false);
   const [sseDegraded, setSseDegraded] = useState(false);
+  const [refreshStatus, setRefreshStatus] = useState('');
+  const [refreshedTime, setRefreshedTime] = useState('');
   const [copySummaryStatus, setCopySummaryStatus] = useState('');
   const [exportFallbackText, setExportFallbackText] = useState('');
   const [error, setError] = useState('');
@@ -635,7 +648,9 @@ function App(props) {
   const [archivedGroupExpanded, setArchivedGroupExpanded] = useState(false);
 
   const [openCheckId, setOpenCheckId] = useState(null);
+  const [confirmDeleteCheckId, setConfirmDeleteCheckId] = useState(null);
   const [openIssueId, setOpenIssueId] = useState(null);
+  const [confirmDeleteIssueId, setConfirmDeleteIssueId] = useState(null);
 
   const rootRef = useRef(null);
   const exportTextareaRef = useRef(null);
@@ -644,6 +659,7 @@ function App(props) {
   const latestWorkspaceRef = useRef('');
   const contextSeqRef = useRef(0);
   const copyResetTimerRef = useRef(null);
+  const refreshResetTimerRef = useRef(null);
 
   const isSurfaceVisible = Boolean(tab?.visible && sidebar?.expanded);
   const surfaceVisibleRef = useRef(isSurfaceVisible);
@@ -669,8 +685,10 @@ function App(props) {
       const view = await callRpc('getState', { sessionId, workspacePath });
       if (view) applyView(view);
       setError('');
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     }
   }, [callRpc, sessionId, workspacePath, applyView]);
 
@@ -696,6 +714,11 @@ function App(props) {
     setNavNotice(null);
     setFixStartedNotice(false);
     setDispatchingFixKey('');
+    setTaskDispatchNotice('');
+    setDispatchingTaskId('');
+    setPickingDispatchTaskId(null);
+    setDispatchTargetSessionId('__new__');
+    setCreateDispatchPending(false);
     setConfirmDeleteTaskId(null);
     setEditingTaskId(null);
     setTaskEditError('');
@@ -709,9 +732,18 @@ function App(props) {
     setVerifiedGroupExpanded(false);
     setArchivedGroupExpanded(false);
     setOpenCheckId(null);
+    setConfirmDeleteCheckId(null);
     setOpenIssueId(null);
+    setConfirmDeleteIssueId(null);
+    setQuickInitPending(false);
     setExportFallbackText('');
     setCopySummaryStatus('');
+    setRefreshStatus('');
+    setRefreshedTime('');
+    if (refreshResetTimerRef.current !== null) {
+      clearTimeout(refreshResetTimerRef.current);
+      refreshResetTimerRef.current = null;
+    }
   }, [sessionId, workspacePath]);
 
   useEffect(() => {
@@ -719,6 +751,10 @@ function App(props) {
       if (copyResetTimerRef.current !== null) {
         clearTimeout(copyResetTimerRef.current);
         copyResetTimerRef.current = null;
+      }
+      if (refreshResetTimerRef.current !== null) {
+        clearTimeout(refreshResetTimerRef.current);
+        refreshResetTimerRef.current = null;
       }
     };
   }, []);
@@ -907,7 +943,14 @@ function App(props) {
       }
     };
 
-    transportControlRef.current = { pausePolling, resumeAfterVisible };
+    const reconnectIfDegraded = () => {
+      if (disposed || !canUseSse) return;
+      if (!sseHealthy || !source || source.readyState !== openStateCode()) {
+        openEventSource();
+      }
+    };
+
+    transportControlRef.current = { pausePolling, resumeAfterVisible, reconnectIfDegraded };
     setSseDegraded(false);
 
     if (canUseSse) {
@@ -1010,6 +1053,7 @@ function App(props) {
 
   const runQuickInit = useCallback(async () => {
     setBusy(true);
+    setQuickInitPending(true);
     try {
       const res = await callRpc('quickInit', { sessionId, workspacePath });
       setError('');
@@ -1020,6 +1064,7 @@ function App(props) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      setQuickInitPending(false);
       setBusy(false);
     }
   }, [callRpc, sessionId, workspacePath, openSession]);
@@ -1054,6 +1099,80 @@ function App(props) {
     },
     [busy, callRpc, sessionId, workspacePath, openSession]
   );
+
+  const runTaskSession = useCallback(
+    async (taskId, targetSessionId = '__new__') => {
+      if (!taskId || busy) return;
+      const cleanTarget = typeof targetSessionId === 'string' && targetSessionId.trim()
+        ? targetSessionId.trim()
+        : '__new__';
+      setBusy(true);
+      setDispatchingTaskId(taskId);
+      setTaskDispatchNotice('');
+      setFixStartedNotice(false);
+      try {
+        const res = await callRpc('dispatchTaskSession', {
+          sessionId,
+          workspacePath,
+          taskId,
+          ...(cleanTarget !== '__new__' ? { targetSessionId: cleanTarget } : {}),
+        });
+        if (res?.view) applyView(res.view);
+        setError('');
+        setNavNotice(null);
+        setPickingDispatchTaskId(null);
+        setDispatchTargetSessionId('__new__');
+        if (res?.reused && res?.sessionId === sessionId) {
+          setTaskDispatchNotice('current');
+        } else if (res?.reused) {
+          setTaskDispatchNotice('existing');
+          if (res?.sessionId) openSession(res.sessionId);
+        } else {
+          setTaskDispatchNotice('new');
+          if (res?.sessionId) openSession(res.sessionId);
+        }
+      } catch (cause) {
+        setTaskDispatchNotice('');
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setDispatchingTaskId('');
+        setBusy(false);
+      }
+    },
+    [busy, callRpc, sessionId, workspacePath, applyView, openSession]
+  );
+
+  const handleManualRefresh = useCallback(async () => {
+    if (busy || refreshStatus === 'loading') return;
+    if (refreshResetTimerRef.current !== null) {
+      clearTimeout(refreshResetTimerRef.current);
+      refreshResetTimerRef.current = null;
+    }
+    setNavNotice(null);
+    setFixStartedNotice(false);
+    setTaskDispatchNotice('');
+    setCopySummaryStatus('');
+    outputCacheRef.current.clear();
+    setRefreshStatus('loading');
+    const [ok] = await Promise.all([refresh(), loadWorkspaceContext()]);
+    transportControlRef.current?.reconnectIfDegraded?.();
+    if (ok) {
+      const nowTime = new Date().toLocaleTimeString(locale === 'en' ? 'en-US' : 'zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+      setRefreshedTime(nowTime);
+      setRefreshStatus('done');
+      refreshResetTimerRef.current = setTimeout(() => {
+        setRefreshStatus('');
+        refreshResetTimerRef.current = null;
+      }, COPY_FEEDBACK_MS);
+    } else {
+      setRefreshStatus('');
+    }
+  }, [busy, refreshStatus, refresh, loadWorkspaceContext, locale]);
 
   const handleCopySummary = useCallback(async () => {
     const markdown = SLATE_EXPORT.formatDeliveryMarkdown(project, locale);
@@ -1164,6 +1283,7 @@ function App(props) {
 
   const startTaskEdit = (task) => {
     setConfirmDeleteTaskId(null);
+    setPickingDispatchTaskId(null);
     setCreatingTask(false);
     setTaskEditError('');
     setEditingTaskId(task.id);
@@ -1198,26 +1318,69 @@ function App(props) {
     );
   };
 
-  const submitCreateTask = () => {
+  const submitCreateTask = async ({ dispatchAfter = false } = {}) => {
     const cleanTitle = String(newTaskDraft.title || '').trim();
     if (!cleanTitle) {
       setCreateTaskError(t('tasks.titleRequired'));
       return;
     }
     setCreateTaskError('');
-    return runMutation(
-      'createTask',
-      {
+    if (!dispatchAfter) {
+      return runMutation(
+        'createTask',
+        {
+          title: cleanTitle,
+          priority: newTaskDraft.priority,
+          nextDeliverable: newTaskDraft.nextDeliverable,
+        },
+        () => {
+          setCreatingTask(false);
+          setCreateTaskError('');
+          setNewTaskDraft({ title: '', priority: 'P1', nextDeliverable: '' });
+        }
+      );
+    }
+
+    const prevIds = new Set((project.tasks || []).map((tk) => tk.id));
+    setBusy(true);
+    setCreateDispatchPending(true);
+    setTaskDispatchNotice('');
+    setFixStartedNotice(false);
+    try {
+      const createdView = await callRpc('createTask', {
+        sessionId,
+        workspacePath,
         title: cleanTitle,
         priority: newTaskDraft.priority,
         nextDeliverable: newTaskDraft.nextDeliverable,
-      },
-      () => {
-        setCreatingTask(false);
-        setCreateTaskError('');
-        setNewTaskDraft({ title: '', priority: 'P1', nextDeliverable: '' });
+      });
+      if (createdView) applyView(createdView);
+      setCreatingTask(false);
+      setCreateTaskError('');
+      setNewTaskDraft({ title: '', priority: 'P1', nextDeliverable: '' });
+
+      const newTask = (createdView?.tasks || []).find((tk) => !prevIds.has(tk.id));
+      if (newTask?.id) {
+        const res = await callRpc('dispatchTaskSession', {
+          sessionId,
+          workspacePath,
+          taskId: newTask.id,
+        });
+        if (res?.view) applyView(res.view);
+        setError('');
+        setNavNotice(null);
+        setTaskDispatchNotice('new');
+        if (res?.sessionId) {
+          openSession(res.sessionId);
+        }
       }
-    );
+    } catch (cause) {
+      setTaskDispatchNotice('');
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCreateDispatchPending(false);
+      setBusy(false);
+    }
   };
 
   const focusPriorityTarget = (item) => {
@@ -1267,6 +1430,90 @@ function App(props) {
   const summary = project.summary || EMPTY_VIEW.summary;
 
   const canDispatchFix = Boolean(isLiveHttp && workspaceContext?.canQuickInit !== false);
+  const dispatchableSessions = useMemo(() => {
+    const normalizePath = (p) => {
+      if (typeof p !== 'string') return '';
+      const trimmed = p.replace(/\\/g, '/').replace(/\/+$/, '');
+      const normalizedDrive = trimmed.replace(/^([A-Z]):(?=\/|$)/, (_, d) => `${d.toLowerCase()}:`);
+      return normalizedDrive || (p ? '/' : '');
+    };
+    const parseTs = (raw) => {
+      if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+      if (typeof raw === 'string' && raw) return Date.parse(raw) || 0;
+      return 0;
+    };
+
+    const result = [];
+    const seen = new Set();
+    if (sessionId && !archivedSessionSet.has(sessionId)) {
+      const curSummary = sessionsById?.[sessionId];
+      const curLabel = formatSessionLabel(sessionId);
+      const curTitle = String(
+        curSummary?.displayTitle ||
+          curSummary?.projections?.values?.title ||
+          curSummary?.title ||
+          ''
+      ).trim();
+      seen.add(sessionId);
+      result.push({
+        id: sessionId,
+        label: curLabel,
+        title: curTitle || curLabel,
+        isCurrent: true,
+        ts: Number.MAX_SAFE_INTEGER,
+      });
+    }
+
+    const others = [];
+    const addCandidate = (id, title, label, ts) => {
+      if (typeof id !== 'string' || !id || seen.has(id) || archivedSessionSet.has(id)) return;
+      const liveSummary = sessionsById?.[id];
+      if (liveSummary && (liveSummary.blank === true || liveSummary.origin === 'subagent')) return;
+      seen.add(id);
+      const resolvedLabel = label || formatSessionLabel(id);
+      const liveTitle = String(
+        liveSummary?.displayTitle ||
+          liveSummary?.projections?.values?.title ||
+          liveSummary?.title ||
+          ''
+      ).trim();
+      others.push({
+        id,
+        label: resolvedLabel,
+        title: liveTitle || String(title || '').trim() || resolvedLabel,
+        isCurrent: false,
+        ts: ts || parseTs(liveSummary?.updatedAt ?? liveSummary?.lastActiveAt ?? liveSummary?.createdAt),
+      });
+    };
+
+    // 1. Live workspace sessions (matched via workspaceItems)
+    for (const item of liveSessionSnapshot?.recentSessions || []) {
+      addCandidate(item?.id, item?.title, item?.label, item?.ts);
+    }
+
+    // 2. Direct sessionsById scan matching normalized workspacePath (catches sessions not yet in workspaceItems)
+    const targetPath = normalizePath(workspacePath);
+    if (targetPath && sessionsById && typeof sessionsById === 'object') {
+      for (const [id, summary] of Object.entries(sessionsById)) {
+        if (!summary || summary.blank === true || summary.origin === 'subagent') continue;
+        if (normalizePath(summary.cwd) !== targetPath) continue;
+        addCandidate(
+          id,
+          summary.displayTitle || summary.projections?.values?.title || summary.title || '',
+          formatSessionLabel(id),
+          parseTs(summary.updatedAt ?? summary.lastActiveAt ?? summary.createdAt)
+        );
+      }
+    }
+
+    // 3. Host workspaceContext fallback (workspaceRegistry + session/list)
+    for (const item of workspaceContext?.recentSessions || []) {
+      addCandidate(item?.id, item?.title, item?.label, parseTs(item?.updatedAt));
+    }
+
+    others.sort((a, b) => b.ts - a.ts);
+    return [...result, ...others];
+  }, [sessionId, workspacePath, archivedSessionSet, sessionsById, liveSessionSnapshot, workspaceContext]);
   const showTaskFilter = activeTasks.length > 5;
   const effectiveTaskFilter = showTaskFilter ? taskFilter : 'all';
   const shouldCollapseVerified = effectiveTaskFilter === 'all' && verifiedActiveTasks.length >= 3;
@@ -1327,6 +1574,12 @@ function App(props) {
     const isArchived = Boolean(task.archived);
     const isEditing = !isArchived && editingTaskId === task.id;
     const isConfirmingDelete = confirmDeleteTaskId === task.id;
+    const isPickingDispatch = !isArchived && !task.verified && pickingDispatchTaskId === task.id;
+    const effectiveDispatchTarget =
+      dispatchTargetSessionId === '__new__' ||
+      dispatchableSessions.some((s) => s.id === dispatchTargetSessionId)
+        ? dispatchTargetSessionId
+        : '__new__';
     const taskRunning = isTaskRunning(task);
     const fallbackSessionIds = [...(task.sessionIds || [])].reverse();
     const taskNav = resolveSessionTarget(task.primarySessionId, fallbackSessionIds);
@@ -1435,6 +1688,27 @@ function App(props) {
         h('span', { className: 'sl-track-fill', style: { width: `${task.progressEstimate}%` } })
       ),
       h('div', { className: 'sl-task-actions' },
+        !isArchived && !task.verified && canDispatchFix
+          ? h('button', {
+              type: 'button',
+              className: 'sl-text-btn sl-dispatch-task-btn',
+              disabled: busy,
+              'aria-expanded': isPickingDispatch,
+              'data-dispatch-task': task.id,
+              onClick: () => {
+                if (isPickingDispatch) {
+                  setPickingDispatchTaskId(null);
+                  setDispatchTargetSessionId('__new__');
+                } else {
+                  setEditingTaskId(null);
+                  setConfirmDeleteTaskId(null);
+                  setPickingDispatchTaskId(task.id);
+                  setDispatchTargetSessionId('__new__');
+                  void loadWorkspaceContext();
+                }
+              },
+            }, dispatchingTaskId === task.id ? t('task.action.dispatching') : t('task.action.dispatch'))
+          : null,
         !isArchived
           ? h('button', {
               type: 'button',
@@ -1507,6 +1781,51 @@ function App(props) {
               },
             }, t('task.action.delete'))
       ),
+      isPickingDispatch ? h('div', {
+        className: 'sl-dispatch-box',
+        'data-dispatch-picker': task.id,
+        onKeyDown: (e) => {
+          if (e.key === 'Escape') {
+            setPickingDispatchTaskId(null);
+            setDispatchTargetSessionId('__new__');
+          }
+        },
+      },
+        h('span', { className: 'sl-dispatch-label' }, t('task.dispatch.targetLabel')),
+        h('select', {
+          className: 'sl-observed-link-select',
+          'aria-label': t('task.dispatch.targetLabel'),
+          value: effectiveDispatchTarget,
+          disabled: busy,
+          onChange: (e) => setDispatchTargetSessionId(e.target.value),
+        },
+          h('option', { value: '__new__' }, t('task.dispatch.newSession')),
+          dispatchableSessions.map((ses) => {
+            const labelText = ses.isCurrent
+              ? t('task.dispatch.currentSession', { title: ses.title })
+              : `${ses.title} (${ses.label})`;
+            return h('option', { key: ses.id, value: ses.id }, labelText);
+          })
+        ),
+        h('div', { className: 'sl-observed-link-btns' },
+          h('button', {
+            type: 'button',
+            className: 'sl-btn sl-btn-compact',
+            disabled: busy,
+            onClick: () => {
+              setPickingDispatchTaskId(null);
+              setDispatchTargetSessionId('__new__');
+            },
+          }, t('common.cancel')),
+          h('button', {
+            type: 'button',
+            className: 'sl-btn-primary sl-btn-compact',
+            disabled: busy,
+            'data-dispatch-confirm': task.id,
+            onClick: () => runTaskSession(task.id, effectiveDispatchTarget),
+          }, dispatchingTaskId === task.id ? t('task.action.dispatching') : t('task.dispatch.confirm'))
+        )
+      ) : null,
       isEditing ? h('div', {
         className: 'sl-editor',
         onKeyDown: (e) => {
@@ -1618,14 +1937,14 @@ function App(props) {
         h('button', {
           type: 'button',
           className: 'sl-text-btn sl-refresh',
-          disabled: busy,
-          onClick: () => {
-            setNavNotice(null);
-            setFixStartedNotice(false);
-            refresh();
-            loadWorkspaceContext();
-          },
-        }, t('header.refresh')),
+          disabled: busy || refreshStatus === 'loading',
+          'aria-busy': refreshStatus === 'loading' ? 'true' : undefined,
+          onClick: handleManualRefresh,
+        }, refreshStatus === 'loading'
+          ? t('header.refreshing')
+          : refreshStatus === 'done'
+            ? t('header.refreshed')
+            : t('header.refresh')),
         h('button', {
           type: 'button',
           className: 'sl-locale-btn',
@@ -1648,11 +1967,23 @@ function App(props) {
           )
         : fixStartedNotice
           ? h('div', { className: 'sl-notice is-confirm', role: 'status' }, t('fix.started'))
-          : copySummaryStatus === 'copied'
+          : taskDispatchNotice
+            ? h(
+                'div',
+                { className: 'sl-notice is-confirm', role: 'status' },
+                taskDispatchNotice === 'current'
+                  ? t('task.dispatchSentCurrent')
+                  : taskDispatchNotice === 'existing'
+                    ? t('task.dispatchSentExisting')
+                    : t('task.dispatchStarted')
+              )
+            : copySummaryStatus === 'copied'
             ? h('div', { className: 'sl-notice is-confirm', role: 'status' }, t('header.copiedSummary'))
-            : sseDegraded
-              ? h('div', { className: 'sl-notice is-warn', role: 'status' }, t('header.reconnecting'))
-              : h('div', { className: 'sl-notice' }, updatedText),
+            : refreshStatus === 'done'
+              ? h('div', { className: 'sl-notice is-confirm', role: 'status' }, t('header.refreshedNotice', { time: refreshedTime }))
+              : sseDegraded
+                ? h('div', { className: 'sl-notice is-warn', role: 'status' }, t('header.reconnecting'))
+                : h('div', { className: 'sl-notice' }, updatedText),
 
     exportFallbackText
       ? h('div', { className: 'sl-export-panel' },
@@ -1778,8 +2109,9 @@ function App(props) {
                             type: 'button',
                             className: 'sl-btn-primary',
                             disabled: busy,
+                            'aria-busy': quickInitPending ? 'true' : undefined,
                             onClick: runQuickInit,
-                          }, t('bootstrap.quickInit'))
+                          }, quickInitPending ? t('bootstrap.quickInitializing') : t('bootstrap.quickInit'))
                         : null,
                       h('button', {
                         type: 'button',
@@ -1934,7 +2266,7 @@ function App(props) {
                           ]
                         : null
                     ),
-                    h('div', { className: 'sl-observed-cmd' }, obs.command),
+                    h('div', { className: 'sl-observed-cmd', title: obs.command }, obs.command),
                     obs.outputSummary
                       ? h('div', { className: 'sl-observed-summary' }, obs.outputSummary)
                       : null,
@@ -2174,10 +2506,19 @@ function App(props) {
               }, t('common.cancel')),
               h('button', {
                 type: 'button',
-                className: 'sl-btn-primary',
+                className: canDispatchFix ? 'sl-btn' : 'sl-btn-primary',
                 disabled: busy,
-                onClick: submitCreateTask,
-              }, t('tasks.createSubmit'))
+                onClick: () => submitCreateTask({ dispatchAfter: false }),
+              }, t('tasks.createSubmit')),
+              canDispatchFix
+                ? h('button', {
+                    type: 'button',
+                    className: 'sl-btn-primary',
+                    disabled: busy,
+                    'data-create-and-dispatch': 'true',
+                    onClick: () => submitCreateTask({ dispatchAfter: true }),
+                  }, createDispatchPending ? t('tasks.creatingAndDispatching') : t('tasks.createAndDispatch'))
+                : null
             )
           )
         : null,
@@ -2238,6 +2579,7 @@ function App(props) {
       checks.length > 0
         ? checks.map((check) => {
             const expanded = openCheckId === check.id;
+            const isConfirmingCheckDelete = confirmDeleteCheckId === check.id;
             const checkNav = resolveSessionTarget(check.sourceSessionId);
             const checkSourceUnavailable = checkNav.status === 'missing' || checkNav.status === 'archived';
             const checkFixKey = `check:${check.id}`;
@@ -2250,15 +2592,22 @@ function App(props) {
                 type: 'button',
                 className: 'sl-row-trigger',
                 'aria-expanded': expanded,
-                onClick: () => setOpenCheckId(expanded ? null : check.id),
+                onClick: () => {
+                  setOpenCheckId(expanded ? null : check.id);
+                  if (expanded || (confirmDeleteCheckId && confirmDeleteCheckId !== check.id)) {
+                    setConfirmDeleteCheckId(null);
+                  }
+                },
               },
                 h('span', { className: 'sl-check-glyph', 'aria-hidden': 'true' }, checkGlyph(check.state)),
-                h('span', { className: 'sl-row-title' }, check.title),
+                h('span', { className: 'sl-row-title', title: check.title }, check.title),
                 h('span', { className: 'sl-row-label' }, checkStateLabel(check, t))
               ),
               expanded ? h('div', { className: 'sl-detail-panel' },
-                h('div', null, check.outputSummary || t('checks.noSummary')),
-                check.command ? h('div', { className: 'sl-code-line' }, check.command) : null,
+                h('div', { className: 'sl-detail-summary' }, check.outputSummary || t('checks.noSummary')),
+                check.command
+                  ? h('div', { className: 'sl-code-line', title: check.command }, check.command)
+                  : null,
                 h('div', { className: 'sl-detail-meta' },
                   check.exitCode !== undefined && check.exitCode !== null
                     ? h('span', null, t('checks.exitCode', { code: check.exitCode }))
@@ -2279,17 +2628,44 @@ function App(props) {
                         : t('session.openSource', { label: check.sourceLabel }))
                     : null
                 ),
-                check.state === 'failed' && canDispatchFix
-                  ? h('div', { className: 'sl-detail-actions' },
-                      h('button', {
+                h('div', { className: 'sl-detail-actions' },
+                  check.state === 'failed' && canDispatchFix
+                    ? h('button', {
                         type: 'button',
                         className: 'sl-btn sl-btn-compact',
                         disabled: busy,
                         'data-fix-target': checkFixKey,
                         onClick: () => runFixSession({ checkId: check.id }),
                       }, dispatchingFixKey === checkFixKey ? t('fix.dispatching') : t('fix.action'))
-                    )
-                  : null,
+                    : null,
+                  isConfirmingCheckDelete
+                    ? h('span', { className: 'sl-delete-confirm' },
+                        h('button', {
+                          type: 'button',
+                          className: 'sl-text-btn is-danger',
+                          disabled: busy,
+                          'data-delete-check-confirm': check.id,
+                          onClick: () =>
+                            runMutation('deleteCheck', { checkId: check.id }, () => {
+                              setConfirmDeleteCheckId(null);
+                              if (openCheckId === check.id) setOpenCheckId(null);
+                            }),
+                        }, t('checks.confirmDelete')),
+                        h('button', {
+                          type: 'button',
+                          className: 'sl-text-btn',
+                          disabled: busy,
+                          onClick: () => setConfirmDeleteCheckId(null),
+                        }, t('common.cancel'))
+                      )
+                    : h('button', {
+                        type: 'button',
+                        className: 'sl-text-btn',
+                        disabled: busy,
+                        'data-delete-check': check.id,
+                        onClick: () => setConfirmDeleteCheckId(check.id),
+                      }, t('checks.delete'))
+                ),
                 check.outputRef
                   ? h(OutputViewer, {
                       targetKey: `check:${check.id}`,
@@ -2318,6 +2694,7 @@ function App(props) {
       issues.length > 0
         ? issues.map((issue) => {
             const expanded = openIssueId === issue.id;
+            const isConfirmingIssueDelete = confirmDeleteIssueId === issue.id;
             const isHigh = issue.severity === 'P0' || issue.severity === 'P1';
             const issueNav = resolveSessionTarget(issue.sourceSessionId);
             const issueSourceUnavailable = issueNav.status === 'missing' || issueNav.status === 'archived';
@@ -2331,14 +2708,19 @@ function App(props) {
                 type: 'button',
                 className: 'sl-row-trigger',
                 'aria-expanded': expanded,
-                onClick: () => setOpenIssueId(expanded ? null : issue.id),
+                onClick: () => {
+                  setOpenIssueId(expanded ? null : issue.id);
+                  if (expanded || (confirmDeleteIssueId && confirmDeleteIssueId !== issue.id)) {
+                    setConfirmDeleteIssueId(null);
+                  }
+                },
               },
                 h('span', { className: `sl-issue-sev ${isHigh && issue.status === 'open' ? 'is-high' : 'is-low'}` }, issue.severity),
-                h('span', { className: 'sl-row-title' }, issue.title),
+                h('span', { className: 'sl-row-title', title: issue.title }, issue.title),
                 h('span', { className: 'sl-row-label' }, issue.status === 'resolved' ? t('issues.statusResolved') : t('issues.details'))
               ),
               expanded ? h('div', { className: 'sl-detail-panel' },
-                h('div', null, issue.detail || t('issues.noDetail')),
+                h('div', { className: 'sl-detail-summary' }, issue.detail || t('issues.noDetail')),
                 h('div', { className: 'sl-detail-meta' },
                   issue.taskTitle ? h('span', null, t('issues.linkedTask', { title: issue.taskTitle })) : null,
                   issue.sourceSessionId || issue.sourceLabel
@@ -2366,17 +2748,44 @@ function App(props) {
                     }),
                   }, issue.status === 'resolved' ? t('issues.reopen') : t('issues.resolve'))
                 ),
-                issue.status === 'open' && canDispatchFix
-                  ? h('div', { className: 'sl-detail-actions' },
-                      h('button', {
+                h('div', { className: 'sl-detail-actions' },
+                  issue.status === 'open' && canDispatchFix
+                    ? h('button', {
                         type: 'button',
                         className: 'sl-btn sl-btn-compact',
                         disabled: busy,
                         'data-fix-target': issueFixKey,
                         onClick: () => runFixSession({ issueId: issue.id }),
                       }, dispatchingFixKey === issueFixKey ? t('fix.dispatching') : t('fix.action'))
-                    )
-                  : null
+                    : null,
+                  isConfirmingIssueDelete
+                    ? h('span', { className: 'sl-delete-confirm' },
+                        h('button', {
+                          type: 'button',
+                          className: 'sl-text-btn is-danger',
+                          disabled: busy,
+                          'data-delete-issue-confirm': issue.id,
+                          onClick: () =>
+                            runMutation('deleteIssue', { issueId: issue.id }, () => {
+                              setConfirmDeleteIssueId(null);
+                              if (openIssueId === issue.id) setOpenIssueId(null);
+                            }),
+                        }, t('issues.confirmDelete')),
+                        h('button', {
+                          type: 'button',
+                          className: 'sl-text-btn',
+                          disabled: busy,
+                          onClick: () => setConfirmDeleteIssueId(null),
+                        }, t('common.cancel'))
+                      )
+                    : h('button', {
+                        type: 'button',
+                        className: 'sl-text-btn',
+                        disabled: busy,
+                        'data-delete-issue': issue.id,
+                        onClick: () => setConfirmDeleteIssueId(issue.id),
+                      }, t('issues.delete'))
+                )
               ) : null
             );
           })
@@ -2399,7 +2808,7 @@ function App(props) {
             const display = hasKey
               ? t(key, { ...params, prefix })
               : (entry && typeof entry === 'object' ? entry.text : String(entry || ''));
-            return h('div', { key: `${idx}-${display}`, className: 'sl-activity-item' }, display);
+            return h('div', { key: `${idx}-${display}`, className: 'sl-activity-item', title: display }, display);
           })
         )
       : null
@@ -2562,7 +2971,7 @@ function apply(ctx) {
     };
   }, 'dsh-slate: cross-session sidebar persistence');
 
-  const isLiveHttp = typeof location !== 'undefined' && /^https?:/.test(location.protocol);
+  const isLiveHttp = isLiveHostOrigin(typeof location !== 'undefined' ? location : null);
 
   const callRpc = async (endpoint, payload) => {
     const t = SLATE_I18N.createTranslator(getLocale());

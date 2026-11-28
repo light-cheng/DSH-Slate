@@ -1,7 +1,7 @@
 # DSH-Slate · 实施交接
 
 更新时间：2026-11-28  
-当前阶段：**`v0.2.0` 已完成实现、全量隔离验收（`51/51` 单元/并发测试 + `AC-01`–`AC-15` 真实 DSH `0.2.2-rc.5` 端到端验收 + 独立 Codex `gpt-6.1-terra` `high` 三轮真实 tarball 全新安装审计 0 遗留产品缺陷 + 真实 `v0.1.2 → v0.2.0` 原地升级验证 + `npm pack --dry-run`）与全套文档同步，当前仅完成本地 Git 提交（未执行任何 `git push`、`gh release create` 或 `npm publish`），待用户亲自验收确认后再决定远端推送与发布。线上最新已发布版本仍为 `v0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` `latest` + GitHub Release `v0.1.2`）。**
+当前阶段：**`v0.2.0` 已在本地 DeepSeek Harness Desktop 实机链接试用并完成首轮真实体验打磨（`55/55` 单元与并发测试 + `223` 项双语键对齐 + 新增无头 Chromium 脏数据 UI 布局压测 `npm run test:ui-stress` 全绿 + `npm pack --dry-run` 干净），所有改动仅在本地 Git 提交（严禁远端推送/发布）。用户决定先不发版，待在后续真实项目中继续长期使用验证后再决定发布；线上最新已发布版本仍为 `v0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` `latest` + GitHub Release `v0.1.2`）。**
 
 ## 从这里开始
 
@@ -9,6 +9,7 @@
 cd /Users/light/Documents/Projects/Agent/DSH-Slate/plugin
 npm run build
 npm run verify
+npm run test:ui-stress
 npm pack --dry-run
 ```
 
@@ -50,6 +51,18 @@ npm pack --dry-run
   - 在全隔离环境中完成真实 `0.1.2` tarball → 生成真实 v1 状态 → 原地升级 `0.2.0` tarball → 英文界面无中文残留渲染并无损升级至 `schemaVersion: 2` 实机验证。
 - **文档与版本收口（`FR-17` / `AC-16`）**：
   - `plugin/package.json` 升版至 `0.2.0`；根目录与 `plugin/` 双语 `README`、`docs/plugin-page.{en,zh-CN}.md`、`RELEASE.md`、`TESTING.md`、`SPEC.md` 状态头及本文件全部同步完成。
+- **本机 Desktop 实机试用暴露并已修复的 6 项真实体验缺陷**：
+  1. **Desktop `dsh-app://app/` 自定义协议识别修复（P0）**：Electron 桌面端运行在 `dsh-app://app/`（而非 `http:`/`https:`）；原 `/^https?:/` 判断误把 Desktop 的 `isLiveHttp` 判为 `false`，导致 Desktop 隐藏了全部「新建会话修复」按钮并禁用实时 SSE 推送。现已放行 `http:` / `https:` / `dsh-app:` 并在 `test/i18n-export.test.mjs` 补齐协议回归测试。
+  2. **检查记录与实测区防“糊成一坨”排版收敛**：`attachObservedCheck` 长命令标题自动压缩至 ≤72 字；全侧栏彻底禁止 `word-break: break-all`（写入 `scripts/verify.mjs` 硬门禁），补齐词边界换行、标题 2 行截断、动态 3 行截断与限高滚动命令/摘要框。
+  3. **被动观察器真实探测噪声过滤**：新增 `isPureInspectionCommand`，过滤 `ls`/`grep`/`rg`/`mdfind`/`if`/`for`/`xcodebuild -version`/`go version`/`node -e`/`python3 -c`/`shasum` 等只读环境探测失败，不再污染「最近实测（未归档）」。
+  4. **单条记录清理与即时交互反馈**：补齐 `deleteCheck`、`deleteIssue` 两步确认删除（含孤立输出清理）；补齐顶部「刷新」加载/成功反馈条与「快速初始化」`初始化中…` 状态。
+  5. **任务派发闭环（支持新建或复用已有会话）**：新增 `dispatchTaskSession` RPC 与行内会话选择器，支持将未验收任务派发至「新建会话」、当前会话或同工作区其他活跃会话（合并三路会话源，Host 严格校验归属与未归档状态），并在「+ 新建任务」表单提供「创建并派发」。
+  6. **新增真实无头 Chromium 脏数据 UI 压测 `npm run test:ui-stress`**（[ui-stress-test.mjs](plugin/scripts/ui-stress-test.mjs)）：零 Token、约 11 秒完成 420px/360px、中/英、浅/深色下的溢出/高度/劈词/单色/交互/持久化硬断言。
+
+## 本地试用环境说明
+
+- 本机 `~/.dsh/profiles/desktop` 当前已链接至 `link:/Users/light/Documents/Projects/Agent/DSH-Slate/plugin`（`v0.2.0` 开发版），后续在真实项目中即可直接持续试用；如需随时退回线上稳定版，可执行 `dsh plugin --profile desktop add @lightcheng/dsh-slate@0.1.2`。
+- 本地演示沙盒项目保留在 `.live-test/slate-playground/`（已被 `.gitignore` 忽略），不需要时可直接删除。
 
 ## 历史已发布版本归档
 

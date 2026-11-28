@@ -7,6 +7,7 @@ import { applySessionReport, MAX_OBSERVED_EXECUTIONS } from '../src/domain.js';
 import {
   createPassiveObserver,
   isInterestingShellCommand,
+  isPureInspectionCommand,
   MAX_PENDING_CALLS,
   registerPassiveObserver,
 } from '../src/observer.js';
@@ -63,6 +64,9 @@ test('isInterestingShellCommand matches test/build/lint/check commands and rejec
     'bash scripts/validate.sh',
     'bash -c "npm test"',
     'npm test 2>&1 | tail -n 20',
+    'swift test --filter EasyRightTests',
+    'swift build',
+    'xcodebuild test -scheme EasyRight',
   ];
   for (const cmd of interesting) {
     assert.equal(isInterestingShellCommand(cmd), true, `expected interesting: ${cmd}`);
@@ -249,11 +253,46 @@ test('FR-13: observer records passing test commands (>360 chars -> outputRef), f
       },
     });
 
-    // 4. Failed ordinary command -> recorded as failed even though not a test command
+    // 4a. Failed pure exploration/probe commands (real-world macOS/Linux agent probe corpus) -> 0 writes
+    const probeFailures = [
+      'ls /Library/Developer/Toolchains 2>/dev/null; mdfind -name "XCTest.framework" 2>/dev/null | head -5; echo "=== homebrew? ==="; which brew; ls /opt/homebrew/opt 2>/dev/null | grep -i swift',
+      'rg nonexistent_symbol src/',
+      'cat missing.txt',
+      'if [ -d /Applications/Xcode.app ]; then echo yes; else exit 1; fi',
+      'for p in /opt/* /usr/local/*; do ls "$p" 2>/dev/null | grep -i swift; done',
+      '(ls /nonexistent 2>/dev/null) | grep foo',
+      'xcodebuild -version',
+      'swift --version',
+      'go version',
+      'node -e "JSON.parse(\'bad\')"',
+      'python3 -c "import sys; sys.exit(1)"',
+      'shasum -a 256 missing.dmg',
+      'codesign -dv --verbose=4 /Applications/Missing.app',
+      'bash -c "ls /tmp/no-such-dir | grep abc"',
+    ];
+    for (const [idx, cmd] of probeFailures.entries()) {
+      assert.equal(isPureInspectionCommand(cmd), true, `expected pure inspection probe: ${cmd}`);
+      const callId = `probe-fail-${idx}`;
+      observer.handleEvent(session, {
+        type: 'tool/call',
+        seq: 200 + idx * 2,
+        data: { callId, name: 'bash', arguments: JSON.stringify({ command: cmd }) },
+      });
+      observer.handleEvent(session, {
+        type: 'tool/result',
+        seq: 200 + idx * 2 + 1,
+        data: { message: { toolCallId: callId, isError: false, content: '[exit code: 1]' } },
+      });
+    }
+    assert.equal(isPureInspectionCommand('node scripts/migrate.js'), false);
+    assert.equal(isPureInspectionCommand('swift test --filter EasyRightTests'), false);
+    assert.equal(isPureInspectionCommand('xcodebuild test -scheme EasyRight'), false);
+
+    // 4b. Failed non-inspection execution command -> recorded as failed even though not a standard test runner
     observer.handleEvent(session, {
       type: 'tool/call',
       seq: 22,
-      data: { callId: 'fail-1', name: 'ops_bash', arguments: JSON.stringify({ command: 'cat missing.txt' }) },
+      data: { callId: 'fail-1', name: 'ops_bash', arguments: JSON.stringify({ command: 'node scripts/migrate.js' }) },
     });
     observer.handleEvent(session, {
       type: 'tool/result',
@@ -263,7 +302,7 @@ test('FR-13: observer records passing test commands (>360 chars -> outputRef), f
         message: {
           toolCallId: 'fail-1',
           isError: false,
-          content: 'cat: missing.txt: No such file or directory\n[exit code: 1]',
+          content: 'Error: migration failed\n[exit code: 1]',
         },
       },
     });
