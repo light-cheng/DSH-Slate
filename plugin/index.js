@@ -196,8 +196,14 @@ export default class DshSlate {
         this.settings = host.settings;
         engine.onSettings();
       };
+      // Hot settings (M4, verified on DSH 0.2.2-rc.5): the loader emits
+      // `loader/volatile-update` on the plugin's own fiber, and `config.get()` already
+      // holds the saved values by then. A listener on this inject child never fires, so
+      // listen on the root ctx and tie the listener's lifetime to this child.
+      const listen = () => (typeof ctx.on === 'function' ? ctx : connCtx).on('loader/volatile-update', reloadSettings);
       try {
-        connCtx.on?.('loader/volatile-update', reloadSettings);
+        if (typeof connCtx.effect === 'function') connCtx.effect(listen, 'dsh-slate: hot settings');
+        else listen();
       } catch {
         // Hot reload is optional; settings stay at their load-time values.
       }

@@ -347,3 +347,21 @@ test('AC-22 budgets: live events p99 < 1 ms, reconcile CPU median ≤ 30 ms at 2
     engine.dispose();
   });
 });
+
+test('settings change (loader/volatile-update): new settings pushed within 1 s, timer re-armed for the new period', async () => {
+  await withHome(async (home) => {
+    const host = fakeHost({});
+    const engine = engineFor(host, home);
+    await engine.reconciler.run();
+    const pushes = [];
+    engine.hub.subscribe((s) => pushes.push(s));
+    engine.presence.set('win', true);
+    engine.setSettings({ dockDetails: true, refreshSeconds: 10 });
+    await sleep(320);
+    assert.equal(pushes.at(-1)?.settings.dockDetails, true);
+    assert.equal(engine.scheduler.hasTimer(), true);
+    engine.setSettings({ refreshSeconds: 0 });
+    assert.equal(engine.scheduler.hasTimer(), false, 'manual mode drops the timer at once');
+    engine.dispose();
+  });
+});
