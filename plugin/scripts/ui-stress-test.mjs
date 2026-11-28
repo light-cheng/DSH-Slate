@@ -542,6 +542,8 @@ async function main() {
           else if (endpoint === 'getEvidenceOutput') value = evidenceOutput();
           else if (endpoint === 'refresh') value = { accepted: true };
           else if (endpoint === 'setGoal' || endpoint === 'clearGoal') value = {};
+          else if (endpoint === 'presence') value = {};
+          else if (endpoint === 'resolveProject') value = { projectId: rpc.resolveProjectId || '' };
           else if (endpoint === 'dispatchFix') value = { sessionId: rpc.currentId };
           else if (endpoint === 'dispatchSession') value = { sessionId: rpc.currentId, reused: true };
           else return route.fulfill({ json: { ok: false, error: { code: 'slate/unknown-endpoint', message: endpoint } } });
@@ -712,7 +714,7 @@ async function main() {
         await goalInput.press('Enter');
         await root.locator('.sl-goal-btn').waitFor({ state: 'visible', timeout: 5000 });
         const setCall = rpc.calls.find((c) => c.endpoint === 'setGoal');
-        assert.deepEqual(setCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, expectedRevision: 3, text: '新目标：侧栏 UI 验收', criteria: ['npm run verify 全绿', 'AC-11 至 AC-15 全部通过'] });
+        assert.deepEqual(setCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, revision: 3, text: '新目标：侧栏 UI 验收', criteria: ['npm run verify 全绿', 'AC-11 至 AC-15 全部通过'] });
         assert.equal(await root.locator('.sl-goal-btn').textContent(), '新目标：侧栏 UI 验收', 'saved goal shows at once');
         rpc.mode.setGoal = 'slate/conflict';
         await root.locator('.sl-goal-btn').click();

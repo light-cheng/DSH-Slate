@@ -204,6 +204,9 @@ export const zh = {
   'sidebar.nav.failed': '没能打开这个会话',
   'sidebar.project.unassigned': '未归属项目',
   'sidebar.error.generic': '请稍后再试',
+
+  // M5: shared fallback for a session the Host knows no title for (title === '').
+  'session.untitled': '会话 {id}',
 };
 
 export default zh;

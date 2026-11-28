@@ -82,7 +82,9 @@ export function createPresence({ now = Date.now, ttlMs = PRESENCE_TTL_MS } = {})
   function anyVisible() {
     const t = now();
     for (const [id, c] of clients) {
-      if (t - c.at > ttlMs) {
+      // An entry held by an open SSE stream lives until the stream closes; only
+      // RPC-only entries expire (a window that vanished without closing its stream).
+      if (!c.held && t - c.at > ttlMs) {
         clients.delete(id);
         continue;
       }
@@ -106,9 +108,28 @@ export function createPresence({ now = Date.now, ttlMs = PRESENCE_TTL_MS } = {})
   return {
     set(clientId, visible) {
       if (typeof clientId !== 'string' || !clientId || clientId.length > 100) return;
-      clients.set(clientId, { visible: Boolean(visible), at: now() });
+      const prev = clients.get(clientId);
+      clients.set(clientId, { visible: Boolean(visible), at: now(), held: prev?.held || 0 });
       while (clients.size > 200) clients.delete(clients.keys().next().value);
       emitIfChanged();
+    },
+    /** An SSE stream opened: visible and non-expiring until the returned release runs. */
+    hold(clientId) {
+      if (typeof clientId !== 'string' || !clientId || clientId.length > 100) return () => {};
+      const prev = clients.get(clientId);
+      clients.set(clientId, { visible: true, at: now(), held: (prev?.held || 0) + 1 });
+      while (clients.size > 200) clients.delete(clients.keys().next().value);
+      emitIfChanged();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const c = clients.get(clientId);
+        if (!c) return;
+        if (c.held > 1) c.held -= 1;
+        else clients.delete(clientId);
+        emitIfChanged();
+      };
     },
     drop(clientId) {
       clients.delete(clientId);

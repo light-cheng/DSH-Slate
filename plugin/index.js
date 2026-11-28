@@ -1,4 +1,4 @@
-import { registerRpc, createEngineEndpoints } from './src/rpc.js';
+import { registerRpc, createEngineEndpoints, MOUNTED_PROJECT_TTL_MS } from './src/rpc.js';
 import { resolveSettings } from './src/settings.js';
 import { createSlateStore } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
@@ -40,6 +40,8 @@ export function createSlateEngine(ctx, options) {
   const coldlog = options.coldlog || createColdLog();
   const projects = new Map();
   const presence = createPresence({ now });
+  /** M5: projects a sidebar is mounted in (resolveProject), listed even with 0 sessions. */
+  const mountedProjects = new Map();
   const get = (n) => {
     try {
       return ctx.get?.(n);
@@ -90,6 +92,12 @@ export function createSlateEngine(ctx, options) {
     onChange: () => hub.markDirty(),
   });
 
+  const liveMountedProjects = () => {
+    const t = now();
+    for (const [pid, at] of mountedProjects) if (t - at > MOUNTED_PROJECT_TTL_MS) mountedProjects.delete(pid);
+    return [...mountedProjects.keys()];
+  };
+
   hub = createSnapshotHub({
     build: () => {
       const settings = getSettings();
@@ -106,6 +114,7 @@ export function createSlateEngine(ctx, options) {
         now: now(),
         reconciledAt: reconciler.stats.lastReconciledAt,
         eventAt,
+        extraProjectIds: liveMountedProjects(),
       });
     },
   });
@@ -121,6 +130,8 @@ export function createSlateEngine(ctx, options) {
     projects,
     hub,
     presence,
+    identity,
+    mountedProjects,
     now,
     getSettings,
     refreshNow: () => scheduler.refreshNow(),
@@ -146,8 +157,7 @@ export function createSlateEngine(ctx, options) {
     /** An open SSE stream counts as a visible window until it closes or reports hidden. */
     onSseOpen(clientId) {
       const id = clientId || `sse-${(sseSeq += 1)}`;
-      presence.set(id, true);
-      return () => presence.drop(id);
+      return presence.hold(id);
     },
     onSettings() {
       scheduler.reschedule();

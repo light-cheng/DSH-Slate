@@ -190,11 +190,13 @@ export function sbProjectsById(snapshot) {
  * in, then splits its sessions into attention (priority order) and the rest
  * (running → done → idle, newest first). No session appears in both lists.
  */
-export function sbCurrentView(snapshot, currentSessionId) {
+export function sbCurrentView(snapshot, currentSessionId, fallbackProjectId = '') {
   const sessions = sbSessions(snapshot);
   const projects = sbProjectsById(snapshot);
   const mine = sessions.find((s) => s.id === currentSessionId) || null;
-  const projectId = mine?.projectId || '';
+  // A blank draft is not in the snapshot (§2.5.3); the Host resolves its project
+  // through `resolveProject` and keeps that project listed.
+  const projectId = mine?.projectId || (typeof fallbackProjectId === 'string' ? fallbackProjectId : '');
   const project = projectId ? projects.get(projectId) || null : null;
   if (!projectId) return { projectId: '', project: null, unassigned: false, attention: [], rest: [] };
   const inProject = sessions.filter((s) => s.projectId === projectId);
@@ -278,19 +280,21 @@ export function sbNormalizeDetail(raw) {
     }));
   let changes = null;
   if (d.changes && typeof d.changes === 'object') {
-    const paths = (Array.isArray(d.changes.paths) ? d.changes.paths : Array.isArray(d.changes.files) ? d.changes.files : [])
+    const paths = (Array.isArray(d.changes.paths) ? d.changes.paths : Array.isArray(d.changes.top) ? d.changes.top : Array.isArray(d.changes.files) ? d.changes.files : [])
       .map((p) => (typeof p === 'string' ? p : typeof p?.path === 'string' ? p.path : ''))
       .filter(Boolean);
     const count = Number.isFinite(d.changes.count)
       ? d.changes.count
-      : Number.isFinite(d.changes.files)
-        ? d.changes.files
-        : paths.length;
+      : Number.isFinite(d.changes.total)
+        ? d.changes.total
+        : Number.isFinite(d.changes.files)
+          ? d.changes.files
+          : paths.length;
     if (count > 0) {
       changes = {
         count,
         added: Number.isFinite(d.changes.added) ? d.changes.added : 0,
-        removed: Number.isFinite(d.changes.removed) ? d.changes.removed : 0,
+        removed: Number.isFinite(d.changes.removed) ? d.changes.removed : Number.isFinite(d.changes.deleted) ? d.changes.deleted : 0,
         paths: paths.slice(0, 5),
       };
     }
@@ -319,4 +323,12 @@ export function sbEvidenceText(ev, now = Date.now()) {
   const clock = sbFormatClock(ev.at, now);
   if (clock) parts.push(clock);
   return parts.join(' · ');
+}
+
+/** Session title, or `会话 <short id>` / `Session <short id>` when the Host sends ''. */
+export function sbSessionTitle(t, session) {
+  const title = typeof session?.title === 'string' ? session.title.trim() : '';
+  if (title) return title;
+  const short = String(session?.id || '').replace(/^session-/, '').slice(0, 8);
+  return t('session.untitled', { id: short });
 }

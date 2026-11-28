@@ -107,6 +107,9 @@ export function buildSnapshotBody(input) {
   }
   sessions.sort((a, b) => (STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state]) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
 
+  for (const pid of input.extraProjectIds || []) {
+    if (typeof pid === 'string' && pid && !counts.has(pid)) counts.set(pid, { attention: 0, running: 0, done: 0 });
+  }
   const projects = [];
   for (const [projectId, c] of counts) {
     const meta = input.projects.get(projectId) || {};

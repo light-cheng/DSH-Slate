@@ -124,7 +124,14 @@ export function dockShort(t, { counts, unavailable = false } = {}) {
 
 /** One session's full sentence (`Slate · <title> …`). */
 export function dockSessionSentence(t, session) {
-  return t(`dock.full.${session.state}`, { title: dockTruncateTitle(session.title) });
+  return t(`dock.full.${session.state}`, { title: dockTruncateTitle(dockSessionTitle(t, session)) });
+}
+
+/** The Host sends `title: ''` when it knows none; show `会话 <short id>` / `Session <short id>`. */
+export function dockSessionTitle(t, session) {
+  const title = String(session?.title ?? '').trim();
+  if (title) return title;
+  return t('session.untitled', { id: String(session?.id || '').replace(/^session-/, '').slice(0, 8) });
 }
 
 /** Drop the `Slate · ` prefix (hover-card "recent" entries). */
@@ -278,7 +285,7 @@ export function dockView(t, { snapshot, currentSessionId = null, failures = 0, n
   const attention = others
     .filter((session) => DOCK_ATTENTION_STATES.includes(session.state))
     .sort((a, b) => DOCK_RANK[a.state] - DOCK_RANK[b.state] || dockStateTime(b) - dockStateTime(a));
-  const projects = new Map((Array.isArray(snapshot?.projects) ? snapshot.projects : []).map((project) => [project.projectId, project.name]));
+  const projects = new Map((Array.isArray(snapshot?.projects) ? snapshot.projects : []).map((project) => [project.projectId, project.kind === 'unassigned' ? t('sidebar.project.unassigned') : project.name]));
   return {
     hidden,
     details,
@@ -293,7 +300,7 @@ export function dockView(t, { snapshot, currentSessionId = null, failures = 0, n
     attentionRows: attention.slice(0, DOCK_ATTENTION_ROWS).map((session) => ({
       sessionId: session.id,
       state: session.state,
-      text: [t(`dock.state.${session.state}`), projects.get(session.projectId) || '', String(session.title || '')].filter(Boolean).join(' · '),
+      text: [t(`dock.state.${session.state}`), projects.get(session.projectId) || '', dockSessionTitle(t, session)].filter(Boolean).join(' · '),
     })),
     summaryLine: t('dock.card.summary', { running: counts.running, done: counts.done }),
   };
