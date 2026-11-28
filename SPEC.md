@@ -166,6 +166,7 @@
   - 用户数据（目标）的写入走文件锁和原子写；
   - 派生缓存允许后写者覆盖。
 - 不读 `ctx.storage` 和 `dsh-storage-json`，原因见本地 0.2 SPEC §7：它们按单进程单写者设计。
+- 宿主自带服务晚于插件 `apply` 就绪（M0 实测）：web 进程里 `apply` 时只有 `sessions`、`sessionProjections`、`configEditor` 可用；`typertGateway`、`workspaceRegistry`、`workingDirectory`、`workspaceChanges`、`sessionPersistence`、`agents`、`userQuestions`、`connection` 要几秒后才就绪。一律在使用时用 `ctx.get?.(name)` 取，或用 `ctx.inject([...])` 条件挂载；`apply` 时取不到不算错误。
 
 ### 2.4 双轨采集
 
@@ -177,16 +178,21 @@
 
 | 事件 | 用途 |
 |---|---|
-| `turn/start` | 进入 `running`，清掉本轮的审批、提问和报错标记 |
-| `turn/end` | 按结束原因进入 `done`、`failing`、`error` 或 `idle`（§2.7）。如有 Strata，在这一刻采一次水位 |
-| `tool/call` | 只看三类：`SHELL_TOOL_NAMES` 的命令；`todo_write` 的参数（`todos` 数组）；需要审批的调用（P2） |
-| `tool/result` | 与 `pendingCalls` 配对生成证据，结束审批挂起 |
-| `approval/asked` 及其决议事件 | 进入或离开 `approval`（载荷待 P2 探针） |
+| `turn/start` `{ turn }` | 进入 `running`，清掉本轮的审批、提问和报错标记 |
+| `turn/end` `{ turn, reason }` | 按 `reason.kind` 迁移（§2.7.2）。如有 Strata，在这一刻采一次水位。同一时刻读一次 `ctx.sessionProjections.stateOf(session, 'turnOutline')`，取最后一轮的 `response` 作为「进展」一句（P17） |
+| `tool/call` `{ turn, step, callId, name, arguments }` | 只看三类：`SHELL_TOOL_NAMES` 的命令（0.2.2-rc.5 的 shell 工具名是 `bash`，`arguments` 是 JSON 字符串）；`name === 'ask_user_question'`（进入 `question`，P18）；需要审批的调用（与 `approval/asked.callId` 配对） |
+| `tool/result` | 与 `pendingCalls` 配对生成证据；结束同一 `callId` 的审批或提问挂起 |
+| `approval/asked` `{ id, toolName, callId?, reason? }` | 进入 `approval`（P2） |
+| `approval/decided` `{ id, outcome }` | 同一 `id` 的审批结束，离开 `approval`。`outcome ∈ allowed-once / rejected / cancelled / unavailable`；Headless 没有应答者时立即为 `unavailable` |
+| `todo/write` `{ todos: [{ content, status }] }` | 记 todo，以最后一条为准（P6）。不解析 `todo_write` 的参数字符串 |
 | `llm/retry` | 记 `retryCount`，状态仍为 `running`，**不算报错** |
-| `agent/error`，或带错误原因的 `turn/end` | 进入 `error`（P3、P4） |
-| `assistant/message` | 只取最终文本的第一句，脱敏后截到 120 字，作为「进展」一句 |
+| `assistant/message` | 只在拿不到 `turnOutline` 时使用：取最终文本的第一句，脱敏后截到 120 字，作为「进展」一句 |
 | `user/message` 且 `source.kind === 'user'` | 首条消息用于识别机器会话、兜底标题。`source.kind === 'runtime-context'` 的快照**一律忽略**（interop §1 规则） |
-| `workspace/changes` | 记文件数和增删行（P5） |
+| `workspace/changes` `{ turn }` | 下一 tick（`setTimeout 0`）调 `ctx.get('workspaceChanges')?.summary(session.id, event.seq)`，取 `{ total, added, deleted, files[].path }`；在事件回调里同步调用会返回 `undefined`（P5）。summary 里的 `cwd` 是绝对路径，直接丢弃。只有 web / desktop Profile 装了该插件，Headless 会话没有这条事件 |
+
+`agent/status`、`agent/error` 是 `ctx.on` 的全局事件，不是会话事件，Slate 不订阅；报错只看 `turn/end` 的 `reason.kind === 'error'`（P4）。
+
+**挂起轮询（P18）**：只在索引里有 `running` 会话时，每 1 秒读一次 `ctx.get('typertGateway')?.getPendingRemoteEvents()`。它是纯内存调用，返回 `{ event, agentId }[]`：`user-questions/request` 驱动 `question`，`approval/request` 作 `approval` 的兜底（§2.7.2）。没有 `running` 会话时不设定时器。挂起状态的变化没有事件通知，这是唯一来源。
 
 性能约束：处理器同步执行，不 `await`，不写盘，平均耗时 < 0.2ms。写回 SessionIndex 后标脏；快照推送以 250ms 合并一次。
 
@@ -195,7 +201,7 @@
 每个对账周期执行一次：
 
 1. **枚举**：`workspaceRegistry.list()` 中各工作区的 `sessionIds`，并上 `ctx.sessions` 的活跃会话，按 id 去重，再减去 `registry.archivedSessionIds`。
-2. **元数据**：通过 `typertGateway` 调一次 `session/list`（8s 超时，复用 `resolveBrowserPeer`），取 `displayTitle`、`projections.values.title`、`blank`、`origin`、`updatedAt`。取不到时用 registry 和 projcache 兜底。
+2. **元数据**：通过 `typertGateway` 调一次 `session/list`（`args: { _request: {} }`，8s 超时，复用 `resolveBrowserPeer`），返回 `{ items: [...] }`。每项取 `projections.values.title`、`cwd`、`blank`、`origin`、`updatedAt`（毫秒数字）、`running`、`agentAvailable`。没有 `displayTitle`，那是 Client 端派生的字段（P9）。同一 `DSH_HOME` 下 Headless 进程写的会话也会列出。取不到时用 registry 和 projcache 兜底。
 3. **过滤**（§2.5.3）。
 4. **指纹比对**：
    - 活跃会话用事件计数或 revision；
@@ -229,14 +235,20 @@
 
 | 字段 | 优先级 |
 |---|---|
-| 标题 | `session/list.displayTitle` → `projections.values.title` → projcache 标题 → `header.title` → 首条用户消息前 40 字 → `会话 <短ID>` |
-| 工作目录 | 活跃会话用 `workingDirectory.get(session)`，用 vendor 的 `sessionWorkingDirectory` 规则，`cd` 后会跟随；冷会话用 `sessionPersistence.readHeader(id).cwd` 或活跃会话的 `header.cwd` |
-| 最近活动 | tracker 事件时间 → `session/list.updatedAt` → projcache → 日志 `mtimeMs` |
+| 标题 | `session/list` 的 `projections.values.title` → projcache `rows.title.val` → `header.title` → 首条用户消息前 40 字 → `会话 <短ID>`（`session/list` 没有 `displayTitle`，P9） |
+| 工作目录 | 活跃会话用 `workingDirectory.get(session)`，用 vendor 的 `sessionWorkingDirectory` 规则，`cd` 后会跟随；冷会话用 `session/list` 的 `cwd`，其次 `sessionPersistence.readHeader(id).cwd`，再次冷日志首帧 header 行的 `cwd` |
+| 最近活动 | tracker 事件时间 → `session/list.updatedAt`（毫秒数字）→ 日志 `mtimeMs`（projcache 没有更新时间字段） |
 | 运行状态 | tracker → 冷日志尾部（§2.5.4） |
 
 #### 2.5.2 projcache 快路径
 
-读 `$DSH_HOME/storages/session_projcache/sessions/<id>.json`：单文件大于 1 MiB 跳过；解析失败按「无 projcache」处理。字段结构以 P7 探针为准。只要 projcache 能回答标题、轮次和更新时间，就**不解码日志**。
+读 `$DSH_HOME/storages/session_projcache/sessions/<id>.json`：单文件大于 1 MiB 跳过；解析失败按「无 projcache」处理。
+
+- 结构（P7 实测，约 5–6 KB）：`{ version: 7, record: { identity: { formatVersion, createdAt, cwd, isSeeded, inheritedEventCount }, rows: { <key>: { ver, seq, val } } } }`。
+- Slate 用到的 rows：`title`、`turnBoundary`（`{ openTurnStartSeq, lastStepStartSeq, lastStepBoundary, lastTurn }`）、`todos`、`approvalState`、`workingDirectory`、`llmRetry`；web 会话另有 `turnOutline`（形状同 `stateOf`）。`userQuestions` 只记 timed 版本的提问，不用。
+- 没有更新时间字段：最近活动用 `session/list.updatedAt` 或文件 `mtimeMs`。
+- `rows.*.seq` 小于日志末尾时视为过期。被强杀的进程，其记录可能停在 `seq: -1`（全空）；所以判断 `interrupted` 必须读日志尾部，不能只看 projcache。
+- 只要 projcache 能回答标题、轮次和 todo，且不需要判断中断，就**不解码日志**。
 
 #### 2.5.3 过滤规则
 
@@ -254,7 +266,8 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 #### 2.5.4 多帧 zstd 冷读
 
 - 路径：`$DSH_HOME/sessions/<escaped-path>/<session-id>/session.v4.jsonl.zstd`。实际以 `sessionPersistence` 给出的位置为准；拿不到再按目录规则查找。
-- 该文件由多个 zstd frame 首尾拼接而成。`zlib.zstdDecompressSync` 只解第一帧，所以**禁止整文件直接解压**。
+- 该文件由多个 zstd frame 首尾拼接而成（实测 5–17 帧）。`zlib.zstdDecompressSync` 和流式的 `zlib.createZstdDecompress()` 都只解第一帧（P8 实测），所以**禁止整文件直接解压**。
+- 首帧只含 header 行 `{ "type": "session", "version": 4, "id", "createdAt", "cwd", "isSeeded", "delegationDepth" }`，冷会话的 cwd 可以直接取这一行。
 - **帧索引**：从文件头开始走帧结构，不靠在字节流里搜魔数：
   - 普通帧：读魔数 `0x28 0xb5 0x2f 0xfd` → 解析 Frame_Header（描述符、窗口、字典 id、内容大小字段长度）→ 逐个读 3 字节 Block_Header，取 `Block_Size` 和 `Last_Block` 位 → 可选的 4 字节校验和。
   - 可跳过帧（魔数 `0x184D2A50`–`0x184D2A5F`）按长度字段跳过。
@@ -262,7 +275,7 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 - **增量**：帧索引按 `(path, size, mtimeMs)` 缓存。文件变大时从上次的末尾偏移继续走，日志是只追加的。
 - **尾部解码**：从最后一帧向前逐帧解压，直到满足以下任一条件：拿到最后一个 `turn/start` 之后的全部事件；解压量达到 8 MiB；已到文件头。
 - **上限**：压缩体大于 64 MiB 的日志不解码，只用标题和元数据；解码结果放入 LRU（6 条，合计不超过 48 MiB）。
-- **可用性**：DSH 自带的 Node 没有 `zlib.zstdDecompressSync` 时（P8），冷会话只显示标题与时间，状态记 `idle`，快照里 `capabilities.coldHistory = false`。界面不提示，按降级处理。
+- **可用性**：P8 已确认 DSH `0.2.2-rc.5` 的宿主 Node（Electron-as-node `v24.21.0`）有 `zlib.zstdDecompressSync`，`coldHistory = true`。以下降级保留，以防未来版本缺失：没有 `zlib.zstdDecompressSync` 时，冷会话只显示标题与时间，状态记 `idle`，快照里 `capabilities.coldHistory = false`。界面不提示，按降级处理。
 - 解码出的 JSONL 逐行解析，坏行跳过。同一套 `extractShellPairs`、todo 和审批提取逻辑与实时轨共用（纯函数）。
 
 ### 2.6 项目身份归属模型
@@ -307,16 +320,21 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 | 触发 | 条件 | 新状态 |
 |---|---|---|
 | `turn/start` | — | `running`，清除 `approval`、`question`、`error`，保留证据 |
-| 审批挂起（`approval/asked`，或需审批的 `tool/call`） | 会话为 `running` | `approval`，记 `{ callId, toolName, command ≤120, askedAt }` |
-| 审批决议（决议事件，或对应 `callId` 的 `tool/result`） | — | `running` |
-| 交互式提问或方案审阅挂起（P18） | 探针确认有可靠信号 | `question`；没有可靠信号时**不实现该状态**，也不用文本启发式猜 |
+| 审批挂起（`approval/asked`；兜底：pending 列表出现该会话的 `approval/request`） | 会话为 `running` | `approval`，记 `{ callId, toolName, command ≤120, askedAt }` |
+| 审批决议（同一 `id` 的 `approval/decided`，或同一 `callId` 的 `tool/result`，或 pending 列表里该会话的 `approval/request` 消失） | — | `running` |
+| 提问挂起：活跃会话出现 `name === 'ask_user_question'` 的 `tool/call`（立即生效），或 pending 列表出现该会话（`agentId`）的 `user-questions/request`（方案审阅只有这一路，P18） | 会话为 `running` | `question`，记 `{ callId?, askedAt }`。不用 `userQuestions.active` 投影（阻塞式提问不进入它），也不用文本启发式猜 |
+| 提问解除：同一 `callId` 的 `tool/result`，或 pending 列表里该会话的 `user-questions/request` 消失 | — | `running` |
 | `llm/retry` | — | 保持 `running`，`retryCount + 1` |
-| `turn/end`，原因是正常完成 | 本轮最后一条受关注证据是 `failed`，且之后没有同一 `runnerSignature` 的 `passed` | `failing` |
-| `turn/end`，原因是正常完成 | 其他情况 | `done`，记 `doneAt` |
-| `turn/end`，原因是用户中止 | — | `idle`（用户自己停的，不算需介入） |
-| `turn/end` 带错误，或轮内 `agent/error` 之后没有恢复 | — | `error`，记 `{ code, message ≤120 }` |
-| 冷读：日志尾部是 `turn/start` 而没有 `turn/end` | 会话不在 `ctx.sessions`，且最后一条事件早于 2 分钟前 | `interrupted` |
-| 冷读：尾部有审批挂起 | 会话不在内存中 | `interrupted`（进程已经不在，审批不会再生效） |
+| `turn/end`，`reason.kind` 为 `completed` 或 `max-tokens` | 本轮最后一条受关注证据是 `failed`，且之后没有同一 `runnerSignature` 的 `passed` | `failing` |
+| `turn/end`，`reason.kind` 为 `completed` 或 `max-tokens` | 其他情况 | `done`，记 `doneAt` |
+| `turn/end`，`reason.kind === 'aborted'` 且 `reason.reason.kind` 为 `user`、`parent` 或 `hook` | — | `idle`（主动停止，不算需介入） |
+| `turn/end`，`reason.kind === 'aborted'` 且 `reason.reason.kind === 'disposed'` | 宿主关停时中止 | `interrupted` |
+| `turn/end`，`reason.kind === 'error'` | — | `error`，记 `{ code, message ≤120 }`，取自 `reason.error` |
+| `turn/end`，`reason.kind === 'blocked'` | — | `error`，code 记为 `blocked` |
+| `turn/end`，`reason.kind === 'interrupted'` | 恢复会话时补写，或宿主冷读时合成 | `interrupted` |
+| `turn/end`，`reason.kind === 'forked'` | 只出现在 fork seed | 忽略，不改状态 |
+| 冷读：日志尾部是 `turn/start` 而没有 `turn/end` | 会话不在 `ctx.sessions`，且最后一条事件早于 2 分钟前（进程被强杀就是这种情况） | `interrupted` |
+| 冷读：尾部有未决审批（`approval/asked` 没有对应的 `approval/decided`），或未配对的 `ask_user_question` 调用 | 会话不在内存中 | `interrupted`（进程已经不在，审批不会再生效） |
 | 时间推移 | `done` 且 `now - doneAt > recentDoneHours` | `idle` |
 | 时间推移 | 需介入状态持续超过 7 天，期间没有新事件 | `idle`，避免永久堆积 |
 | 归档、删除、被过滤 | — | 移出索引 |
@@ -337,12 +355,12 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 
 | 来源 | 提取内容 | 上限 |
 |---|---|---|
-| shell `tool/call` + `tool/result` | `Evidence { id, callId, toolName, command（脱敏，≤200）, status: passed/failed, exitCode, summary（≤360）, counts?, at, source: live/log }`。`counts` 从输出里识别 `N/M passed`、`Tests: N passed`、`N passing` 等常见格式，识别不到就不填 | 每会话 5 条，滑动窗口 |
+| shell `tool/call` + `tool/result` | `Evidence { id, callId, toolName, command（脱敏，≤200）, status: passed/failed, exitCode, summary（≤360）, counts?, at, source: live/log }`。`counts` 从输出里识别 `N/M passed`、`Tests: N passed`、`N passing` 等常见格式，识别不到就不填。退出码取输出末尾的 `[exit code: N]`：0.2.2-rc.5 实测非零退出时 `tool/result.isError` 仍为 `false`，前面可能有一段 `[stderr]`。被中止的调用是 `isError: true`、文本 `Error: tool call aborted`，不产生证据 | 每会话 5 条，滑动窗口 |
 | 完整输出 | 实时轨中长度超过 360 字的输出原文放进内存环形缓冲：20 条，每条 ≤ 64 KiB，脱敏后存。冷会话不落盘，按需从日志读（FR-14） | — |
-| `todo_write` 的 `tool/call` 参数 | `{ done, total, current（in_progress 项，≤40） }` | 每会话 1 份 |
-| `workspace/changes` | `{ files, added, removed, top: ≤5 个相对路径 }`（P5，不可用时隐藏） | 每会话保留最后一轮 |
+| `todo/write` 会话事件的 `todos`（冷会话读 projcache `rows.todos`） | `{ done, total, current（in_progress 项，≤40） }` | 每会话 1 份 |
+| `workspace/changes` + `workspaceChanges.summary` | `{ total, added, deleted, top: ≤5 个 files[].path }`，字段名与宿主一致，路径已是相对路径（P5）。Headless 会话和冷会话隐藏 | 每会话保留最后一轮 |
 | `strata/fold-landed` | `{ foldId, tier, topic（≤60，脱敏）, at }`，**不存 `summary` 原文** | 每会话 3 条 |
-| `assistant/message` | 最终回复第一句（≤120，脱敏，home 路径显示为 `~`） | 每会话 1 句 |
+| `turnOutline` 最后一轮的 `response`（活跃会话用 `stateOf`，冷会话用 projcache `rows.turnOutline`），没有时用 `assistant/message` 最终回复的第一句 | 进展一句（≤120，脱敏，home 路径显示为 `~`）（P17） | 每会话 1 句 |
 
 ### 2.9 持久化模型与 0.1.2 迁移
 
@@ -398,28 +416,28 @@ ${DSH_HOME}/storages/dsh-slate/
 
 老会话的历史里留有 `project_progress_*` 调用，这些只是历史，不做处理。恢复这些会话后，模型若再调用这两个工具，宿主会返回「未知工具」，Slate 不另做兼容。
 
-### 2.10 宿主接口探针清单（M0 完成，结果写入 `.scratch/v0.2.0-refactor/probes.md`）
+### 2.10 宿主接口探针清单（M0 已完成，原样样本见 `.scratch/v0.2.0-refactor/probes.md`）
 
 | 编号 | 接口 | 状态 | 不可用时的降级 |
 |---|---|---|---|
 | P1 | `sessions.on('session/event', (session, event), { global: true })` | 已核实（HANDOFF §3） | — |
-| P2 | `approval/asked` 及其决议事件的名称与载荷（含 `callId`） | 待探针 | 用「需审批工具的 `tool/call` 之后迟迟没有 `tool/result`，且没有 `turn/end`」判定 |
-| P3 | `turn/end` 结束原因字段（完成、中止、错误） | 待探针 | 没有原因字段时，按「本轮出现过 `agent/error` / `isError`」判定 `error` |
-| P4 | `agent/status` / `agent/error` 是会话事件还是 `ctx.on` 全局事件 | 待探针 | 只用 P3 |
-| P5 | `workspace/changes` 事件名与载荷 | 待探针 | 隐藏文件改动 |
-| P6 | `todo_write` 的 `tool/call` 参数结构 | 待探针 | 隐藏 todo |
-| P7 | `session_projcache/sessions/<id>.json` 字段 | 待探针 | 每个周期都按日志指纹判断 |
-| P8 | DSH 自带 Node 是否有 `zlib.zstdDecompressSync` | 待探针 | `coldHistory = false` |
-| P9 | `typertGateway` 的 `session/list` 字段（`blank`、`origin`、`displayTitle`、`projections`、`updatedAt`） | 部分已核实（`bootstrap.js`） | 用 registry 与 projcache |
+| P2 | `approval/asked` 及其决议事件的名称与载荷（含 `callId`） | M0 实测可用：`approval/asked { id, toolName, callId?, reason? }`、`approval/decided { id, outcome }` 是会话事件，也落日志；在线时 pending 列表另有 `approval/request` | 用「需审批工具的 `tool/call` 之后迟迟没有 `tool/result`，且没有 `turn/end`」判定 |
+| P3 | `turn/end` 结束原因字段（完成、中止、错误） | M0 实测可用：`reason.kind ∈ completed / aborted / blocked / error / max-tokens / interrupted / forked`；`aborted.reason.kind ∈ user / parent / hook / disposed` | 没有原因字段时，按「本轮出现过 `agent/error` / `isError`」判定 `error` |
+| P4 | `agent/status` / `agent/error` 是会话事件还是 `ctx.on` 全局事件 | M0 实测：`ctx.on` 全局事件，不是会话事件；不订阅，只用 P3 | 只用 P3 |
+| P5 | `workspace/changes` 事件名与载荷 | M0 实测可用（限 web / desktop 活跃会话）：载荷 `{ turn }`，明细下一 tick 从 `workspaceChanges.summary` 取 | 隐藏文件改动 |
+| P6 | `todo_write` 的 `tool/call` 参数结构 | M0 实测可用：改用 `todo/write { todos }` 会话事件；冷会话读 projcache `rows.todos` | 隐藏 todo |
+| P7 | `session_projcache/sessions/<id>.json` 字段 | M0 实测可用：结构见 §2.5.2；没有更新时间，强杀进程的记录可能停在 `seq: -1` | 每个周期都按日志指纹判断 |
+| P8 | DSH 自带 Node 是否有 `zlib.zstdDecompressSync` | M0 实测可用：Node `v24.21.0` 有；同步与流式解码都只解首帧，按帧结构逐帧解码 | `coldHistory = false` |
+| P9 | `typertGateway` 的 `session/list` 字段（`blank`、`origin`、`displayTitle`、`projections`、`updatedAt`） | M0 实测可用：有 `cwd`、`running`、`agentAvailable`、`projections.values.title`，`updatedAt` 为毫秒数字；**没有 `displayTitle`** | 用 registry 与 projcache |
 | P10 | `workspaceRegistry.list()`、`archivedSessionIds`、`state.defaultWorkspaceId` | 已核实（Slate 与 Mem0） | — |
 | P11 | `workingDirectory.get(session)` | 已核实（Mem0） | 用 `header.cwd` |
 | P12 | `strataBudget` v1：`pressure` / `allowance` / `countTokens`，同步、无 I/O、不抛错 | 已核实（`DSH-Strata/lib/budget.js`） | 隐藏水位 |
 | P13 | `strata/fold-landed` 载荷 | 已核实（`DSH-Strata/lib/l2.js:417`） | 无阶段记录 |
 | P14 | `conversation.composer.dock` 的 `props.sessionId` 与 `order` | 已核实（Strata `order: -0.5`，Mem0 `order: -1`） | — |
 | P15 | `configForms.get(id)` 的 `getSnapshot` / `subscribe` / `mutate(ops, revision)` | 已核实（Strata `client.js:832`） | 设置页只读 |
-| P16 | `loader/volatile-update` 热更新配置 | 已核实（Strata `gate.js:167`） | 保存后提示「重启 DSH 后生效」 |
-| P17 | `turnOutline` 投影的读取方式 | 待探针 | 用 `assistant/message`（实时）或冷日志尾部 |
-| P18 | 交互式提问工具或方案审阅（`dsh-plan-mode`）的挂起信号 | 待探针 | 不实现 `question` 状态 |
+| P16 | `loader/volatile-update` 热更新配置 | 事件可用，取值待 M4 实机验证（M0：`configEditor.edit()` 后收到事件，`paths = [[]]`；函数式插件的 `config` 对象未见新值） | 保存后提示「重启 DSH 后生效」 |
+| P17 | `turnOutline` 投影的读取方式 | M0 实测可用（限 web / desktop）：活跃会话 `sessionProjections.stateOf(session, 'turnOutline')` → `{ turns: [{ turn, seq, prompt, response }], draft }`；web 会话的 projcache 有该行；不进 `session/list` | 用 `assistant/message`（实时）或冷日志尾部 |
+| P18 | 交互式提问工具或方案审阅（`dsh-plan-mode`）的挂起信号 | M0 实测可用，**实现 `question`**：`typertGateway.getPendingRemoteEvents()` 里的 `user-questions/request`，加上 `ask_user_question` 的 `tool/call` | 不实现 `question` 状态 |
 | P19 | `sidebarRight.openTabIn` / `tabsIn` / `mounted` | 已核实（`client.js:2940`） | — |
 | P20 | `ctx.connection.fetch.register` 鉴权（未认证返回 401） | 已核实（HANDOFF §5） | — |
 
@@ -434,6 +452,7 @@ ${DSH_HOME}/storages/dsh-slate/
 3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片里的一行灰字。
 4. 不转述对方的业务数字（Strata 的「已省」、Mem0 的召回数等）。
 5. 版本守卫：服务对象的 `version` 不等于约定值时，按「不存在」处理。
+6. 宿主自带的服务（`typertGateway`、`workspaceRegistry`、`workspaceChanges` 等）同样可能晚于插件 `apply` 就绪（§2.3），一律在使用时再取。
 
 ### 3.2 Phase 1（只改 Slate，Strata 与 Mem0 零改动）
 
@@ -794,7 +813,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 
 - Config schema 放在 `lib/config.js`，用 schemastery 定义。`index.js` 动态导入它；导入失败时回退到默认值，插件照常加载（与 Strata `gate.js:11-15` 相同）。
 - 热生效：Host 监听 `loader/volatile-update` 后重新读取 `config`（用 `unwrapConfig` 处理 volatile 引用），重排定时器，并把 `settings` 写进下一份快照。Client 不读 `configForms`，Dock 和侧栏只从快照取设置。期望保存后 1 秒内生效，不用重启。
-- 若 P16 不成立，保存后在页面显示「重启 DSH 后生效」。
+- P16 实测：`configEditor.edit()`（设置页保存走同一服务）后，本插件收到 `loader/volatile-update`（`paths = [[]]`），新值已写入 profile；但函数式插件的 `config` 对象未见新值。M4 照抄 Strata 的写法（class + `static Config` + `.volatile()`，回调里重读 `config`），并加实机断言；验证不过就在保存后显示「重启 DSH 后生效」。
 
 ### 4.10 图标（S1 · 刻度轨道）
 
@@ -975,7 +994,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | FR-03 | **对账轨**：按 §2.4.2 / §2.4.3 周期对账，支持 `10s / 30s / 60s / 5 分钟 / 手动`，默认 60s；只在有可见订阅者时运行；刷新按钮立即对账 |
 | FR-04 | **会话发现与冷读**：多源枚举、过滤（§2.5.3）、projcache 快路径、按帧结构增量解码多帧 zstd 尾部（§2.5.4），全部遵守 §5.5 上限 |
 | FR-05 | **项目身份**：按 §2.6 归并（origin → `--git-common-dir` → realpath；home 与默认工作区归入未归属项目），显示名与 Mem0 chip 逐字一致 |
-| FR-06 | **状态机**：实现 §2.7 的 8 个状态、优先级、迁移和防误报规则；`question` 取决于 P18 探针结果 |
+| FR-06 | **状态机**：实现 §2.7 的 8 个状态、优先级、迁移和防误报规则；`question` 已由 M0 探针确认实现（信号见 §2.4.1、§2.7.2） |
 | FR-07 | **聚合快照**：按 §5.3 生成快照，并通过 SSE 和 RPC 下发 |
 | FR-08 | **真实证据**：按 §2.8 提取 shell 证据（保留掩盖退出码识别与纯探测过滤）、todo、文件改动、Strata 阶段、进展一句 |
 | FR-09 | **锁定目标**：按项目保存用户目标与验收标准（v3 状态，加锁原子写，revision 乐观校验）；任何自动来源都不能覆盖 |
@@ -1029,7 +1048,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 |---|---|
 | `test/zero-token.test.mjs` | 用模拟 ctx 加载插件：`tools.register`、`systemPrompt.section` 和 `system-prompt/assemble` 的调用次数都为 0；无 `connection` 时什么都不挂载 |
 | `test/coldlog.test.mjs` | 帧索引、可跳过帧、增量追加、尾部损坏、魔数巧合、8 MiB 上限、zstd 不可用时的降级 |
-| `test/state-machine.test.mjs` | §2.7.2 每一行的迁移，以及 §2.7.3 的 7 条防误报规则 |
+| `test/state-machine.test.mjs` | §2.7.2 每一行的迁移（含 `turn/end` 各 `reason.kind`、`question` 的进入与解除、pending 列表兜底），以及 §2.7.3 的 7 条防误报规则 |
 | `test/identity.test.mjs` | origin、common-dir、cwd、home、默认工作区、alias 归并、显示名规范化；vendor sha256 |
 | `test/observer.test.mjs` | 保留原有噪声过滤与掩盖用例，新增 `counts` 识别 |
 | `test/legacy.test.mjs` | v1 和 v2 读取、目标优先级、旧文件不变、导出不含路径 |
@@ -1097,5 +1116,5 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 
 1. **已确认** · **Dock 统计范围**：全部项目中除当前会话以外的会话。备选是只统计当前项目。
 2. **已确认** · **0.1.2 的旧任务、检查、问题**：不进入新界面，只读保留并可在设置页导出为 Markdown。备选是在 `当前项目` 显示一行可折叠的只读遗留清单。
-3. **已确认** · **`question`（待回答）状态**：只有 M0 探针找到可靠的宿主信号才实现，不做文本猜测。
+3. **已确认** · **`question`（待回答）状态**：已由 M0 探针确认实现（信号是 `typertGateway.getPendingRemoteEvents()` 的 `user-questions/request` 与 `ask_user_question` 的 `tool/call`，§2.7.2），不做文本猜测。
 4. **已确认** · **Mem0 的 `captureSlateMilestones` 默认开启**：理由是只有用户点击才会触发。最终由 Mem0 主控确认。
