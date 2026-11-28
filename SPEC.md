@@ -708,6 +708,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
   | 完成 | `Slate · <标题> 已完成` | `Slate · <title> is done` |
   | 多项 | `Slate · {n} 个会话需要你` | `Slate · {n} sessions need you` |
 
+- 默认（`dockDetails = false`）是极简收起态：底部栏平时只有短句；有新情况时显示完整句 8 秒，然后回到短句，这条提示同时收进悬停卡的「最近」列表。与 Mem0、Strata 当前版本的行为一致。
 - 驻留 8 秒后回到短句。悬停或聚焦时暂停计时，离开后继续剩余时间（与 Strata 的 `startDwell`、`pauseDwell`、`resumeDwell` 语义相同）。
 - 驻留期间又有新的触发时，取优先级更高的一项并重新计时 8 秒。
 - `dockDetails = true` 时始终显示完整句（最近一次的触发；没有触发时显示短句对应的完整描述）。
@@ -726,9 +727,15 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 - 结构：
   1. 标题 `Slate · 会话` / `Slate · Sessions`；
   2. 完整句；
-  3. 需介入：最多 5 行，每行 `<状态词> · <项目名> · <标题>`，点击跳转到该会话（FR-12）；
-  4. 一行汇总：`运行中 {n} · 近期完成 {n}`；
-  5. 底部行：`打开面板`（`sidebarRight.openTabIn(currentSessionId, 'dsh-slate')`）和 `设置`（打开插件设置页，导航方式与 Strata 的 `openSettings` 相同）。
+  3. 最近：本窗口最近的提示，最多 5 条，最新在前，每行 `HH:mm <完整句去掉「Slate · 」前缀>`（例如 `14:02 排查旧版单帧解压截断问题 测试未通过`，标题同样截到 16 字），点击跳转到对应会话。规则照抄 Strata 的 `pushRecent`：
+     - 每次驻留触发都写入一条；驻留期间被更高优先级替换掉的提示也保留在列表里；
+     - 只存在 Client 模块级内存（Dock 不按会话区分，所以全窗口共用一份），页面重载或 DSH 重启后清空，不落盘；
+     - 不触发驻留的变化不写入：首次加载、重连时看到的早于 15 秒的事件（§2.7.3 第 5 条），以及数量减少、状态解除；
+     - 列表为空时整块隐藏，不显示占位；
+     - 上下各有一条 `border-l1` 细分隔线，样式照抄 `.strata-dock-card-recent`。
+  4. 需介入：最多 5 行，每行 `<状态词> · <项目名> · <标题>`，点击跳转到该会话（FR-12）；
+  5. 一行汇总：`运行中 {n} · 近期完成 {n}`；
+  6. 底部行：`打开面板`（`sidebarRight.openTabIn(currentSessionId, 'dsh-slate')`）和 `设置`（打开插件设置页，导航方式与 Strata 的 `openSettings` 相同）。
 - 悬停卡打开时冻结卡片内容，离开后应用最新数据。
 
 **其他行为**：点击 Dock 本体等同于「打开面板」。`dockEnabled = false` 时不渲染。
@@ -760,6 +767,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | 刷新 | 分段按钮 | 近期完成保留 / Keep done for | `recentDoneHours` | `2` `24` `72`，显示为 `2 小时 / 24 小时 / 3 天` | `24` |
 | 底部栏 | 开关 | 在底部栏显示 / Show in status bar | `dockEnabled` | bool | `true` |
 | 底部栏 | 开关 | 底部栏显示详情 / Show details in the status bar | `dockDetails` | bool | `false` |
+| 底部栏 | 说明（`dockDetails` 开关下方，与 Strata、Mem0 逐字相同） | zh：打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。<br>en（同 Strata）：On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately. | — | — | — |
 | 联动 | 开关（检测到 `strataBudget` 才显示） | 显示上下文用量（DSH-Strata） | `showContextLevel` | bool | `true` |
 | 联动 | 开关（检测到 `mem0Context` 才显示） | 显示项目背景（DSH-Mem0） | `showProjectBackground` | bool | `true` |
 | 联动 | 开关（`accepts().milestone` 为真才显示） | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
@@ -1005,7 +1013,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | AC-14 | 导航 | 点击会话行、需介入行、Dock 悬停卡条目，都能打开目标会话且侧栏保持在「项目」Tab；已归档会话就地提示，不跳到空主界面 | FR-12 |
 | AC-15 | 派发与修复 | 点击 `failing` 会话的「新建会话修复」：真实创建新会话，提示词带失败命令与摘要（已脱敏），不含 `project_progress`；向一个 `idle` 会话派发后，它进入 `running` | FR-13 |
 | AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注；跨会话的 `evidenceId` 和伪造 id 都被拒绝 | FR-14 |
-| AC-17 | Dock | 短句表全部用例符合 §4.8；字数单元测试全过；新增审批时驻留 8 秒，悬停时暂停；`running → done` 闪冰蓝 8 秒；对账、重载、需介入变化都不闪；连续 2 次取不到快照时显示 `状态不可用` | FR-15 |
+| AC-17 | Dock | 短句表全部用例符合 §4.8；字数单元测试全过；`dockDetails` 默认关闭，平时只显示短句；新增审批时驻留 8 秒，悬停时暂停，结束后该提示出现在悬停卡「最近」列表（最新在前、≤5 条、被替换的提示仍保留、重载后清空、旧事件不写入）；打开 `dockDetails` 后底部栏一直显示完整句；设置页说明与 Strata 逐字一致；`running → done` 闪冰蓝 8 秒；对账、重载、需介入变化都不闪；连续 2 次取不到快照时显示 `状态不可用` | FR-15 |
 | AC-18 | 设置页 | 字段与默认值符合 §4.9.2；页首与操作行符合 §4.9.1；点「保存」后 ≤ 1 秒生效（定时器间隔可断言），不重启；与默认值相同的字段发 `unset`；没有 hero、内部键名和宽度项 | FR-16 |
 | AC-19 | 通信 | `/dsh/` 子路径下 RPC 与 SSE 的 404 次数为 0；未认证请求返回 401；Desktop `dsh-app://app/` 下 SSE 和派发按钮可用；SSE 稳定 10 秒期间额外轮询为 0 次；一个窗口只有 1 条 SSE | FR-17 |
 | AC-20 | 降级矩阵 | §3.4 每一行都有自动化用例：没有 `—` / `0%` 占位，浏览器错误为 0，Host 无未捕获异常 | FR-18 |
@@ -1027,7 +1035,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | `test/legacy.test.mjs` | v1 和 v2 读取、目标优先级、旧文件不变、导出不含路径 |
 | `test/store.test.mjs` | 锁、原子写、并发 ≥ 50 次、revision 冲突 |
 | `test/rpc.test.mjs` | 端点表、参数校验、旧端点返回 `unknown-endpoint`、越权 id 被拒 |
-| `test/dock.test.mjs` | 短句表、字数、驻留与暂停、闪动条件、不可用态 |
+| `test/dock.test.mjs` | 短句表、字数、驻留与暂停、「最近」列表（上限、顺序、替换保留、旧事件过滤）、`dockDetails` 两种模式、闪动条件、不可用态 |
 | `test/interop.test.mjs` | `strataBudget` 缺失、版本不符或抛错；`fold-landed` 坏载荷；`mem0Context` 各种返回值 |
 | `test/redact.test.mjs` | §5.6 全部模式 |
 | `test/i18n.test.mjs` | 键集、占位符、禁用词 |
