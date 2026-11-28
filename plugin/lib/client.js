@@ -3,12 +3,12 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
-    const STYLE_CSS = "/* DSH-Slate 0.2.0 — M1 shell. Graphite only; DSH native tokens, fonts and sizes.\n   Long text wraps with overflow-wrap: break-word (gate X6). M3 rewrites this sheet. */\n\n.slate-root {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-height: 100%;\n  padding: 12px;\n  background: var(--dsw-alias-bg-base, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f2328);\n  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif);\n  font-size: max(14px, var(--dsh-content-font-size, 14px));\n  line-height: 1.5;\n  overflow-wrap: break-word;\n  word-break: normal;\n}\n\n.slate-empty {\n  margin: 24px 0 0;\n  color: var(--dsw-alias-label-secondary, #656d76);\n  font-size: 12px;\n  text-align: center;\n}\n\n.sl-tab-title {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  line-height: 1;\n}\n\n.sl-tab-icon {\n  width: 16px;\n  height: 16px;\n  flex: none;\n  display: block;\n  object-fit: contain;\n}\n\n.sl-tab-icon-dark {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-light {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-dark {\n  display: block;\n}\n";
+    const STYLE_CSS = "/* DSH-Slate 0.2.0 — right sidebar \"Projects\" tab (SPEC §4.1–§4.7). M3-owned.\n   Host 0.2.2-rc.5 names the state colours --dsw-alias-state-error-primary and\n   --dsw-alias-state-warn-primary; the SPEC names (-state-error / -state-warning) stay as\n   fallbacks.\n   Graphite only: DSH host tokens with grey fallbacks. No green, no blue (gate X5),\n   no forced mid-word breaks (X6), no progress bars (X7). Red / yellow only through\n   --dsw-alias-state-error / --dsw-alias-state-warning. */\n\n.slate-root {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  height: 100%;\n  min-height: 0;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif);\n  font-size: 14px;\n  line-height: 1.45;\n  overflow-wrap: anywhere;\n  word-break: normal;\n}\n\n.slate-root *,\n.slate-root *::before,\n.slate-root *::after {\n  box-sizing: border-box;\n}\n\n.slate-root button {\n  font-family: inherit;\n}\n\n.slate-root :focus-visible {\n  outline: 2px solid var(--dsw-alias-border-l3, #9a9a9a);\n  outline-offset: -2px;\n}\n\n/* ---------------------------------------------------------------- header (32px) */\n\n.sl-head {\n  height: 32px;\n  flex: none;\n  padding: 0 10px 0 12px;\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-seg {\n  display: inline-flex;\n  align-items: center;\n  flex: none;\n  padding: 2px;\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border: 1px solid var(--dsw-alias-border-l1, #ececec);\n}\n\n.sl-seg-btn {\n  border: 0;\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-size: 12px;\n  line-height: 18px;\n  padding: 0 9px;\n  border-radius: 5px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-seg-btn:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-seg-btn[data-active=\"true\"] {\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  font-weight: 500;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);\n}\n\n.sl-head-right {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-updated {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-updated[data-error=\"true\"] {\n  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));\n}\n\n.sl-refresh-btn {\n  width: 22px;\n  height: 22px;\n  flex: none;\n  border: 0;\n  padding: 0;\n  background: transparent;\n  border-radius: 5px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  display: grid;\n  place-items: center;\n}\n\n.sl-refresh-btn:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n@keyframes sl-spin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n\n.sl-refresh-btn[aria-busy=\"true\"] svg {\n  animation: sl-spin 0.7s linear infinite;\n}\n\n/* ---------------------------------------------------------------- body */\n\n.sl-body {\n  flex: 1;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  display: flex;\n  flex-direction: column;\n}\n\n.sl-view {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-empty {\n  padding: 18px 12px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ---------------------------------------------------------------- goal */\n\n.sl-goal-wrap {\n  padding: 8px 12px;\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n}\n\n.sl-goal-row {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n}\n\n.sl-goal-btn {\n  flex: 1;\n  min-width: 0;\n  border: 0;\n  background: transparent;\n  padding: 2px 0;\n  text-align: left;\n  cursor: text;\n  font-size: 14px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-goal-btn[data-empty=\"true\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-weight: 400;\n}\n\n.sl-goal-more {\n  flex: none;\n  width: 24px;\n  height: 22px;\n  border: 0;\n  padding: 0;\n  background: transparent;\n  border-radius: 5px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  line-height: 1;\n}\n\n.sl-goal-more:hover,\n.sl-goal-more[aria-expanded=\"true\"] {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-goal-editor {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n\n.sl-input,\n.sl-textarea {\n  width: 100%;\n  min-width: 0;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 5px 8px;\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n\n.sl-textarea {\n  resize: vertical;\n  min-height: 72px;\n  line-height: 1.5;\n}\n\n.sl-input:focus,\n.sl-textarea:focus {\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n}\n\n.sl-input::placeholder,\n.sl-textarea::placeholder {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-goal-actions {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n\n.sl-criteria-list {\n  margin: 6px 0 2px;\n  padding: 0 0 0 18px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n\n.sl-criteria-empty {\n  margin-top: 4px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-inline-error {\n  margin-top: 4px;\n  font-size: 12px;\n  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));\n}\n\n/* ---------------------------------------------------------------- buttons */\n\n.sl-btn-sm {\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  border-radius: 6px;\n  padding: 2px 9px;\n  font-size: 12px;\n  line-height: 18px;\n  cursor: pointer;\n  white-space: nowrap;\n  flex: none;\n}\n\n.sl-btn-sm:hover:not(:disabled) {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-btn-sm.is-primary {\n  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f));\n  border-color: transparent;\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n}\n\n.sl-btn-sm.is-primary:hover:not(:disabled) {\n  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f)));\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n}\n\n.sl-btn-sm:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n\n.sl-text-btn {\n  border: 0;\n  background: transparent;\n  padding: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  text-decoration: underline;\n  text-underline-offset: 2px;\n  cursor: pointer;\n  flex: none;\n  white-space: nowrap;\n}\n\n.sl-text-btn:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* ---------------------------------------------------------------- sections */\n\n.sl-sec {\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-sec:last-child {\n  border-bottom: 0;\n}\n\n.sl-sec-head {\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 8px 12px 4px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  font-size: 12px;\n  font-weight: 500;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  text-align: left;\n}\n\n.sl-sec-head.is-toggle {\n  cursor: pointer;\n}\n\n.sl-sec-head.is-toggle:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-chev {\n  font-size: 10px;\n}\n\n.sl-more-rows {\n  display: block;\n  width: 100%;\n  border: 0;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  background: transparent;\n  padding: 7px 12px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n}\n\n.sl-more-rows:hover {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n/* ---------------------------------------------------------------- session row (2 lines, 54px) */\n\n.sl-row-wrap {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  border-left: 2px solid transparent;\n  min-width: 0;\n}\n\n.sl-sec-head + .sl-row-wrap {\n  border-top: 0;\n}\n\n.sl-row-wrap[data-attention=\"error\"] {\n  border-left-color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));\n}\n\n.sl-row-wrap[data-attention=\"warning\"] {\n  border-left-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));\n}\n\n.sl-row {\n  height: 54px;\n  padding: 7px 12px 7px 10px;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  gap: 2px;\n  cursor: pointer;\n  min-width: 0;\n  overflow: hidden;\n}\n\n.sl-row:hover,\n.sl-row[aria-expanded=\"true\"] {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-line1 {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  height: 20px;\n  min-width: 0;\n}\n\n.sl-glyph {\n  width: 14px;\n  flex: none;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-glyph[data-s=\"error\"],\n.sl-glyph[data-s=\"failing\"] {\n  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));\n}\n\n.sl-glyph[data-s=\"approval\"],\n.sl-glyph[data-s=\"question\"],\n.sl-glyph[data-s=\"interrupted\"] {\n  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));\n}\n\n.sl-glyph[data-s=\"done\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-glyph[data-s=\"idle\"] {\n  color: var(--dsw-alias-label-quaternary, var(--dsw-alias-label-dimmed, #b5b5b5));\n}\n\n.sl-proj-prefix {\n  flex: 0 1 auto;\n  max-width: 34%;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-title {\n  flex: 1 1 0;\n  min-width: 48px;\n  font-size: 14px;\n  line-height: 20px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-branch {\n  flex: 0 1 auto;\n  max-width: 28%;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ratio {\n  flex: none;\n  font-size: 12px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-ratio[data-tone=\"warning\"] {\n  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));\n}\n\n.sl-ratio[data-tone=\"error\"] {\n  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));\n}\n\n.sl-time {\n  flex: none;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-line2 {\n  height: 18px;\n  line-height: 18px;\n  padding-left: 20px;\n  padding-right: 22px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-line2[data-empty=\"true\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ⋯ overflow button: visible on hover / keyboard focus */\n.sl-more-btn {\n  position: absolute;\n  right: 8px;\n  top: 28px;\n  width: 24px;\n  height: 20px;\n  border: 0;\n  padding: 0;\n  border-radius: 5px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  line-height: 1;\n  opacity: 0;\n  transition: opacity 0.12s;\n}\n\n.sl-row-wrap:hover .sl-more-btn,\n.sl-row-wrap:focus-within .sl-more-btn,\n.sl-more-btn[aria-expanded=\"true\"] {\n  opacity: 1;\n}\n\n.sl-more-btn:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-menu {\n  position: absolute;\n  right: 8px;\n  top: 50px;\n  z-index: 40;\n  min-width: 128px;\n  max-width: calc(100% - 16px);\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);\n  padding: 4px;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n\n.sl-menu-item {\n  border: 0;\n  background: transparent;\n  padding: 5px 8px;\n  border-radius: 5px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-menu-item:hover:not(:disabled) {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-menu-item:disabled {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: default;\n}\n\n.sl-row-notice {\n  padding: 0 12px 7px 30px;\n  font-size: 12px;\n  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));\n}\n\n/* ---------------------------------------------------------------- expanded detail (≤320px) */\n\n.sl-detail {\n  max-height: 320px;\n  overflow-y: auto;\n  overflow-x: hidden;\n  padding: 8px 12px 10px 30px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  font-size: 12px;\n  min-width: 0;\n}\n\n.sl-detail-block {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n\n.sl-detail-label {\n  font-size: 12px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-detail-note {\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ev {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-ev-row {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-ev-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ev-text[data-s=\"failed\"] {\n  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));\n}\n\n.sl-ev-text[data-s=\"passed\"] .sl-ev-mark {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-output {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-output-box {\n  margin: 4px 0 0;\n  max-height: 240px;\n  overflow: auto;\n  padding: 8px 10px;\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 11.5px;\n  line-height: 1.5;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n.sl-output-bar {\n  display: flex;\n  justify-content: flex-end;\n  align-items: baseline;\n  gap: 10px;\n  margin-top: 4px;\n  min-width: 0;\n}\n\n.sl-output-bar.is-left {\n  justify-content: flex-start;\n}\n\n.sl-output-trunc {\n  margin-right: auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-path-list,\n.sl-plain-list {\n  margin: 0;\n  padding: 0;\n  list-style: none;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  min-width: 0;\n}\n\n.sl-path-list li,\n.sl-plain-list li {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-path-list li {\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 11.5px;\n}\n\n.sl-todo {\n  display: flex;\n  gap: 8px;\n}\n\n.sl-todo-status {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-todo[data-status=\"in_progress\"] .sl-todo-status {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-todo-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-todo[data-status=\"completed\"] .sl-todo-text {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-detail-actions {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  padding-top: 2px;\n}\n\n.sl-dispatch-box {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n}\n\n/* ---------------------------------------------------------------- project background (Phase 2) */\n\n.sl-bg-body {\n  padding: 2px 12px 10px;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: pre-line;\n}\n\n.sl-bg-src {\n  margin-top: 6px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ---------------------------------------------------------------- tab title */\n\n.sl-tab-title {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  line-height: 1;\n}\n\n.sl-tab-icon {\n  width: 16px;\n  height: 16px;\n  flex: none;\n  display: block;\n  object-fit: contain;\n}\n\n.sl-tab-icon-dark {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-light {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-dark {\n  display: block;\n}\n\n/* ---------------------------------------------------------------- reduced motion */\n\n@media (prefers-reduced-motion: reduce) {\n  .sl-refresh-btn[aria-busy=\"true\"] svg {\n    animation: none;\n  }\n\n  .sl-more-btn {\n    transition: none;\n  }\n}\n";
     const ICON_DARK_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACdElEQVR4nOyYO2/TUBTHz7Fj8sAJcRQVOy1DKhClW6WiMrAwMPAYGfgIbMx8A0Y+AisjLIydQBVYYkACFSEBgobWJTiJ82pt34MtwdBHrtM8fBvk32LL95x7z98+554rSzDjSDDjJAJEkwgQTSJANIkA0aSiDL4TZam5V1F8NwMx4spK37fTW9Uq9nl2XAGmaSqpZu8O832ZQbzIvguKxlZMoueriO4gO24KVRYXjTB4EES4dsW2DZ5NZAqJxmcZnzfO/QKGptUYSg4IgiFrXSjntng2CENgWZbaYtkcxIh6Xu3oiJ0ou6EEnGaSRiaa/78TxwURSdt291Zwc4UB+y3LyrpezH6J8oss4lqrVUaP1ghkDcYAwbezUuF1sYj24bFGg7SO77xEwLV/z4hgTwJ8YJTVp/x5OdSIclh3nhGiAhMAiVz0uvd1XT+wPdbqzpPg8vAYF1c6Awt6Pm8NmpNbA9hoX51U8CHhXJQ+u3rkOdC1AS4KebAMHGKvAcbIPYk9MeSegrlfgHrO2+D1/IJJgbTzqZR/c3QhNAd4MDkN74A3JUSwTpRaarSvE+ECjAX7uqnlN24geodHthu9KvO8jSCauQMDhI8rZfURb9ZTc5QIttH0jt29GVyXwm0UFHg1XyhsRvklZyHRJAJEM1QfsJr9iz5zx9yFjkeWlB9z5zKfYUS4RWwRqW7dMRHxMkyXD0ZJXQnW2YcTwk0h127fjSH4kOWfdec2jMDM1wA3hXZ3Kb8vtT8GRvMwVeibUcpfQs4PrEFENrKgMyo1u3MvuJlKKgUBvA/y/8Uowf/1n22SRiaaRIBoEgGiSQSIZuYF/AEAAP//4OwUfAAAAAZJREFUAwC8O9jNZcxhJwAAAABJRU5ErkJggg==";
     const ICON_LIGHT_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACaklEQVR4nOyYz28SQRTH38zuUIpKQmJN3GxBAQW5mWjqwasHfxw9+Cd48+x/4NE/watHTRqPnjSNNvFg0gBxKWwpCcZIrCXCwu5z1oMaCrNbfuyUZj4JyWbem+F9Yd68t0NhyaGw5CgBslECZKMEyEYJkI0e5GCa5iohcYOsxOIQIdh3epo23K/X6z2RX5AARtmZ+5RSDRAhUmIMPE+7zp9e8c9gkptwCxnZ7MU/wUvC/24/BpFP4BaSDXV0V2gXGVu1WgvR/QmSQHAPms3qvsiHQAjW1kpnabKfgCg5POy22+1ukFsoAScZVchkc/orcYTQTPbKXUDtmkfwO3XhbaNR2Q2aFJjEhnH1PIvjBiJNwQwQ4nVw2H9v23Zn1JZOp1NET7zh0Wz8G8W+B+TxnlV+IVxXZDQMI6HHky+5F4N5gDDodzuPRo/HdLbwnBDyZMyMQQ8GZtuyvk5aUpgDNJa8ObfgffhabDV14+gwuTVhBmMuK4GAyHPAw8mN2XhQ2AUL/wHPOfjIu9BvMC88aLca5Q9jLNvj3BHRc4jzCQSEqcS6eal4mxI0YRYI1u1adYs/DUdNmUzhMmiwxTP9wv/jvIN/ZtfKT4XLwkkhn19Je/odglD0j1EX4V1rt1IJmqZ6IdkoAbIJVQfMXC4PLpvtFJqENmg2LesLTIkwif03scQ5d5sfbwVYIPy+Y8e2KL+B2HHgmAi3UDw5fLDo4H34r1hazw3vwRSc7iT+9YNsIqDwVmAuIDT2rOomTEGYQsbWs8WH3HEhW4mv+7lRK78GOG6T93f+cqMKmWyUANkoAbJRAmSz9AJ+AwAA//9pCEz8AAAABklEQVQDAPstshb1t1YQAAAAAElFTkSuQmCC";
     const SLATE_I18N = (() => {
-      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","workspace.fallbackName":"当前项目","common.tbd":"待定","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","task.status.verified":"已验收","task.status.failed":"验收未通过","task.status.awaitingAcceptance":"待验收","task.status.blocked":"阻塞中","task.status.planned":"待开始","task.status.inProgress":"进行中","export.title":"项目交付摘要","export.workspaceLabel":"工作区","export.updatedAtLabel":"更新时间","export.notUpdated":"尚未更新","export.section.goal":"项目目标","export.goalEmpty":"未设置","export.section.criteria":"验收标准","export.criteriaEmpty":"暂无验收标准","export.section.tasks":"任务与验收结果","export.tasksEmpty":"暂无任务记录","export.col.task":"任务","export.col.priority":"优先级","export.col.status":"状态","export.col.evidence":"验证记录","export.archivedTag":"已归档","export.evidence.verifiedWithCmd":"实测通过 [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"实测通过","export.evidence.manualConfirmed":"人工确认","export.evidence.failedWithCmd":"未通过 [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"未通过","export.evidence.awaiting":"待验收","export.evidence.running":"验收中","export.section.issues":"待修问题","export.issuesEmpty":"暂无问题记录","export.issuesOpenHeading":"未解决","export.issuesResolvedHeading":"已解决","export.issuesNoneOpen":"无未解决问题","export.issuesNoneResolved":"无已解决问题","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。不调用模型，不占对话 Token。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.showContextLevel":"显示上下文用量（DSH-Strata）","settings.showProjectBackground":"显示项目背景（DSH-Mem0）","settings.offerSaveToMemory":"允许把完成的会话存入记忆","settings.noStrata":"未检测到 DSH-Strata","settings.noMem0":"未检测到 DSH-Mem0 的项目背景服务","settings.card.legacy":"旧版记录","settings.legacyRow":"{folder} · {tasks} 项任务 · {issues} 个问题","settings.legacyCopy":"复制为 Markdown","settings.legacyCopied":"已复制","settings.legacyFailed":"复制失败","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…"};
-      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","workspace.fallbackName":"Current project","common.tbd":"TBD","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","task.status.verified":"Verified","task.status.failed":"Verification failed","task.status.awaitingAcceptance":"Awaiting acceptance","task.status.blocked":"Blocked","task.status.planned":"Planned","task.status.inProgress":"In progress","export.title":"Project Delivery Summary","export.workspaceLabel":"Workspace","export.updatedAtLabel":"Updated","export.notUpdated":"Not yet updated","export.section.goal":"Project Goal","export.goalEmpty":"Not set","export.section.criteria":"Acceptance Criteria","export.criteriaEmpty":"No acceptance criteria recorded.","export.section.tasks":"Tasks & Checks","export.tasksEmpty":"No tasks recorded.","export.col.task":"Task","export.col.priority":"Priority","export.col.status":"Status","export.col.evidence":"Checks","export.archivedTag":"Archived","export.evidence.verifiedWithCmd":"Verified [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"Verified","export.evidence.manualConfirmed":"Manually confirmed","export.evidence.failedWithCmd":"Failed [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"Failed","export.evidence.awaiting":"Awaiting acceptance","export.evidence.running":"Running check","export.section.issues":"Issues","export.issuesEmpty":"No issues recorded.","export.issuesOpenHeading":"Open","export.issuesResolvedHeading":"Resolved","export.issuesNoneOpen":"No open issues.","export.issuesNoneResolved":"No resolved issues.","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. No model calls, no conversation tokens.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.showContextLevel":"Show context usage (DSH-Strata)","settings.showProjectBackground":"Show project background (DSH-Mem0)","settings.offerSaveToMemory":"Offer to save finished sessions to memory","settings.noStrata":"DSH-Strata not detected","settings.noMem0":"DSH-Mem0 project background service not detected","settings.card.legacy":"Earlier records","settings.legacyRow":"{folder} · {tasks} tasks · {issues} issues","settings.legacyCopy":"Copy as Markdown","settings.legacyCopied":"Copied","settings.legacyFailed":"Could not copy","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…"};
+      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","workspace.fallbackName":"当前项目","common.tbd":"待定","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","task.status.verified":"已验收","task.status.failed":"验收未通过","task.status.awaitingAcceptance":"待验收","task.status.blocked":"阻塞中","task.status.planned":"待开始","task.status.inProgress":"进行中","export.title":"项目交付摘要","export.workspaceLabel":"工作区","export.updatedAtLabel":"更新时间","export.notUpdated":"尚未更新","export.section.goal":"项目目标","export.goalEmpty":"未设置","export.section.criteria":"验收标准","export.criteriaEmpty":"暂无验收标准","export.section.tasks":"任务与验收结果","export.tasksEmpty":"暂无任务记录","export.col.task":"任务","export.col.priority":"优先级","export.col.status":"状态","export.col.evidence":"验证记录","export.archivedTag":"已归档","export.evidence.verifiedWithCmd":"实测通过 [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"实测通过","export.evidence.manualConfirmed":"人工确认","export.evidence.failedWithCmd":"未通过 [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"未通过","export.evidence.awaiting":"待验收","export.evidence.running":"验收中","export.section.issues":"待修问题","export.issuesEmpty":"暂无问题记录","export.issuesOpenHeading":"未解决","export.issuesResolvedHeading":"已解决","export.issuesNoneOpen":"无未解决问题","export.issuesNoneResolved":"无已解决问题","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。不调用模型，不占对话 Token。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.showContextLevel":"显示上下文用量（DSH-Strata）","settings.showProjectBackground":"显示项目背景（DSH-Mem0）","settings.offerSaveToMemory":"允许把完成的会话存入记忆","settings.noStrata":"未检测到 DSH-Strata","settings.noMem0":"未检测到 DSH-Mem0 的项目背景服务","settings.card.legacy":"旧版记录","settings.legacyRow":"{folder} · {tasks} 项任务 · {issues} 个问题","settings.legacyCopy":"复制为 Markdown","settings.legacyCopied":"已复制","settings.legacyFailed":"复制失败","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…","sidebar.view.current":"当前项目","sidebar.view.all":"全部","sidebar.view.label":"视图","sidebar.updated":"更新于 {time}","sidebar.updatedFailed":"刷新失败","sidebar.refresh":"刷新","sidebar.time.justNow":"刚刚","sidebar.time.minutesAgo":"{n} 分钟前","sidebar.state.error":"报错","sidebar.state.approval":"待审批","sidebar.state.question":"待回答","sidebar.state.failing":"未通过","sidebar.state.interrupted":"中断","sidebar.state.running":"运行中","sidebar.state.done":"已完成","sidebar.state.idle":"空闲","sidebar.line2.approval":"待审批：{text}","sidebar.line2.question":"待回答：{text}","sidebar.line2.questionBare":"等待回答","sidebar.line2.error":"报错：{text}","sidebar.line2.interrupted":"上次运行未结束","sidebar.line2.milestone":"阶段：{text}","sidebar.goal.placeholder":"设定目标","sidebar.goal.edit":"编辑目标","sidebar.goal.inputLabel":"项目目标","sidebar.goal.criteria":"验收标准","sidebar.goal.criteriaToggle":"展开验收标准","sidebar.goal.criteriaHint":"每行一条，最多 10 条","sidebar.goal.criteriaEmpty":"还没有验收标准","sidebar.goal.save":"保存","sidebar.goal.saving":"正在保存…","sidebar.goal.cancel":"取消","sidebar.goal.clear":"清除目标","sidebar.goal.saveFailed":"保存失败：{message}","sidebar.goal.conflict":"已被其他窗口修改，请刷新后再试","sidebar.section.attention":"需介入 ({n})","sidebar.section.sessions":"会话 ({n})","sidebar.section.running":"运行中 ({n})","sidebar.section.recentDone":"近期完成 ({n})","sidebar.section.background":"项目背景 ({n})","sidebar.background.source":"来自 DSH-Mem0","sidebar.showEarlier.one":"显示更早的 {n} 个会话","sidebar.showEarlier.other":"显示更早的 {n} 个会话","sidebar.empty.all":"没有进行中的会话","sidebar.empty.current":"这个项目还没有会话","sidebar.empty.noProject":"当前会话还没有可显示的状态","sidebar.ratio.title":"上一轮结束时上下文已用 {n}%","sidebar.more":"更多操作","sidebar.menu.open":"打开会话","sidebar.menu.saveMemory":"存入记忆","sidebar.menu.savedMemory":"已存入","sidebar.detail.loading":"正在加载…","sidebar.detail.failed":"详情加载失败","sidebar.detail.retry":"重试","sidebar.detail.checks":"验证记录","sidebar.detail.viewOutput":"查看输出","sidebar.detail.outputLoading":"正在读取输出…","sidebar.detail.outputUnavailable":"输出已不可用","sidebar.detail.outputTruncated":"输出较长，只显示前 64 KiB","sidebar.detail.copy":"复制","sidebar.detail.copied":"已复制","sidebar.detail.collapse":"收起","sidebar.detail.changes.one":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.changes.other":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.todo":"待办","sidebar.detail.todo.completed":"已完成","sidebar.detail.todo.inProgress":"进行中","sidebar.detail.todo.pending":"未开始","sidebar.detail.folds":"阶段","sidebar.detail.empty":"暂时没有更多细节","sidebar.action.open":"打开会话","sidebar.action.fix":"新建会话修复","sidebar.action.dispatch":"派发到此会话…","sidebar.action.dispatchPlaceholder":"写一句要做的事","sidebar.action.dispatchSend":"派发","sidebar.action.dispatchCancel":"取消","sidebar.action.working":"正在发送…","sidebar.action.failed":"没有发出去：{message}","sidebar.nav.archived":"这个会话已归档，无法打开","sidebar.nav.missing":"这个会话已删除或不可用","sidebar.nav.failed":"没能打开这个会话","sidebar.project.unassigned":"未归属项目","sidebar.error.generic":"请稍后再试"};
+      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","workspace.fallbackName":"Current project","common.tbd":"TBD","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","task.status.verified":"Verified","task.status.failed":"Verification failed","task.status.awaitingAcceptance":"Awaiting acceptance","task.status.blocked":"Blocked","task.status.planned":"Planned","task.status.inProgress":"In progress","export.title":"Project Delivery Summary","export.workspaceLabel":"Workspace","export.updatedAtLabel":"Updated","export.notUpdated":"Not yet updated","export.section.goal":"Project Goal","export.goalEmpty":"Not set","export.section.criteria":"Acceptance Criteria","export.criteriaEmpty":"No acceptance criteria recorded.","export.section.tasks":"Tasks & Checks","export.tasksEmpty":"No tasks recorded.","export.col.task":"Task","export.col.priority":"Priority","export.col.status":"Status","export.col.evidence":"Checks","export.archivedTag":"Archived","export.evidence.verifiedWithCmd":"Verified [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"Verified","export.evidence.manualConfirmed":"Manually confirmed","export.evidence.failedWithCmd":"Failed [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"Failed","export.evidence.awaiting":"Awaiting acceptance","export.evidence.running":"Running check","export.section.issues":"Issues","export.issuesEmpty":"No issues recorded.","export.issuesOpenHeading":"Open","export.issuesResolvedHeading":"Resolved","export.issuesNoneOpen":"No open issues.","export.issuesNoneResolved":"No resolved issues.","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. No model calls, no conversation tokens.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.showContextLevel":"Show context usage (DSH-Strata)","settings.showProjectBackground":"Show project background (DSH-Mem0)","settings.offerSaveToMemory":"Offer to save finished sessions to memory","settings.noStrata":"DSH-Strata not detected","settings.noMem0":"DSH-Mem0 project background service not detected","settings.card.legacy":"Earlier records","settings.legacyRow":"{folder} · {tasks} tasks · {issues} issues","settings.legacyCopy":"Copy as Markdown","settings.legacyCopied":"Copied","settings.legacyFailed":"Could not copy","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…","sidebar.view.current":"This project","sidebar.view.all":"All","sidebar.view.label":"View","sidebar.updated":"Updated {time}","sidebar.updatedFailed":"Refresh failed","sidebar.refresh":"Refresh","sidebar.time.justNow":"just now","sidebar.time.minutesAgo":"{n} min ago","sidebar.state.error":"Error","sidebar.state.approval":"Needs approval","sidebar.state.question":"Needs answer","sidebar.state.failing":"Failing","sidebar.state.interrupted":"Stopped","sidebar.state.running":"Running","sidebar.state.done":"Done","sidebar.state.idle":"Idle","sidebar.line2.approval":"Needs approval: {text}","sidebar.line2.question":"Needs answer: {text}","sidebar.line2.questionBare":"Waiting for an answer","sidebar.line2.error":"Error: {text}","sidebar.line2.interrupted":"Last run did not finish","sidebar.line2.milestone":"Phase: {text}","sidebar.goal.placeholder":"Set a goal","sidebar.goal.edit":"Edit goal","sidebar.goal.inputLabel":"Project goal","sidebar.goal.criteria":"Acceptance criteria","sidebar.goal.criteriaToggle":"Show acceptance criteria","sidebar.goal.criteriaHint":"One per line, up to 10","sidebar.goal.criteriaEmpty":"No acceptance criteria yet","sidebar.goal.save":"Save","sidebar.goal.saving":"Saving…","sidebar.goal.cancel":"Cancel","sidebar.goal.clear":"Clear goal","sidebar.goal.saveFailed":"Could not save: {message}","sidebar.goal.conflict":"Changed in another window. Refresh and try again","sidebar.section.attention":"Needs attention ({n})","sidebar.section.sessions":"Sessions ({n})","sidebar.section.running":"Running ({n})","sidebar.section.recentDone":"Recently done ({n})","sidebar.section.background":"Project background ({n})","sidebar.background.source":"From DSH-Mem0","sidebar.showEarlier.one":"Show {n} earlier session","sidebar.showEarlier.other":"Show {n} earlier sessions","sidebar.empty.all":"Nothing running","sidebar.empty.current":"No sessions in this project yet","sidebar.empty.noProject":"Nothing to show for this session yet","sidebar.ratio.title":"Context {n}% at last turn end","sidebar.more":"More actions","sidebar.menu.open":"Open session","sidebar.menu.saveMemory":"Save to memory","sidebar.menu.savedMemory":"Saved","sidebar.detail.loading":"Loading…","sidebar.detail.failed":"Could not load details","sidebar.detail.retry":"Retry","sidebar.detail.checks":"Checks","sidebar.detail.viewOutput":"View output","sidebar.detail.outputLoading":"Reading output…","sidebar.detail.outputUnavailable":"Output is no longer available","sidebar.detail.outputTruncated":"Long output, showing the first 64 KiB","sidebar.detail.copy":"Copy","sidebar.detail.copied":"Copied","sidebar.detail.collapse":"Hide","sidebar.detail.changes.one":"{n} file changed +{added} −{removed}","sidebar.detail.changes.other":"{n} files changed +{added} −{removed}","sidebar.detail.todo":"To-dos","sidebar.detail.todo.completed":"Done","sidebar.detail.todo.inProgress":"In progress","sidebar.detail.todo.pending":"Not started","sidebar.detail.folds":"Phases","sidebar.detail.empty":"No more details yet","sidebar.action.open":"Open session","sidebar.action.fix":"Fix in new session","sidebar.action.dispatch":"Send to this session…","sidebar.action.dispatchPlaceholder":"Describe the task in one line","sidebar.action.dispatchSend":"Send","sidebar.action.dispatchCancel":"Cancel","sidebar.action.working":"Sending…","sidebar.action.failed":"Not sent: {message}","sidebar.nav.archived":"This session is archived and cannot be opened","sidebar.nav.missing":"This session was deleted or is unavailable","sidebar.nav.failed":"Could not open this session","sidebar.project.unassigned":"No project","sidebar.error.generic":"Try again later"};
       const DICTIONARIES = { zh, en };
 
       /**
@@ -77,6 +77,7 @@ window.__ModuleLoader__.load({
       }
       return { zh, en, DICTIONARIES, normalizeLocale, detectLocale, createTranslator };
     })();
+// ---- src/client.js
 const React = require('react');
 const h = React.createElement;
 const { useEffect, useMemo, useState } = React;
@@ -406,9 +407,9 @@ function useFeedState(feed) {
 }
 
 /**
- * Empty "Projects" tab shell (M1). M3 replaces the body; the props contract
- * (`feed`, `callRpc`, `openSession`, `requestWidth`, `getLocale`, `subscribeLocale`)
- * stays as the mount point.
+ * "Projects" tab (M3, SPEC §4.2–§4.7). The body lives in `src/ui/sidebar.js`
+ * (`SlateSidebar`); this wrapper keeps the M1 props contract and the first-open width
+ * request (never overriding a width the user dragged).
  */
 function App(props) {
   const { useTabInfo, feed, requestWidth, getLocale, subscribeLocale } = props;
@@ -437,18 +438,17 @@ function App(props) {
     return requestWidth(INITIAL_RIGHTBAR_WIDTH);
   }, [tab.visible, sidebar.expanded, sidebar.fullscreen, panel.isFloating, panel.isSoleDockedPane, requestWidth]);
 
-  const sessions = Array.isArray(feedState.snapshot?.sessions) ? feedState.snapshot.sessions : [];
-  let message;
-  if (feedState.failures >= 2) message = t('shell.unavailable');
-  else if (!feedState.snapshot) message = t('shell.loading');
-  else if (sessions.length === 0) message = t('shell.empty');
-  else message = '';
-
-  return h(
-    'div',
-    { className: 'slate-root', 'data-slate-shell': 'projects', lang: locale },
-    message ? h('p', { className: 'slate-empty' }, message) : null
-  );
+  return h(SlateSidebar, {
+    t,
+    locale,
+    feed,
+    feedState,
+    callRpc: props.callRpc,
+    openSession: props.openSession,
+    sessionId: props.sessionId,
+    useSessions: props.useSessions,
+    useWorkspaces: props.useWorkspaces,
+  });
 }
 
 function TabTitle({ getLocale, subscribeLocale }) {
@@ -728,6 +728,1424 @@ function apply(ctx) {
 }
 
 module.exports = { name, inject, apply };
+
+// ---- src/ui/model.js
+// DSH-Slate sidebar view model (SPEC §4.2–§4.7). Pure functions only: no DOM, no React,
+// no host access. Imported by unit tests as ESM and concatenated into lib/client.js by
+// scripts/build.mjs (ESM syntax stripped). Every top-level name starts with `sb` or `SB_`
+// so it cannot collide with other concatenated client sources.
+const SB_STATES = ['error', 'approval', 'question', 'failing', 'interrupted', 'running', 'done', 'idle'];
+const SB_ATTENTION = new Set(['error', 'approval', 'question', 'failing', 'interrupted']);
+const SB_GLYPHS = {
+  running: '◐',
+  approval: '◇',
+  question: '?',
+  failing: '✕',
+  error: '!',
+  interrupted: '‖',
+  done: '✓',
+  idle: '·',
+};
+const SB_LIST_LIMIT = 30;
+const SB_UNASSIGNED_KIND = 'unassigned';
+/** Phase 2 gate for "save to memory" (§4.7). Phase 1 keeps the slot but never shows it. */
+const SB_SAVE_TO_MEMORY_PHASE = false;
+const SB_DISPATCH_PROTOCOLS = new Set(['http:', 'https:', 'dsh-app:']);
+function sbStateRank(state) {
+  const i = SB_STATES.indexOf(state);
+  return i === -1 ? SB_STATES.length : i;
+}
+function sbIsAttention(state) {
+  return SB_ATTENTION.has(state);
+}
+
+/** `error` / `warning` / '' — the 2px bar and glyph tone (§2.7.1). */
+function sbStateTone(state) {
+  if (state === 'error' || state === 'failing') return 'error';
+  if (state === 'approval' || state === 'question' || state === 'interrupted') return 'warning';
+  return '';
+}
+
+function toMs(iso) {
+  if (typeof iso === 'number' && Number.isFinite(iso)) return iso;
+  if (typeof iso !== 'string' || !iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+function sbActivityMs(session) {
+  return toMs(session?.lastActivityAt) || toMs(session?.stateAt) || 0;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Time label per §4.2: < 60 s "just now"; < 1 h "N min ago"; same day "HH:mm";
+ * another day "MM-DD". Returns '' for a missing time.
+ */
+function sbFormatTime(t, iso, now = Date.now()) {
+  const ms = toMs(iso);
+  if (!ms) return '';
+  const diff = Math.max(0, now - ms);
+  if (diff < 60_000) return t('sidebar.time.justNow');
+  if (diff < 3_600_000) return t('sidebar.time.minutesAgo', { n: Math.floor(diff / 60_000) });
+  const d = new Date(ms);
+  const n = new Date(now);
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  if (sameDay) return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** Clock time for evidence rows (`14:02`), or `MM-DD HH:mm` on another day. */
+function sbFormatClock(iso, now = Date.now()) {
+  const ms = toMs(iso);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const n = new Date(now);
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? hm : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`;
+}
+
+/** "Updated" time: the newer of `reconciledAt` and `eventAt` (§4.2). */
+function sbSnapshotUpdatedAt(snapshot) {
+  const a = toMs(snapshot?.reconciledAt);
+  const b = toMs(snapshot?.eventAt);
+  const m = Math.max(a, b);
+  return m ? new Date(m).toISOString() : '';
+}
+
+/** Plural helper: `key.one` for n === 1, `key.other` otherwise (both locales define both). */
+function sbPlural(t, key, n, vars = {}) {
+  return t(`${key}.${n === 1 ? 'one' : 'other'}`, { n, ...vars });
+}
+
+/**
+ * Shorten a shell command for one-line display (§4.3 `compactCommandTitle(cmd, 48)`):
+ * collapse whitespace, drop a leading `cd … &&`, then cut at `max` with an ellipsis.
+ */
+function sbCompactCommand(cmd, max = 48) {
+  let s = String(cmd ?? '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^cd\s+\S+\s*&&\s*/, '');
+  if (s.length <= max) return s;
+  return `${s.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
+
+const MILESTONE_PREFIX = /^(?:阶段[:：]\s*|Phase:\s*)/i;
+
+/**
+ * Second line (§4.3). The host sends `line2: { kind, text }` already chosen by priority;
+ * the client only adds the localized prefix. Returns `{ text, empty }`; `empty` renders
+ * a tertiary `—` (an in-row empty value, not a degradation placeholder).
+ */
+function sbLine2(t, session) {
+  const state = session?.state;
+  const kind = session?.line2?.kind || '';
+  const raw = typeof session?.line2?.text === 'string' ? session.line2.text.trim() : '';
+  if (state === 'approval' || kind === 'approval') {
+    if (raw) return { text: t('sidebar.line2.approval', { text: raw }), empty: false };
+  }
+  if (state === 'question' || kind === 'question') {
+    return { text: raw ? t('sidebar.line2.question', { text: raw }) : t('sidebar.line2.questionBare'), empty: false };
+  }
+  if (state === 'error' || kind === 'error') {
+    if (raw) return { text: t('sidebar.line2.error', { text: raw }), empty: false };
+  }
+  if (state === 'interrupted' || kind === 'interrupted') {
+    return { text: t('sidebar.line2.interrupted'), empty: false };
+  }
+  if (kind === 'milestone' && raw) {
+    const topic = raw.replace(MILESTONE_PREFIX, '').trim();
+    if (topic) return { text: t('sidebar.line2.milestone', { text: topic }), empty: false };
+  }
+  if (raw) return { text: raw, empty: false };
+  return { text: '—', empty: true };
+}
+
+/**
+ * Context level (§4.6): only for other sessions, only when enabled and Strata exists,
+ * hidden below 0.65. Returns null (render nothing) or `{ pct, tone }`.
+ */
+function sbRatio(session, { currentSessionId, settings, capabilities } = {}) {
+  if (!session || session.id === currentSessionId) return null;
+  if (settings && settings.showContextLevel === false) return null;
+  if (capabilities && capabilities.strata === false) return null;
+  const r = session.ratio;
+  if (typeof r !== 'number' || !Number.isFinite(r) || r < 0.65) return null;
+  return { pct: Math.round(r * 100), tone: r >= 0.75 ? 'error' : 'warning' };
+}
+
+/** Branch label: hidden for main / master / detached / empty (§4.3). */
+function sbBranch(session) {
+  const b = typeof session?.branch === 'string' ? session.branch.trim() : '';
+  if (!b || b === 'main' || b === 'master' || b === 'HEAD' || /^detached\b/i.test(b) || /^\(HEAD/.test(b)) return '';
+  return b;
+}
+function sbByActivityDesc(a, b) {
+  return sbActivityMs(b) - sbActivityMs(a);
+}
+
+function byRankThenActivity(a, b) {
+  return sbStateRank(a.state) - sbStateRank(b.state) || sbByActivityDesc(a, b);
+}
+
+/** Sessions with a usable id and a known state; later duplicates of an id are dropped. */
+function sbSessions(snapshot) {
+  const list = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
+  const seen = new Set();
+  const out = [];
+  for (const s of list) {
+    if (!s || typeof s.id !== 'string' || !s.id || seen.has(s.id)) continue;
+    if (!SB_STATES.includes(s.state)) continue;
+    seen.add(s.id);
+    out.push(s);
+  }
+  return out;
+}
+function sbProjectsById(snapshot) {
+  const map = new Map();
+  for (const p of Array.isArray(snapshot?.projects) ? snapshot.projects : []) {
+    if (p && typeof p.projectId === 'string') map.set(p.projectId, p);
+  }
+  return map;
+}
+
+/**
+ * "This project" view (§4.2): resolves the project of the session the sidebar is mounted
+ * in, then splits its sessions into attention (priority order) and the rest
+ * (running → done → idle, newest first). No session appears in both lists.
+ */
+function sbCurrentView(snapshot, currentSessionId) {
+  const sessions = sbSessions(snapshot);
+  const projects = sbProjectsById(snapshot);
+  const mine = sessions.find((s) => s.id === currentSessionId) || null;
+  const projectId = mine?.projectId || '';
+  const project = projectId ? projects.get(projectId) || null : null;
+  if (!projectId) return { projectId: '', project: null, unassigned: false, attention: [], rest: [] };
+  const inProject = sessions.filter((s) => s.projectId === projectId);
+  const attention = inProject.filter((s) => sbIsAttention(s.state)).sort(byRankThenActivity);
+  const rest = inProject.filter((s) => !sbIsAttention(s.state)).sort(byRankThenActivity);
+  const unassigned = project?.kind === SB_UNASSIGNED_KIND || projectId === SB_UNASSIGNED_KIND;
+  return { projectId, project, unassigned, attention, rest };
+}
+
+/** "All" view (§4.2): attention / running / recently done; idle never appears. */
+function sbAllView(snapshot) {
+  const sessions = sbSessions(snapshot);
+  const attention = sessions.filter((s) => sbIsAttention(s.state)).sort(byRankThenActivity);
+  const running = sessions.filter((s) => s.state === 'running').sort(sbByActivityDesc);
+  const done = sessions.filter((s) => s.state === 'done').sort(sbByActivityDesc);
+  return { attention, running, done };
+}
+
+/** "Fix in new session" (§4.4): failing / error, live origin, host can dispatch. */
+function sbCanFix(session, { protocol, capabilities } = {}) {
+  if (!session || (session.state !== 'failing' && session.state !== 'error')) return false;
+  if (!SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase())) return false;
+  return capabilities?.dispatch === true;
+}
+
+/** "Send to this session…" (§4.4): idle / done, live origin, host can dispatch. */
+function sbCanDispatch(session, { protocol, capabilities } = {}) {
+  if (!session || (session.state !== 'idle' && session.state !== 'done')) return false;
+  if (!SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase())) return false;
+  return capabilities?.dispatch === true;
+}
+
+/** "Save to memory" (§4.7). Phase 1: always false (SB_SAVE_TO_MEMORY_PHASE). */
+function sbCanSaveToMemory(session, project, { settings, capabilities, phase2 = SB_SAVE_TO_MEMORY_PHASE } = {}) {
+  if (!phase2) return false;
+  if (!session || session.state !== 'done') return false;
+  if (!capabilities?.mem0Context || !capabilities?.mem0Milestone) return false;
+  if (settings && settings.offerSaveToMemory === false) return false;
+  if (!project || project.kind === SB_UNASSIGNED_KIND || project.projectId === SB_UNASSIGNED_KIND) return false;
+  return true;
+}
+
+/** Project background (§4.2 #4): Phase 2 only, non-empty, setting on. */
+function sbBackground(project, { settings, capabilities } = {}) {
+  const bg = project?.background;
+  if (!bg || !capabilities?.mem0Context) return null;
+  if (settings && settings.showProjectBackground === false) return null;
+  const text = typeof bg === 'string' ? bg : typeof bg.text === 'string' ? bg.text : '';
+  if (!text.trim()) return null;
+  const items = Number.isFinite(bg.items) ? bg.items : Array.isArray(bg.items) ? bg.items.length : 1;
+  return { text: text.length > 600 ? `${text.slice(0, 599)}…` : text, items };
+}
+
+/** Goal editor input → `{ text, criteria }` with SPEC limits (≤120 chars, ≤10 criteria). */
+function sbNormalizeGoalInput(text, criteriaText) {
+  const goal = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const criteria = String(criteriaText ?? '')
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 120))
+    .filter(Boolean)
+    .slice(0, 10);
+  return { text: goal, criteria };
+}
+
+/**
+ * Normalize a `getSessionDetail` response (§5.2) defensively; unknown fields are ignored
+ * and missing sections come back empty so the UI can hide them.
+ */
+function sbNormalizeDetail(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const evidence = (Array.isArray(d.evidence) ? d.evidence : [])
+    .filter((e) => e && typeof e === 'object')
+    .slice(0, 5)
+    .map((e) => ({
+      id: typeof e.id === 'string' ? e.id : typeof e.evidenceId === 'string' ? e.evidenceId : '',
+      status: e.status === 'failed' || e.status === 'passed' ? e.status : 'other',
+      exitCode: Number.isInteger(e.exitCode) ? e.exitCode : null,
+      command: String(e.command ?? ''),
+      counts: e.counts && Number.isFinite(e.counts.passed) && Number.isFinite(e.counts.total) ? e.counts : null,
+      at: e.finishedAt || e.at || '',
+    }));
+  let changes = null;
+  if (d.changes && typeof d.changes === 'object') {
+    const paths = (Array.isArray(d.changes.paths) ? d.changes.paths : Array.isArray(d.changes.files) ? d.changes.files : [])
+      .map((p) => (typeof p === 'string' ? p : typeof p?.path === 'string' ? p.path : ''))
+      .filter(Boolean);
+    const count = Number.isFinite(d.changes.count)
+      ? d.changes.count
+      : Number.isFinite(d.changes.files)
+        ? d.changes.files
+        : paths.length;
+    if (count > 0) {
+      changes = {
+        count,
+        added: Number.isFinite(d.changes.added) ? d.changes.added : 0,
+        removed: Number.isFinite(d.changes.removed) ? d.changes.removed : 0,
+        paths: paths.slice(0, 5),
+      };
+    }
+  }
+  const todoRaw = Array.isArray(d.todo) ? d.todo : Array.isArray(d.todo?.items) ? d.todo.items : [];
+  const todo = todoRaw
+    .filter((it) => it && (typeof it.text === 'string' || typeof it.content === 'string'))
+    .slice(0, 8)
+    .map((it) => ({
+      text: String(it.text ?? it.content),
+      status: it.status === 'completed' || it.status === 'in_progress' ? it.status : 'pending',
+    }));
+  const folds = (Array.isArray(d.folds) ? d.folds : [])
+    .map((f) => (typeof f === 'string' ? f : typeof f?.topic === 'string' ? f.topic : ''))
+    .filter(Boolean)
+    .slice(0, 3);
+  return { evidence, changes, todo, folds };
+}
+
+/** One evidence line: `exit 1 · npm test · 14:02` or `55/55 PASS · npm test · 14:02`. */
+function sbEvidenceText(ev, now = Date.now()) {
+  const parts = [];
+  if (ev.counts) parts.push(`${ev.counts.passed}/${ev.counts.total} ${ev.status === 'failed' ? 'FAIL' : 'PASS'}`);
+  else if (ev.exitCode !== null) parts.push(`exit ${ev.exitCode}`);
+  if (ev.command) parts.push(sbCompactCommand(ev.command, 48));
+  const clock = sbFormatClock(ev.at, now);
+  if (clock) parts.push(clock);
+  return parts.join(' · ');
+}
+
+// ---- src/ui/sidebar.js
+// DSH-Slate right sidebar "Projects" tab (SPEC §4.2–§4.7). M3-owned.
+// Concatenated into lib/client.js after src/client.js (which defines `React` and `h`) and
+// src/ui/model.js (the pure `sb*` helpers). Not an ES module: no import / export here.
+
+const {
+  useCallback: sbUseCallback,
+  useEffect: sbUseEffect,
+  useMemo: sbUseMemo,
+  useRef: sbUseRef,
+  useState: sbUseState,
+} = React;
+
+const SB_VIEW_KEY = 'dsh-slate:view';
+const SB_COLLAPSED_KEY = 'dsh-slate:collapsed';
+const SB_FREEZE_RELEASE_MS = 150;
+const SB_TICK_MS = 30_000;
+const SB_REFRESH_ERROR_MS = 3000;
+const SB_NOTICE_MS = 4000;
+
+function sbReadStorage(key, fallback) {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    return raw === null || raw === undefined ? fallback : raw;
+  } catch {
+    return fallback;
+  }
+}
+
+function sbWriteStorage(key, value) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  } catch {
+    // Storage may be unavailable (private mode, sandbox); the UI keeps working.
+  }
+}
+
+function sbReadCollapsed() {
+  try {
+    const parsed = JSON.parse(sbReadStorage(SB_COLLAPSED_KEY, '{}'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function sbErrorMessage(t, err) {
+  const msg = err && typeof err.message === 'string' ? err.message.trim() : '';
+  return msg || t('sidebar.error.generic');
+}
+
+function sbProtocol() {
+  try {
+    return typeof location !== 'undefined' ? String(location.protocol || '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function sbToIdSet(value) {
+  if (!value) return new Set();
+  if (value instanceof Set) return value;
+  if (Array.isArray(value)) return new Set(value);
+  if (typeof value[Symbol.iterator] === 'function') return new Set([...value]);
+  if (typeof value === 'object') return new Set(Object.keys(value).filter((k) => value[k]));
+  return new Set();
+}
+
+function SbIcon({ name }) {
+  if (name === 'refresh') {
+    return h(
+      'svg',
+      { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+      h('path', {
+        d: 'M13.2 6.4A5.5 5.5 0 1 0 13.5 9',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+      }),
+      h('path', { d: 'M13.6 2.8v3.8H9.8', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })
+    );
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ header */
+
+function SbHeader({ t, view, setView, snapshot, failures, headerNow, refreshing, refreshFailed, onRefresh }) {
+  let updatedText = '';
+  let updatedError = false;
+  if (refreshFailed) {
+    updatedText = t('sidebar.updatedFailed');
+    updatedError = true;
+  } else if (failures >= 2) {
+    updatedText = t('shell.unavailable');
+  } else if (snapshot) {
+    const at = sbSnapshotUpdatedAt(snapshot);
+    const label = at ? sbFormatTime(t, at, headerNow) : '';
+    updatedText = label ? t('sidebar.updated', { time: label }) : '';
+  }
+  const segBtn = (id, label) =>
+    h(
+      'button',
+      {
+        key: id,
+        type: 'button',
+        className: 'sl-seg-btn',
+        'data-view': id,
+        'data-active': view === id ? 'true' : 'false',
+        'aria-pressed': view === id ? 'true' : 'false',
+        onClick: () => setView(id),
+      },
+      label
+    );
+  return h(
+    'div',
+    { className: 'sl-head' },
+    h(
+      'div',
+      { className: 'sl-seg', role: 'group', 'aria-label': t('sidebar.view.label') },
+      segBtn('current', t('sidebar.view.current')),
+      segBtn('all', t('sidebar.view.all'))
+    ),
+    h(
+      'div',
+      { className: 'sl-head-right' },
+      updatedText
+        ? h('span', { className: 'sl-updated', 'data-error': updatedError ? 'true' : 'false', 'aria-live': 'polite' }, updatedText)
+        : null,
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'sl-refresh-btn',
+          'aria-label': t('sidebar.refresh'),
+          title: t('sidebar.refresh'),
+          'aria-busy': refreshing ? 'true' : 'false',
+          onClick: onRefresh,
+        },
+        h(SbIcon, { name: 'refresh' })
+      )
+    )
+  );
+}
+
+/* -------------------------------------------------------------------- goal */
+
+function SbGoal({ t, project, goal, callRpc, onSaved }) {
+  const [editing, setEditing] = sbUseState(false);
+  const [showCriteria, setShowCriteria] = sbUseState(false);
+  const [text, setText] = sbUseState('');
+  const [criteriaText, setCriteriaText] = sbUseState('');
+  const [saving, setSaving] = sbUseState(false);
+  const [error, setError] = sbUseState('');
+  const inputRef = sbUseRef(null);
+
+  const criteria = Array.isArray(goal?.criteria) ? goal.criteria.filter((c) => typeof c === 'string' && c.trim()) : [];
+  const goalText = typeof goal?.text === 'string' ? goal.text.trim() : '';
+
+  const startEdit = () => {
+    setText(goalText);
+    setCriteriaText(criteria.join('\n'));
+    setError('');
+    setEditing(true);
+  };
+
+  sbUseEffect(() => {
+    if (editing && inputRef.current) inputRef.current.focus();
+  }, [editing]);
+
+  const cancel = () => {
+    if (saving) return;
+    setEditing(false);
+    setError('');
+  };
+
+  const save = async (forceClear = false) => {
+    if (saving) return;
+    const next = sbNormalizeGoalInput(forceClear ? '' : text, forceClear ? '' : criteriaText);
+    const payload = { projectId: project.projectId };
+    if (Number.isInteger(project.revision)) payload.expectedRevision = project.revision;
+    setSaving(true);
+    setError('');
+    try {
+      if (next.text) {
+        await callRpc('setGoal', { ...payload, text: next.text, criteria: next.criteria });
+        onSaved(project.projectId, { text: next.text, criteria: next.criteria });
+      } else {
+        await callRpc('clearGoal', payload);
+        onSaved(project.projectId, null);
+      }
+      setEditing(false);
+    } catch (err) {
+      // Show the failure in place; the previous goal was never replaced (§4.2).
+      setError(err?.code === 'slate/conflict' ? t('sidebar.goal.conflict') : t('sidebar.goal.saveFailed', { message: sbErrorMessage(t, err) }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return h(
+      'div',
+      { className: 'sl-goal-wrap', 'data-editing': 'true' },
+      h(
+        'div',
+        { className: 'sl-goal-editor' },
+        h(
+          'div',
+          { className: 'sl-goal-row' },
+          h('input', {
+            ref: inputRef,
+            className: 'sl-input',
+            type: 'text',
+            value: text,
+            maxLength: 120,
+            'aria-label': t('sidebar.goal.inputLabel'),
+            placeholder: t('sidebar.goal.placeholder'),
+            disabled: saving,
+            onChange: (e) => setText(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+                e.preventDefault();
+                void save();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancel();
+              }
+            },
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'sl-goal-more',
+              'aria-label': t('sidebar.goal.criteriaToggle'),
+              title: t('sidebar.goal.criteria'),
+              'aria-expanded': showCriteria ? 'true' : 'false',
+              onClick: () => setShowCriteria((v) => !v),
+            },
+            '⋯'
+          )
+        ),
+        showCriteria
+          ? h('textarea', {
+              className: 'sl-textarea',
+              rows: 4,
+              value: criteriaText,
+              'aria-label': t('sidebar.goal.criteria'),
+              placeholder: t('sidebar.goal.criteriaHint'),
+              disabled: saving,
+              onChange: (e) => setCriteriaText(e.target.value),
+              onKeyDown: (e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancel();
+                } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  void save();
+                }
+              },
+            })
+          : null,
+        h(
+          'div',
+          { className: 'sl-goal-actions' },
+          h(
+            'button',
+            { type: 'button', className: 'sl-btn-sm is-primary', disabled: saving, onClick: () => void save() },
+            saving ? t('sidebar.goal.saving') : t('sidebar.goal.save')
+          ),
+          h('button', { type: 'button', className: 'sl-btn-sm', disabled: saving, onClick: cancel }, t('sidebar.goal.cancel')),
+          goalText
+            ? h('button', { type: 'button', className: 'sl-text-btn sl-goal-clear', disabled: saving, onClick: () => void save(true) }, t('sidebar.goal.clear'))
+            : null
+        ),
+        error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+      )
+    );
+  }
+
+  return h(
+    'div',
+    { className: 'sl-goal-wrap' },
+    h(
+      'div',
+      { className: 'sl-goal-row' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'sl-goal-btn',
+          'data-empty': goalText ? 'false' : 'true',
+          title: goalText || t('sidebar.goal.placeholder'),
+          'aria-label': goalText ? `${t('sidebar.goal.edit')}: ${goalText}` : t('sidebar.goal.placeholder'),
+          onClick: startEdit,
+        },
+        goalText || t('sidebar.goal.placeholder')
+      ),
+      goalText
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'sl-goal-more',
+              'aria-label': t('sidebar.goal.criteriaToggle'),
+              title: t('sidebar.goal.criteria'),
+              'aria-expanded': showCriteria ? 'true' : 'false',
+              onClick: () => setShowCriteria((v) => !v),
+            },
+            '⋯'
+          )
+        : null
+    ),
+    showCriteria && goalText
+      ? criteria.length
+        ? h('ol', { className: 'sl-criteria-list' }, criteria.map((c, i) => h('li', { key: i }, c)))
+        : h('div', { className: 'sl-criteria-empty' }, t('sidebar.goal.criteriaEmpty'))
+      : null,
+    error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+  );
+}
+
+/* ------------------------------------------------------------------ detail */
+
+function SbOutput({ t, sessionId, evidenceId, callRpc, onClose }) {
+  const [state, setState] = sbUseState({ status: 'loading', content: '', truncated: false });
+  const [copied, setCopied] = sbUseState(false);
+  sbUseEffect(() => {
+    let alive = true;
+    callRpc('getEvidenceOutput', { sessionId, evidenceId })
+      .then((res) => {
+        if (!alive) return;
+        setState({ status: 'ready', content: String(res?.content ?? ''), truncated: res?.truncated === true });
+      })
+      .catch(() => {
+        if (alive) setState({ status: 'unavailable', content: '', truncated: false });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [callRpc, sessionId, evidenceId]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(state.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard may be blocked; the text stays selectable in the box.
+    }
+  };
+
+  if (state.status === 'loading') return h('div', { className: 'sl-detail-note' }, t('sidebar.detail.outputLoading'));
+  if (state.status === 'unavailable') {
+    return h(
+      'div',
+      { className: 'sl-output-bar is-left' },
+      h('span', { className: 'sl-detail-note' }, t('sidebar.detail.outputUnavailable')),
+      h('button', { type: 'button', className: 'sl-text-btn', onClick: onClose }, t('sidebar.detail.collapse'))
+    );
+  }
+  return h(
+    'div',
+    { className: 'sl-output' },
+    h('pre', { className: 'sl-output-box', tabIndex: 0 }, state.content),
+    h(
+      'div',
+      { className: 'sl-output-bar' },
+      state.truncated ? h('span', { className: 'sl-detail-note sl-output-trunc' }, t('sidebar.detail.outputTruncated')) : null,
+      h('button', { type: 'button', className: 'sl-text-btn', onClick: copy }, copied ? t('sidebar.detail.copied') : t('sidebar.detail.copy')),
+      h('button', { type: 'button', className: 'sl-text-btn', onClick: onClose }, t('sidebar.detail.collapse'))
+    )
+  );
+}
+
+function SbDetail({ t, session, project, ctx }) {
+  const { callRpc, navigate, canFix, canDispatch, now } = ctx;
+  const [state, setState] = sbUseState({ status: 'loading', data: null });
+  const [attempt, setAttempt] = sbUseState(0);
+  const [openOutput, setOpenOutput] = sbUseState('');
+  const [dispatchOpen, setDispatchOpen] = sbUseState(false);
+  const [brief, setBrief] = sbUseState('');
+  const [busy, setBusy] = sbUseState(false);
+  const [actionError, setActionError] = sbUseState('');
+
+  sbUseEffect(() => {
+    let alive = true;
+    setState({ status: 'loading', data: null });
+    callRpc('getSessionDetail', { sessionId: session.id })
+      .then((res) => alive && setState({ status: 'ready', data: sbNormalizeDetail(res) }))
+      .catch(() => alive && setState({ status: 'failed', data: null }));
+    return () => {
+      alive = false;
+    };
+  }, [callRpc, session.id, attempt]);
+
+  const data = state.data;
+  const runAction = async (fn) => {
+    if (busy) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      const res = await fn();
+      if (res && typeof res.sessionId === 'string' && res.sessionId) navigate(res.sessionId, { force: true });
+      setDispatchOpen(false);
+      setBrief('');
+    } catch (err) {
+      setActionError(t('sidebar.action.failed', { message: sbErrorMessage(t, err) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fix = () => {
+    const failed = data?.evidence?.find((e) => e.status === 'failed' && e.id);
+    return runAction(() => callRpc('dispatchFix', failed ? { sessionId: session.id, evidenceId: failed.id } : { sessionId: session.id }));
+  };
+  const sendBrief = () => {
+    const text = brief.trim().slice(0, 2000);
+    if (!text) return undefined;
+    return runAction(() =>
+      callRpc('dispatchSession', { projectId: session.projectId || project?.projectId, brief: text, targetSessionId: session.id })
+    );
+  };
+
+  const blocks = [];
+  if (state.status === 'loading') {
+    blocks.push(h('div', { key: 'loading', className: 'sl-detail-note' }, t('sidebar.detail.loading')));
+  } else if (state.status === 'failed') {
+    blocks.push(
+      h(
+        'div',
+        { key: 'failed', className: 'sl-detail-note' },
+        t('sidebar.detail.failed'),
+        ' ',
+        h('button', { type: 'button', className: 'sl-text-btn', onClick: () => setAttempt((n) => n + 1) }, t('sidebar.detail.retry'))
+      )
+    );
+  } else if (data) {
+    if (data.evidence.length) {
+      blocks.push(
+        h(
+          'div',
+          { key: 'checks', className: 'sl-detail-block', 'data-block': 'checks' },
+          h('div', { className: 'sl-detail-label' }, t('sidebar.detail.checks')),
+          data.evidence.map((ev, i) => {
+            const key = ev.id || `ev-${i}`;
+            const isOpen = openOutput === key;
+            return h(
+              'div',
+              { key, className: 'sl-ev' },
+              h(
+                'div',
+                { className: 'sl-ev-row' },
+                h(
+                  'span',
+                  { className: 'sl-ev-text', 'data-s': ev.status, title: ev.command },
+                  h('span', { className: 'sl-ev-mark', 'aria-hidden': 'true' }, ev.status === 'failed' ? '✕' : ev.status === 'passed' ? '✓' : '·'),
+                  ' ',
+                  sbEvidenceText(ev, now)
+                ),
+                ev.id
+                  ? h(
+                      'button',
+                      { type: 'button', className: 'sl-text-btn', 'aria-expanded': isOpen ? 'true' : 'false', onClick: () => setOpenOutput(isOpen ? '' : key) },
+                      isOpen ? t('sidebar.detail.collapse') : t('sidebar.detail.viewOutput')
+                    )
+                  : null
+              ),
+              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, onClose: () => setOpenOutput('') }) : null
+            );
+          })
+        )
+      );
+    }
+    if (data.changes) {
+      blocks.push(
+        h(
+          'div',
+          { key: 'changes', className: 'sl-detail-block', 'data-block': 'changes' },
+          h(
+            'div',
+            { className: 'sl-detail-label' },
+            sbPlural(t, 'sidebar.detail.changes', data.changes.count, { added: data.changes.added, removed: data.changes.removed })
+          ),
+          data.changes.paths.length
+            ? h('ul', { className: 'sl-path-list' }, data.changes.paths.map((p) => h('li', { key: p, title: p }, p)))
+            : null
+        )
+      );
+    }
+    if (data.todo.length) {
+      const statusKey = { completed: 'sidebar.detail.todo.completed', in_progress: 'sidebar.detail.todo.inProgress', pending: 'sidebar.detail.todo.pending' };
+      blocks.push(
+        h(
+          'div',
+          { key: 'todo', className: 'sl-detail-block', 'data-block': 'todo' },
+          h('div', { className: 'sl-detail-label' }, t('sidebar.detail.todo')),
+          h(
+            'ul',
+            { className: 'sl-plain-list' },
+            data.todo.map((it, i) =>
+              h(
+                'li',
+                { key: i, className: 'sl-todo', 'data-status': it.status },
+                h('span', { className: 'sl-todo-status' }, t(statusKey[it.status])),
+                h('span', { className: 'sl-todo-text', title: it.text }, it.text)
+              )
+            )
+          )
+        )
+      );
+    }
+    if (data.folds.length) {
+      blocks.push(
+        h(
+          'div',
+          { key: 'folds', className: 'sl-detail-block', 'data-block': 'folds' },
+          h('div', { className: 'sl-detail-label' }, t('sidebar.detail.folds')),
+          h('ul', { className: 'sl-plain-list' }, data.folds.map((f, i) => h('li', { key: i, title: f }, f)))
+        )
+      );
+    }
+    if (!blocks.length) blocks.push(h('div', { key: 'empty', className: 'sl-detail-note' }, t('sidebar.detail.empty')));
+  }
+
+  const fixable = canFix(session);
+  const dispatchable = canDispatch(session);
+  return h(
+    'div',
+    { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
+    blocks,
+    h(
+      'div',
+      { className: 'sl-detail-actions' },
+      h('button', { type: 'button', className: 'sl-btn-sm', 'data-action': 'open', onClick: () => navigate(session.id) }, t('sidebar.action.open')),
+      fixable
+        ? h(
+            'button',
+            { type: 'button', className: 'sl-btn-sm is-primary', 'data-action': 'fix', disabled: busy, onClick: fix },
+            busy ? t('sidebar.action.working') : t('sidebar.action.fix')
+          )
+        : null,
+      dispatchable && !dispatchOpen
+        ? h(
+            'button',
+            { type: 'button', className: 'sl-btn-sm', 'data-action': 'dispatch', onClick: () => setDispatchOpen(true) },
+            t('sidebar.action.dispatch')
+          )
+        : null
+    ),
+    dispatchable && dispatchOpen
+      ? h(
+          'div',
+          { className: 'sl-dispatch-box', 'data-dispatch-box': 'true' },
+          h('input', {
+            className: 'sl-input',
+            type: 'text',
+            value: brief,
+            maxLength: 2000,
+            autoFocus: true,
+            disabled: busy,
+            placeholder: t('sidebar.action.dispatchPlaceholder'),
+            'aria-label': t('sidebar.action.dispatchPlaceholder'),
+            onChange: (e) => setBrief(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+                e.preventDefault();
+                void sendBrief();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setDispatchOpen(false);
+              }
+            },
+          }),
+          h(
+            'button',
+            { type: 'button', className: 'sl-btn-sm is-primary', disabled: busy || !brief.trim(), onClick: () => void sendBrief() },
+            busy ? t('sidebar.action.working') : t('sidebar.action.dispatchSend')
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'sl-btn-sm', disabled: busy, onClick: () => setDispatchOpen(false) },
+            t('sidebar.action.dispatchCancel')
+          )
+        )
+      : null,
+    actionError ? h('div', { className: 'sl-inline-error', role: 'alert' }, actionError) : null
+  );
+}
+
+/* --------------------------------------------------------------------- row */
+
+function SbRow({ t, session, project, showProject, ctx }) {
+  const { expandedId, setExpandedId, menuId, setMenuId, notice, navigate, rowNow, currentSessionId, settings, capabilities } = ctx;
+  const expanded = expandedId === session.id;
+  const menuOpen = menuId === session.id;
+  const tone = sbStateTone(session.state);
+  const line2 = sbLine2(t, session);
+  const ratio = sbRatio(session, { currentSessionId, settings, capabilities });
+  const branch = sbBranch(session);
+  const time = sbFormatTime(t, session.lastActivityAt || session.stateAt, rowNow);
+  const stateLabel = t(`sidebar.state.${session.state}`);
+  const title = typeof session.title === 'string' && session.title.trim() ? session.title.trim() : session.id;
+  const projectName = showProject && project ? (project.kind === SB_UNASSIGNED_KIND ? t('sidebar.project.unassigned') : project.name || '') : '';
+  const canSave = sbCanSaveToMemory(session, project, { settings, capabilities });
+
+  const toggle = () => {
+    setMenuId('');
+    setExpandedId(expanded ? '' : session.id);
+  };
+
+  return h(
+    'div',
+    {
+      className: 'sl-row-wrap',
+      'data-session-id': session.id,
+      'data-state': session.state,
+      'data-attention': tone && sbIsAttention(session.state) ? tone : undefined,
+      'data-current': session.id === currentSessionId ? 'true' : undefined,
+    },
+    h(
+      'div',
+      {
+        className: 'sl-row',
+        role: 'button',
+        tabIndex: 0,
+        'aria-expanded': expanded ? 'true' : 'false',
+        'aria-controls': expanded ? `sl-detail-${session.id}` : undefined,
+        onClick: toggle,
+        onKeyDown: (e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggle();
+          }
+        },
+      },
+      h(
+        'div',
+        { className: 'sl-line1' },
+        h('span', { className: 'sl-glyph', 'data-s': session.state, role: 'img', 'aria-label': stateLabel, title: stateLabel }, SB_GLYPHS[session.state]),
+        projectName ? h('span', { className: 'sl-proj-prefix', title: projectName }, `${projectName} ·`) : null,
+        h('span', { className: 'sl-title', title }, title),
+        branch ? h('span', { className: 'sl-branch', title: branch }, branch) : null,
+        ratio
+          ? h(
+              'span',
+              {
+                className: 'sl-ratio',
+                'data-tone': ratio.tone,
+                title: t('sidebar.ratio.title', { n: ratio.pct }),
+                'aria-label': t('sidebar.ratio.title', { n: ratio.pct }),
+              },
+              `${ratio.pct}%`
+            )
+          : null,
+        time ? h('span', { className: 'sl-time' }, time) : null
+      ),
+      h('div', { className: 'sl-line2', 'data-empty': line2.empty ? 'true' : 'false', title: line2.empty ? undefined : line2.text }, line2.text)
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'sl-more-btn',
+        'aria-label': t('sidebar.more'),
+        title: t('sidebar.more'),
+        'aria-haspopup': 'menu',
+        'aria-expanded': menuOpen ? 'true' : 'false',
+        onClick: (e) => {
+          e.stopPropagation();
+          setMenuId(menuOpen ? '' : session.id);
+        },
+      },
+      '⋯'
+    ),
+    menuOpen
+      ? h(
+          'div',
+          {
+            className: 'sl-menu',
+            role: 'menu',
+            onKeyDown: (e) => {
+              if (e.key === 'Escape') setMenuId('');
+            },
+          },
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'menuitem',
+              className: 'sl-menu-item',
+              onClick: () => {
+                setMenuId('');
+                navigate(session.id);
+              },
+            },
+            t('sidebar.menu.open')
+          ),
+          // Phase 2 slot (§4.7): "save to memory" — sbCanSaveToMemory is false in Phase 1.
+          canSave
+            ? h(
+                'button',
+                { type: 'button', role: 'menuitem', className: 'sl-menu-item', disabled: session.milestoneSaved === true },
+                session.milestoneSaved ? t('sidebar.menu.savedMemory') : t('sidebar.menu.saveMemory')
+              )
+            : null
+        )
+      : null,
+    notice && notice.id === session.id ? h('div', { className: 'sl-row-notice', role: 'status' }, notice.text) : null,
+    expanded ? h(SbDetail, { t, session, project, ctx }) : null
+  );
+}
+
+function SbRows({ t, sessions, projects, showProject, ctx }) {
+  return sessions.map((s) =>
+    h(SbRow, { key: s.id, t, session: s, project: projects.get(s.projectId) || null, showProject, ctx })
+  );
+}
+
+/* ---------------------------------------------------------------- sections */
+
+function SbSection({ id, title, collapsible, collapsed, onToggle, children }) {
+  return h(
+    'section',
+    { className: 'sl-sec', 'data-section': id },
+    collapsible
+      ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'sl-sec-head is-toggle',
+            'aria-expanded': collapsed ? 'false' : 'true',
+            onClick: onToggle,
+          },
+          h('span', null, title),
+          h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, collapsed ? '▸' : '▾')
+        )
+      : h('div', { className: 'sl-sec-head' }, title),
+    collapsed ? null : children
+  );
+}
+
+function SbCurrentView({ t, snapshot, ctx, goalOverride, onGoalSaved, collapsed, toggleCollapsed }) {
+  const [showAll, setShowAll] = sbUseState(false);
+  const projects = sbUseMemo(() => sbProjectsById(snapshot), [snapshot]);
+  const v = sbUseMemo(() => sbCurrentView(snapshot, ctx.currentSessionId), [snapshot, ctx.currentSessionId]);
+
+  if (!v.projectId) return h('div', { className: 'sl-empty' }, t('sidebar.empty.noProject'));
+
+  const project = v.project || { projectId: v.projectId, name: '', kind: '' };
+  let goal = project.goal || null;
+  if (goalOverride && goalOverride.projectId === v.projectId && !(snapshot.revision > goalOverride.baseRevision)) {
+    goal = goalOverride.goal;
+  }
+  const visibleRest = showAll ? v.rest : v.rest.slice(0, SB_LIST_LIMIT);
+  const hidden = v.rest.length - visibleRest.length;
+  const background = sbBackground(project, { settings: snapshot.settings, capabilities: snapshot.capabilities });
+
+  return h(
+    'div',
+    { className: 'sl-view', 'data-view': 'current', 'data-project-id': v.projectId },
+    v.unassigned ? null : h(SbGoal, { key: v.projectId, t, project, goal, callRpc: ctx.callRpc, onSaved: onGoalSaved }),
+    v.attention.length
+      ? h(
+          SbSection,
+          { id: 'attention', title: t('sidebar.section.attention', { n: v.attention.length }) },
+          h(SbRows, { t, sessions: v.attention, projects, showProject: false, ctx })
+        )
+      : null,
+    v.rest.length
+      ? h(
+          SbSection,
+          { id: 'sessions', title: t('sidebar.section.sessions', { n: v.rest.length }) },
+          h(SbRows, { t, sessions: visibleRest, projects, showProject: false, ctx }),
+          hidden > 0
+            ? h(
+                'button',
+                { type: 'button', className: 'sl-more-rows', onClick: () => setShowAll(true) },
+                sbPlural(t, 'sidebar.showEarlier', hidden)
+              )
+            : null
+        )
+      : null,
+    !v.attention.length && !v.rest.length ? h('div', { className: 'sl-empty' }, t('sidebar.empty.current')) : null,
+    background
+      ? h(
+          SbSection,
+          {
+            id: 'background',
+            title: t('sidebar.section.background', { n: background.items }),
+            collapsible: true,
+            collapsed: collapsed.background !== false,
+            onToggle: () => toggleCollapsed('background', collapsed.background === false),
+          },
+          h('div', { className: 'sl-bg-body' }, background.text, h('div', { className: 'sl-bg-src' }, t('sidebar.background.source')))
+        )
+      : null
+  );
+}
+
+function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
+  const projects = sbUseMemo(() => sbProjectsById(snapshot), [snapshot]);
+  const v = sbUseMemo(() => sbAllView(snapshot), [snapshot]);
+  const groups = [
+    ['attention', 'sidebar.section.attention', v.attention],
+    ['running', 'sidebar.section.running', v.running],
+    ['done', 'sidebar.section.recentDone', v.done],
+  ].filter(([, , list]) => list.length > 0);
+  if (!groups.length) return h('div', { className: 'sl-view', 'data-view': 'all' }, h('div', { className: 'sl-empty' }, t('sidebar.empty.all')));
+  return h(
+    'div',
+    { className: 'sl-view', 'data-view': 'all' },
+    groups.map(([id, key, list]) =>
+      h(
+        SbSection,
+        {
+          key: id,
+          id,
+          title: t(key, { n: list.length }),
+          collapsible: true,
+          collapsed: collapsed[id] === true,
+          onToggle: () => toggleCollapsed(id, !(collapsed[id] === true)),
+        },
+        h(SbRows, { t, sessions: list, projects, showProject: true, ctx })
+      )
+    )
+  );
+}
+
+/* -------------------------------------------------------------------- root */
+
+/**
+ * Sidebar body. `feedState` comes from the shared module-level feed (§5.1); everything
+ * the list shows is taken from `shown`, which stops following the feed while the list is
+ * hovered or focused (§4.5) and catches up 150 ms after both end.
+ */
+function SlateSidebar(props) {
+  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces } = props;
+  const currentSessionId = typeof sessionId === 'string' ? sessionId : '';
+
+  const hostById = typeof useSessions === 'function' ? useSessions((s) => s?.byId) : null;
+  const archivedRaw = typeof useWorkspaces === 'function' ? useWorkspaces((w) => w?.archivedSessionIds) : null;
+  const archived = sbUseMemo(() => sbToIdSet(archivedRaw), [archivedRaw]);
+
+  const [view, setViewState] = sbUseState(() => (sbReadStorage(SB_VIEW_KEY, 'current') === 'all' ? 'all' : 'current'));
+  const [collapsed, setCollapsed] = sbUseState(sbReadCollapsed);
+  const [shown, setShown] = sbUseState(() => feedState.snapshot);
+  const [rowNow, setRowNow] = sbUseState(() => Date.now());
+  const [headerNow, setHeaderNow] = sbUseState(() => Date.now());
+  const [expandedId, setExpandedId] = sbUseState('');
+  const [menuId, setMenuId] = sbUseState('');
+  const [notice, setNotice] = sbUseState(null);
+  const [refreshing, setRefreshing] = sbUseState(false);
+  const [refreshFailed, setRefreshFailed] = sbUseState(false);
+  const [goalOverride, setGoalOverride] = sbUseState(null);
+
+  const latestRef = sbUseRef(feedState.snapshot);
+  const frozenRef = sbUseRef(false);
+  const hoverRef = sbUseRef(false);
+  const focusRef = sbUseRef(false);
+  const releaseTimer = sbUseRef(null);
+  const bodyRef = sbUseRef(null);
+  latestRef.current = feedState.snapshot;
+
+  // Follow the feed unless frozen. Nothing shown yet means nothing to hold still.
+  const shownRef = sbUseRef(shown);
+  shownRef.current = shown;
+  sbUseEffect(() => {
+    if (!frozenRef.current || !shownRef.current) setShown(feedState.snapshot);
+  }, [feedState.snapshot]);
+
+  const clearRelease = () => {
+    if (releaseTimer.current !== null) {
+      clearTimeout(releaseTimer.current);
+      releaseTimer.current = null;
+    }
+  };
+  // `data-frozen` on the list mirrors the freeze for tests and debugging; it is set on the
+  // element directly so freezing itself never re-renders the list.
+  const markFrozen = (value) => {
+    frozenRef.current = value;
+    if (bodyRef.current) bodyRef.current.setAttribute('data-frozen', value ? 'true' : 'false');
+  };
+  const freeze = () => {
+    clearRelease();
+    markFrozen(true);
+  };
+  const focusInside = () => {
+    const el = bodyRef.current;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    return Boolean(el && active && el !== active && el.contains(active));
+  };
+  // Live pointer check: a missed pointerleave (content swapped under a still pointer) must
+  // not leave the list frozen, so the flags are re-read from the DOM before releasing.
+  const hoverInside = () => {
+    const el = bodyRef.current;
+    try {
+      return Boolean(el && el.matches(':hover'));
+    } catch {
+      return hoverRef.current;
+    }
+  };
+  const scheduleRelease = () => {
+    clearRelease();
+    releaseTimer.current = setTimeout(() => {
+      releaseTimer.current = null;
+      focusRef.current = focusInside();
+      hoverRef.current = hoverInside();
+      if (hoverRef.current || focusRef.current) return;
+      markFrozen(false);
+      setShown(latestRef.current);
+      setRowNow(Date.now());
+    }, SB_FREEZE_RELEASE_MS);
+  };
+  sbUseEffect(() => clearRelease, []);
+
+  // Watchdog: a focused element that unmounts (e.g. the goal input after saving) fires no
+  // blur in every engine, and a pointerleave can be missed; re-check every 500 ms so the
+  // list never stays frozen with nothing hovered or focused.
+  sbUseEffect(() => {
+    const id = setInterval(() => {
+      if (frozenRef.current && releaseTimer.current === null && !hoverInside() && !focusInside()) {
+        hoverRef.current = false;
+        focusRef.current = false;
+        scheduleRelease();
+      }
+    }, 500);
+    return () => clearInterval(id);
+  }, []);
+
+  // Clocks: header text always ticks; row times only tick while not frozen (§4.5).
+  sbUseEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now();
+      setHeaderNow(now);
+      if (!frozenRef.current) setRowNow(now);
+    }, SB_TICK_MS);
+    return () => clearInterval(id);
+  }, []);
+
+  sbUseEffect(() => {
+    if (!notice) return undefined;
+    const id = setTimeout(() => setNotice(null), SB_NOTICE_MS);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  sbUseEffect(() => {
+    if (!refreshFailed) return undefined;
+    const id = setTimeout(() => setRefreshFailed(false), SB_REFRESH_ERROR_MS);
+    return () => clearTimeout(id);
+  }, [refreshFailed]);
+
+  // Close the overflow menu on any outside click.
+  sbUseEffect(() => {
+    if (!menuId) return undefined;
+    const onDown = (e) => {
+      const wrap = e.target && typeof e.target.closest === 'function' ? e.target.closest('.sl-row-wrap') : null;
+      if (!wrap || wrap.getAttribute('data-session-id') !== menuId) setMenuId('');
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [menuId]);
+
+  const setView = (next) => {
+    setViewState(next);
+    setExpandedId('');
+    setMenuId('');
+    sbWriteStorage(SB_VIEW_KEY, next);
+  };
+
+  const toggleCollapsed = (id, value) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: value };
+      sbWriteStorage(SB_COLLAPSED_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const onRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshFailed(false);
+    try {
+      await callRpc('refresh', {});
+      if (feed && typeof feed.refreshNow === 'function') await feed.refreshNow();
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  // FR-12: archived / deleted sessions get an in-place notice instead of a jump.
+  const navigate = sbUseCallback(
+    (id, opts = {}) => {
+      if (!id) return;
+      if (!opts.force) {
+        if (archived.has(id)) {
+          setNotice({ id, text: t('sidebar.nav.archived') });
+          return;
+        }
+        if (hostById && typeof hostById === 'object' && Object.keys(hostById).length > 0 && !hostById[id]) {
+          setNotice({ id, text: t('sidebar.nav.missing') });
+          return;
+        }
+      }
+      try {
+        openSession(id);
+      } catch {
+        setNotice({ id, text: t('sidebar.nav.failed') });
+      }
+    },
+    [archived, hostById, openSession, t]
+  );
+
+  const snapshot = shown;
+  const protocol = sbProtocol();
+  const ctx = {
+    callRpc,
+    navigate,
+    expandedId,
+    setExpandedId,
+    menuId,
+    setMenuId,
+    notice,
+    rowNow,
+    currentSessionId,
+    settings: snapshot?.settings || {},
+    capabilities: snapshot?.capabilities || {},
+    now: rowNow,
+    canFix: (s) => sbCanFix(s, { protocol, capabilities: snapshot?.capabilities }),
+    canDispatch: (s) => sbCanDispatch(s, { protocol, capabilities: snapshot?.capabilities }),
+  };
+
+  const onGoalSaved = (projectId, goal) => {
+    setGoalOverride({ projectId, goal, baseRevision: Number(latestRef.current?.revision) || 0 });
+  };
+
+  let body;
+  if (!snapshot) {
+    body = h('div', { className: 'sl-empty' }, feedState.failures >= 2 ? t('shell.unavailable') : t('shell.loading'));
+  } else if (view === 'all') {
+    body = h(SbAllView, { t, snapshot, ctx, collapsed, toggleCollapsed });
+  } else {
+    body = h(SbCurrentView, { t, snapshot, ctx, goalOverride, onGoalSaved, collapsed, toggleCollapsed });
+  }
+
+  return h(
+    'div',
+    {
+      className: 'slate-root',
+      'data-slate-shell': 'projects',
+      'data-slate-session': currentSessionId,
+      'data-slate-locale': locale,
+      lang: locale,
+    },
+    h(SbHeader, {
+      t,
+      view,
+      setView,
+      snapshot: feedState.snapshot,
+      failures: feedState.failures,
+      headerNow,
+      refreshing,
+      refreshFailed,
+      onRefresh,
+    }),
+    h(
+      'div',
+      {
+        ref: bodyRef,
+        className: 'sl-body',
+        'data-frozen-scope': 'true',
+        onPointerEnter: () => {
+          hoverRef.current = true;
+          freeze();
+        },
+        onPointerLeave: () => {
+          hoverRef.current = false;
+          if (!focusRef.current) scheduleRelease();
+        },
+        onFocus: () => {
+          focusRef.current = true;
+          freeze();
+        },
+        onBlur: (e) => {
+          const next = e.relatedTarget;
+          if (next && bodyRef.current && bodyRef.current.contains(next)) return;
+          focusRef.current = false;
+          if (!hoverRef.current) scheduleRelease();
+        },
+      },
+      body
+    )
+  );
+}
     const SLATE_M4 = (() => {
       const DOCK_CSS = "/* DSH-Slate Composer Dock (SPEC §4.8), S1 glyph (§4.10) and settings page (§4.9).\n   Host tokens only. The two ice-blue values appear only in `.slate-glyph.is-success`\n   (gate X5 / X10). Theme selector follows DSH-Mem0: body[data-ds-dark-theme]. */\n\n.slate-dock-wrap { position: relative; display: inline-flex; max-width: 100%; }\n.slate-dock { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; line-height: 1.5; padding: 0 2px; cursor: pointer; white-space: nowrap; max-width: 100%; }\n.slate-dock:hover { color: var(--dsw-alias-label-secondary); }\n.slate-dock:focus-visible { outline: 1px solid var(--dsw-alias-border-l3); outline-offset: 1px; border-radius: 4px; }\n.slate-glyph { width: 18px; height: 18px; flex: none; color: currentColor; overflow: visible; transition: color .25s ease, filter .25s ease; }\nbody[data-ds-dark-theme] .slate-glyph.is-success { color: #7dd3fc; filter: drop-shadow(0 0 2px color-mix(in srgb, #7dd3fc 65%, transparent)); }\nbody:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; }\n.slate-glyph.is-success { animation: slate-flash 1.2s ease-out 1; }\n.slate-glyph.is-running .slate-pulse { animation: slate-pulse 2.4s ease-in-out infinite; }\n.slate-glyph.is-unavailable { color: var(--dsw-alias-label-quaternary); }\n.slate-dock-text { overflow: hidden; text-overflow: ellipsis; animation: slate-fade .25s ease; }\n@keyframes slate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }\n@keyframes slate-flash { 0% { opacity: .35; } 35% { opacity: 1; } 60% { opacity: .55; } 100% { opacity: 1; } }\n@keyframes slate-fade { from { opacity: .25; } to { opacity: 1; } }\n@media (prefers-reduced-motion: reduce) {\n  .slate-dock-text, .slate-glyph, .slate-glyph .slate-pulse, .slate-glyph.is-success, .slate-glyph.is-running .slate-pulse { animation: none; transition: none; }\n}\n.slate-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }\n\n/* Hover card: same box as .strata-dock-card, opens upwards, 8px transparent bridge. */\n.slate-dock-card { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 60; box-sizing: border-box; width: max-content; min-width: 240px; max-width: min(380px, 90vw); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 20px rgba(0, 0, 0, .14); padding: 8px 10px; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); white-space: normal; text-align: left; display: none; flex-direction: column; gap: 2px; }\n.slate-dock-card::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }\n.slate-dock-wrap:hover .slate-dock-card, .slate-dock-wrap:focus-within .slate-dock-card { display: flex; }\n.slate-dock-card-title { font-weight: 600; color: var(--dsw-alias-label-primary); }\n.slate-dock-card-lead { color: var(--dsw-alias-label-primary); margin-bottom: 2px; overflow-wrap: anywhere; }\n.slate-dock-card-line { color: var(--dsw-alias-label-secondary); }\n.slate-dock-card-recent { display: flex; flex-direction: column; gap: 1px; padding: 3px 0; margin: 2px 0; border-top: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1); }\n.slate-dock-card-attention { display: flex; flex-direction: column; gap: 1px; }\n.slate-dock-card-item { display: block; max-width: 100%; border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-dock-card-item:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }\n.slate-dock-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }\n.slate-dock-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); cursor: pointer; text-decoration: underline; }\n.slate-dock-link:hover { color: var(--dsw-alias-label-primary); }\n\n/* Tab title glyph (18px, monochrome). */\n.slate-tab-glyph { width: 18px; height: 18px; flex: none; display: block; color: currentColor; }\n\n/* ---- Settings page (§4.9.1): same layout as the Strata page, graphite only. ---- */\n.slate-page { display: flex; flex-direction: column; gap: 14px; max-width: 820px; padding: 2px 0 18px; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }\n.slate-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; }\n.slate-sub { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 12px; }\n.slate-card { border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }\n.slate-card-title { font-size: 13px; font-weight: 600; margin: 0; }\n.slate-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.slate-label { font-size: 12px; color: var(--dsw-alias-label-secondary); font-weight: 500; }\n.slate-segments { display: grid; grid-template-columns: repeat(var(--slate-segments, 3), minmax(0, 1fr)); gap: 8px; }\n.slate-segment { border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: transparent; color: var(--dsw-alias-label-secondary); padding: 7px 8px; font: inherit; font-size: 12px; cursor: pointer; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-segment:hover { background: var(--dsw-alias-bg-layer-2); }\n.slate-segment[data-active=\"true\"] { border-color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-weight: 600; }\n.slate-segment:disabled { opacity: .5; cursor: default; }\n.slate-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); margin: 0; }\n.slate-toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }\n.slate-toggle-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }\n.slate-toggle-label { font-size: 12px; font-weight: 500; }\n.slate-toggle { position: relative; flex: 0 0 auto; width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-3); padding: 0; cursor: pointer; }\n.slate-toggle span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); transition: left .12s; }\n.slate-toggle[data-on=\"true\"] { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }\n.slate-toggle[data-on=\"true\"] span { left: 16px; background: var(--dsw-alias-bg-layer-1); }\n.slate-toggle:disabled { opacity: .5; cursor: default; }\n@media (prefers-reduced-motion: reduce) { .slate-toggle span { transition: none; } }\n.slate-legacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.slate-legacy-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.slate-primary, .slate-secondary { border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }\n.slate-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); }\n.slate-secondary { background: transparent; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l2); }\n.slate-primary:disabled, .slate-secondary:disabled { opacity: .5; cursor: default; }\n.slate-ok { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.slate-error { color: var(--dsw-alias-state-error); font-size: 12px; margin: 0; }\n";
       /**
