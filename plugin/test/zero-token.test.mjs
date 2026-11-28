@@ -204,3 +204,29 @@ test('config: the Client never reads configForms outside the settings page (§4.
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   assert.match(page, /ctx\.inject\(\['configForms'\]/);
 });
+
+test('config: hot reload listens on the plugin\'s own ctx (the loader never emits on the connection child)', () => {
+  let current = { refreshSeconds: 60 };
+  const volatile = { get: () => current };
+  const rootHandlers = new Map();
+  const childHandlers = new Map();
+  const disposed = [];
+  const conn = {
+    on(name, fn) { childHandlers.set(name, fn); return () => {}; },
+    effect(fn) { const dispose = fn(); disposed.push(dispose); return dispose; },
+    connection: { fetch: { register() { return () => {}; } } },
+  };
+  const root = {
+    on(name, fn) { rootHandlers.set(name, fn); return () => rootHandlers.delete(name); },
+    inject: (_deps, cb) => cb(conn),
+  };
+  const plugin = new DshSlate(root, volatile);
+  assert.equal(childHandlers.has('loader/volatile-update'), false, 'not on the inject child');
+  assert.equal(typeof rootHandlers.get('loader/volatile-update'), 'function', 'on the root ctx');
+  current = { refreshSeconds: 10, dockDetails: true };
+  rootHandlers.get('loader/volatile-update')([[]]);
+  assert.equal(plugin.settings.refreshSeconds, 10);
+  assert.equal(plugin.settings.dockDetails, true);
+  disposed.forEach((dispose) => dispose?.());
+  assert.equal(rootHandlers.has('loader/volatile-update'), false, 'listener goes away with the connection child');
+});
