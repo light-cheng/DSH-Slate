@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zh from '../src/i18n/zh.js';
 import en from '../src/i18n/en.js';
@@ -85,13 +85,53 @@ assert.ok(builtClient.includes('window.__ModuleLoader__.load'), 'client bundle m
 assert.ok(builtClient.includes('ICON_DARK_DATA_URL'), 'client bundle must embed ICON_DARK_DATA_URL');
 assert.ok(builtClient.includes('ICON_LIGHT_DATA_URL'), 'client bundle must embed ICON_LIGHT_DATA_URL');
 assert.ok(builtClient.includes('SLATE_I18N'), 'client bundle must embed SLATE_I18N');
-assert.ok(builtClient.includes('SLATE_EXPORT'), 'client bundle must embed SLATE_EXPORT');
 assert.ok(builtClient.includes('data:image/png;base64,'), 'client bundle must embed PNG data URLs');
 new Function('window', builtClient);
 
 const css = await readFile(join(root, 'src', 'styles.css'), 'utf8');
 assert.equal(/#(?:338a65|4e745d|4176e6|5268c7|f5f1e9)/i.test(css), false, 'styles.css must not retain prototype green, blue, or paper colors');
-assert.equal(/word-break\s*:\s*break-all/i.test(css), false, 'styles.css must not use word-break: break-all (use overflow-wrap: break-word; word-break: normal)');
+
+// SPEC §4.12 static anti-regression gates. Scope: index.js, src/, lib/ (incl. the built
+// client), locale/. X5, X7, X8 and the runtime halves land with M3/M4 (test:ui-stress).
+async function listFiles(rel) {
+  const out = [];
+  for (const ent of await readdir(join(root, rel), { withFileTypes: true })) {
+    const childRel = join(rel, ent.name);
+    if (ent.isDirectory()) out.push(...(await listFiles(childRel)));
+    else if (/\.(?:m?js|css|json)$/.test(ent.name)) out.push(childRel);
+  }
+  return out;
+}
+const gateFiles = ['index.js', ...(await listFiles('src')), ...(await listFiles('lib')), ...(await listFiles('locale'))];
+const gateSources = await Promise.all(gateFiles.map(async (rel) => [rel, await readFile(join(root, rel), 'utf8')]));
+const gateFailures = [];
+for (const [rel, text] of gateSources) {
+  // X1: retired tool names
+  if (/project_progress_(?:report|get)/.test(text)) gateFailures.push(`X1 ${rel}: retired tool name`);
+  // X2: tool / system-prompt registration, prompt assembly hooks, followups
+  if (/tools\.register|systemPrompt|system-prompt\/assemble|agent\.followup/.test(text)) gateFailures.push(`X2 ${rel}: tools / systemPrompt / assemble / followup`);
+  // X3: session/prompt only in src/dispatch.js (the built client must not contain it either)
+  if (text.includes('session/prompt') && relative('.', rel) !== join('src', 'dispatch.js')) gateFailures.push(`X3 ${rel}: session/prompt outside src/dispatch.js`);
+  // X6: word-break: break-all
+  if (/word-break\s*:\s*break-all/i.test(text)) gateFailures.push(`X6 ${rel}: word-break: break-all`);
+}
+// X4 (dictionary part): banned UI words in zh/en dictionaries and locale metadata.
+// M4: add the one settings-page note key that may say "Token" to X4_TOKEN_ALLOWED_KEYS.
+const X4_TOKEN_ALLOWED_KEYS = new Set();
+const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
+const x4Entries = [
+  ...Object.entries(zh).map(([k, v]) => [`zh:${k}`, k, v]),
+  ...Object.entries(en).map(([k, v]) => [`en:${k}`, k, v]),
+];
+for (const localeRel of ['locale/en.json', 'locale/zh.json']) {
+  const meta = JSON.parse(await readFile(join(root, localeRel), 'utf8')).meta || {};
+  for (const [k, v] of Object.entries(meta)) x4Entries.push([`${localeRel}:${k}`, `meta.${k}`, String(v)]);
+}
+for (const [label, key, value] of x4Entries) {
+  for (const re of X4_BANNED) if (re.test(value)) gateFailures.push(`X4 ${label}: matches ${re}`);
+  if (/Token/i.test(value) && !X4_TOKEN_ALLOWED_KEYS.has(key)) gateFailures.push(`X4 ${label}: mentions Token`);
+}
+assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFailures.join('\n')}`);
 
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))
@@ -108,4 +148,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), monochrome check, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X6 over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

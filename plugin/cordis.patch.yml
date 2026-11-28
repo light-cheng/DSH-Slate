@@ -1,3 +1,11 @@
 - insert:
     - id: dsh-slate
       name: '@lightcheng/dsh-slate'
+      config:
+        refreshSeconds: 60
+        recentDoneHours: 24
+        dockEnabled: true
+        dockDetails: false
+        showContextLevel: true
+        showProjectBackground: true
+        offerSaveToMemory: true

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Slate Project Progress",
-    "description": "Workspace-isolated project progress panel in the DSH right sidebar: automatic session reporting, shell-verified checks, manual overrides, and zero-token workspace hints.",
+    "title": "Slate Projects",
+    "description": "See session status across your workspaces in the DSH right sidebar: what needs you, what is running, and what just finished, grouped by project.",
     "detail": "docs/plugin-page.en.md"
   }
 }

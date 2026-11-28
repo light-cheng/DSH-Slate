@@ -1,440 +1,267 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { applySessionReport, buildProjectView, updateGoal } from '../src/domain.js';
 import {
-  NO_WATCH_POLL_MS,
-  WATCH_FALLBACK_POLL_MS,
-  createProjectStore,
+  acquireFileLock,
+  canonicalizeWorkspacePath,
+  createSlateStore,
+  GOAL_CRITERIA_MAX,
+  GOAL_TEXT_MAX,
+  SESSIONS_CACHE_MAX_BYTES,
+  STATE_SCHEMA_VERSION,
   workspaceKey,
 } from '../src/store.js';
 
 const PLUGIN_ROOT = resolve(import.meta.dirname, '..');
+const PID_A = 'p0123456789abcdef';
+const PID_B = 'pfedcba9876543210';
 
-test('FR-01 & restart recovery: isolates distinct workspaces and canonicalizes symlinks', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-store-'));
+async function withTemp(prefix, fn) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
   try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const wsA = join(tempRoot, 'ws-alpha');
-    const wsB = join(tempRoot, 'ws-beta');
-    const wsALink = join(tempRoot, 'ws-alpha-link');
-    await mkdir(wsA, { recursive: true });
-    await mkdir(wsB, { recursive: true });
-    await symlink(wsA, wsALink);
-
-    const store1 = createProjectStore({ dshHome });
-    await store1.mutate(wsA, (current, helpers) =>
-      applySessionReport(
-        current,
-        {
-          projectGoal: 'Alpha 目标',
-          task: 'Alpha 任务',
-          workStatus: 'in_progress',
-          progressEstimate: 30,
-          nextDeliverable: 'Alpha 下一步',
-          summary: 'Alpha 启动',
-        },
-        { sessionId: 'session-alpha001', workspacePath: helpers.workspacePath, now: helpers.now }
-      )
-    );
-
-    await store1.mutate(wsB, (current, helpers) =>
-      applySessionReport(
-        current,
-        {
-          projectGoal: 'Beta 目标',
-          task: 'Beta 任务',
-          workStatus: 'done',
-          progressEstimate: 100,
-          nextDeliverable: 'Beta 交付',
-          summary: 'Beta 完成',
-        },
-        { sessionId: 'session-beta0001', workspacePath: helpers.workspacePath, now: helpers.now }
-      )
-    );
-
-    // Fresh store instance (simulates DSH restart) + symlinked path reads Alpha, never Beta
-    const store2 = createProjectStore({ dshHome });
-    const viewALink = buildProjectView(await store2.read(wsALink));
-    const viewB = buildProjectView(await store2.read(wsB));
-
-    assert.equal(viewALink.goal, 'Alpha 目标');
-    assert.equal(viewALink.tasks.length, 1);
-    assert.equal(viewALink.tasks[0].title, 'Alpha 任务');
-
-    assert.equal(viewB.goal, 'Beta 目标');
-    assert.equal(viewB.tasks.length, 1);
-    assert.equal(viewB.tasks[0].title, 'Beta 任务');
-
-    // Controlled output spill keeps artifact inside DSH_HOME/storages/dsh-slate/outputs
-    const huge = 'line\n'.repeat(20000);
-    const ref = await store2.writeOutputArtifact(wsA, '../evil/check:1', huge);
-    assert.match(ref, /^outputs\/[0-9a-f]+\/evil_check_1\.txt$/);
+    return await fn(root);
   } finally {
-    await rm(tempRoot, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   }
+}
+
+function runNode(file, args) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [file, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => { stdout += c.toString(); });
+    child.stderr.on('data', (c) => { stderr += c.toString(); });
+    child.on('exit', (code) => (code === 0 ? resolvePromise(stdout) : rejectPromise(new Error(`exit ${code}: ${stderr}`))));
+  });
+}
+
+test('v3 layout: state under v3/state/projects, known-projects and cache paths; legacy dir untouched', async () => {
+  await withTemp('dsh-slate-v3-layout-', async (root) => {
+    const dshHome = join(root, 'home');
+    const store = createSlateStore({ dshHome });
+    const base = join(dshHome, 'storages', 'dsh-slate');
+    assert.equal(store.paths.root, base);
+    assert.equal(store.paths.projectsDir, join(base, 'v3', 'state', 'projects'));
+    assert.equal(store.paths.knownProjectsPath, join(base, 'v3', 'state', 'known-projects.json'));
+    assert.equal(store.paths.sessionsCachePath, join(base, 'v3', 'cache', 'sessions.json'));
+    assert.equal(store.paths.legacyProjectsDir, join(base, 'projects'));
+
+    assert.equal(await store.readProject(PID_A), null);
+    const saved = await store.setGoal(PID_A, { text: '  发布 0.2.0  ', criteria: ['verify 全绿', '', '  pack 干净 '] }, { name: 'dsh-slate', kind: 'git' });
+    assert.equal(saved.schemaVersion, STATE_SCHEMA_VERSION);
+    assert.equal(saved.projectId, PID_A);
+    assert.equal(saved.name, 'dsh-slate');
+    assert.equal(saved.kind, 'git');
+    assert.equal(saved.revision, 1);
+    assert.deepEqual(saved.goal.criteria, ['verify 全绿', 'pack 干净']);
+    assert.equal(saved.goal.text, '发布 0.2.0');
+    assert.equal(saved.goal.source, 'user');
+    assert.ok(saved.createdAt && saved.updatedAt);
+
+    const disk = JSON.parse(await readFile(join(store.paths.projectsDir, `${PID_A}.json`), 'utf8'));
+    assert.equal(disk.revision, 1);
+    assert.equal((await store.readProject(PID_A)).goal.text, '发布 0.2.0');
+
+    // No temp or lock files left behind; nothing written outside v3/
+    assert.deepEqual((await readdir(store.paths.projectsDir)).sort(), [`${PID_A}.json`]);
+    assert.deepEqual((await readdir(base)).sort(), ['v3']);
+
+    const cleared = await store.clearGoal(PID_A, { expectedRevision: 1 });
+    assert.equal(cleared.goal, null);
+    assert.equal(cleared.revision, 2);
+    assert.equal(cleared.createdAt, saved.createdAt);
+  });
 });
 
-test('AC-06: 6 concurrent child processes mutating the same workspace lose zero updates', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-conc-'));
-  try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const ws = join(tempRoot, 'shared-ws');
-    await mkdir(ws, { recursive: true });
+test('goal input is bounded (text ≤ 120, ≤ 10 criteria of ≤ 120) and invalid ids / empty text are rejected', async () => {
+  await withTemp('dsh-slate-v3-bounds-', async (root) => {
+    const store = createSlateStore({ dshHome: root });
+    const saved = await store.setGoal(PID_A, {
+      text: 'x'.repeat(300),
+      criteria: Array.from({ length: 15 }, (_, i) => `${i}`.padEnd(200, 'y')),
+    });
+    assert.equal(saved.goal.text.length, GOAL_TEXT_MAX);
+    assert.equal(saved.goal.criteria.length, GOAL_CRITERIA_MAX);
+    assert.ok(saved.goal.criteria.every((c) => c.length <= 120));
 
-    const workerScript = `
-      import { createProjectStore } from ${JSON.stringify(pathToFileURL(join(PLUGIN_ROOT, 'src', 'store.js')).href)};
-      import { applySessionReport } from ${JSON.stringify(pathToFileURL(join(PLUGIN_ROOT, 'src', 'domain.js')).href)};
-      const [dshHome, ws, idx] = process.argv.slice(2);
-      const store = createProjectStore({ dshHome });
-      await store.mutate(ws, (current, helpers) =>
-        applySessionReport(
-          current,
-          {
-            projectGoal: '并发项目',
-            task: '并发任务 ' + idx,
-            workStatus: 'done',
-            progressEstimate: 100,
-            nextDeliverable: '产物 ' + idx,
-            summary: '子进程 ' + idx + ' 完成',
-            issues: [{ id: 'iss-' + idx, severity: 'P2', title: '问题 ' + idx, detail: '明细 ' + idx }],
-          },
-          { sessionId: 'session-worker-' + idx, workspacePath: helpers.workspacePath, now: helpers.now }
-        )
-      );
-    `;
-
-    const workerFile = join(tempRoot, 'worker.mjs');
-    await writeFile(workerFile, workerScript, 'utf8');
-
-    const workers = Array.from({ length: 6 }, (_, i) =>
-      new Promise((resolvePromise, rejectPromise) => {
-        const child = spawn(
-          process.execPath,
-          [workerFile, dshHome, ws, String(i + 1)],
-          { stdio: ['ignore', 'pipe', 'pipe'] }
-        );
-        let stderr = '';
-        child.stderr.on('data', (chunk) => {
-          stderr += chunk.toString();
-        });
-        child.on('exit', (code) => {
-          if (code === 0) resolvePromise();
-          else rejectPromise(new Error(`Worker ${i + 1} exited with ${code}: ${stderr}`));
-        });
-      })
-    );
-
-    await Promise.all(workers);
-
-    const store = createProjectStore({ dshHome });
-    const finalProject = await store.read(ws);
-    assert.equal(finalProject.revision, 6);
-    assert.equal(finalProject.tasks.length, 6);
-    assert.equal(finalProject.issues.length, 6);
-    assert.equal(finalProject.reportEvents.length, 6);
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+    await assert.rejects(() => store.setGoal(PID_A, { text: '   ' }), { code: 'slate/invalid-params' });
+    await assert.rejects(() => store.readProject('../../etc/passwd'), { code: 'slate/invalid-project' });
+    await assert.rejects(() => store.setGoal('p123', { text: 'a' }), { code: 'slate/invalid-project' });
+    assert.equal(await store.clearGoal(PID_B), null, 'clearing a missing project writes nothing');
+    await assert.rejects(() => readFile(join(store.paths.projectsDir, `${PID_B}.json`)), { code: 'ENOENT' });
+  });
 });
 
-test('store.mutate errors reject cleanly without unhandledRejection and keep queue healthy', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-reject-'));
-  const unhandled = [];
-  const onUnhandled = (reason) => unhandled.push(reason);
-  process.on('unhandledRejection', onUnhandled);
-  try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const ws = join(tempRoot, 'ws-reject');
-    await mkdir(ws, { recursive: true });
-    const store = createProjectStore({ dshHome });
+test('AC-09: revision optimistic check — concurrent setGoal with the same revision: exactly one wins, the other gets slate/conflict', async () => {
+  await withTemp('dsh-slate-v3-conflict-', async (root) => {
+    const store = createSlateStore({ dshHome: root });
+    await store.setGoal(PID_A, { text: 'base' });
 
-    await assert.rejects(
-      () => store.mutate(ws, () => {
-        throw new Error('simulated failure');
-      }),
-      /simulated failure/
-    );
+    const results = await Promise.allSettled([
+      store.setGoal(PID_A, { text: 'window A' }, { expectedRevision: 1 }),
+      store.setGoal(PID_A, { text: 'window B' }, { expectedRevision: 1 }),
+    ]);
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    const bad = results.filter((r) => r.status === 'rejected');
+    assert.equal(ok.length, 1);
+    assert.equal(bad.length, 1);
+    assert.equal(bad[0].reason.code, 'slate/conflict');
+    assert.equal(bad[0].reason.currentRevision, 2);
+    const final = await store.readProject(PID_A);
+    assert.equal(final.revision, 2);
+    assert.equal(final.goal.text, ok[0].value.goal.text);
 
-    await store.mutate(ws, (current, helpers) =>
-      applySessionReport(
-        current,
-        {
-          projectGoal: '错误恢复后仍可正常写入',
-          task: '恢复写入任务',
-          workStatus: 'done',
-          progressEstimate: 100,
-          nextDeliverable: '已恢复',
-          summary: '队列健康',
-        },
-        { sessionId: 'session-recover-1', workspacePath: helpers.workspacePath, now: helpers.now }
-      )
-    );
+    // A missing state counts as revision 0
+    await assert.rejects(() => store.setGoal(PID_B, { text: 'x' }, { expectedRevision: 3 }), { code: 'slate/conflict' });
+    assert.equal((await store.setGoal(PID_B, { text: 'x' }, { expectedRevision: 0 })).revision, 1);
 
-    await new Promise((done) => setTimeout(done, 20));
-    assert.equal(unhandled.length, 0);
-    const persisted = await store.read(ws);
-    assert.equal(persisted.tasks.length, 1);
-    assert.equal(persisted.tasks[0].title, '恢复写入任务');
-  } finally {
-    process.off('unhandledRejection', onUnhandled);
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+    // A fresh store instance (restart) still sees the goal
+    assert.equal((await createSlateStore({ dshHome: root }).readProject(PID_A)).goal.text, final.goal.text);
+  });
 });
 
-test('FR-11 & AC-10: readOutputArtifact reads normal/truncated outputs and rejects traversal, cross-workspace, and symlink escapes', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-output-read-'));
-  try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const wsA = join(tempRoot, 'ws-alpha');
-    const wsB = join(tempRoot, 'ws-beta');
-    await mkdir(wsA, { recursive: true });
-    await mkdir(wsB, { recursive: true });
+test('AC-09: 64 concurrent writes across 8 processes plus 20 in-process writes lose nothing', async () => {
+  await withTemp('dsh-slate-v3-conc-', async (root) => {
+    const dshHome = join(root, 'home');
+    const storeUrl = pathToFileURL(join(PLUGIN_ROOT, 'src', 'store.js')).href;
+    const workerFile = join(root, 'worker.mjs');
+    await writeFile(workerFile, `
+      import { createSlateStore } from ${JSON.stringify(storeUrl)};
+      const [dshHome, worker, count, projectId] = process.argv.slice(2);
+      const store = createSlateStore({ dshHome });
+      const jobs = [];
+      for (let i = 0; i < Number(count); i++) {
+        const id = 'p' + (Number(worker) * 1000 + i).toString(16).padStart(16, '0');
+        jobs.push(store.mutateKnownProjects((cur) => ({ ...cur, projects: { ...cur.projects, [id]: { name: 'w' + worker + '-' + i, kind: 'git', aliases: [] } } })));
+        jobs.push(store.mutateProject(projectId, (cur) => ({ ...(cur || {}), name: 'shared' })));
+      }
+      await Promise.all(jobs);
+    `, 'utf8');
 
-    const store = createProjectStore({ dshHome });
-    const canonicalA = store.canonicalizeWorkspacePath(wsA);
-    const keyA = workspaceKey(canonicalA);
+    const WORKERS = 8;
+    const PER = 8;
+    const store = createSlateStore({ dshHome });
+    const local = Array.from({ length: 20 }, (_, i) => {
+      const id = `p${(900000 + i).toString(16).padStart(16, '0')}`;
+      return store.mutateKnownProjects((cur) => ({ ...cur, projects: { ...cur.projects, [id]: { name: `local-${i}`, kind: 'cwd', aliases: [] } } }));
+    });
+    await Promise.all([
+      ...Array.from({ length: WORKERS }, (_, w) => runNode(workerFile, [dshHome, String(w + 1), String(PER), PID_A])),
+      ...local,
+    ]);
 
-    // 1. Normal output read
-    const normalRef = await store.writeOutputArtifact(wsA, 'chk-normal', 'PASS 12/12 tests\n');
-    const normalRead = await store.readOutputArtifact(wsA, normalRef);
-    assert.equal(normalRead.content, 'PASS 12/12 tests\n');
-    assert.equal(normalRead.bytes, Buffer.byteLength('PASS 12/12 tests\n', 'utf8'));
-    assert.equal(normalRead.truncated, false);
-    assert.equal(normalRead.fileName, 'chk-normal.txt');
+    const known = await store.readKnownProjects();
+    assert.equal(Object.keys(known.projects).length, WORKERS * PER + 20);
+    assert.equal(known.revision, WORKERS * PER + 20);
+    const project = await store.readProject(PID_A);
+    assert.equal(project.revision, WORKERS * PER, 'every locked project write landed exactly once');
+    const leftovers = (await readdir(store.paths.stateDir)).filter((n) => n.endsWith('.tmp') || n.endsWith('.lock'));
+    assert.deepEqual(leftovers, []);
+  });
+});
 
-    // 2. >64KiB output triggers truncation marker & truncated: true
-    const hugeBody = '0123456789abcdef\n'.repeat(6000);
-    const hugeRef = await store.writeOutputArtifact(wsA, 'chk-huge', hugeBody);
-    const hugeRead = await store.readOutputArtifact(wsA, hugeRef);
-    assert.equal(hugeRead.truncated, true);
-    assert.equal(hugeRead.fileName, 'chk-huge.txt');
-    assert.ok(hugeRead.bytes > 64 * 1024);
-    assert.match(hugeRead.content, /\.\.\.\[truncated at 64KiB\]/);
+test('cross-process revision conflict: a stale writer in another process gets slate/conflict', async () => {
+  await withTemp('dsh-slate-v3-xconflict-', async (root) => {
+    const store = createSlateStore({ dshHome: root });
+    await store.setGoal(PID_A, { text: 'v1' });
+    const workerFile = join(root, 'stale.mjs');
+    await writeFile(workerFile, `
+      import { createSlateStore } from ${JSON.stringify(pathToFileURL(join(PLUGIN_ROOT, 'src', 'store.js')).href)};
+      const store = createSlateStore({ dshHome: process.argv[2] });
+      try { await store.setGoal(${JSON.stringify(PID_A)}, { text: 'stale' }, { expectedRevision: 1 }); console.log('ok'); }
+      catch (e) { console.log(e.code); }
+    `, 'utf8');
+    await store.setGoal(PID_A, { text: 'v2' }, { expectedRevision: 1 });
+    assert.equal((await runNode(workerFile, [root])).trim(), 'slate/conflict');
+    assert.equal((await store.readProject(PID_A)).goal.text, 'v2');
+  });
+});
 
-    // 3. Missing file inside valid workspace outputs dir -> slate/output-not-found
-    await assert.rejects(
-      () => store.readOutputArtifact(wsA, `outputs/${keyA}/does-not-exist.txt`),
-      (err) => err?.code === 'slate/output-not-found'
-    );
+test('lock: stale lock of a dead pid is evicted; updater errors reject cleanly and the queue stays healthy', async () => {
+  await withTemp('dsh-slate-v3-lock-', async (root) => {
+    const store = createSlateStore({ dshHome: root });
+    await mkdir(store.paths.projectsDir, { recursive: true });
+    await writeFile(join(store.paths.projectsDir, `${PID_A}.lock`), JSON.stringify({ pid: 999999, ts: Date.now() }));
+    const started = Date.now();
+    await store.setGoal(PID_A, { text: 'after stale lock' });
+    assert.ok(Date.now() - started < 5000);
 
-    // 4. Traversal, absolute paths, nested paths, and cross-workspace refs -> slate/invalid-output-ref
-    const otherRef = await store.writeOutputArtifact(wsB, 'chk-beta', 'secret beta output');
-    const forbiddenRefs = [
-      '../secret.txt',
-      `outputs/${keyA}/../secret.txt`,
-      `outputs/${keyA}/sub/nested.txt`,
-      '/etc/passwd',
-      otherRef,
-      `outputs/${keyA}/.hidden.txt`,
-      '',
-    ];
-    for (const badRef of forbiddenRefs) {
-      await assert.rejects(
-        () => store.readOutputArtifact(wsA, badRef),
-        (err) => err?.code === 'slate/invalid-output-ref',
-        `Expected slate/invalid-output-ref for ref=${JSON.stringify(badRef)}`
-      );
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await assert.rejects(() => store.mutateProject(PID_A, () => { throw new Error('simulated failure'); }), /simulated failure/);
+      const next = await store.setGoal(PID_A, { text: 'still writable' });
+      assert.equal(next.revision, 2);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(unhandled.length, 0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
     }
 
-    // 5. Symlink escape inside outputs/${keyA}/ pointing to outside file -> slate/invalid-output-ref
-    const outsideSecret = join(tempRoot, 'outside-secret.txt');
-    await writeFile(outsideSecret, 'TOP SECRET', 'utf8');
-    const outputsDirA = join(dshHome, 'storages', 'dsh-slate', 'outputs', keyA);
-    await symlink(outsideSecret, join(outputsDirA, 'escape.txt'));
-    await assert.rejects(
-      () => store.readOutputArtifact(wsA, `outputs/${keyA}/escape.txt`),
-      (err) => err?.code === 'slate/invalid-output-ref'
-    );
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+    // Live lock holder blocks until released
+    const lockPath = join(root, 'x.lock');
+    const release = await acquireFileLock(lockPath);
+    let second = false;
+    const waiter = acquireFileLock(lockPath).then((r) => { second = true; return r; });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(second, false);
+    await release();
+    await (await waiter)();
+  });
 });
 
-test('FR-11: pruneUnusedOutputs deletes orphaned output files while keeping check and observedExecution references', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-prune-'));
-  try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const ws = join(tempRoot, 'ws-prune');
-    await mkdir(ws, { recursive: true });
+test('sessions cache: unlocked atomic write, cacheVersion mismatch / corrupt / oversized are discarded', async () => {
+  await withTemp('dsh-slate-v3-cache-', async (root) => {
+    const store = createSlateStore({ dshHome: root });
+    assert.equal(await store.readSessionsCache(1), null);
+    const res = await store.writeSessionsCache({ cacheVersion: 1, sessions: [{ id: 'ses_1' }] });
+    assert.equal(res.written, true);
+    assert.deepEqual((await store.readSessionsCache(1)).sessions, [{ id: 'ses_1' }]);
+    assert.equal(await store.readSessionsCache(2), null);
 
-    const store = createProjectStore({ dshHome });
-    const canonical = store.canonicalizeWorkspacePath(ws);
-    const key = workspaceKey(canonical);
+    await writeFile(store.paths.sessionsCachePath, '{not json');
+    assert.equal(await store.readSessionsCache(1), null);
 
-    // No outputs directory yet -> graceful empty removal
-    const emptyRes = await store.pruneUnusedOutputs(ws, { checks: [], observedExecutions: [] });
-    assert.deepEqual(emptyRes.removed, []);
+    const big = await store.writeSessionsCache({ cacheVersion: 1, blob: 'x'.repeat(SESSIONS_CACHE_MAX_BYTES) });
+    assert.equal(big.written, false);
+    await assert.rejects(() => store.writeSessionsCache({ sessions: [] }), { code: 'slate/invalid-params' });
 
-    const keepCheckRef = await store.writeOutputArtifact(ws, 'chk-keep', 'keep check');
-    const keepObsRef = await store.writeOutputArtifact(ws, 'obs-keep', 'keep obs');
-    const orphan1 = await store.writeOutputArtifact(ws, 'orphan-1', 'stale 1');
-    const orphan2 = await store.writeOutputArtifact(ws, 'orphan-2', 'stale 2');
-
-    const outputsDir = join(dshHome, 'storages', 'dsh-slate', 'outputs', key);
-    await writeFile(join(outputsDir, '.in-progress.tmp'), 'temp', 'utf8');
-
-    const res = await store.pruneUnusedOutputs(ws, {
-      checks: [{ id: 'c1', outputRef: keepCheckRef }],
-      observedExecutions: [{ id: 'o1', outputRef: keepObsRef }],
-    });
-
-    assert.deepEqual(res.removed.sort(), [orphan1, orphan2].sort());
-    const remaining = (await readdir(outputsDir)).sort();
-    assert.deepEqual(remaining, ['.in-progress.tmp', 'chk-keep.txt', 'obs-keep.txt']);
-
-    // Referenced files remain readable; orphans return slate/output-not-found
-    assert.equal((await store.readOutputArtifact(ws, keepCheckRef)).content, 'keep check');
-    assert.equal((await store.readOutputArtifact(ws, keepObsRef)).content, 'keep obs');
-    await assert.rejects(
-      () => store.readOutputArtifact(ws, orphan1),
-      (err) => err?.code === 'slate/output-not-found'
-    );
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+    // Last writer wins under concurrency, file stays parseable, no temp files
+    await Promise.all(Array.from({ length: 30 }, (_, i) => store.writeSessionsCache({ cacheVersion: 1, n: i })));
+    const final = await store.readSessionsCache(1);
+    assert.ok(Number.isInteger(final.n));
+    const dir = await readdir(join(store.paths.root, 'v3', 'cache'));
+    assert.deepEqual(dir, ['sessions.json']);
+    assert.equal((await readdir(store.paths.stateDir).catch(() => [])).length, 0, 'cache writes take no state lock');
+  });
 });
 
-test('Schema v1 persisted file reads losslessly and upgrades to v2 on mutation (while skipWrite avoids disk write)', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-v1-store-'));
-  try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const ws = join(tempRoot, 'ws-v1');
-    await mkdir(ws, { recursive: true });
+test('canonicalizeWorkspacePath + workspaceKey keep legacy keys stable across symlink aliases; legacy reads are read-only', async () => {
+  await withTemp('dsh-slate-v3-legacy-', async (root) => {
+    const ws = join(root, 'ws');
+    const link = join(root, 'ws-link');
+    await mkdir(ws);
+    await symlink(ws, link);
+    assert.equal(workspaceKey(canonicalizeWorkspacePath(link)), workspaceKey(canonicalizeWorkspacePath(ws)));
+    assert.match(workspaceKey(canonicalizeWorkspacePath(ws)), /^[0-9a-f]{24}$/);
 
-    const store = createProjectStore({ dshHome });
-    const canonical = store.canonicalizeWorkspacePath(ws);
-    const key = workspaceKey(canonical);
-    const projectsDir = join(dshHome, 'storages', 'dsh-slate', 'projects');
-    await mkdir(projectsDir, { recursive: true });
-
-    const v1Disk = {
-      schemaVersion: 1,
-      id: `proj-${key.slice(0, 16)}`,
-      workspacePath: canonical,
-      goal: 'v1 磁盘目标',
-      acceptanceCriteria: [],
-      manualOverrides: { goal: false, acceptanceCriteria: false },
-      sessionGoal: 'v1 磁盘目标',
-      sessionAcceptanceCriteria: [],
-      tasks: [
-        {
-          id: 'task-v1-disk',
-          projectId: `proj-${key.slice(0, 16)}`,
-          title: 'v1 任务',
-          priority: 'P1',
-          workStatus: 'in_progress',
-          progressEstimate: 20,
-          nextDeliverable: '推进',
-          sessionIds: ['session-1'],
-          primarySessionId: 'session-1',
-          userVerified: false,
-          userVerifiedAt: null,
-          manualOverrides: { priority: false, progressEstimate: false, nextDeliverable: false },
-          sessionSnapshot: { priority: 'P1', progressEstimate: 20, nextDeliverable: '推进' },
-          createdAt: '2026-11-20T00:00:00.000Z',
-          updatedAt: '2026-11-20T00:00:00.000Z',
-        },
-      ],
-      checks: [],
-      issues: [],
-      reportEvents: [],
-      activity: [],
-      revision: 1,
-      createdAt: '2026-11-20T00:00:00.000Z',
-      updatedAt: '2026-11-20T00:00:00.000Z',
-    };
-    await writeFile(join(projectsDir, `${key}.json`), JSON.stringify(v1Disk), 'utf8');
-
-    const readAsync = await store.read(ws);
-    const readSyncObj = store.readSync(ws);
-    for (const loaded of [readAsync, readSyncObj]) {
-      assert.equal(loaded.schemaVersion, 1);
-      assert.deepEqual(loaded.observedExecutions, []);
-      assert.equal(loaded.tasks[0].origin, 'session');
-      assert.equal(loaded.tasks[0].archived, false);
-      assert.equal(loaded.tasks[0].manualOverrides.title, false);
-    }
-
-    // skipWrite does not bump disk schemaVersion
-    await store.mutate(ws, (current) => ({ project: current, result: 'skipped', skipWrite: true }));
-    assert.equal((await store.read(ws)).schemaVersion, 1);
-
-    // Real mutation upgrades persisted file to schemaVersion: 2
-    await store.mutate(ws, (current, helpers) => updateGoal(current, { goal: '升级至 v2 目标' }, helpers.now));
-    const upgraded = await store.read(ws);
-    assert.equal(upgraded.schemaVersion, 2);
-    assert.equal(upgraded.goal, '升级至 v2 目标');
-    assert.equal(upgraded.tasks[0].origin, 'session');
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
-});
-
-test('FR-12: watchWorkspace uses 5000ms fallback poll when fs.watch attaches and 1500ms when watch fails or errors', async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), 'dsh-slate-watch-'));
-  try {
-    const dshHome = join(tempRoot, 'dsh-home');
-    const ws = join(tempRoot, 'ws-watch');
-    await mkdir(ws, { recursive: true });
-    const store = createProjectStore({ dshHome });
-
-    // Case 1: fs.watch succeeds -> 5000ms, then emits error -> switches to 1500ms
-    const intervals1 = [];
-    let errorHandler = null;
-    let watcherClosed = false;
-    const fakeWatchOk = () => ({
-      on(ev, cb) {
-        if (ev === 'error') errorHandler = cb;
-      },
-      close() {
-        watcherClosed = true;
-      },
-    });
-    const fakeSetInterval1 = (_fn, ms) => {
-      intervals1.push(ms);
-      return { id: intervals1.length, unref() {} };
-    };
-    const cleared1 = [];
-    const fakeClearInterval1 = (handle) => cleared1.push(handle.id);
-
-    const unwatch1 = store.watchWorkspace(ws, () => {}, {
-      watchFn: fakeWatchOk,
-      setIntervalFn: fakeSetInterval1,
-      clearIntervalFn: fakeClearInterval1,
-    });
-    assert.deepEqual(intervals1, [WATCH_FALLBACK_POLL_MS]);
-    assert.equal(WATCH_FALLBACK_POLL_MS, 5000);
-
-    // Simulate runtime watcher error -> relaxes to 1500ms
-    errorHandler(new Error('EMFILE'));
-    assert.deepEqual(intervals1, [5000, NO_WATCH_POLL_MS]);
-    assert.equal(NO_WATCH_POLL_MS, 1500);
-    assert.deepEqual(cleared1, [1]);
-
-    unwatch1();
-    assert.equal(watcherClosed, true);
-    assert.deepEqual(cleared1, [1, 2]);
-
-    // Case 2: fs.watch throws -> immediate 1500ms fallback
-    const intervals2 = [];
-    const unwatch2 = store.watchWorkspace(ws, () => {}, {
-      watchFn() {
-        throw new Error('watch unsupported');
-      },
-      setIntervalFn(_fn, ms) {
-        intervals2.push(ms);
-        return { id: intervals2.length, unref() {} };
-      },
-      clearIntervalFn() {},
-    });
-    assert.deepEqual(intervals2, [1500]);
-    unwatch2();
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+    const store = createSlateStore({ dshHome: root });
+    assert.deepEqual(await store.listLegacyKeys(), []);
+    const key = workspaceKey(canonicalizeWorkspacePath(ws));
+    await mkdir(store.paths.legacyProjectsDir, { recursive: true });
+    await writeFile(join(store.paths.legacyProjectsDir, `${key}.json`), JSON.stringify({ schemaVersion: 1, workspacePath: ws }));
+    await writeFile(join(store.paths.legacyProjectsDir, 'not-a-key.json'), '{}');
+    await writeFile(join(store.paths.legacyProjectsDir, `${'a'.repeat(24)}.json`), '{broken');
+    assert.deepEqual(await store.listLegacyKeys(), [key, 'a'.repeat(24)].sort());
+    assert.equal((await store.readLegacyRaw(key)).workspacePath, ws);
+    await assert.rejects(() => store.readLegacyRaw('a'.repeat(24)), { code: 'slate/legacy-corrupt' });
+    assert.equal(await store.readLegacyRaw('b'.repeat(24)), null);
+    await assert.rejects(() => store.readLegacyRaw('../x'), { code: 'slate/invalid-params' });
+  });
 });
