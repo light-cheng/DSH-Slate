@@ -1,0 +1,3 @@
+- insert:
+    - id: slate-e2e-helper
+      name: 'dsh-slate-e2e-helper'

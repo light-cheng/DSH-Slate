@@ -1,0 +1,506 @@
+// DSH-Slate 0.2.0 × DSH-Strata × DSH-Mem0 joint tests, Phase 1 (SPEC §6.3.4: T1–T5, T8–T10).
+//
+// One temporary DSH_HOME / HOME (scripts/live-harness.mjs). Slate is installed from its
+// tarball; Strata and Mem0 from `npm pack` of the sibling checkouts (../DSH-Strata,
+// ../DSH-Mem0, read only). Mem0 uses DSH-Mem0/scripts/mock-mem0-server.mjs
+// (`backend: server`, translateMemories / hygieneEnabled off) and, for the chip checks
+// (T3 / T4), a throwaway local OSS store under the temporary HOME with a deterministic
+// local embedder stand-in. Test user id `dsh-slate-trio-test-user`; no real memory is read,
+// written or deleted.
+//
+// Usage: node scripts/trio-020.mjs   (TRIO_ONLY=t1,t8 runs a subset; KEEP_RUNTIME=1 keeps the run)
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { join, resolve } from 'node:path';
+import {
+  HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, launchBrowser, makeProfile, makeRepo, openPage, packDir, packSlate,
+  profilePatch, removeRun, sleep, startModelProxy, startWeb, stopProc,
+} from './live-harness.mjs';
+
+const ONLY = new Set((process.env.TRIO_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
+const want = (id) => ONLY.size === 0 || ONLY.has(id);
+const STRATA_DIR = process.env.STRATA_DIR || resolve(REPO_ROOT, '..', '..', '..', '..', 'DSH-Strata');
+const MEM0_DIR = process.env.MEM0_DIR || resolve(REPO_ROOT, '..', '..', '..', '..', 'DSH-Mem0');
+const REPORT = join(REPO_ROOT, 'test-results', 'v020-trio-report.json');
+const SCHEMASTERY = '@deepseek-ai/schemastery@^3.18.5';
+const TEST_USER = 'dsh-slate-trio-test-user';
+const MOCK_KEY = 'trio-mock-key';
+const PONG = 'Reply with the single word: pong';
+const WINDOW = 40_000;
+
+const results = {};
+const record = (id, status, detail, evidence = {}) => {
+  results[id] = { status, detail, evidence };
+  console.log(`[trio-020] ${id} ${status} — ${detail}`);
+};
+const step = (msg) => console.log(`[trio-020] · ${msg}`);
+async function phase(id, fn) {
+  if (!want(id.toLowerCase())) return;
+  try {
+    await fn();
+  } catch (error) {
+    record(id, 'FAIL', `exception: ${String(error?.stack || error).split('\n').slice(0, 4).join(' | ')}`);
+  }
+}
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null;
+};
+
+/** Deterministic OpenAI-compatible embeddings stand-in (chip checks need a working OSS store, not good vectors). */
+async function startFakeEmbedder(dims = 64) {
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      let input = [];
+      try {
+        const j = JSON.parse(body || '{}');
+        input = Array.isArray(j.input) ? j.input : [j.input ?? ''];
+      } catch {}
+      const vec = (text) => {
+        const v = new Array(dims).fill(0);
+        for (const [i, ch] of [...String(text)].entries()) v[(ch.codePointAt(0) + i) % dims] += 1;
+        const n = Math.hypot(...v) || 1;
+        return v.map((x) => x / n);
+      };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', model: 'fake-embed', data: input.map((t, index) => ({ object: 'embedding', index, embedding: vec(t) })), usage: { prompt_tokens: 0, total_tokens: 0 } }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { port: server.address().port, close: () => new Promise((r) => server.close(() => r())) };
+}
+
+function startMockMem0(run) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [join(MEM0_DIR, 'scripts', 'mock-mem0-server.mjs')], {
+      env: { ...process.env, MOCK_MEM0_PORT: '0', MOCK_MEM0_KEY: MOCK_KEY, MOCK_MEM0_USER: TEST_USER, HOME: run.home },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    const on = (c) => {
+      out += c;
+      const m = out.match(/127\.0\.0\.1:(\d+)/);
+      if (m) resolvePromise({ child, port: Number(m[1]) });
+    };
+    child.stdout.on('data', on);
+    child.stderr.on('data', on);
+    setTimeout(() => reject(new Error(`mock mem0 did not start: ${out}`)), 15_000);
+  });
+}
+
+const mem0Server = (port) => `- id: dsh-mem0
+  config:
+    backend: server
+    baseUrl: http://127.0.0.1:${port}
+    authType: apiKey
+    apiKeyEnv: TRIO_MEM0_KEY
+    userId: ${TEST_USER}
+    translateMemories: false
+    hygieneEnabled: false
+`;
+const mem0Oss = `- id: dsh-mem0
+  config:
+    backend: oss
+    userId: ${TEST_USER}
+    projectPartitions: true
+    translateMemories: false
+    hygieneEnabled: false
+`;
+const strataCompaction = `- id: compaction-strata
+  config:
+    headroomTokens: 1024
+    thresholdRatio: 0.9
+`;
+
+/** ~3.5k tokens of plain, varied English (no secrets, no paths). */
+function filler(n) {
+  const words = ['ledger', 'harbor', 'copper', 'meadow', 'signal', 'lantern', 'orchard', 'granite', 'tundra', 'velvet', 'quartz', 'falcon', 'willow', 'ember', 'cobalt', 'prairie'];
+  const lines = [];
+  for (let i = 0; i < 230; i++) lines.push(`Note ${n}.${i}: ${Array.from({ length: 9 }, (_, k) => words[(i * 7 + k * 3 + n) % words.length]).join(' ')}.`);
+  return lines.join('\n');
+}
+
+async function waitTurnEnd(api, sessionId, { timeoutMs = 240_000 } = {}) {
+  const t0 = Date.now();
+  let quiet = 0;
+  await sleep(1500);
+  while (Date.now() - t0 < timeoutMs) {
+    const list = await api.invoke('session', 'list', { _request: {} }).catch(() => null);
+    const item = (list?.items || []).find((i) => i.sessionId === sessionId);
+    if (item && item.running === false) {
+      if (++quiet >= 2) return Date.now() - t0;
+    } else quiet = 0;
+    await sleep(700);
+  }
+  return null;
+}
+
+async function openSession(api, sessionId) {
+  const list = await api.invoke('session', 'list', { _request: {} });
+  const title = list.items.find((i) => i.sessionId === sessionId)?.projections?.values?.title || '';
+  await api.page.getByRole('treeitem', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first().click();
+  await api.page.waitForTimeout(1200);
+}
+
+const before = hashRealProfiles();
+const run = await createRun('trio-020');
+process.env.TRIO_MEM0_KEY = MOCK_KEY;
+const meta = { model: MODEL, host: 'DSH 0.2.2-rc.5', startedAt: new Date().toISOString(), profileHashesBefore: before };
+const procs = [];
+const closers = [];
+let browser = null;
+try {
+  const proxy = await startModelProxy();
+  closers.push(proxy);
+  const embed = await startFakeEmbedder();
+  closers.push(embed);
+  const mock = await startMockMem0(run);
+  procs.push(mock.child);
+  const slateTgz = packSlate(run.dir);
+  const strataTgz = packDir(STRATA_DIR, run.dir);
+  const mem0Tgz = packDir(MEM0_DIR, run.dir);
+  meta.packages = { slate: slateTgz.split('/').pop(), strata: strataTgz.split('/').pop(), mem0: mem0Tgz.split('/').pop() };
+  meta.siblingHeads = { strata: git(STRATA_DIR, 'rev-parse', '--short', 'HEAD'), mem0: git(MEM0_DIR, 'rev-parse', '--short', 'HEAD') };
+  const helper = `link:${HELPER_DIR}`;
+  const patchFor = (mem0, slate = { refreshSeconds: 10 }) => profilePatch({ proxyPort: proxy.port, contextWindow: WINDOW, maxTokens: 4096, slate, extra: strataCompaction + mem0 });
+  await makeProfile(run, { name: 'trio-all', base: 'web', packages: [slateTgz, SCHEMASTERY, strataTgz, mem0Tgz, helper], patch: patchFor(mem0Server(mock.port)) });
+  await makeProfile(run, { name: 'trio-two', base: 'web', packages: [strataTgz, mem0Tgz, SCHEMASTERY, helper], patch: patchFor(mem0Server(mock.port), null) });
+  step('profiles ready');
+  // OSS store for the chip checks lives under the temporary HOME.
+  await mkdir(join(run.home, '.dsh', 'mem0'), { recursive: true });
+  await writeFile(join(run.home, '.dsh', 'mem0', 'oss.json'), JSON.stringify({
+    dsh_mem0: {
+      embedderProvider: 'openai', embedderBaseUrl: `http://127.0.0.1:${embed.port}/v1`, embedderModel: 'fake-embed', embedderDims: 64,
+      llmBaseUrl: `http://127.0.0.1:${proxy.port}/v1`, llmModel: MODEL, storePath: join(run.home, '.dsh', 'mem0', 'memory.sqlite'),
+      backend: 'oss', userId: TEST_USER, translateMemories: false,
+    },
+    oss: { embedder: { provider: 'openai', config: { api_key: 'local-stand-in', model: 'fake-embed' } }, llm: { provider: 'openai', config: { api_key: 'local-gateway', model: MODEL } } },
+  }, null, 2));
+
+  const repo = join(run.dir, 'trio-app');
+  await makeRepo(repo, { origin: 'git@github.com:Example-Org/Trio-Shared.git', tests: { 'ok.test.mjs': "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('ok', () => assert.equal(1, 1));\n" } });
+  const worktree = join(run.dir, 'trio-app-wt');
+  git(repo, 'worktree', 'add', '-q', '-b', 'feat/wt', worktree);
+  browser = await launchBrowser();
+
+  const startAll = async (env = {}, profile = 'trio-all') => {
+    for (const [k, v] of Object.entries(env)) process.env[k] = v;
+    const s = await startWeb(run, { profile });
+    for (const k of Object.keys(env)) delete process.env[k];
+    procs.push(s.child);
+    return s;
+  };
+
+  // ============================================================ server backend: T1, T5, T8
+  let server = await startAll({ STRATA_AUTO_FOLD_PCT: '0.95', STRATA_AUTO_FOLD_FORCE_PCT: '0.95', STRATA_NUDGE: 'off' });
+  meta.activationWarnings = /did not activate|JsonSchemaError/i.test(server.output());
+  let P = await openPage(browser, server, { locale: 'zh' });
+  await P.dismiss();
+  const ws = await P.createWorkspace(repo);
+  await P.page.reload({ waitUntil: 'networkidle' });
+  let pushed = '';
+
+  await phase('T1', async () => {
+    const ev = { turns: [] };
+    const observer = await P.newSession(ws.workspaceId);
+    await P.prompt(observer, PONG);
+    await waitTurnEnd(P, observer);
+    pushed = await P.newSession(ws.workspaceId);
+    let warning = null;
+    let error = null;
+    for (let i = 0; i < 14 && !error; i++) {
+      await P.prompt(pushed, `Read this reference note and reply with the single word: noted.\n\n${filler(i)}`);
+      await waitTurnEnd(P, pushed);
+      await sleep(1200);
+      const s = await P.session(pushed);
+      ev.turns.push({ turn: i + 1, state: s?.state, ratio: s?.ratio ?? null });
+      if (s?.ratio >= 0.65 && s.ratio < 0.75 && !warning) warning = { ratio: s.ratio };
+      if (s?.ratio >= 0.75) error = { ratio: s.ratio };
+      const snap = s?.ratio ? s : null;
+      if (snap && (warning === null || error)) {
+        // Compare with Strata's own dock on the pushed session's page, and check Slate's tone.
+        await openSession(P, pushed);
+        const strataLabel = await P.page.locator('.strata-dock').first().getAttribute('aria-label').catch(() => '');
+        const m = String(strataLabel || '').match(/(\d+(?:\.\d+)?)\s*%/);
+        const ownRowPct = await P.page.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`).count().catch(() => 0);
+        await openSession(P, observer);
+        const root = await P.openSlateTab();
+        await root.locator('.sl-seg-btn[data-view="current"]').click();
+        const ratioEl = root.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`);
+        const entry = { slatePct: Math.round(s.ratio * 100), strataLabel, strataPct: m ? Number(m[1]) : null, tone: await ratioEl.getAttribute('data-tone').catch(() => null), shownOnOtherSession: await ratioEl.count(), shownOnOwnRow: ownRowPct };
+        if (s.ratio >= 0.75) ev.error = entry;
+        else ev.warning = entry;
+      }
+    }
+    const within = (e) => e && e.strataPct !== null && Math.abs(e.slatePct - e.strataPct) <= 1;
+    const ok = ev.warning?.tone === 'warning' && ev.error?.tone === 'error' && ev.warning.shownOnOtherSession === 1 && ev.error.shownOnOtherSession === 1 && ev.warning.shownOnOwnRow === 0 && ev.error.shownOnOwnRow === 0 && within(ev.warning) && within(ev.error);
+    record('T1', ok ? 'PASS' : 'FAIL', `warning ${ev.warning ? `${ev.warning.slatePct}% (${ev.warning.tone}) vs Strata ${ev.warning.strataPct}%` : 'never seen'}; error ${ev.error ? `${ev.error.slatePct}% (${ev.error.tone}) vs Strata ${ev.error.strataPct}%` : 'never seen'}; own row shows none`, ev);
+  });
+
+  await phase('T5', async () => {
+    const root = await P.openSlateTab();
+    await root.locator('.sl-seg-btn[data-view="current"]').click();
+    await P.page.waitForTimeout(800);
+    const snap = await P.snapshot();
+    const text = await root.innerText();
+    const rows = root.locator('.sl-row-wrap');
+    let menuItems = [];
+    if ((await rows.count()) > 0) {
+      const menuBtn = rows.first().locator('.sl-menu-btn, [aria-haspopup="menu"]').first();
+      if (await menuBtn.isVisible().catch(() => false)) {
+        await menuBtn.click();
+        menuItems = await root.locator('[role="menuitem"]').allInnerTexts();
+        await P.page.keyboard.press('Escape');
+      }
+    }
+    const placeholders = await root.evaluate((el) => [...el.querySelectorAll('*')].filter((n) => n.children.length === 0 && /^(—|0%|未安装|Not installed)$/.test((n.textContent || '').trim())).length);
+    const ev = {
+      capabilities: snap.capabilities,
+      backgroundBlock: await root.locator('[data-section="background"], .sl-bg-body').count(),
+      saveToMemory: menuItems.filter((m) => /存入记忆|Save to memory/i.test(m)),
+      menuItems,
+      placeholders,
+      consoleErrors: P.errors.length,
+      consoleErrorsSample: P.errors.slice(0, 5),
+      mentionsBackground: /项目背景|Project background/.test(text),
+    };
+    const ok = ev.capabilities.mem0Context === false && ev.backgroundBlock === 0 && ev.saveToMemory.length === 0 && ev.placeholders === 0 && ev.consoleErrors === 0 && !ev.mentionsBackground;
+    record('T5', ok ? 'PASS' : 'FAIL', `mem0Context ${ev.capabilities.mem0Context}, background ${ev.backgroundBlock}, save-to-memory items ${ev.saveToMemory.length}, placeholders ${placeholders}, console errors ${ev.consoleErrors}`, ev);
+  });
+
+  await phase('T8', async () => {
+    const ev = {};
+    let width = 1500;
+    let last = null;
+    for (let i = 0; i < 8; i++) {
+      await P.page.setViewportSize({ width, height: 900 });
+      await P.page.waitForTimeout(500);
+      await P.openSlateTab();
+      last = await P.page.evaluate(() => {
+        const pick = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+        };
+        const slate = document.querySelector('.slate-dock');
+        let composer = slate;
+        while (composer && composer.parentElement && composer.getBoundingClientRect().width < 400) composer = composer.parentElement;
+        const text = document.querySelector('.slate-dock-text');
+        const probe = document.createElement('span');
+        probe.textContent = '汉'.repeat(12);
+        if (text) {
+          const cs = getComputedStyle(text);
+          probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+          document.body.appendChild(probe);
+        }
+        const out = { mem0: pick('.mem0-dock, .mem0-dock-wrap'), strata: pick('.strata-dock-wrap, .strata-dock'), slate: pick('.slate-dock'), composer: composer ? composer.getBoundingClientRect().width : null, slateText: text ? text.textContent : '', slateTextWidth: text ? text.scrollWidth : null, cjk12: probe.isConnected ? probe.getBoundingClientRect().width : null };
+        probe.remove();
+        return out;
+      });
+      if (!last.composer) break;
+      if (Math.abs(last.composer - 560) <= 12) break;
+      width = Math.round(width - (last.composer - 560));
+    }
+    Object.assign(ev, last, { viewport: width });
+    const docks = [ev.mem0, ev.strata, ev.slate];
+    const present = docks.every(Boolean);
+    const oneRow = present && Math.max(...docks.map((d) => d.top)) - Math.min(...docks.map((d) => d.top)) < 4;
+    const ordered = present && ev.mem0.right <= ev.strata.left + 0.5 && ev.strata.right <= ev.slate.left + 0.5;
+    const shortOk = ev.slateTextWidth !== null && ev.cjk12 !== null && ev.slateTextWidth <= ev.cjk12 + 0.5;
+    if (process.env.TRIO_SHOTS_DIR) {
+      await mkdir(process.env.TRIO_SHOTS_DIR, { recursive: true });
+      await P.page.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'trio-docks-560-zh.png') });
+    }
+    const ok = present && oneRow && ordered && shortOk && Math.abs(ev.composer - 560) <= 12;
+    record('T8', ok ? 'PASS' : 'FAIL', `composer ${Math.round(ev.composer || 0)} px, order Mem0 → Strata → Slate ${ordered}, one row ${oneRow}, Slate "${ev.slateText}" ${Math.round(ev.slateTextWidth || 0)} px ≤ 12 汉字 ${Math.round(ev.cji12 || ev.cjk12 || 0)} px`, ev);
+    await P.page.setViewportSize({ width: 1500, height: 950 });
+  });
+
+  // ============================================================ T2: restart with Strata defaults; next turn end folds
+  await phase('T2', async () => {
+    if (!pushed) throw new Error('needs the T1 session');
+    await P.context.close();
+    await stopProc(server.child);
+    server = await startAll();
+    P = await openPage(browser, server, { locale: 'zh' });
+    const ev = { turns: [] };
+    let fold = null;
+    for (let i = 0; i < 4 && !fold; i++) {
+      await P.prompt(pushed, `One more reference note; reply with the single word: noted.\n\n${filler(40 + i)}`);
+      await waitTurnEnd(P, pushed);
+      await sleep(2000);
+      const folds = (await P.helper({ op: 'folds' })).value || [];
+      fold = folds.find((f) => f.sessionId === pushed) || null;
+      ev.turns.push({ turn: i + 1, folds: folds.length });
+    }
+    const det = await P.slate('getSessionDetail', { sessionId: pushed });
+    ev.detailFolds = det.value?.folds || [];
+    ev.fold = fold ? { tier: fold.tier, topic: fold.topic, summaryChars: fold.summary.length } : null;
+    // grep Slate's storage and the snapshot for the summary text.
+    const needles = fold ? fold.summary.split(/\n|\.\s/).map((s) => s.trim()).filter((s) => s.length >= 24).slice(0, 5) : [];
+    const slateRoot = join(run.dshHome, 'storages', 'dsh-slate');
+    const hits = [];
+    const walk = (dir) => {
+      if (!existsSync(dir)) return;
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        const st = statSync(p);
+        if (st.isDirectory()) walk(p);
+        else if (st.size < 8 * 1024 * 1024) {
+          const body = readFileSync(p, 'utf8');
+          for (const n of needles) if (body.includes(n)) hits.push(name);
+        }
+      }
+    };
+    walk(slateRoot);
+    const snapText = JSON.stringify(await P.snapshot()) + JSON.stringify(det.value || {});
+    ev.summaryInSlateStorage = hits.length;
+    ev.summaryInSnapshotOrDetail = needles.some((n) => snapText.includes(n));
+    ev.needles = needles.length;
+    const topicShown = fold && ev.detailFolds.some((f) => (f.topic || f) && String(f.topic || f).length > 0);
+    const ok = Boolean(fold) && topicShown && needles.length > 0 && ev.summaryInSlateStorage === 0 && !ev.summaryInSnapshotOrDetail;
+    record('T2', ok ? 'PASS' : 'FAIL', fold ? `fold tier ${fold.tier} "${fold.topic}" → detail folds ${ev.detailFolds.length}; summary found in Slate storage ${ev.summaryInSlateStorage}, in snapshot/detail ${ev.summaryInSnapshotOrDetail}` : 'no strata/fold-landed within 4 turns', ev);
+  });
+
+  // ============================================================ T9 / T10: with and without Slate
+  const measure = async (srv, label) => {
+    const api = await openPage(browser, srv, { locale: 'zh' });
+    const w = await api.createWorkspace(repo);
+    const out = { label, requests: [], ttfb: [], hostLag: [] };
+    // T9: one fixed 3-turn script in one session.
+    const sid = await api.newSession(w.workspaceId);
+    const t0 = Date.now();
+    for (const text of [PONG, 'Reply with the single word: ping', 'Reply with the single word: done']) {
+      await api.prompt(sid, text);
+      await waitTurnEnd(api, sid);
+    }
+    const reqs = proxy.since(t0).filter((r) => r.tools?.length > 0);
+    out.systemSha = [...new Set(reqs.map((r) => r.systemSha))];
+    out.prompt = reqs.reduce((a, r) => a + (r.promptTokens || 0), 0);
+    out.cached = reqs.reduce((a, r) => a + (r.cachedTokens || 0), 0);
+    out.cacheHit = out.prompt ? out.cached / out.prompt : null;
+    // T10: 3 concurrent sessions × 3 rounds.
+    const sids = [];
+    for (let i = 0; i < 3; i++) sids.push(await api.newSession(w.workspaceId));
+    for (let round = 0; round < 3; round++) {
+      const tr = Date.now();
+      await Promise.all(sids.map((s) => api.prompt(s, `Reply with the single word: r${round}`)));
+      await Promise.all(sids.map((s) => waitTurnEnd(api, s)));
+      const rs = proxy.since(tr).filter((r) => r.tools?.length > 0 && typeof r.ttfbMs === 'number');
+      out.ttfb.push(...rs.map((r) => r.ttfbMs));
+      out.hostLag.push(...rs.map((r) => r.at - tr));
+    }
+    out.ttfbMedian = median(out.ttfb);
+    out.hostLagMedian = median(out.hostLag);
+    out.slateErrors = api.errors.filter((e) => /slate/i.test(e));
+    await api.context.close();
+    return out;
+  };
+  if (want('t9') || want('t10')) {
+    await P.context.close();
+    await stopProc(server.child);
+    const two = await startAll({}, 'trio-two');
+    const without = await measure(two, 'Mem0 + Strata');
+    await stopProc(two.child);
+    server = await startAll();
+    const withSlate = await measure(server, 'Mem0 + Strata + Slate');
+    P = await openPage(browser, server, { locale: 'zh' });
+    if (want('t9')) {
+      const sameSystem = without.systemSha.length === 1 && withSlate.systemSha.length === 1 && without.systemSha[0] === withSlate.systemSha[0];
+      const ok = sameSystem && withSlate.cacheHit !== null && without.cacheHit !== null && withSlate.cacheHit >= without.cacheHit;
+      record('T9', ok ? 'PASS' : 'FAIL', `system prompt identical ${sameSystem}; cache hit ${(without.cacheHit * 100).toFixed(1)}% → ${(withSlate.cacheHit * 100).toFixed(1)}% (without → with Slate; run in that order)`, { without: { systemSha: without.systemSha, prompt: without.prompt, cached: without.cached }, with: { systemSha: withSlate.systemSha, prompt: withSlate.prompt, cached: withSlate.cached } });
+    }
+    if (want('t10')) {
+      const diff = (withSlate.ttfbMedian - without.ttfbMedian) / without.ttfbMedian;
+      const lagDiff = withSlate.hostLagMedian - without.hostLagMedian;
+      record('T10', Math.abs(diff) <= 0.02 ? 'PASS' : 'FAIL', `TTFT median ${without.ttfbMedian} ms → ${withSlate.ttfbMedian} ms (${(diff * 100).toFixed(1)}%, n=${without.ttfb.length}/${withSlate.ttfb.length}); prompt → first model request median ${without.hostLagMedian} → ${withSlate.hostLagMedian} ms (${lagDiff >= 0 ? '+' : ''}${lagDiff} ms)`, { without: { ttfb: without.ttfb, hostLag: without.hostLag }, with: { ttfb: withSlate.ttfb, hostLag: withSlate.hostLag } });
+    }
+  }
+
+  // ============================================================ OSS chip: T3, T4
+  if (want('t3') || want('t4')) {
+    await P.context.close();
+    await stopProc(server.child);
+    await writeFile(join(run.dshHome, 'profiles', 'trio-all', 'cordis.patch.yml'), patchFor(mem0Oss));
+    server = await startAll();
+    P = await openPage(browser, server, { locale: 'zh' });
+    await P.dismiss();
+    const chipOf = async (sid) => {
+      await P.page.reload({ waitUntil: 'networkidle' });
+      await openSession(P, sid);
+      const chip = P.page.locator('.mem0-scope').first();
+      await chip.waitFor({ timeout: 15_000 }).catch(() => {});
+      return { aria: await chip.getAttribute('aria-label').catch(() => null), text: await chip.innerText().catch(() => null) };
+    };
+    await phase('T3', async () => {
+      const wsMain = await P.createWorkspace(repo);
+      const wsWt = await P.createWorkspace(worktree);
+      const a = await P.newSession(wsMain.workspaceId);
+      const b = await P.newSession(wsWt.workspaceId);
+      await P.prompt(a, PONG);
+      await P.prompt(b, PONG);
+      await waitTurnEnd(P, a);
+      await waitTurnEnd(P, b);
+      await P.slate('refresh', { clientId: 'trio-t3' });
+      await sleep(2500);
+      const snap = await P.snapshot();
+      const sa = snap.sessions.find((s) => s.id === a);
+      const sb = snap.sessions.find((s) => s.id === b);
+      const project = snap.projects.find((p) => p.projectId === sa?.projectId);
+      const chipA = await chipOf(a);
+      const chipB = await chipOf(b);
+      const chipName = (c) => (String(c.aria || '').match(/(?:项目|project)\s+(.+)$/i) || [])[1] || null;
+      const ev = { sameProject: Boolean(sa && sb && sa.projectId === sb.projectId), projectName: project?.name, projectsNamedLikeRepo: snap.projects.filter((p) => p.name === project?.name).length, chipA, chipB, chipNameA: chipName(chipA), chipNameB: chipName(chipB) };
+      const ok = ev.sameProject && ev.projectsNamedLikeRepo === 1 && ev.chipNameA === ev.projectName && ev.chipNameB === ev.projectName;
+      record('T3', ok ? 'PASS' : 'FAIL', `two worktrees → one project ${ev.sameProject} "${ev.projectName}"; Mem0 chip "${ev.chipNameA}" / "${ev.chipNameB}"`, ev);
+    });
+    await phase('T4', async () => {
+      const wsHome = await P.createWorkspace(run.home);
+      const workspaces = (await P.helper({ op: 'workspaces' })).value;
+      const def = workspaces.find((w) => /default-workspace$/.test(w.path || ''));
+      const a = await P.newSession(wsHome.workspaceId);
+      const b = def ? await P.newSession(def.id) : '';
+      await P.prompt(a, PONG);
+      if (b) await P.prompt(b, PONG);
+      await waitTurnEnd(P, a);
+      if (b) await waitTurnEnd(P, b);
+      await P.slate('refresh', { clientId: 'trio-t4' });
+      await sleep(2500);
+      const snap = await P.snapshot();
+      const proj = (sid) => snap.projects.find((p) => p.projectId === snap.sessions.find((s) => s.id === sid)?.projectId);
+      const chipA = await chipOf(a);
+      const chipB = b ? await chipOf(b) : null;
+      const isGlobal = (c) => Boolean(c && /全局|global/i.test(`${c.aria} ${c.text}`));
+      const ev = { defaultWorkspaceInsideRun: Boolean(def && String(def.path).startsWith(run.home)), homeKind: proj(a)?.kind, defaultKind: b ? proj(b)?.kind : null, chipA, chipB };
+      const ok = ev.homeKind === 'unassigned' && ev.defaultKind === 'unassigned' && isGlobal(chipA) && isGlobal(chipB) && ev.defaultWorkspaceInsideRun;
+      record('T4', ok ? 'PASS' : 'FAIL', `home → ${ev.homeKind}, default-workspace → ${ev.defaultKind}; Mem0 chip global ${isGlobal(chipA)} / ${isGlobal(chipB)}`, ev);
+    });
+  }
+  meta.slateErrors = P?.errors?.filter((e) => /slate/i.test(e)) || [];
+  meta.mockMem0Log = await fetch(`http://127.0.0.1:${mock.port}/__log`).then((r) => r.json()).then((j) => ({ requests: (j.log || j.requests || []).length ?? null, memories: j.count ?? j.memories ?? null })).catch(() => null);
+} catch (error) {
+  meta.fatal = run.scrub(String(error?.stack || error));
+  console.error('[trio-020] fatal', meta.fatal);
+} finally {
+  try {
+    await browser?.close();
+  } catch {}
+  for (const p of procs) await stopProc(p);
+  for (const c of closers) await c.close().catch(() => {});
+}
+meta.runRemoved = await removeRun(run);
+meta.profileHashesAfter = hashRealProfiles();
+meta.realProfilesUnchanged = JSON.stringify(meta.profileHashesAfter) === JSON.stringify(before);
+meta.finishedAt = new Date().toISOString();
+for (const id of ['T1', 'T2', 'T3', 'T4', 'T5', 'T8', 'T9', 'T10']) {
+  if (want(id.toLowerCase()) && !results[id]) record(id, 'FAIL', 'phase did not run (see fatal)');
+}
+await mkdir(join(REPO_ROOT, 'test-results'), { recursive: true });
+await writeFile(REPORT, `${JSON.stringify({ meta, results }, null, 2)}\n`);
+console.log(`[trio-020] report ${REPORT.replace(`${REPO_ROOT}/`, '')}; ~/.dsh profiles unchanged: ${meta.realProfilesUnchanged}; run removed: ${meta.runRemoved}`);
+process.exit(Object.values(results).some((r) => r.status !== 'PASS') ? 1 : 0);

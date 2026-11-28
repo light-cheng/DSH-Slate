@@ -1,0 +1,11 @@
+{
+  "name": "dsh-slate-e2e-helper",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Test-only helper for scripts/e2e-020.mjs and scripts/trio-020.mjs. Installed only into temporary profiles. Registers no tools, prompts or UI.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": { ".": "./index.js", "./package.json": "./package.json" },
+  "engines": { "dsh": ">=0.2.1-rc.5 <0.3.0" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

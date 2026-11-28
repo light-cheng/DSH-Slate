@@ -1,0 +1,825 @@
+// DSH-Slate 0.2.0 isolated live acceptance (SPEC §6.3.3).
+// Covers AC-01..04, AC-06, AC-08, AC-10, AC-14..16, AC-19 on DSH 0.2.2-rc.5 with the
+// Magpie model `workbuddy/deepseek-v4.1-flash`. See scripts/live-harness.mjs for the
+// isolation rules. Each AC is recorded as PASS / FAIL / NOT COVERED with its evidence;
+// nothing is skipped silently.
+//
+// Usage:  node scripts/e2e-020.mjs
+//   E2E_ONLY=ac02,ac14   run only some phases (setup / cleanup always run)
+//   E2E_IDLE_SECONDS=600 length of the AC-01 idle window (default 600 = 10 minutes)
+//   E2E_SHOTS_DIR=dir    where the documentation screenshots go (default: none)
+//   KEEP_RUNTIME=1       keep .test-runtime/<run> for debugging
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  DSH_BIN, HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, hasSubsequence, headless, launchBrowser, makeProfile,
+  makeRepo, openPage, packSlate, profilePatch, removeRun, sha256, sleep, startModelProxy, startPrefixProxy, startWeb, stateTrail, stopProc,
+} from './live-harness.mjs';
+
+const ONLY = new Set((process.env.E2E_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
+const want = (id) => ONLY.size === 0 || ONLY.has(id);
+const IDLE_SECONDS = Number(process.env.E2E_IDLE_SECONDS || 600);
+const SHOTS_DIR = process.env.E2E_SHOTS_DIR || '';
+const REPORT = join(REPO_ROOT, 'test-results', 'v020-e2e-report.json');
+const SCHEMASTERY = '@deepseek-ai/schemastery@^3.18.5';
+
+const results = {};
+const record = (id, status, detail, evidence = {}) => {
+  results[id] = { status, detail, evidence };
+  console.log(`[e2e-020] ${id} ${status} — ${detail}`);
+};
+const step = (msg) => console.log(`[e2e-020] · ${msg}`);
+async function phase(id, fn) {
+  if (!want(id.toLowerCase().replace('-', ''))) return;
+  try {
+    await fn();
+  } catch (error) {
+    record(id, 'FAIL', `exception: ${String(error?.stack || error).split('\n').slice(0, 4).join(' | ')}`);
+  }
+}
+
+// ---------------------------------------------------------------- fixtures
+const SECRET = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+const PONG = 'Reply with the single word: pong';
+const APP_TESTS = {
+  'cart.test.mjs': `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { total } from '../src/cart.js';
+test('cart total adds prices', () => {
+  console.log('debug token=${SECRET}');
+  assert.equal(total([2, 3]), 5);
+});
+`,
+};
+const APP_FILES = { 'src/cart.js': 'export const total = (xs) => xs.reduce((a, b) => a + b, 1);\n' };
+const TWO_TESTS = { 'ok.test.mjs': "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('ok', () => assert.equal(1, 1));\n" };
+const BIG_TESTS = {
+  'big.test.mjs': `import test from 'node:test';
+import assert from 'node:assert/strict';
+test('big output', () => {
+  for (let i = 0; i < 1200; i++) console.log('line ' + i + ' ' + 'x'.repeat(60));
+  assert.equal(1, 2);
+});
+`,
+};
+
+/** A web turn is over when session/list says it is not running (twice in a row). */
+async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 } = {}) {
+  const t0 = Date.now();
+  let quiet = 0;
+  await sleep(minMs);
+  while (Date.now() - t0 < timeoutMs) {
+    const list = await api.invoke('session', 'list', { _request: {} }).catch(() => null);
+    const item = (list?.items || []).find((i) => i.sessionId === sessionId);
+    if (item && item.running === false) {
+      quiet += 1;
+      if (quiet >= 2) return Date.now() - t0;
+    } else quiet = 0;
+    await sleep(700);
+  }
+  return null;
+}
+
+async function sendInComposer(api, { workspaceName, text, accessMode }) {
+  const { page } = api;
+  const listIds = async () => new Map(((await api.invoke('session', 'list', { _request: {} }).catch(() => null))?.items || []).map((i) => [i.sessionId, i]));
+  await page.getByRole('button', { name: 'New session' }).first().click();
+  await page.waitForTimeout(700);
+  const before = await listIds();
+  if (workspaceName) {
+    await page.getByRole('button', { name: 'Choose workspace' }).click();
+    await page.getByRole('menuitem', { name: workspaceName, exact: true }).click();
+    await page.waitForTimeout(400);
+  }
+  if (accessMode) {
+    await page.getByRole('button', { name: /Access mode/ }).click();
+    await page.getByRole('menuitem', { name: accessMode }).click();
+    await page.waitForTimeout(300);
+  }
+  await page.getByRole('textbox', { name: /Describe what you want|Message or run a task/ }).first().click();
+  await page.keyboard.type(text);
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 60; i++) {
+    await page.waitForTimeout(250);
+    const now = await listIds();
+    for (const [id, item] of now) {
+      if (item.blank === false && (!before.has(id) || before.get(id).blank === true)) return id;
+    }
+  }
+  return '';
+}
+
+// ---------------------------------------------------------------- main
+const before = hashRealProfiles();
+const run = await createRun('e2e-020');
+const cleanup = { servers: [], browser: null, proxies: [] };
+const meta = { model: MODEL, host: 'DSH 0.2.2-rc.5', startedAt: new Date().toISOString(), profileHashesBefore: before };
+let main = null;
+let P = null;
+try {
+  step(`run dir ${run.scrub(run.dir)}`);
+  const proxy = await startModelProxy();
+  cleanup.proxies.push(proxy);
+  const tgz = packSlate(run.dir);
+  meta.tarball = tgz.split('/').pop();
+
+  // Repos (inside the run; the workspace registry points at them).
+  const repoApp = join(run.dir, 'slate-e2e-app');
+  const repoTwo = join(run.dir, 'slate-e2e-two');
+  const repoBig = join(run.dir, 'slate-e2e-big');
+  await makeRepo(repoApp, { origin: 'git@github.com:Example-Org/Slate-E2E-App.git', tests: APP_TESTS, files: APP_FILES });
+  await makeRepo(repoTwo, { tests: TWO_TESTS });
+  await makeRepo(repoBig, { tests: BIG_TESTS });
+
+  // Profiles: web + Slate (refresh 10 s), web without Slate, headless (no Slate needed).
+  const helperPkg = `link:${HELPER_DIR}`;
+  await makeProfile(run, { name: 'e2e-web', base: 'web', packages: [tgz, SCHEMASTERY, helperPkg], patch: profilePatch({ proxyPort: proxy.port, slate: { refreshSeconds: 10 } }) });
+  await makeProfile(run, { name: 'e2e-bare', base: 'web', packages: [helperPkg], patch: profilePatch({ proxyPort: proxy.port }) });
+  await makeProfile(run, { name: 'e2e-headless', base: 'headless', packages: [], patch: profilePatch({ proxyPort: proxy.port }) });
+  step('profiles ready');
+
+  const browser = await launchBrowser();
+  cleanup.browser = browser;
+
+  // Reverse proxy for /dsh/ (AC-19): created first so the web server can trust it.
+  const sub = await startPrefixProxy('/dsh');
+  cleanup.proxies.push(sub);
+  const subAuthority = sub.authority;
+  const startMain = async () => {
+    const s = await startWeb(run, { profile: 'e2e-web', args: ['--trusted-host', subAuthority] });
+    cleanup.servers.push(s.child);
+    sub.setUpstream(s.origin);
+    assert.equal(/did not activate|JsonSchemaError/i.test(s.output()), false, `activation warnings:\n${run.scrub(s.output()).slice(-1500)}`);
+    return s;
+  };
+
+  // ================================================================ AC-01 part 1: without Slate
+  let bareReq = null;
+  if (want('ac01')) {
+    const bare = await startWeb(run, { profile: 'e2e-bare' });
+    cleanup.servers.push(bare.child);
+    const B = await openPage(browser, bare);
+    const ws = await B.createWorkspace(repoTwo);
+    const sid = await B.newSession(ws.workspaceId);
+    const t0 = Date.now();
+    await B.prompt(sid, PONG);
+    await waitTurnEnd(B, sid);
+    bareReq = proxy.since(t0).find((r) => r.tools.length > 0) || null;
+    await B.context.close();
+    await stopProc(bare.child);
+    step(`AC-01 bare run: ${bareReq ? `${bareReq.tools.length} tools, system ${bareReq.systemSha.slice(0, 12)}` : 'no agent request seen'}`);
+  }
+
+  // ================================================================ main web server (Slate)
+  main = await startMain();
+  P = await openPage(browser, main);
+  await P.dismiss();
+  const wsApp = await P.createWorkspace(repoApp);
+  const wsTwo = await P.createWorkspace(repoTwo);
+  const wsBig = await P.createWorkspace(repoBig);
+  await P.page.reload({ waitUntil: 'networkidle' });
+  await P.openSlateTab();
+  step('main server and Slate tab up');
+
+  // ================================================================ AC-01 part 2: with Slate
+  let pongSession = '';
+  await phase('AC-01', async () => {
+    const sid = await P.newSession(wsTwo.workspaceId);
+    pongSession = sid;
+    const t0 = Date.now();
+    await P.prompt(sid, PONG);
+    await waitTurnEnd(P, sid);
+    const slateReq = proxy.since(t0).find((r) => r.tools.length > 0) || null;
+    const ev = {
+      without: bareReq && { systemSha: bareReq.systemSha, systemBytes: bareReq.systemBytes, toolsSha: bareReq.toolsSha, tools: bareReq.tools.length, preUserSegments: bareReq.preUserSegments, messageCount: bareReq.messageCount },
+      with: slateReq && { systemSha: slateReq.systemSha, systemBytes: slateReq.systemBytes, toolsSha: slateReq.toolsSha, tools: slateReq.tools.length, preUserSegments: slateReq.preUserSegments, messageCount: slateReq.messageCount },
+    };
+    results['AC-01'] = { status: 'PENDING', detail: 'idle window runs at the end', evidence: ev };
+    if (!bareReq || !slateReq) {
+      record('AC-01', 'FAIL', 'could not capture both agent requests', ev);
+      return;
+    }
+    const same = bareReq.systemSha === slateReq.systemSha && bareReq.toolsSha === slateReq.toolsSha && bareReq.preUserSegments === slateReq.preUserSegments;
+    ev.samePromptToolsContext = same;
+    if (!same) {
+      ev.toolDiff = { onlyWithout: bareReq.tools.filter((t) => !slateReq.tools.includes(t)), onlyWith: slateReq.tools.filter((t) => !bareReq.tools.includes(t)) };
+      record('AC-01', 'FAIL', 'system prompt / tools / runtime-context segments differ with Slate installed', ev);
+    } else {
+      results['AC-01'].detail = 'prompt bytes, tools and context segments identical; idle window pending';
+    }
+  });
+
+  // ================================================================ AC-19 part 1
+  await phase('AC-19', async () => {
+    const unauth = await fetch(`${main.origin}/api/dsh-slate/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"endpoint":"getSnapshot","payload":{}}' });
+    const unauthSse = await fetch(`${main.origin}/api/dsh-slate/events`);
+    const esCount = await P.esCount();
+    const polls = [];
+    const onReq = (r) => {
+      if (r.url().includes('api/dsh-slate/rpc') && (r.postData() || '').includes('getSnapshot')) polls.push(r.url());
+    };
+    P.page.on('request', onReq);
+    await sleep(10_000);
+    P.page.off('request', onReq);
+    results['AC-19'] = { status: 'PENDING', detail: '', evidence: { unauthRpc: unauth.status, unauthSse: unauthSse.status, slateEventSources: esCount, extraPollsIn10s: polls.length } };
+    try {
+      unauthSse.body?.cancel();
+    } catch {}
+  });
+
+  // ================================================================ AC-02 live states with approval
+  let failingSession = '';
+  await phase('AC-02', async () => {
+    // A write outside the workspace (still inside the temporary run folder) needs approval
+    // under the default Workspace Write mode; `npm test` then runs normally.
+    const sid = await sendInComposer(P, { workspaceName: 'slate-e2e-app', text: 'First say in one short sentence what you are going to do. Then run the shell command `touch ../outside-approved.txt` (it is outside the workspace, so ask for approval), then run `npm test` once (it is expected to fail; do not fix it), then reply done.' });
+    assert.ok(sid, 'no session id for the composer prompt');
+    failingSession = sid;
+    const clicks = [];
+    const t0 = Date.now();
+    while (Date.now() - t0 < 240_000) {
+      const allow = P.page.getByRole('button', { name: 'Allow once' });
+      if (await allow.first().isVisible().catch(() => false)) {
+        await sleep(1200);
+        clicks.push(Date.now());
+        await allow.first().click();
+      }
+      const s = await P.session(sid);
+      if (s && ['failing', 'done', 'error', 'idle', 'interrupted'].includes(s.state) && clicks.length > 0) break;
+      await sleep(400);
+    }
+    await sleep(1500);
+    const trail = stateTrail(await P.log(), sid);
+    const ok = hasSubsequence(trail, ['running', 'approval', 'running', 'failing']);
+    const maxLag = Math.max(...trail.map((t) => t.lagMs));
+    const ev = { sessionId: sid, approvalsClicked: clicks.length, trail: trail.map((t) => ({ state: t.state, lagMs: t.lagMs, line2: t.line2 })), maxLagMs: maxLag };
+    if (!ok && process.env.E2E_DEBUG_DIR) await P.page.screenshot({ path: join(process.env.E2E_DEBUG_DIR, 'ac02.png') }).catch(() => {});
+    record('AC-02', ok && maxLag <= 1000 ? 'PASS' : 'FAIL', `trail ${trail.map((t) => t.state).join(' → ')}; max SSE lag ${maxLag} ms`, ev);
+  });
+
+  // ================================================================ AC-16 part 1: memory output, copy, forged ids
+  let detailOfFailing = null;
+  await phase('AC-16', async () => {
+    assert.ok(failingSession, 'needs the AC-02 failing session');
+    const det = await P.slate('getSessionDetail', { sessionId: failingSession });
+    assert.equal(det.ok, true, JSON.stringify(det));
+    detailOfFailing = det.value;
+    const failed = det.value.evidence.find((e) => e.status === 'failed');
+    assert.ok(failed, 'failing session has a failed check');
+    const out = await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: failed.id });
+    const forged = await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: 'e0000000000000000' });
+    const cross = pongSession ? await P.slate('getEvidenceOutput', { sessionId: pongSession, evidenceId: failed.id }) : null;
+    // UI: expand the row, open the output, copy.
+    const root = await P.openSlateTab();
+    await root.locator('.sl-seg-btn[data-view="all"]').click();
+    const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
+    await row.locator('.sl-row').click();
+    await row.locator('.sl-detail-block[data-block="checks"]').waitFor({ timeout: 8000 });
+    await row.locator('.sl-ev .sl-text-btn').first().click();
+    await row.locator('.sl-output-box').waitFor({ timeout: 8000 });
+    const shown = await row.locator('.sl-output-box').innerText();
+    const copyBtn = row.locator('[data-action="copy"], .sl-output-copy, button:has-text("Copy")').first();
+    let copied = '';
+    if (await copyBtn.isVisible().catch(() => false)) {
+      await copyBtn.click();
+      copied = await P.page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+    }
+    await row.locator('.sl-row').click();
+    results['AC-16'] = {
+      status: 'PENDING',
+      detail: '',
+      evidence: {
+        memory: { ok: out.ok, bytes: out.value?.bytes, truncated: out.value?.truncated, hasTestName: /cart total/.test(out.value?.content || ''), secretRedacted: !(out.value?.content || '').includes(SECRET) },
+        uiShown: /cart total|not ok|fail/i.test(shown),
+        copied: copied ? copied.length : 0,
+        forged: forged.error?.code,
+        crossSession: cross?.error?.code,
+      },
+    };
+  });
+
+  // ================================================================ AC-14 navigation
+  await phase('AC-14', async () => {
+    assert.ok(failingSession && pongSession, 'needs two sessions');
+    const root = await P.openSlateTab();
+    const ev = {};
+    // 1. Session row in "All" → open pong session (other workspace).
+    await root.locator('.sl-seg-btn[data-view="all"]').click();
+    let row = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] .sl-row`);
+    if (!(await row.isVisible().catch(() => false))) {
+      await root.locator('.sl-seg-btn[data-view="current"]').click();
+      row = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] .sl-row`);
+    }
+    // pong (done) is in "recently done" of All; expand → Open.
+    await row.click();
+    await root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] [data-action="open"]`).click();
+    await P.page.waitForTimeout(1500);
+    ev.rowOpen = { mounted: await P.mountedSessionId(), tabVisible: await root.isVisible(), notice: await root.locator('.sl-row-notice').allInnerTexts() };
+    // 2. Attention row (failing) in "This project" of the app session — first go there via All.
+    await root.locator('.sl-seg-btn[data-view="all"]').click();
+    const attnRow = root.locator(`.sl-sec[data-section="attention"] .sl-row-wrap[data-session-id="${failingSession}"]`);
+    await attnRow.locator('.sl-row').click();
+    await attnRow.locator('[data-action="open"]').click();
+    await P.page.waitForTimeout(1500);
+    ev.attentionOpen = { mounted: await P.mountedSessionId(), tabVisible: await root.isVisible() };
+    // 3. Dock hover card entry → back to the failing session from the pong session.
+    await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
+    await P.page.waitForTimeout(800);
+    const before = await P.mountedSessionId();
+    await P.page.locator('.slate-dock').hover();
+    const item = P.page.locator(`.slate-dock-card-item[data-state="failing"]`).first();
+    await item.waitFor({ timeout: 5000 });
+    await item.click();
+    await P.page.waitForTimeout(1500);
+    ev.dockOpen = { before, mounted: await P.mountedSessionId(), tabVisible: await root.isVisible() };
+    // 4. Archived: archive the pong session and click its row before it leaves the list.
+    await P.invoke('workspace', 'archiveSession', { request: { sessionId: pongSession } });
+    await root.locator('.sl-seg-btn[data-view="all"]').click();
+    const archRow = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"]`);
+    if (await archRow.isVisible().catch(() => false)) {
+      await archRow.locator('.sl-row').click();
+      const open = archRow.locator('[data-action="open"]');
+      if (await open.isVisible().catch(() => false)) await open.click();
+      await P.page.waitForTimeout(500);
+      ev.archived = { notice: await archRow.locator('.sl-row-notice').innerText().catch(() => ''), mounted: await P.mountedSessionId() };
+    } else ev.archived = { notice: 'row already gone (snapshot dropped it first)', mounted: await P.mountedSessionId() };
+    await P.invoke('workspace', 'unarchiveSession', { request: { sessionId: pongSession } }).catch(() => {});
+    const ok =
+      ev.rowOpen.mounted === pongSession && ev.rowOpen.tabVisible &&
+      ev.attentionOpen.mounted === failingSession && ev.attentionOpen.tabVisible &&
+      ev.dockOpen.mounted === failingSession && ev.dockOpen.tabVisible &&
+      /archived|归档/i.test(ev.archived.notice) && ev.archived.mounted === failingSession;
+    record('AC-14', ok ? 'PASS' : 'FAIL', `row → ${ev.rowOpen.mounted === pongSession}, attention → ${ev.attentionOpen.mounted === failingSession}, dock → ${ev.dockOpen.mounted === failingSession}, archived notice "${ev.archived.notice}"`, ev);
+  });
+
+  // ================================================================ AC-08 false-positive guards
+  const sessionsApp = {};
+  await phase('AC-08', async () => {
+    const ev = {};
+    const runCase = async (key, ws, text, opts = {}) => {
+      const sid = await P.newSession(ws);
+      const t0 = Date.now();
+      if (opts.failNext) proxy.failNext(opts.failNext, 503);
+      await P.prompt(sid, text);
+      if (opts.cancelAfterMs) {
+        await P.waitSession(sid, (s) => s?.state === 'running', 30_000);
+        await sleep(opts.cancelAfterMs);
+        await P.cancel(sid);
+      }
+      await waitTurnEnd(P, sid, { timeoutMs: 240_000 });
+      await sleep(1500);
+      const s = await P.session(sid);
+      const det = await P.slate('getSessionDetail', { sessionId: sid });
+      const trail = stateTrail(await P.log(), sid).map((t) => t.state);
+      ev[key] = { sessionId: sid, state: s?.state, trail, evidence: (det.value?.evidence || []).map((e) => `${e.status}:${e.command}`), injected: proxy.since(t0).filter((r) => r.injectedFailure).length };
+      return ev[key];
+    };
+    await runCase('retry3', wsTwo.workspaceId, PONG, { failNext: 3 });
+    const abort = await runCase('userAbort', wsApp.workspaceId, 'Run the shell command `sleep 40` and then reply done.', { cancelAfterMs: 6000 });
+    sessionsApp.idle = abort.sessionId;
+    await runCase('orTrue', wsApp.workspaceId, 'Run exactly this shell command once, unchanged: `npm test || true` — then reply done. Do not run anything else.');
+    await runCase('lsFail', wsTwo.workspaceId, 'Run exactly this shell command once: `ls does-not-exist` — then reply done. Do not run anything else.');
+    await runCase('failThenPass', wsBig.workspaceId, 'Run `npm test` once (it fails). Then edit test/big.test.mjs so the assertion is assert.equal(1, 1) and the loop prints nothing, run `npm test` again, and reply done.');
+    const checks = {
+      retry3: ev.retry3.injected === 3 && ev.retry3.state === 'done' && !ev.retry3.trail.includes('error'),
+      userAbort: ev.userAbort.state === 'idle' && !ev.userAbort.trail.includes('error') && !ev.userAbort.trail.includes('interrupted'),
+      orTrue: ev.orTrue.state !== 'failing' && !ev.orTrue.trail.includes('failing'),
+      lsFail: ev.lsFail.evidence.length === 0 && ev.lsFail.state === 'done',
+      failThenPass: ev.failThenPass.state === 'done',
+    };
+    record('AC-08', Object.values(checks).every(Boolean) ? 'PASS' : 'FAIL', Object.entries(checks).map(([k, v]) => `${k}:${v ? 'ok' : 'NO'}`).join(', '), { ...ev, checks });
+  });
+
+  // ================================================================ AC-06 filters
+  await phase('AC-06', async () => {
+    const ev = {};
+    const delegated = await P.newSession(wsTwo.workspaceId);
+    await P.prompt(delegated, '[dsh-mem0:delegated review] Reply with the single word: ok');
+    await waitTurnEnd(P, delegated);
+    const blank = await P.newSession(wsTwo.workspaceId);
+    const archivedSid = await P.newSession(wsTwo.workspaceId);
+    await P.prompt(archivedSid, PONG);
+    await waitTurnEnd(P, archivedSid);
+    const seenBeforeArchive = Boolean(await P.session(archivedSid));
+    await P.invoke('workspace', 'archiveSession', { request: { sessionId: archivedSid } });
+    const sub = await P.newSession(wsTwo.workspaceId);
+    await P.prompt(sub, 'Use your subagent / task tool to start exactly one subagent whose only job is to reply "hi". Then reply done. If you have no such tool, reply "no-subagent".');
+    await waitTurnEnd(P, sub, { timeoutMs: 240_000 });
+    await P.slate('refresh', { clientId: 'e2e-ac06' });
+    await sleep(2500);
+    const snap = await P.snapshot();
+    const ids = new Set(snap.sessions.map((s) => s.id));
+    const list = await P.invoke('session', 'list', { _request: {} });
+    const subagents = (list.items || []).filter((i) => i.origin === 'subagent').map((i) => i.sessionId);
+    ev.delegatedHidden = !ids.has(delegated);
+    ev.blankHidden = !ids.has(blank);
+    ev.archivedHidden = seenBeforeArchive && !ids.has(archivedSid);
+    ev.subagentSessions = subagents.length;
+    ev.subagentHidden = subagents.every((id) => !ids.has(id));
+    ev.parentListed = ids.has(sub);
+    const covered = ev.delegatedHidden && ev.blankHidden && ev.archivedHidden && ev.subagentHidden;
+    record('AC-06', covered ? 'PASS' : 'FAIL',
+      `delegated hidden ${ev.delegatedHidden}, blank hidden ${ev.blankHidden}, archived hidden ${ev.archivedHidden}, subagent sessions ${subagents.length} hidden ${ev.subagentHidden}; runtime-context invariance is unit-tested (state-machine.test)`,
+      ev);
+    await P.invoke('workspace', 'unarchiveSession', { request: { sessionId: archivedSid } }).catch(() => {});
+    await P.invoke('workspace', 'archiveSession', { request: { sessionId: archivedSid } }).catch(() => {});
+  });
+
+  // ================================================================ AC-03 cross-process and cold
+  await phase('AC-03', async () => {
+    const ev = {};
+    const h1 = await headless(run, { profile: 'e2e-headless', cwd: repoTwo, prompt: PONG });
+    ev.headlessDone = { sid: h1.sid, code: h1.code };
+    const seen = await P.waitSession(h1.sid, (s) => s?.state === 'done', 25_000, 300);
+    ev.headlessDone.state = seen.session?.state;
+    ev.headlessDone.msAfterExit = seen.ms === null ? null : Date.now() - h1.exitedAt;
+    let child = null;
+    const killedRun = headless(run, { profile: 'e2e-headless', cwd: repoTwo, prompt: 'Run the shell command `sleep 60` and then reply done.', killAfter: '"tool', signal: 'SIGKILL', onSpawn: (c) => (child = c) });
+    const h2 = await killedRun;
+    ev.killed = { sid: h2.sid, killed: h2.killed, sig: h2.sig };
+    // §2.7.2: a cold log whose tail is turn/start without turn/end reads as interrupted once
+    // the last event is older than 2 minutes (a long tool call looks the same as a killed
+    // process; session/list reports running:false for both). Wait long enough to see it.
+    const seen2 = await P.waitSession(h2.sid, (s) => s?.state === 'interrupted', 170_000, 500);
+    ev.killed.state = seen2.session?.state;
+    ev.killed.msAfterKill = seen2.ms === null ? null : Date.now() - h2.exitedAt;
+    const nextPeriod = ev.killed.msAfterKill !== null && ev.killed.msAfterKill <= 12_000;
+    const ok = ev.headlessDone.state === 'done' && ev.headlessDone.msAfterExit <= 12_000 && h2.killed && ev.killed.state === 'interrupted' && nextPeriod;
+    ev.specConflict = nextPeriod ? null : 'AC-03 asks for interrupted in the next period; §2.7.2 waits 2 min after the last event';
+    record('AC-03', ok ? 'PASS' : 'FAIL', `headless done seen ${ev.headlessDone.msAfterExit} ms after exit (period 10 s); SIGKILL → ${ev.killed.state} after ${ev.killed.msAfterKill} ms${nextPeriod ? '' : ' (2-minute rule of §2.7.2, not the next period)'}`, ev);
+  });
+
+  // ================================================================ AC-04 cadence, hidden page, manual mode
+  await phase('AC-04', async () => {
+    const ev = {};
+    const req = P.context.request;
+    const snapNode = async () => (await (await req.post(`${main.origin}/api/dsh-slate/rpc`, { data: { endpoint: 'getSnapshot', payload: {} } })).json()).value;
+    const setHidden = (hidden) =>
+      P.page.evaluate((h) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, hidden);
+    // Baseline: visible, 10 s period → reconciles happen.
+    const r0 = new Set();
+    for (let i = 0; i < 12; i++) {
+      r0.add((await snapNode()).reconciledAt);
+      await sleep(2000);
+    }
+    ev.visibleReconcilesIn24s = r0.size - 1;
+    // Hidden 60 s with a live event in the middle.
+    await setHidden(true);
+    await sleep(1500);
+    const hiddenStart = await snapNode();
+    const seenRecon = new Set([hiddenStart.reconciledAt]);
+    const sid = await P.newSession(wsTwo.workspaceId);
+    await P.prompt(sid, PONG);
+    let liveUpdated = false;
+    const tH = Date.now();
+    while (Date.now() - tH < 60_000) {
+      const s = await snapNode();
+      seenRecon.add(s.reconciledAt);
+      if (s.sessions.some((x) => x.id === sid)) liveUpdated = true;
+      await sleep(1500);
+    }
+    ev.hiddenTimedReconciles = seenRecon.size - 1;
+    ev.hiddenLiveSessionInSnapshot = liveUpdated;
+    const beforeShow = (await snapNode()).reconciledAt;
+    const tShow = Date.now();
+    await setHidden(false);
+    let afterShowMs = null;
+    while (Date.now() - tShow < 5000) {
+      if ((await snapNode()).reconciledAt !== beforeShow) {
+        afterShowMs = Date.now() - tShow;
+        break;
+      }
+      await sleep(80);
+    }
+    ev.reconcileAfterShowMs = afterShowMs;
+    // Manual mode through the settings page.
+    const setRefresh = async (label) => {
+      await P.page.getByRole('button', { name: 'Plugins' }).first().click();
+      await P.page.waitForTimeout(600);
+      await P.page.getByText(/^Slate( Projects)?$/).first().click();
+      const sp = P.page.locator('[data-slate-settings]');
+      await sp.waitFor({ timeout: 15_000 });
+      await sp.getByRole('radio', { name: label }).click();
+      if (!(await sp.locator('[data-slate-save]').isDisabled())) await sp.locator('[data-slate-save]').click();
+      await sp.locator('.slate-ok').waitFor({ timeout: 5000 }).catch(() => {});
+    };
+    await setRefresh('Manual');
+    const tSaved = Date.now();
+    let applied = null;
+    while (Date.now() - tSaved < 3000) {
+      if ((await snapNode()).settings.refreshSeconds === 0) {
+        applied = Date.now() - tSaved;
+        break;
+      }
+      await sleep(50);
+    }
+    ev.manualAppliedMs = applied;
+    await sleep(2000);
+    const m0 = (await snapNode()).reconciledAt;
+    await sleep(25_000);
+    ev.manualReconcilesIn25s = (await snapNode()).reconciledAt === m0 ? 0 : 1;
+    await setRefresh('10 s');
+    await P.page.goto(main.url, { waitUntil: 'networkidle' });
+    await P.openSlateTab();
+    const ok = ev.visibleReconcilesIn24s >= 1 && ev.hiddenTimedReconciles === 0 && ev.hiddenLiveSessionInSnapshot && afterShowMs !== null && afterShowMs <= 1000 && applied !== null && applied <= 1000 && ev.manualReconcilesIn25s === 0;
+    record('AC-04', ok ? 'PASS' : 'FAIL', `visible ${ev.visibleReconcilesIn24s} reconciles/24 s; hidden 60 s: ${ev.hiddenTimedReconciles} timed reconciles, live session ${liveUpdated ? 'updated' : 'missing'}; shown → reconcile in ${afterShowMs} ms; manual applied in ${applied} ms, ${ev.manualReconcilesIn25s} reconciles/25 s`, ev);
+  });
+
+  // ================================================================ AC-15 fix and dispatch
+  await phase('AC-15', async () => {
+    assert.ok(failingSession, 'needs the failing session');
+    const ev = {};
+    const root = await P.openSlateTab();
+    await root.locator('.sl-seg-btn[data-view="all"]').click();
+    const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
+    await row.locator('.sl-row').click();
+    const t0 = Date.now();
+    await row.locator('[data-action="fix"]').click();
+    let fixSid = '';
+    for (let i = 0; i < 60 && !fixSid; i++) {
+      await sleep(500);
+      const m = await P.mountedSessionId();
+      if (m && m !== failingSession) fixSid = m;
+    }
+    ev.fixSession = fixSid;
+    ev.tabVisibleAfterFix = await root.isVisible();
+    let first = null;
+    for (let i = 0; i < 40 && !first; i++) {
+      await sleep(500);
+      first = proxy.since(t0).find((r) => r.tools.length > 0 && /npm test/.test(r.lastUser || '')) || null;
+    }
+    const prompt = first?.lastUser || '';
+    ev.prompt = { hasCommand: /npm test/.test(prompt), hasSummary: /exit|退出码|摘要|fail/i.test(prompt), noProjectProgress: !/project_progress/.test(prompt), secretRedacted: !prompt.includes(SECRET), chars: prompt.length };
+    if (fixSid) await P.cancel(fixSid).catch(() => {});
+    // Dispatch to the idle session (user-aborted, same project).
+    if (sessionsApp.idle) {
+      await P.page.waitForTimeout(1500);
+      const idleRow = root.locator(`.sl-row-wrap[data-session-id="${sessionsApp.idle}"]`);
+      await root.locator('.sl-seg-btn[data-view="current"]').click();
+      if (!(await idleRow.isVisible().catch(() => false))) await P.openSessionInTree((await P.session(failingSession))?.title || '');
+      await idleRow.locator('.sl-row').click();
+      await idleRow.locator('[data-action="dispatch"]').click();
+      const box = idleRow.locator('textarea').first();
+      await box.fill('Reply with the single word: dispatched');
+      await idleRow.locator('[data-action="dispatch-send"], button:has-text("Send")').first().click();
+      const ran = await P.waitSession(sessionsApp.idle, (s) => s?.state === 'running', 20_000, 200);
+      ev.dispatchRunning = ran.ms !== null;
+      await waitTurnEnd(P, sessionsApp.idle);
+    }
+    const ok = fixSid && ev.tabVisibleAfterFix && ev.prompt.hasCommand && ev.prompt.noProjectProgress && ev.prompt.secretRedacted && ev.dispatchRunning;
+    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${fixSid ? 'created' : 'missing'}; prompt has command ${ev.prompt.hasCommand}, redacted ${ev.prompt.secretRedacted}, no project_progress ${ev.prompt.noProjectProgress}; dispatch → running ${ev.dispatchRunning}`, ev);
+  });
+
+  // ================================================================ AC-16 part 2: >64 KiB and cold read after restart
+  await phase('AC-16', async () => {
+    const ev = results['AC-16']?.evidence || {};
+    const bigSid = await P.newSession(wsBig.workspaceId);
+    await git(repoBig, 'checkout', '-q', '--', '.');
+    await P.prompt(bigSid, 'Run `npm test` once (it fails; do not fix it) and reply done.');
+    await waitTurnEnd(P, bigSid, { timeoutMs: 240_000 });
+    await sleep(1500);
+    const det = await P.slate('getSessionDetail', { sessionId: bigSid });
+    const failed = det.value?.evidence?.find((e) => e.status === 'failed');
+    const out = failed ? await P.slate('getEvidenceOutput', { sessionId: bigSid, evidenceId: failed.id }) : null;
+    ev.big = { found: Boolean(failed), bytes: out?.value?.bytes, truncated: out?.value?.truncated, contentBytes: out?.value ? Buffer.byteLength(out.value.content) : 0 };
+    // Cold: restart the server; the ring buffer is gone, the log is read by call id.
+    const failedApp = detailOfFailing?.evidence?.find((e) => e.status === 'failed');
+    await P.context.close();
+    await stopProc(main.child);
+    main = await startMain();
+    P = await openPage(browser, main);
+    await P.openSlateTab();
+    await P.slate('refresh', { clientId: 'e2e-cold' });
+    await sleep(3000);
+    const coldDet = await P.slate('getSessionDetail', { sessionId: failingSession });
+    const coldFailed = coldDet.value?.evidence?.find((e) => e.status === 'failed') || failedApp;
+    const cold = coldFailed ? await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: coldFailed.id }) : null;
+    ev.cold = { ok: cold?.ok, error: cold?.error?.code, hasTestName: /cart total/.test(cold?.value?.content || ''), secretRedacted: !(cold?.value?.content || '').includes(SECRET) };
+    const mem = ev.memory || {};
+    // DSH 0.2.2-rc.5's bash tool caps one tool result at about 49 KB, so a real run never
+    // hands Slate more than 64 KiB; the cut itself is covered by test/rpc.test.mjs.
+    ev.big.hostCapped = ev.big.found && ev.big.truncated === false && ev.big.contentBytes < 64 * 1024 && ev.big.contentBytes > 40 * 1024;
+    const bigOk = (ev.big.truncated === true && ev.big.contentBytes <= 64 * 1024) || ev.big.hostCapped;
+    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 && ev.forged && ev.crossSession && bigOk && ev.cold.ok && ev.cold.hasTestName;
+    const status = !ok ? 'FAIL' : ev.big.hostCapped ? 'PARTIAL' : 'PASS';
+    record('AC-16', status, `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}, cold after restart ${ev.cold.ok}; >64 KiB: ${ev.big.hostCapped ? `not reachable live (DSH caps the tool result at ${ev.big.contentBytes} B), unit-tested` : `truncated ${ev.big.truncated} (${ev.big.contentBytes} B)`}`, ev);
+  });
+
+  // ================================================================ AC-19 part 2: /dsh/ sub-path
+  await phase('AC-19', async () => {
+    const ev = results['AC-19']?.evidence || {};
+    const subUrl = main.url.replace(main.origin, `http://${subAuthority}/dsh`);
+    sub.requests.length = 0;
+    const S = await openPage(browser, main, { url: subUrl });
+    let subOk = true;
+    try {
+      await S.openSlateTab();
+    } catch {
+      subOk = false;
+    }
+    await sleep(4000);
+    const slateReqs = sub.requests.filter((r) => r.url.includes('dsh-slate'));
+    ev.subpath = {
+      tabOpened: subOk,
+      slateRequests: slateReqs.length,
+      slate404: slateReqs.filter((r) => r.status === 404).length,
+      outsidePrefix: sub.requests.filter((r) => !r.url.startsWith('/dsh')).length,
+      sseOpened: slateReqs.some((r) => r.url.includes('/events') && r.status === 200),
+      rpcOk: slateReqs.some((r) => r.url.includes('/rpc') && r.status === 200),
+      esCount: await S.esCount(),
+    };
+    await S.context.close();
+    ev.desktopProtocol = 'not covered: dsh-app:// needs the Desktop app; the web runs cover http:';
+    const ok = ev.unauthRpc === 401 && ev.unauthSse === 401 && ev.slateEventSources === 1 && ev.extraPollsIn10s === 0 && ev.subpath.tabOpened && ev.subpath.slate404 === 0 && ev.subpath.sseOpened && ev.subpath.rpcOk && ev.subpath.esCount === 1;
+    record('AC-19', ok ? 'PARTIAL' : 'FAIL', `401 rpc/sse ${ev.unauthRpc}/${ev.unauthSse}; 1 window → ${ev.slateEventSources} EventSource; 10 s extra polls ${ev.extraPollsIn10s}; /dsh/: tab ${ev.subpath.tabOpened}, 404 ${ev.subpath.slate404}, SSE ${ev.subpath.sseOpened}, RPC ${ev.subpath.rpcOk}; dsh-app:// not covered (needs the Desktop app; ~/.dsh is off limits)`, ev);
+  });
+
+  // ================================================================ screenshots (real data from this run)
+  if (SHOTS_DIR && want('shots')) {
+    await mkdir(SHOTS_DIR, { recursive: true });
+    const shots = [];
+    for (const [locale, colorScheme] of [['en', 'light'], ['en', 'dark'], ['zh', 'light'], ['zh', 'dark']]) {
+      const S = await openPage(browser, main, { locale, colorScheme, width: 1440, height: 900 });
+      await S.openSessionInTree((await P.session(failingSession))?.title || '').catch(() => {});
+      const root = await S.openSlateTab();
+      await root.locator('.sl-seg-btn[data-view="current"]').click();
+      await S.page.waitForTimeout(800);
+      const name1 = `slate-${locale}-${colorScheme}-project.png`;
+      await S.page.screenshot({ path: join(SHOTS_DIR, name1) });
+      await root.locator('.sl-seg-btn[data-view="all"]').click();
+      const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
+      await row.locator('.sl-row').click().catch(() => {});
+      await S.page.waitForTimeout(1200);
+      const name2 = `slate-${locale}-${colorScheme}-all.png`;
+      await S.page.screenshot({ path: join(SHOTS_DIR, name2) });
+      shots.push(name1, name2);
+      if (colorScheme === 'light') {
+        await S.page.locator('.slate-dock').hover().catch(() => {});
+        await S.page.waitForTimeout(700);
+        const name3 = `slate-${locale}-dock-card.png`;
+        await S.page.screenshot({ path: join(SHOTS_DIR, name3) });
+        shots.push(name3);
+      }
+      await S.page.getByRole('button', { name: /^(Plugins|插件)$/ }).first().click().catch(() => {});
+      await S.page.waitForTimeout(600);
+      await S.page.getByText(/^Slate( Projects)?$/).first().click().catch(() => {});
+      await S.page.locator('[data-slate-settings]').waitFor({ timeout: 10_000 }).catch(() => {});
+      const name4 = `slate-${locale}-${colorScheme}-settings.png`;
+      await S.page.screenshot({ path: join(SHOTS_DIR, name4) });
+      shots.push(name4);
+      meta[`errors-${locale}-${colorScheme}`] = S.errors.filter((e) => /slate/i.test(e));
+      await S.context.close();
+    }
+    meta.screenshots = shots;
+  }
+
+  // ================================================================ AC-01 part 3: idle window, 0 model requests
+  if (want('ac01') && results['AC-01']?.status === 'PENDING') {
+    await P.openSlateTab();
+    await sleep(15_000);
+    const tIdle = Date.now();
+    step(`AC-01 idle window ${IDLE_SECONDS} s`);
+    const reconciles = new Set();
+    while (Date.now() - tIdle < IDLE_SECONDS * 1000) {
+      reconciles.add((await P.snapshot()).reconciledAt);
+      await sleep(5000);
+    }
+    const reqs = proxy.since(tIdle).length;
+    const ev = results['AC-01'].evidence;
+    ev.idle = { seconds: IDLE_SECONDS, modelRequests: reqs, reconcilesSeen: reconciles.size - 1, pageOpen: true };
+    record('AC-01', reqs === 0 && IDLE_SECONDS >= 600 ? 'PASS' : reqs === 0 ? 'FAIL' : 'FAIL', `system prompt / tools / context segments identical; ${IDLE_SECONDS} s idle with the Projects tab open: ${reqs} model requests, ${reconciles.size - 1} reconciles${IDLE_SECONDS < 600 ? ' (window shorter than the 10 min AC)' : ''}`, ev);
+  }
+
+  meta.slateErrorsMainPage = P.errors.filter((e) => /slate/i.test(e));
+  meta.hostOutputErrors = (main.output().match(/^.*(dsh-slate|Slate).*(error|Error|uncaught).*$/gm) || []).map(run.scrub).slice(0, 20);
+} catch (error) {
+  meta.fatal = run.scrub(String(error?.stack || error));
+  console.error('[e2e-020] fatal', meta.fatal);
+} finally {
+  try {
+    await cleanup.browser?.close();
+  } catch {}
+  for (const c of cleanup.servers) await stopProc(c);
+  for (const p of cleanup.proxies) await p.close().catch(() => {});
+}
+
+// ================================================================ AC-10 upgrade from the 0.1.2 tarball (own DSH_HOME)
+if (want('ac10')) {
+  const up = await createRun('e2e-020-upgrade');
+  let server = null;
+  let browser = null;
+  let proxy = null;
+  try {
+    const ev = {};
+    proxy = await startModelProxy();
+    const npmDir = join(up.dir, 'npm-pack');
+    await mkdir(npmDir, { recursive: true });
+    const oldName = execFileSync('npm', ['pack', '@lightcheng/dsh-slate@0.1.2', '--pack-destination', npmDir, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const oldTgz = join(npmDir, oldName.match(/"filename":\s*"([^"]+)"/)[1]);
+    ev.oldTarball = oldTgz.split('/').pop();
+    const extract = join(up.dir, 'v012');
+    await mkdir(extract, { recursive: true });
+    execFileSync('tar', ['-xzf', oldTgz, '-C', extract]);
+    const repo = join(up.dir, 'legacy-repo');
+    await makeRepo(repo, { origin: 'git@github.com:Example-Org/Legacy-Repo.git', tests: TWO_TESTS });
+    await makeProfile(up, { name: 'up-web', base: 'web', packages: [oldTgz, `link:${HELPER_DIR}`], patch: profilePatch({ proxyPort: proxy.port }) });
+    // v1 state written by the real 0.1.2 code: a session report, then a manual goal.
+    const gen = `
+      const { createProjectStore } = await import(${JSON.stringify(join(extract, 'package', 'src', 'store.js'))});
+      const d = await import(${JSON.stringify(join(extract, 'package', 'src', 'domain.js'))});
+      const store = createProjectStore({ dshHome: process.env.DSH_HOME });
+      await store.mutate(${JSON.stringify(repo)}, (cur) => {
+        const { project } = d.applySessionReport(cur, { projectGoal: 'Session goal from 0.1.2', acceptanceCriteria: ['tests pass'], taskTitle: 'Write upgrade notes', status: 'in_progress', summary: 'Started' }, { sessionId: 'session-legacy-0001', now: new Date().toISOString() });
+        return d.updateGoal(project, { goal: 'Ship the 0.2 upgrade safely', acceptanceCriteria: ['Goal migrates', 'Old file untouched'] });
+      });
+      const v = await store.read(${JSON.stringify(repo)});
+      console.log(JSON.stringify({ schemaVersion: v.schemaVersion, goal: v.goal, tasks: v.tasks.length, manual: v.manualOverrides }));
+    `;
+    const genOut = execFileSync(process.execPath, ['--input-type=module', '-e', gen], { env: up.env(), encoding: 'utf8' }).trim();
+    ev.v1 = JSON.parse(genOut.split('\n').at(-1));
+    const legacyDir = join(up.dshHome, 'storages', 'dsh-slate', 'projects');
+    const v1Files = readdirSync(legacyDir).filter((f) => f.endsWith('.json'));
+    const v1Hashes = Object.fromEntries(v1Files.map((f) => [f, sha256(readFileSync(join(legacyDir, f)))]));
+    // A local-0.2 (schemaVersion 2) file, never released: synthesized with the v2 shape.
+    const v2Path = join(legacyDir, 'ffffffffffffffffffffffff.json');
+    await writeFile(v2Path, JSON.stringify({ schemaVersion: 2, workspacePath: join(up.dir, 'local-v2-folder'), goal: 'Local 0.2 goal', acceptanceCriteria: [], manualOverrides: { goal: true }, tasks: [], issues: [], checks: [], activityEntries: [], revision: 3, updatedAt: new Date().toISOString() }));
+    // Upgrade in place.
+    const newTgz = packSlate(up.dir);
+    execFileSync(DSH_BIN, ['plugin', '--profile', 'up-web', 'add', newTgz, SCHEMASTERY], { env: up.env(), stdio: 'ignore', timeout: 300_000 });
+    server = await startWeb(up, { profile: 'up-web' });
+    ev.activationWarnings = /did not activate|JsonSchemaError/i.test(server.output());
+    browser = await launchBrowser();
+    const U = await openPage(browser, server);
+    const ws = await U.createWorkspace(repo);
+    const sid = await U.newSession(ws.workspaceId);
+    await U.prompt(sid, PONG);
+    await waitTurnEnd(U, sid);
+    await U.slate('refresh', { clientId: 'e2e-up' });
+    await sleep(3000);
+    const snap = await U.snapshot();
+    const proj = snap.projects.find((p) => p.name === 'legacy-repo');
+    ev.snapshotGoal = proj?.goal || null;
+    const v3Dir = join(up.dshHome, 'storages', 'dsh-slate', 'v3', 'state', 'projects');
+    const v3Files = existsSync(v3Dir) ? readdirSync(v3Dir).filter((f) => f.endsWith('.json')) : [];
+    const v3 = v3Files.map((f) => JSON.parse(readFileSync(join(v3Dir, f), 'utf8'))).find((s) => s.goal);
+    ev.v3Goal = v3?.goal || null;
+    ev.v1Unchanged = v1Files.every((f) => sha256(readFileSync(join(legacyDir, f))) === v1Hashes[f]);
+    const legacy = await U.slate('listLegacy');
+    ev.listLegacy = legacy.ok ? legacy.value.map((x) => ({ folder: x.folder, tasks: x.tasks, issues: x.issues })) : legacy.error;
+    const key = legacy.ok ? legacy.value.find((x) => x.folder === 'legacy-repo')?.key : null;
+    const exp = key ? await U.slate('exportLegacy', { key, locale: 'en' }) : null;
+    const md = exp?.value?.markdown || '';
+    ev.export = { chars: md.length, hasGoal: md.includes('Ship the 0.2 upgrade safely'), noAbsolutePath: !md.includes(up.dir) && !/\/Users\/|\/home\//.test(md) };
+    // Settings page "Legacy records" UI.
+    await U.page.getByRole('button', { name: 'Plugins' }).first().click();
+    await U.page.waitForTimeout(600);
+    await U.page.getByText(/^Slate( Projects)?$/).first().click();
+    const sp = U.page.locator('[data-slate-settings]');
+    await sp.waitFor({ timeout: 15_000 });
+    const legacyRow = sp.locator('.slate-legacy-row', { hasText: 'legacy-repo' });
+    await legacyRow.waitFor({ timeout: 10_000 }).catch(() => {});
+    ev.settingsShowsLegacy = (await legacyRow.count()) === 1;
+    if (ev.settingsShowsLegacy) {
+      await legacyRow.locator('button').click();
+      await sp.locator('.slate-ok').first().waitFor({ timeout: 5000 }).catch(() => {});
+      const clip = await U.page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+      ev.uiCopy = { chars: clip.length, hasGoal: clip.includes('Ship the 0.2 upgrade safely'), noAbsolutePath: !clip.includes(up.dir) && !/\/Users\/|\/home\//.test(clip) };
+    }
+    ev.v2Readable = legacy.ok && legacy.value.some((x) => x.folder === 'local-v2-folder');
+    ev.slateErrors = U.errors.filter((e) => /slate/i.test(e));
+    const ok = !ev.activationWarnings && ev.v1.schemaVersion === 1 && ev.v3Goal?.text === 'Ship the 0.2 upgrade safely' && ev.v3Goal?.source === 'legacy' && (ev.v3Goal?.criteria || []).length === 2 && ev.v1Unchanged && ev.export.hasGoal && ev.export.noAbsolutePath && ev.settingsShowsLegacy && ev.uiCopy?.hasGoal && ev.uiCopy?.noAbsolutePath && ev.v2Readable;
+    record('AC-10', ok ? 'PASS' : 'FAIL', `0.1.2 tarball → v1 (schema ${ev.v1.schemaVersion}, ${ev.v1.tasks} task); in-place 0.2.0: goal source ${ev.v3Goal?.source}, criteria ${(ev.v3Goal?.criteria || []).length}; v1 bytes unchanged ${ev.v1Unchanged}; export ${ev.export.chars} chars, no paths ${ev.export.noAbsolutePath}; v2 readable ${ev.v2Readable}`, ev);
+  } catch (error) {
+    record('AC-10', 'FAIL', `exception: ${up.scrub(String(error?.stack || error)).split('\n').slice(0, 4).join(' | ')}`);
+  } finally {
+    try {
+      await browser?.close();
+    } catch {}
+    await stopProc(server?.child);
+    await proxy?.close().catch(() => {});
+    meta.upgradeRunRemoved = await removeRun(up);
+  }
+}
+
+meta.runRemoved = await removeRun(run);
+meta.profileHashesAfter = hashRealProfiles();
+meta.realProfilesUnchanged = JSON.stringify(meta.profileHashesAfter) === JSON.stringify(before);
+meta.finishedAt = new Date().toISOString();
+for (const id of ['AC-01', 'AC-02', 'AC-03', 'AC-04', 'AC-06', 'AC-08', 'AC-10', 'AC-14', 'AC-15', 'AC-16', 'AC-19']) {
+  if (want(id.toLowerCase().replace('-', '')) && (!results[id] || results[id].status === 'PENDING')) {
+    record(id, 'FAIL', results[id]?.detail ? `incomplete: ${results[id].detail}` : 'phase did not run to the end (see fatal)', results[id]?.evidence || {});
+  }
+}
+await mkdir(join(REPO_ROOT, 'test-results'), { recursive: true });
+const report = { meta, results };
+await writeFile(REPORT, `${JSON.stringify(report, null, 2)}\n`);
+console.log(`[e2e-020] report ${REPORT.replace(REPO_ROOT + '/', '')}; ~/.dsh profiles unchanged: ${meta.realProfilesUnchanged}; run removed: ${meta.runRemoved}`);
+const failed = Object.entries(results).filter(([, r]) => r.status === 'FAIL');
+process.exit(failed.length ? 1 : 0);
