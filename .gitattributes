@@ -1,0 +1,7 @@
+# Check out text as LF on every platform. Windows runners default to
+# core.autocrlf=true, which rewrites src/vendor/project-scope.js to CRLF and
+# breaks its byte-for-byte sha256 check; LF also keeps npm pack output identical.
+* text=auto eol=lf
+
+*.png binary
+*.zstd binary
