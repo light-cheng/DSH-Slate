@@ -3,10 +3,10 @@
  *
  * Subscribes to DSH Host `session/event` with `{ global: true }` and performs a strict
  * first-line event-type guard so text/reasoning stream chunks and non-tool events never
- * allocate, clone session history, or trigger disk writes.
+ * allocate or clone session history. Nothing is written to disk: each finished,
+ * interesting shell pair is handed to the caller's `onExecution` sink (M2: tracker).
  */
 
-import { recordObservedExecution } from './domain.js';
 import { parseShellOutputStatus, summarizeOutput } from './evidence.js';
 
 export const SHELL_TOOL_NAMES = new Set([
@@ -21,7 +21,6 @@ export const SHELL_TOOL_NAMES = new Set([
 ]);
 
 export const MAX_PENDING_CALLS = 200;
-const OUTPUT_ARTIFACT_THRESHOLD = 360;
 
 const INSPECTION_COMMANDS = new Set([
   'ls',
@@ -924,9 +923,10 @@ function formatErrorFallback(errorObj) {
  * without ever cloning session history or handling streaming text chunks.
  *
  * @param {object} ctx
- * @param {ReturnType<import('./store.js').createProjectStore>} store
+ * @param {{ onExecution?: (execution: object) => (void | Promise<void>) }} [sink]
  */
-export function createPassiveObserver(ctx, store) {
+export function createPassiveObserver(ctx, sink = {}) {
+  const onExecution = typeof sink?.onExecution === 'function' ? sink.onExecution : null;
   const pendingCalls = new Map();
   const inFlight = new Set();
 
@@ -948,31 +948,6 @@ export function createPassiveObserver(ctx, store) {
       if (oldestKey === undefined) break;
       pendingCalls.delete(oldestKey);
     }
-  }
-
-  async function persistObserved(workspacePath, baseExecution, outputText) {
-    await store.mutate(workspacePath, async (current, helpers) => {
-      const probe = recordObservedExecution(current, baseExecution, helpers.now);
-      if (!probe.recorded) {
-        return { project: current, result: probe, skipWrite: true };
-      }
-
-      let outcome = probe;
-      if (outputText.length > OUTPUT_ARTIFACT_THRESHOLD && typeof helpers.writeOutput === 'function') {
-        const outputRef = await helpers.writeOutput(probe.observedId, outputText);
-        outcome = recordObservedExecution(
-          current,
-          { ...baseExecution, id: probe.observedId, outputRef },
-          helpers.now
-        );
-      }
-
-      if (outcome.evictedOutputRefs.length > 0 && typeof helpers.pruneUnusedOutputs === 'function') {
-        await helpers.pruneUnusedOutputs(outcome.project).catch(() => {});
-      }
-
-      return { project: outcome.project, result: outcome };
-    });
   }
 
   function handleEvent(session, event) {
@@ -1055,10 +1030,13 @@ export function createPassiveObserver(ctx, store) {
         ...(finishedAt ? { finishedAt } : {}),
       };
 
+      if (!onExecution) return;
       trackPromise(
-        persistObserved(workspacePath, baseExecution, outputText).catch(() => {
-          // Observer errors are intentionally swallowed to guarantee zero Host disruption.
-        })
+        Promise.resolve()
+          .then(() => onExecution({ ...baseExecution, workspacePath, outputText }))
+          .catch(() => {
+            // Sink errors are intentionally swallowed to guarantee zero Host disruption.
+          })
       );
     } catch {
       // Never throw synchronously into Host session observers.
@@ -1099,9 +1077,9 @@ export function createPassiveObserver(ctx, store) {
  * exposes the `sessions` service and event emitter. Degrades silently otherwise.
  *
  * @param {object} ctx
- * @param {ReturnType<import('./store.js').createProjectStore>} store
+ * @param {{ onExecution?: (execution: object) => (void | Promise<void>) }} [sink]
  */
-export function registerPassiveObserver(ctx, store) {
+export function registerPassiveObserver(ctx, sink = {}) {
   if (typeof ctx?.inject !== 'function') return;
 
   try {
@@ -1109,7 +1087,7 @@ export function registerPassiveObserver(ctx, store) {
       if (typeof sessionCtx?.on !== 'function') return;
 
       const lookupCtx = typeof sessionCtx.get === 'function' ? sessionCtx : ctx;
-      const observer = createPassiveObserver(lookupCtx, store);
+      const observer = createPassiveObserver(lookupCtx, sink);
 
       const bind = () => {
         const disposeEvent = sessionCtx.on(

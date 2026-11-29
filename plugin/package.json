@@ -2,7 +2,7 @@
   "name": "@lightcheng/dsh-slate",
   "version": "0.2.0",
   "private": false,
-  "description": "DSH-Slate: workspace-isolated, evidence-backed project progress tracker in the DeepSeek Harness right sidebar.",
+  "description": "DSH-Slate: session status across your workspaces in the DeepSeek Harness right sidebar, grouped by project.",
   "type": "module",
   "icon": "./icon.png",
   "main": "./index.js",
@@ -22,6 +22,7 @@
     "docs/plugin-page.zh-CN.md",
     "src/",
     "lib/client.js",
+    "lib/config.js",
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",
@@ -51,6 +52,14 @@
   "engines": {
     "node": ">=22.0.0",
     "dsh": ">=0.2.1-rc.5 <0.3.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.18.5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
   },
   "publishConfig": {
     "access": "public"

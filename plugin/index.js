@@ -1,32 +1,59 @@
-import { registerPassiveObserver } from './src/observer.js';
-import { registerPromptGuidance } from './src/prompt.js';
-import { registerRpc } from './src/rpc.js';
-import { createProjectStore } from './src/store.js';
-import { registerProjectTools } from './src/tool.js';
+import { registerRpc, createEmptySnapshot } from './src/rpc.js';
+import { resolveSettings } from './src/settings.js';
+import { createSlateStore } from './src/store.js';
+
+// The settings page's Config. Loaded apart so a schemastery failure leaves the
+// plugin working with built-in defaults (same pattern as DSH-Strata gate.js).
+let SlateConfig;
+try {
+  SlateConfig = (await import('./lib/config.js')).Config;
+} catch {}
 
 export const name = 'dsh-slate';
-export const inject = ['tools'];
+/** No hard dependency on any service (SPEC §1.5 / §2.3). */
+export const inject = [];
 
 /**
- * Mount the DSH-Slate Host plugin:
- * - Always registers the authoritative `project_progress_report` and read-only `project_progress_get`
- *   tools (works in Headless, Web, and Desktop).
- * - Conditionally mounts static KV-Cache-friendly `systemPrompt` progress guidance when `systemPrompt` exists.
- * - Conditionally mounts the zero-token passive shell execution observer when `sessions` exists.
- * - Conditionally mounts authenticated Connection Fetch RPC + SSE routes when `connection` exists.
+ * DSH-Slate Host plugin (0 Token, SPEC §2.2 / §2.3).
+ *
+ * - Registers no tools, no system-prompt sections, no runtime context.
+ * - Everything mounts inside `ctx.inject(['connection'], …)`; a Headless process
+ *   (no `connection`) mounts nothing.
+ * - Host services (`typertGateway`, `workspaceRegistry`, …) become ready after
+ *   construction, so they are always looked up lazily with `ctx.get?.(name)`.
+ * - `config` is re-read on `loader/volatile-update` (hot settings; verified on a
+ *   real Host in M4).
+ *
+ * M1 mounts the RPC/SSE skeleton with a placeholder empty snapshot; M2 adds the
+ * tracker, reconcile loop and real snapshots.
  */
-export function apply(ctx) {
-  const store = createProjectStore();
-  ctx.effect(
-    () => registerProjectTools(ctx, store),
-    'dsh-slate: project_progress_report & project_progress_get tools'
-  );
-  registerPromptGuidance(ctx, store);
-  registerPassiveObserver(ctx, store);
+export default class DshSlate {
+  static inject = [];
+  static Config = SlateConfig;
 
-  if (typeof ctx.inject === 'function') {
+  constructor(ctx, config) {
+    this.settings = resolveSettings(config);
+    if (typeof ctx?.inject !== 'function') return;
+
     ctx.inject(['connection'], (connCtx) => {
-      registerRpc(connCtx, store);
+      const host = {
+        store: createSlateStore(),
+        settings: resolveSettings(config),
+      };
+      const reloadSettings = () => {
+        host.settings = resolveSettings(config);
+        this.settings = host.settings;
+      };
+      try {
+        connCtx.on?.('loader/volatile-update', reloadSettings);
+      } catch {
+        // Hot reload is optional; settings stay at their load-time values.
+      }
+
+      registerRpc(connCtx, {
+        store: host.store,
+        getSnapshot: () => createEmptySnapshot({ settings: host.settings }),
+      });
     });
   }
 }

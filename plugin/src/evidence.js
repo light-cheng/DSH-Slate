@@ -1,9 +1,7 @@
 /**
- * Session shell-execution extraction and FR-05 automatic evidence verification
- * for DeepSeek Harness 0.2.2-rc.5.
+ * Shell evidence helpers (0 Token): command analysis, exit-code / masking
+ * detection, output summaries and pure tool/call <-> tool/result pairing.
  */
-
-import { createHash } from 'node:crypto';
 
 const SHELL_TOOL_NAMES = new Set([
   'bash',
@@ -16,28 +14,6 @@ const SHELL_TOOL_NAMES = new Set([
   'ops_shell',
 ]);
 const MAX_SUMMARY_CHARS = 360;
-
-/**
- * Iterate session events regardless of whether the session exposes `eventAt(seq)`
- * (real DSH Session) or an `events` array (unit-test fixture).
- * @param {object | undefined} session
- * @returns {Array<object>}
- */
-function readSessionEvents(session) {
-  if (!session) return [];
-  if (typeof session.seq === 'number' && typeof session.eventAt === 'function') {
-    const out = [];
-    for (let seq = 0; seq < session.seq; seq++) {
-      const event = session.eventAt(seq);
-      if (event) out.push(event);
-    }
-    return out;
-  }
-  if (Array.isArray(session.events)) {
-    return session.events;
-  }
-  return [];
-}
 
 /**
  * Safely parse JSON tool arguments into a plain object.
@@ -483,7 +459,7 @@ export function analyzeShellCommand(command, opts = {}) {
   };
 }
 
-function hasMaskedExitCode(command) {
+export function hasMaskedExitCode(command) {
   return analyzeShellCommand(command).masked;
 }
 
@@ -548,22 +524,24 @@ export function summarizeOutput(text) {
 }
 
 /**
- * Extract ordered shell executions from a DSH Session object.
- * @param {object | undefined} session
+ * Pair shell `tool/call` and `tool/result` events from a plain event array.
+ * Pure function: never touches a live Session or `session.events` (cold-log and
+ * tracker callers pass the events they already hold).
+ * @param {Array<object>} events
  * @returns {Array<{
  *   callId: string,
  *   seq: number,
  *   toolName: string,
  *   command: string,
  *   cwd: string | undefined,
- *   status: 'passed' | 'failed' | 'running',
+ *   status: 'passed' | 'failed' | 'running' | 'masked',
  *   exitCode: number | null,
  *   outputText: string,
  *   outputSummary: string
  * }>}
  */
-export function extractShellExecutions(session) {
-  const events = readSessionEvents(session);
+export function extractShellPairs(events) {
+  if (!Array.isArray(events)) return [];
   const pendingCalls = new Map();
   const executions = [];
 
@@ -616,26 +594,24 @@ export function extractShellExecutions(session) {
   return executions;
 }
 
-function normalizeCommand(cmd) {
+export function normalizeCommand(cmd) {
   return String(cmd || '').trim().replace(/\s+/g, ' ');
 }
 
-function normalizeCommandLoose(cmd) {
+export function normalizeCommandLoose(cmd) {
   return normalizeCommand(cmd)
     .replace(/\\+/g, '/')
     .replace(/['"`]/g, '')
     .toLowerCase();
 }
 
-function extractTestPathTokens(cmd) {
-  const matches = normalizeCommand(cmd)
-    .replace(/\\+/g, '/')
-    .toLowerCase()
-    .match(/[a-z0-9_./-]+\.(?:test|spec)\.[a-z0-9]+/g);
-  return matches ? [...new Set(matches)] : [];
-}
-
-function runnerSignature(looseCmd) {
+/**
+ * Coarse runner identity (e.g. `npm test`, `node --test`, `python -m pytest`) for
+ * "failed then passed with the same runner" comparisons.
+ * @param {string} looseCmd
+ * @returns {string}
+ */
+export function runnerSignature(looseCmd) {
   const tokens = String(looseCmd || '').trim().split(/\s+/).filter(Boolean);
   let idx = 0;
   while (idx < tokens.length && (/^[a-z_][a-z0-9_]*=/.test(tokens[idx]) || tokens[idx] === 'env')) {
@@ -666,291 +642,4 @@ function runnerSignature(looseCmd) {
     return arg1 ? `${head} ${arg1}` : head;
   }
   return head;
-}
-
-function extractCoreReportedCommand(command) {
-  const norm = normalizeCommand(command);
-  if (!norm) return '';
-  const analysis = analyzeShellCommand(norm);
-  const segs = analysis.exitCodeSegments.length > 0 ? analysis.exitCodeSegments : analysis.allSegments;
-  if (segs.length <= 1) return norm;
-  const nonSetup = segs.filter((seg) => !isPureSetupSegment(seg));
-  if (nonSetup.length === 1) return normalizeCommand(nonSetup[0]);
-  return norm;
-}
-
-const NON_EXEC_INFO_FLAGS = new Set([
-  '--help',
-  '-h',
-  '--version',
-  '--dry-run',
-  '--collect-only',
-  '--list',
-  '--list-tests',
-  '--listtests',
-  '--no-run',
-  '--show-config',
-  '--check',
-]);
-
-function extractNonExecFlags(rawCmd) {
-  const tokens = String(rawCmd || '').trim().split(/\s+/).filter(Boolean);
-  const found = [];
-  for (const tok of tokens) {
-    const clean = tok.replace(/['"`]/g, '');
-    if (clean === '-V' || NON_EXEC_INFO_FLAGS.has(clean.toLowerCase())) {
-      found.push(clean === '-V' ? '-V' : clean.toLowerCase());
-    }
-  }
-  return found;
-}
-
-function segmentMatchesReported(segmentText, repNorm, repCore) {
-  const segClean = stripShellComments(segmentText);
-  const segNorm = normalizeCommand(segClean);
-  if (!segNorm) return false;
-  const repClean = stripShellComments(repNorm);
-  const repCoreClean = stripShellComments(repCore);
-  const repLoose = normalizeCommandLoose(repClean);
-  const repCoreLoose = normalizeCommandLoose(repCoreClean);
-  const segLoose = normalizeCommandLoose(segNorm);
-
-  // Never let a `--help` / `--version` / `-V` / `--dry-run` / `--no-run` / `--collect-only` invocation
-  // certify a reported test command that did not explicitly ask for that flag (while allowing `-v` verbose).
-  const segInfoFlags = extractNonExecFlags(segNorm);
-  if (segInfoFlags.length > 0) {
-    const repInfoFlags = new Set(extractNonExecFlags(repCoreClean || repClean));
-    if (segInfoFlags.some((flag) => !repInfoFlags.has(flag))) {
-      return false;
-    }
-  }
-
-  if (segNorm === repNorm || segLoose === repLoose) return true;
-  if (repCore && (segNorm === repCore || segLoose === repCoreLoose)) return true;
-
-  // Support `script_path` synthesized as `bash <path>` / `sh <path>` / `pwsh <path>`.
-  for (const runner of ['bash ', 'sh ', 'pwsh ']) {
-    if (segLoose === runner + repLoose || (repCoreLoose && segLoose === runner + repCoreLoose)) {
-      return true;
-    }
-  }
-
-  // Allow an execution that ran a broader invocation of the SAME command (e.g. extra test files/flags),
-  // strictly anchored at the start token boundary (NEVER reverse `repLoose.includes(segLoose)`).
-  if (repLoose.length >= 4 && segLoose.startsWith(`${repLoose} `)) return true;
-  if (repCoreLoose.length >= 4 && segLoose.startsWith(`${repCoreLoose} `)) return true;
-
-  // Allow matching test-file paths only when the runner signature matches
-  // (blocks `cat test/a.test.js` AND `node -e "console.log('test/a.test.js')"` spoofing `node --test test/a.test.js`).
-  const targetForHead = repCoreLoose || repLoose;
-  const sigSeg = runnerSignature(segLoose);
-  const sigRep = runnerSignature(targetForHead);
-  const tokens = extractTestPathTokens(repCore || repNorm);
-  if (sigSeg && sigSeg === sigRep && tokens.length > 0 && tokens.every((tok) => segLoose.includes(tok))) {
-    return true;
-  }
-
-  return false;
-}
-
-/**
- * Find the most recent shell execution matching a reported command.
- * - For `requireCommand: true` (mandatory when verifying `passed`), an omitted command NEVER matches.
- * - For passing executions, only non-masked exit-code-determining segments are eligible.
- * - For failed executions, any executed segment may match so real failures override false `passed` claims.
- *
- * @param {string} command
- * @param {Array<ReturnType<typeof extractShellExecutions>[number]>} executions
- * @param {{ requireCommand?: boolean, failedOnlyFallback?: boolean }} [options]
- */
-function findMatchingExecution(command, executions, options = {}) {
-  const norm = normalizeCommand(command);
-  const requireCommand = Boolean(options.requireCommand);
-  const failedOnlyFallback = Boolean(options.failedOnlyFallback);
-
-  if (!norm) {
-    if (requireCommand) return null;
-    if (failedOnlyFallback) {
-      for (let i = executions.length - 1; i >= 0; i--) {
-        if (executions[i].status === 'failed') return executions[i];
-      }
-      return null;
-    }
-    return null;
-  }
-
-  const repCore = extractCoreReportedCommand(norm);
-
-  for (let i = executions.length - 1; i >= 0; i--) {
-    const exec = executions[i];
-    const analysis = analyzeShellCommand(exec.command);
-    if (exec.status === 'passed') {
-      if (analysis.masked) continue;
-      if (
-        (analysis.statements.length <= 1 &&
-          !extractWrappedGroupBody(stripShellComments(exec.command)) &&
-          segmentMatchesReported(exec.command, norm, repCore)) ||
-        analysis.exitCodeSegments.some((seg) => segmentMatchesReported(seg, norm, repCore))
-      ) {
-        return exec;
-      }
-      continue;
-    }
-
-    // Failed / masked / running executions: match across full command or any executed segment
-    // so a real failure or masked run is accurately detected.
-    if (
-      segmentMatchesReported(exec.command, norm, repCore) ||
-      analysis.allSegments.some((seg) => segmentMatchesReported(seg, norm, repCore))
-    ) {
-      return exec;
-    }
-  }
-  return null;
-}
-
-/**
- * Enforce FR-05 automatic evidence verification on model-reported verification checks.
- * Model claims of `passed` require an explicit command AND a matching real shell execution
- * in the session with exitCode === 0 and no exit-code masking.
- *
- * @param {Array<object>} reportedChecks
- * @param {Array<ReturnType<typeof extractShellExecutions>[number]>} shellExecutions
- * @param {{ writeOutput?: (checkId: string, text: string) => Promise<string | undefined>, now?: string, taskId?: string, sessionId?: string }} [options]
- * @returns {Promise<{ checks: Array<object>, downgradedCount: number, mismatchedCount: number }>}
- */
-export async function verifyReportedChecks(reportedChecks, shellExecutions, options = {}) {
-  const checks = [];
-  let downgradedCount = 0;
-  let mismatchedCount = 0;
-  const now = options.now || new Date().toISOString();
-
-  for (let i = 0; i < (reportedChecks || []).length; i++) {
-    const raw = reportedChecks[i] || {};
-    const title = String(raw.title || `检查 ${i + 1}`).trim();
-    const reportedState = raw.state === 'passed' || raw.state === 'failed' || raw.state === 'running' ? raw.state : 'todo';
-    const reportedCommand = typeof raw.command === 'string' ? raw.command.trim() : '';
-    const note = typeof raw.note === 'string' ? raw.note.trim() : '';
-    const matched =
-      reportedState === 'passed'
-        ? findMatchingExecution(reportedCommand, shellExecutions, { requireCommand: true })
-        : reportedState === 'failed'
-          ? findMatchingExecution(reportedCommand, shellExecutions, { failedOnlyFallback: true })
-          : reportedCommand
-            ? findMatchingExecution(reportedCommand, shellExecutions, { requireCommand: true })
-            : null;
-    const stableSeed = `${options.sessionId || ''}::${options.taskId || ''}::${title}::${i}`;
-    const checkIdHint = raw.id
-      ? String(raw.id)
-      : `chk-${createHash('sha256').update(stableSeed).digest('hex').slice(0, 10)}`;
-
-    let outputRef;
-    if (matched && matched.outputText.length > 320 && typeof options.writeOutput === 'function') {
-      outputRef = await options.writeOutput(checkIdHint, matched.outputText);
-    }
-
-    if (reportedState === 'passed') {
-      if (!reportedCommand) {
-        downgradedCount += 1;
-        const detail = note ? `；原汇报：${note}` : '';
-        checks.push({
-          id: raw.id ? String(raw.id) : undefined,
-          title,
-          state: 'todo',
-          exitCode: null,
-          outputSummary: `声明已通过但未提供实际执行的命令（已降级为未验收）${detail}`,
-          verifiedBy: undefined,
-          evidenceMatched: false,
-          startedAt: now,
-          finishedAt: null,
-        });
-        continue;
-      }
-
-      if (matched && matched.status === 'passed' && matched.exitCode === 0) {
-        checks.push({
-          id: raw.id ? String(raw.id) : undefined,
-          title,
-          state: 'passed',
-          command: reportedCommand || matched.command,
-          exitCode: 0,
-          outputSummary: note || matched.outputSummary,
-          ...(outputRef ? { outputRef } : {}),
-          verifiedBy: 'evidence',
-          evidenceMatched: true,
-          startedAt: now,
-          finishedAt: now,
-        });
-      } else if (matched && matched.status === 'failed') {
-        mismatchedCount += 1;
-        const codeLabel = matched.exitCode === null ? '异常' : String(matched.exitCode);
-        checks.push({
-          id: raw.id ? String(raw.id) : undefined,
-          title,
-          state: 'failed',
-          command: reportedCommand || matched.command,
-          exitCode: matched.exitCode,
-          outputSummary: `宿主核对未通过（实际退出码 ${codeLabel}）：${matched.outputSummary}`,
-          ...(outputRef ? { outputRef } : {}),
-          verifiedBy: undefined,
-          evidenceMatched: true,
-          startedAt: now,
-          finishedAt: now,
-        });
-      } else {
-        downgradedCount += 1;
-        const detail = note ? `；原汇报：${note}` : '';
-        checks.push({
-          id: raw.id ? String(raw.id) : undefined,
-          title,
-          state: 'todo',
-          ...(reportedCommand ? { command: reportedCommand } : {}),
-          exitCode: null,
-          outputSummary: `未在当前会话找到真实通过的测试执行记录（已降级为未验收）${detail}`,
-          verifiedBy: undefined,
-          evidenceMatched: false,
-          startedAt: now,
-          finishedAt: null,
-        });
-      }
-      continue;
-    }
-
-    if (reportedState === 'failed') {
-      const failedExitCode =
-        matched && matched.status === 'failed'
-          ? matched.exitCode
-          : (typeof raw.exitCode === 'number' && raw.exitCode !== 0 ? raw.exitCode : null);
-      checks.push({
-        id: raw.id ? String(raw.id) : undefined,
-        title,
-        state: 'failed',
-        ...(reportedCommand || matched?.command ? { command: reportedCommand || matched.command } : {}),
-        exitCode: failedExitCode,
-        outputSummary: note || matched?.outputSummary || '检查失败',
-        ...(outputRef ? { outputRef } : {}),
-        verifiedBy: undefined,
-        evidenceMatched: Boolean(matched),
-        startedAt: now,
-        finishedAt: now,
-      });
-      continue;
-    }
-
-    checks.push({
-      id: raw.id ? String(raw.id) : undefined,
-      title,
-      state: reportedState,
-      ...(reportedCommand || matched?.command ? { command: reportedCommand || matched.command } : {}),
-      exitCode: null,
-      outputSummary: note || matched?.outputSummary || (reportedState === 'running' ? '执行中' : '待检查'),
-      ...(outputRef ? { outputRef } : {}),
-      verifiedBy: undefined,
-      evidenceMatched: Boolean(matched),
-      startedAt: now,
-      finishedAt: null,
-    });
-  }
-
-  return { checks, downgradedCount, mismatchedCount };
 }

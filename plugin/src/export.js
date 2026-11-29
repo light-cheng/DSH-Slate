@@ -1,13 +1,13 @@
 import { createTranslator, normalizeLocale } from './i18n/index.js';
 
-function sanitizeLocalPaths(text) {
+export function sanitizeLocalPaths(text) {
   return String(text ?? '')
     .replace(/(^|[\s"'`(=,:;[\]]|file:\/\/)\/(?:Users|home)\/[^/\s"'`),;:\]]+/g, '$1~')
     .replace(/(^|[\s"'`(=,:;[\]]|file:\/\/\/?)[A-Za-z]:\\Users\\[^\\\s"'`),;:\]]+/gi, '$1~')
     .replace(/(^|[\s"'`(=,:;[\]]|file:\/\/\/?)[A-Za-z]:\/Users\/[^/\s"'`),;:\]]+/gi, '$1~');
 }
 
-function safeWorkspaceName(workspacePath, fallback) {
+export function safeWorkspaceName(workspacePath, fallback) {
   const raw = String(workspacePath || '').trim().replace(/[/\\]+$/, '');
   if (!raw) return fallback;
   if (/^\/(?:Users|home)\/[^/]+$/i.test(raw) || /^[A-Za-z]:[/\\]Users[/\\][^/\\]+$/i.test(raw)) {
@@ -131,11 +131,15 @@ function collectOrderedTasks(view) {
  * - Never leaks local user home directory absolute paths.
  * - Clearly distinguishes shell-verified evidence (`exit 0`) vs manual confirmation vs failed vs awaiting acceptance.
  *
- * @param {object} view
+ * Used only for the legacy (0.1.2 / v2) read-only export (SPEC §2.9.4).
+ *
+ * @param {object} view normalized legacy project record
  * @param {string} [locale]
+ * @param {{ extraPaths?: string[] }} [options] more absolute paths (e.g. the canonical
+ *   workspace path) to replace with the folder name before the final scrub
  * @returns {string}
  */
-export function formatDeliveryMarkdown(view, locale = 'zh') {
+export function formatDeliveryMarkdown(view, locale = 'zh', options = {}) {
   const lang = normalizeLocale(locale) || 'zh';
   const t = createTranslator(lang);
   const safeView = view && typeof view === 'object' ? view : {};
@@ -238,5 +242,18 @@ export function formatDeliveryMarkdown(view, locale = 'zh') {
   }
 
   lines.push('');
-  return lines.join('\n');
+  return scrubAbsolutePaths(lines.join('\n'), [safeView.workspacePath, ...(options?.extraPaths || [])], workspaceName);
+}
+
+function scrubAbsolutePaths(text, paths, replacement) {
+  let out = String(text);
+  const unique = [...new Set(
+    (paths || [])
+      .map((p) => String(p || '').trim().replace(/[/\\]+$/, ''))
+      .filter((p) => p.length > 1)
+  )].sort((a, b) => b.length - a.length);
+  for (const p of unique) {
+    out = out.split(p).join(replacement);
+  }
+  return sanitizeLocalPaths(out);
 }
