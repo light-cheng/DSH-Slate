@@ -125,7 +125,7 @@ node scripts/trio-020.mjs       # 与 DSH-Strata、DSH-Mem0 的联合测试（�
 npm pack --dry-run
 ```
 
-实机脚本在 `.test-runtime/` 下新建临时 `DSH_HOME`、`HOME` 和 Profile，绑定 `127.0.0.1` 随机端口，结束后全部删除，不碰 `~/.dsh`。最新结果见 [TESTING.md](TESTING.md)，需求见 [SPEC.md](SPEC.md)，发版见 [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md)。
+浏览器脚本需要 Playwright：在 `plugin/` 里安装，或用 `PLAYWRIGHT_ENTRY` 指向 `playwright/index.mjs`。实机脚本在 `.test-runtime/` 下新建临时 `DSH_HOME`、`HOME` 和 Profile，绑定 `127.0.0.1` 随机端口，结束后全部删除，不碰 `~/.dsh`。最新结果见 [TESTING.md](TESTING.md)，需求见 [SPEC.md](SPEC.md)，发版见 [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md)。
 
 ## 许可证
 

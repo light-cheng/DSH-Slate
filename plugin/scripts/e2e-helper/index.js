@@ -7,6 +7,13 @@ export const name = 'dsh-slate-e2e-helper';
 export const inject = [];
 
 const folds = [];
+// T10: host event-loop delay, sampled every 10 ms for the whole life of the process.
+let loopHistogram = null;
+try {
+  const { monitorEventLoopDelay } = await import('node:perf_hooks');
+  loopHistogram = monitorEventLoopDelay({ resolution: 10 });
+  loopHistogram.enable();
+} catch {}
 
 export function apply(ctx) {
   // Joint tests (T2): keep the last Strata fold-landed payloads to grep Slate's storage
@@ -44,6 +51,15 @@ export function apply(ctx) {
                   signal: AbortSignal.timeout(body.timeoutMs || 20000),
                   ...(peer && typeof peer === 'object' ? { peer } : {}),
                 });
+                return Response.json({ ok: true, value });
+              }
+              if (body.op === 'loop') {
+                if (!loopHistogram) return Response.json({ ok: false, error: 'no histogram' });
+                const ms = (ns) => Math.round((ns / 1e6) * 100) / 100;
+                // The histogram records the interval between 10 ms samples, so the delay is value − 10 ms.
+                const late = (ns) => Math.max(0, ms(ns) - 10);
+                const value = { p50: late(loopHistogram.percentile(50)), p99: late(loopHistogram.percentile(99)), max: late(loopHistogram.max), raw: { p50: ms(loopHistogram.percentile(50)), p99: ms(loopHistogram.percentile(99)) }, count: loopHistogram.count };
+                if (body.reset) loopHistogram.reset();
                 return Response.json({ ok: true, value });
               }
               if (body.op === 'folds') return Response.json({ ok: true, value: folds });

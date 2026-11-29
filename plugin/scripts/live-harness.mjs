@@ -18,11 +18,11 @@ import http from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadPlaywright } from './playwright-entry.mjs';
 
 export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
 export const DSH_BIN = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-export const PLAYWRIGHT_ENTRY = process.env.PLAYWRIGHT_ENTRY || '/Users/light/.npm/_npx/41b79885fbdb2a18/node_modules/playwright/index.mjs';
 export const MODEL = 'workbuddy/deepseek-v4.1-flash';
 export const MAGPIE_UPSTREAM = { host: '127.0.0.1', port: 3425 };
 export const HELPER_DIR = join(PLUGIN_ROOT, 'scripts', 'e2e-helper');
@@ -92,6 +92,9 @@ export async function startModelProxy() {
         rec.stream = Boolean(json.stream);
         rec.messageCount = messages.length;
         rec.systemSha = sha256(system);
+        rec.bodySha = sha256(body);
+        // Kept in memory only (never written): T9 compares whole request bodies.
+        Object.defineProperty(rec, 'body', { value: json, enumerable: false });
         // Kept in memory only (never written): lets a test report which lines differ.
         Object.defineProperty(rec, 'systemText', { value: system.slice(0, 60000), enumerable: false });
         rec.systemBytes = Buffer.byteLength(system);
@@ -214,9 +217,21 @@ export function packDir(dir, destDir) {
   return join(destDir, out.match(/"filename":\s*"([^"]+)"/)[1]);
 }
 
-export function startWeb(run, { profile, cwd, args = [] }) {
+/** A free 127.0.0.1 port (for tests that must reuse one port across two servers). */
+export async function freePort() {
+  const net = await import('node:net');
+  return new Promise((done) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => done(port));
+    });
+  });
+}
+
+export function startWeb(run, { profile, cwd, args = [], port = 0 }) {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(DSH_BIN, ['--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-open', ...args], {
+    const child = spawn(DSH_BIN, ['--profile', profile, '--host', '127.0.0.1', '--port', String(port), '--no-open', ...args], {
       cwd: cwd || run.dir,
       env: run.env(),
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -311,7 +326,7 @@ export function chromiumExecutable() {
 }
 
 export async function launchBrowser() {
-  const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
+  const { chromium } = await loadPlaywright();
   const executablePath = chromiumExecutable();
   return chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
 }

@@ -24,11 +24,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadPlaywright } from './playwright-entry.mjs';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
 const DSH_BIN = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-const PLAYWRIGHT_ENTRY = '/Users/light/.npm/_npx/41b79885fbdb2a18/node_modules/playwright/index.mjs';
 const STRESS_PROFILE = 'slate-ui-stress';
 
 function resolveChromiumExecutable() {
@@ -518,7 +518,7 @@ async function main() {
     web = await startWebServer({ dshHome, cwd: ws });
     assert.deepEqual(web.warnings, [], `host activation warnings: ${web.warnings.join('\n')}`);
 
-    const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
+    const { chromium } = await loadPlaywright();
     const executablePath = resolveChromiumExecutable();
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
 

@@ -448,10 +448,21 @@ try {
     const seen2 = await P.waitSession(h2.sid, (s) => s?.state === 'interrupted', 170_000, 500);
     ev.killed.state = seen2.session?.state;
     ev.killed.msAfterKill = seen2.ms === null ? null : Date.now() - h2.exitedAt;
-    const nextPeriod = ev.killed.msAfterKill !== null && ev.killed.msAfterKill <= 12_000;
-    const ok = ev.headlessDone.state === 'done' && ev.headlessDone.msAfterExit <= 12_000 && h2.killed && ev.killed.state === 'interrupted' && nextPeriod;
-    ev.specConflict = nextPeriod ? null : 'AC-03 asks for interrupted in the next period; §2.7.2 waits 2 min after the last event';
-    record('AC-03', ok ? 'PASS' : 'FAIL', `headless done seen ${ev.headlessDone.msAfterExit} ms after exit (period 10 s); SIGKILL → ${ev.killed.state} after ${ev.killed.msAfterKill} ms${nextPeriod ? '' : ' (2-minute rule of §2.7.2, not the next period)'}`, ev);
+    // AC-03 (revised 2026-11-29): interrupted within 2 minutes + one reconcile period of the
+    // session's last event (§2.7.2). The snapshot's stateAt for interrupted is that event.
+    // Limit = 120 s (§2.7.2 cold-interrupt threshold, counted from the last event)
+    //       + 10 s (one reconcile period: the first cycle after the threshold may start up to
+    //         a period later)
+    //       + 15 s tolerance (that cycle's own run time — session list, log decode — the
+    //         250 ms snapshot coalescing, and this script's 500 ms polling).
+    const PERIOD_MS = 10_000;
+    const TOLERANCE_MS = 15_000;
+    const lastEventAt = seen2.session?.stateAt ? Date.parse(seen2.session.stateAt) : null;
+    ev.killed.msAfterLastEvent = lastEventAt && seen2.ms !== null ? Date.now() - lastEventAt : null;
+    ev.killed.limitMs = 2 * 60_000 + PERIOD_MS + TOLERANCE_MS;
+    const inTime = ev.killed.msAfterLastEvent !== null && ev.killed.msAfterLastEvent <= ev.killed.limitMs;
+    const ok = ev.headlessDone.state === 'done' && ev.headlessDone.msAfterExit <= 12_000 && h2.killed && ev.killed.state === 'interrupted' && inTime;
+    record('AC-03', ok ? 'PASS' : 'FAIL', `headless done seen ${ev.headlessDone.msAfterExit} ms after exit (period 10 s); SIGKILL → ${ev.killed.state} ${ev.killed.msAfterLastEvent} ms after the last event (limit 2 min + 10 s period + 15 s tolerance), ${ev.killed.msAfterKill} ms after the kill`, ev);
   });
 
   // ================================================================ AC-04 cadence, hidden page, manual mode

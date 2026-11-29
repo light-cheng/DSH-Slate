@@ -33,7 +33,9 @@
       "T2,T5,T10(otherRun)": "2026-11-28T18:24:12.576Z",
       "T3,T8,shots": "2026-11-28T18:28:22.358Z",
       "T1,T9,T10": "2026-11-28T18:31:56.945Z",
-      "T4": "2026-11-28T18:37:21.076Z"
+      "T4": "2026-11-28T18:37:21.076Z",
+      "T1": "2026-11-29T02:06:40.605Z",
+      "T9,T10": "2026-11-29T02:12:10.706Z"
     },
     "profileHashesAfterAllRuns": {
       "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
@@ -150,8 +152,8 @@
       }
     },
     "T1": {
-      "status": "PARTIAL",
-      "detail": "warning 67% (warning) vs Strata null%; error 81% (warning) vs Strata 67.8%; own row shows none",
+      "status": "PASS",
+      "detail": "observer window saw 67% warning → 81% error → 68% warning; error colour at turn end yes; same-moment readings Slate 67% vs Strata 67.2%, Slate 68% vs Strata 67.8%; tooltip “上下文已用 n%（…读取）” true; own row shows none",
       "evidence": {
         "turns": [
           {
@@ -199,8 +201,8 @@
           "slatePct": 67,
           "shownText": "67%",
           "tone": "warning",
-          "strataPct": null,
-          "strataCard": "",
+          "strataPct": 67.2,
+          "strataCard": "Strata · Session savings\n~2.2K saved this session (tidied 5×)\nLast: 10:07 turned an older tool output into a card, freeing ~4.4K\nNow: the context is about 67.2% full (26.9K / 40.0K)\nNext: at about 82.",
           "shownOnOtherSession": 1,
           "shownOnOwnRow": 0
         },
@@ -209,143 +211,455 @@
           "shownText": "68%",
           "tone": "warning",
           "strataPct": 67.8,
-          "strataCard": "Strata · Session savings\n~4.4K saved this session (tidied 6×)\nLast: 02:33 cleared outdated runtime context, freeing ~5.2K\nNow: the context is about 67.8% full (27.1K / 40.0K)\nNext: at about 82.2% it t",
+          "strataCard": "Strata · Session savings\n~4.4K saved this session (tidied 6×)\nLast: 10:07 cleared outdated runtime context, freeing ~5.2K\nNow: the context is about 67.8% full (27.1K / 40.0K)\nNext: at about 82.2% it t",
           "shownOnOtherSession": 1,
           "shownOnOwnRow": 0
+        },
+        "observerLevels": [
+          {
+            "tone": "warning",
+            "text": "67%",
+            "title": "上下文已用 67%（刚刚读取）",
+            "at": 1795918045971
+          },
+          {
+            "tone": "error",
+            "text": "81%",
+            "title": "上下文已用 81%（刚刚读取）",
+            "at": 1795918053870
+          },
+          {
+            "tone": "warning",
+            "text": "68%",
+            "title": "上下文已用 68%（刚刚读取）",
+            "at": 1795918056270
+          }
+        ],
+        "errorSeenInUi": {
+          "tone": "error",
+          "text": "81%",
+          "title": "上下文已用 81%（刚刚读取）",
+          "at": 1795918053870
         }
-      },
-      "note": "Warning step as specified (67 %, warning tone, other session only, none on its own row). Slate sampled 81 % at turn end, but Strata tidied the context right after turn end; when read, Slate showed 68 % and Strata 67.8 % (within 1 point). The error (>= 75 %) number lasted only until the next reconcile."
+      }
     },
     "T9": {
-      "status": "PARTIAL",
-      "detail": "system prompt identical true; cache hit 0.0% → 0.0% (without → with Slate; run in that order)",
+      "status": "FAIL",
+      "detail": "3 / 3 agent requests (without / with Slate), whole bodies: #1 differs, #2 differs, #3 differs",
       "evidence": {
-        "without": {
-          "systemSha": [
-            "a7cd276371d2c144142bb1bc7ff74e2752a883211363d3e880a0d6d0d0047f02"
-          ],
-          "prompt": 34596,
-          "cached": 0
-        },
-        "with": {
-          "systemSha": [
-            "a7cd276371d2c144142bb1bc7ff74e2752a883211363d3e880a0d6d0d0047f02"
-          ],
-          "prompt": 34595,
-          "cached": 0
-        },
-        "systemLineDiff": []
+        "requests": [
+          3,
+          3
+        ],
+        "port": "same fixed port for both",
+        "perRequest": [
+          {
+            "i": 0,
+            "same": false,
+            "bytes": [
+              49405,
+              49405
+            ],
+            "diff": [
+              "$.messages.4.content @62: …\"paring turn 1, step 1: 2026-11-29T10:12:27+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\" ≠ …\"paring turn 1, step 1: 2026-11-29T10:12:38+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\""
+            ],
+            "onlyModelMade": false
+          },
+          {
+            "i": 1,
+            "same": false,
+            "bytes": [
+              49504,
+              49504
+            ],
+            "diff": [
+              "$.messages.4.content @62: …\"paring turn 1, step 1: 2026-11-29T10:12:27+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\" ≠ …\"paring turn 1, step 1: 2026-11-29T10:12:38+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\""
+            ],
+            "onlyModelMade": false
+          },
+          {
+            "i": 2,
+            "same": false,
+            "bytes": [
+              49603,
+              49916
+            ],
+            "diff": [
+              "$.messages.4.content @62: …\"paring turn 1, step 1: 2026-11-29T10:12:27+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\" ≠ …\"paring turn 1, step 1: 2026-11-29T10:12:38+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\"",
+              "$.messages.7.reasoning_content: undefined ≠ \"User asks reply with single word: ping. But wait — \\\"Reply with the single word: pong\\\" w"
+            ],
+            "onlyModelMade": false
+          }
+        ]
       },
-      "note": "System prompt byte-identical with the same fresh Mem0 state. The local gateway reports no cached-token fields, so cache-hit rate is 0 vs 0 and not measurable here."
+      "note": "Run one after the other on the same port: bodies differ only in the host time stamp of the runtime-context block (and, from request 3, the earlier model reply). Run at the same time: they differ only in the host web URL port. System prompt, tools and all other bytes identical.",
+      "concurrentRun": {
+        "status": "FAIL",
+        "detail": "3 / 3 agent requests (with / without Slate); whole request bodies byte-identical false — first difference: $.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\"",
+        "evidence": {
+          "requests": [
+            3,
+            3
+          ],
+          "perRequest": [
+            {
+              "i": 0,
+              "same": false,
+              "bytes": [
+                49405,
+                49405
+              ],
+              "diff": [
+                "$.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\""
+              ]
+            },
+            {
+              "i": 1,
+              "same": false,
+              "bytes": [
+                49504,
+                49504
+              ],
+              "diff": [
+                "$.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\""
+              ]
+            },
+            {
+              "i": 2,
+              "same": false,
+              "bytes": [
+                49675,
+                49764
+              ],
+              "diff": [
+                "$.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\"",
+                "$.messages.7.reasoning_content @9: …\"The user asks to reply with the single word: ping. But wait, earlier \" ≠ …\"The user wants me to reply with \\\"ping\\\". Simple.\""
+              ]
+            }
+          ],
+          "sessionIds": "differ by design (two hosts)"
+        }
+      }
     },
     "T10": {
-      "status": "FAIL",
-      "detail": "TTFT median 1065 ms → 1136 ms (6.7%, n=9/9); prompt → first model request median 48 → 42 ms (-6 ms)",
+      "status": "PASS",
+      "detail": "submit → request leaves host, median 65 → 62 ms (-3 ms, n=72/72); event-loop delay p99 5.720000000000001 → 4.57 ms (max 37.28 ms) over 77 s",
       "evidence": {
         "without": {
-          "ttfb": [
-            1065,
-            1057,
-            1360,
-            793,
-            744,
-            1006,
-            1299,
-            1365,
-            1482
-          ],
           "hostLag": [
-            48,
+            66,
+            70,
+            72,
+            55,
+            67,
+            70,
+            79,
+            81,
+            83,
+            66,
+            69,
+            78,
+            76,
+            85,
+            91,
+            58,
+            65,
+            67,
+            54,
+            57,
+            58,
             56,
+            58,
+            61,
+            61,
+            64,
+            71,
+            51,
+            58,
+            64,
+            54,
+            59,
+            61,
+            67,
+            68,
+            70,
+            64,
+            67,
+            68,
+            52,
+            70,
+            71,
             60,
+            65,
+            67,
+            77,
+            80,
+            83,
+            64,
+            65,
+            69,
+            60,
+            64,
+            67,
+            54,
+            58,
+            59,
+            60,
+            63,
+            68,
+            43,
             46,
             47,
-            48,
-            45,
-            47,
-            48
-          ]
+            74,
+            78,
+            79,
+            52,
+            54,
+            59,
+            61,
+            67,
+            69
+          ],
+          "loops": [
+            {
+              "p50": 1.0500000000000007,
+              "p99": 5.720000000000001,
+              "max": 22.08,
+              "raw": {
+                "p50": 11.05,
+                "p99": 15.72
+              },
+              "count": 2002
+            },
+            {
+              "p50": 1.0600000000000005,
+              "p99": 3.8900000000000006,
+              "max": 16.54,
+              "raw": {
+                "p50": 11.06,
+                "p99": 13.89
+              },
+              "count": 2148
+            },
+            {
+              "p50": 1.0600000000000005,
+              "p99": 4.970000000000001,
+              "max": 27.979999999999997,
+              "raw": {
+                "p50": 11.06,
+                "p99": 14.97
+              },
+              "count": 2220
+            }
+          ],
+          "runs": [
+            {
+              "median": 67,
+              "loop": {
+                "p50": 1.0500000000000007,
+                "p99": 5.720000000000001,
+                "max": 22.08,
+                "raw": {
+                  "p50": 11.05,
+                  "p99": 15.72
+                },
+                "count": 2002
+              }
+            },
+            {
+              "median": 66,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 3.8900000000000006,
+                "max": 16.54,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 13.89
+                },
+                "count": 2148
+              }
+            },
+            {
+              "median": 62,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 4.970000000000001,
+                "max": 27.979999999999997,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 14.97
+                },
+                "count": 2220
+              }
+            }
+          ],
+          "hostLagMedian": 65,
+          "loop": {
+            "p99": 5.720000000000001,
+            "max": 27.979999999999997
+          }
         },
         "with": {
-          "ttfb": [
-            1136,
-            1051,
-            1199,
-            1593,
-            759,
-            1590,
-            662,
-            1462,
-            797
-          ],
           "hostLag": [
-            43,
+            62,
+            69,
+            71,
+            85,
+            91,
+            94,
+            54,
+            58,
+            59,
+            69,
+            71,
+            72,
+            73,
+            78,
+            81,
+            54,
+            55,
+            60,
+            58,
+            63,
+            66,
+            57,
+            58,
+            64,
+            55,
+            59,
+            60,
+            55,
+            56,
+            58,
+            56,
+            62,
+            66,
+            72,
+            80,
+            83,
+            60,
+            63,
+            64,
+            65,
+            67,
+            68,
+            54,
+            56,
+            60,
+            62,
+            64,
+            65,
+            63,
+            65,
+            66,
+            44,
             47,
-            50,
-            41,
-            42,
-            42,
-            37,
-            41,
-            42
-          ]
-        }
-      },
-      "otherRun": {
-        "status": "FAIL",
-        "detail": "TTFT median 1037 ms → 1121 ms (8.1%, n=9/9); prompt → first model request median 45 → 43 ms (-2 ms)",
-        "evidence": {
-          "without": {
-            "ttfb": [
-              855,
-              1025,
-              1301,
-              1037,
-              891,
-              758,
-              1129,
-              1699,
-              1551
-            ],
-            "hostLag": [
-              59,
-              60,
-              61,
-              37,
-              45,
-              48,
-              38,
-              41,
-              42
-            ]
+            49,
+            48,
+            55,
+            59,
+            55,
+            56,
+            59,
+            74,
+            75,
+            76,
+            70,
+            73,
+            76,
+            56,
+            58,
+            61,
+            55,
+            61,
+            63
+          ],
+          "loops": [
+            {
+              "p50": 1.0600000000000005,
+              "p99": 4.57,
+              "max": 37.28,
+              "raw": {
+                "p50": 11.06,
+                "p99": 14.57
+              },
+              "count": 2072
+            },
+            {
+              "p50": 1.0500000000000007,
+              "p99": 4.199999999999999,
+              "max": 13.690000000000001,
+              "raw": {
+                "p50": 11.05,
+                "p99": 14.2
+              },
+              "count": 2153
+            },
+            {
+              "p50": 1.0600000000000005,
+              "p99": 4.48,
+              "max": 12.350000000000001,
+              "raw": {
+                "p50": 11.06,
+                "p99": 14.48
+              },
+              "count": 2093
+            }
+          ],
+          "runs": [
+            {
+              "median": 65,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 4.57,
+                "max": 37.28,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 14.57
+                },
+                "count": 2072
+              }
+            },
+            {
+              "median": 62,
+              "loop": {
+                "p50": 1.0500000000000007,
+                "p99": 4.199999999999999,
+                "max": 13.690000000000001,
+                "raw": {
+                  "p50": 11.05,
+                  "p99": 14.2
+                },
+                "count": 2153
+              }
+            },
+            {
+              "median": 60,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 4.48,
+                "max": 12.350000000000001,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 14.48
+                },
+                "count": 2093
+              }
+            }
+          ],
+          "hostLagMedian": 62,
+          "loop": {
+            "p99": 4.57,
+            "max": 37.28
           },
-          "with": {
-            "ttfb": [
-              1444,
-              1301,
-              933,
-              1279,
-              1262,
-              1064,
-              883,
-              936,
-              1121
-            ],
-            "hostLag": [
-              38,
-              55,
-              60,
-              40,
-              45,
-              47,
-              37,
-              40,
-              43
-            ]
-          }
-        }
+          "loopWindowMs": 77472
+        },
+        "note": "Upstream time to first token is recorded for reference only (not judged)."
       },
-      "note": "Upstream TTFT noise (single samples 662-1699 ms) is far above 2 %; host-side prompt -> first model request median 48 -> 42 ms (first run 45 -> 43 ms)."
+      "earlierSingleRuns": {
+        "first": "-8 ms",
+        "second": "+5.5 ms (event-loop p99 4.2 ms)"
+      }
     },
     "T4": {
       "status": "PASS",

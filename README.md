@@ -125,7 +125,7 @@ node scripts/trio-020.mjs       # joint tests with DSH-Strata and DSH-Mem0 (uses
 npm pack --dry-run
 ```
 
-The live scripts create a temporary `DSH_HOME`, `HOME` and profiles under `.test-runtime/`, bind `127.0.0.1` on a random port, and delete everything afterwards; they never touch `~/.dsh`. See [TESTING.md](TESTING.md) for the latest results, [SPEC.md](SPEC.md) for the requirements, and [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md) for publishing.
+The browser scripts need Playwright: install it in `plugin/` or set `PLAYWRIGHT_ENTRY` to a `playwright/index.mjs`. The live scripts create a temporary `DSH_HOME`, `HOME` and profiles under `.test-runtime/`, bind `127.0.0.1` on a random port, and delete everything afterwards; they never touch `~/.dsh`. See [TESTING.md](TESTING.md) for the latest results, [SPEC.md](SPEC.md) for the requirements, and [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md) for publishing.
 
 ## License
 

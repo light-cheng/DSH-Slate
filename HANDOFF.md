@@ -1,7 +1,7 @@
 # DSH-Slate · 实施交接
 
 更新时间：2026-11-29
-当前阶段：**0.2.0 重构 M5（集成联调与 Phase 1 验收）完成，仅本地提交，待主控评审、用户亲测与下令。** 线上最新发布版本仍是 `0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` + GitHub Release `v0.1.2`）。`plugin/package.json` 保持 `0.2.0`；未 push、未打 tag、未发 npm。
+当前阶段：**0.2.0 重构 M5（集成联调与 Phase 1 验收）完成，主控裁决已落实；以叠加 PR 系列（light-cheng/DSH-Slate #1–#7）评审，待用户亲测与下令发布。** 线上最新发布版本仍是 `0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` + GitHub Release `v0.1.2`）。`plugin/package.json` 保持 `0.2.0`；分支以 `slate-020/07-integration` 推送供 PR 评审，未打 tag、未建 Release、未发 npm。
 
 ## 从这里开始
 
@@ -45,15 +45,22 @@ Slate 改为纯宿主侧监控，不调用模型、不注册工具、不改提�
 - `session/list.running` 只反映本进程；其他进程（含 `dsh headless`）正在跑的会话也是 `false`。`session.lock` 是空文件（系统级锁），读不出 pid。
 - bash 工具结果在宿主侧被限制在约 49 KB，Slate 的 64 KiB 截断在实机上触发不到。
 - 浏览器通过 `api/remote.mux`（WebSocket）连网关；反代 `/dsh/` 时必须转发 WebSocket 升级。
-- 宿主 token 名：`--dsw-alias-state-error-primary`、`--dsw-alias-state-warn-primary`、`--dsw-alias-label-dimmed`（SPEC §4.1 写的 `-state-error` / `-state-warning` / `-label-quaternary` 不存在，M3 已按实际名实现）。
+- 宿主 token 名：`--dsw-alias-state-error-primary`、`--dsw-alias-state-warn-primary`、`--dsw-alias-label-dimmed`。宿主定义的全部 `--dsw-*` 在 `plugin/scripts/host-css-vars.json`，宿主升级时重新生成。
+- 实机脚本需要 Playwright：设置 `PLAYWRIGHT_ENTRY` 指向 `playwright/index.mjs`，或在 `plugin/` 安装 `playwright`。
 
-## 待主控决定
+## 主控裁决（2026-11-29，已落实）
 
-1. **AC-03 与 §2.7.2 冲突**：强杀 Headless 后实测 127 s 才显示 `interrupted`（2 分钟规则），AC-03 要求「下一周期」。可选：改 AC-03 措辞；或加平台相关的锁探测（`lsof` / `flock`）。
-2. **`resolveProject` 端点**（M5 新增）写入 SPEC §5.2。
-3. **SPEC §4.1 token 名**按上文更正。
-4. **AC-19 的 `dsh-app://`** 与 **AC-16 的 > 64 KiB 截断**未能实机覆盖（原因见 TESTING.md），是否接受单测覆盖。
-5. **T1**（Strata 在轮次结束后整理上下文，≥75% 的数字只停留到下一次对账）、**T9**（网关不报缓存命中）、**T10**（2% 阈值低于网络噪声，建议改宿主侧指标）的判定口径。
+1. AC-03 保留 §2.7.2 的 2 分钟规则，口径改为「≤ 2 分钟 + 一个对账周期」，e2e 留 15 s 容差。
+2. T10 改为宿主侧「提交 → 请求离开宿主」中位数差 ≤ 5 ms，加事件循环卡顿 p99 ≤ 10 ms。
+3. T1：水位显示最近一次采样；悬停提示为「上下文已用 {n}%（{时间}读取）」。
+4. T9 比较完整请求体。
+5. AC-16 截断由单测覆盖。
+6. AC-19 的 Desktop 部分由主控另开会话实测。
+7. `resolveProject` 写入 §5.1 / §5.2（受控例外）。
+8. 颜色变量用宿主实际名，`verify` 加门禁（`scripts/host-css-vars.json`）。
+9. 主目录软链问题交 Mem0 主控。
+
+仍待主控定：T9 逐字节口径做不到（宿主每次请求写入自己的时间戳与 Web URL），建议改为屏蔽这两项后比较；AC-19 Desktop 部分由主控另行实测。
 
 ## 下一步
 

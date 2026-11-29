@@ -16,7 +16,7 @@ import http from 'node:http';
 import { join, resolve } from 'node:path';
 import {
   HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, launchBrowser, makeProfile, makeRepo, openPage, packDir, packSlate,
-  profilePatch, removeRun, sleep, startModelProxy, startWeb, stopProc,
+  freePort, profilePatch, removeRun, sleep, startModelProxy, startWeb, stopProc,
 } from './live-harness.mjs';
 
 const ONLY = new Set((process.env.TRIO_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
@@ -235,6 +235,22 @@ try {
       const ratioEl = root.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`);
       return { slatePct: Math.round(s.ratio * 100), shownText: await ratioEl.innerText().catch(() => null), tone: await ratioEl.getAttribute('data-tone').catch(() => null), strataPct: pct ? Number(pct[1]) : null, strataCard: strataCard.slice(0, 200), shownOnOtherSession: await ratioEl.count(), shownOnOwnRow: ownRow };
     };
+    // A second window stays on the observer session with All open and the pointer away
+    // from the list; it records every tone / text / title the pushed session's level shows.
+    const O = await openPage(browser, server, { locale: 'zh' });
+    await openSession(O, observer);
+    const oRoot = await O.openSlateTab();
+    await oRoot.locator('.sl-seg-btn[data-view="all"]').click();
+    await O.page.mouse.move(5, 5);
+    await O.page.evaluate((id) => {
+      window.__levels = [];
+      setInterval(() => {
+        const el = [...document.querySelectorAll('.slate-root')].find((r) => r.offsetParent !== null)?.querySelector(`.sl-row-wrap[data-session-id="${id}"] .sl-ratio`);
+        const cur = el ? `${el.getAttribute('data-tone')}|${el.textContent}|${el.getAttribute('title')}` : '';
+        const last = window.__levels.at(-1);
+        if (!last || last.key !== cur) window.__levels.push({ key: cur, at: Date.now() });
+      }, 100);
+    }, pushed);
     for (let i = 0; i < 14 && !ev.error; i++) {
       await P.prompt(pushed, `Read this reference note and reply with the single word: noted.\n\n${filler(i)}`);
       await waitTurnEnd(P, pushed);
@@ -244,9 +260,17 @@ try {
       if (s?.ratio >= 0.65 && s.ratio < 0.75 && !ev.warning) ev.warning = await measureAt(s);
       else if (s?.ratio >= 0.75) ev.error = await measureAt(s);
     }
-    const within = (e) => e && e.strataPct !== null && Math.abs(e.slatePct - e.strataPct) <= 1;
-    const ok = ev.warning?.tone === 'warning' && ev.error?.tone === 'error' && ev.warning.shownOnOtherSession === 1 && ev.error.shownOnOtherSession === 1 && ev.warning.shownOnOwnRow === 0 && ev.error.shownOnOwnRow === 0 && within(ev.warning) && within(ev.error);
-    record('T1', ok ? 'PASS' : 'FAIL', `warning ${ev.warning ? `${ev.warning.slatePct}% (${ev.warning.tone}) vs Strata ${ev.warning.strataPct}%` : 'never seen'}; error ${ev.error ? `${ev.error.slatePct}% (${ev.error.tone}) vs Strata ${ev.error.strataPct}%` : 'never seen'}; own row shows none`, ev);
+    const within = (e) => e && e.strataPct !== null && e.shownText && Math.abs(parseInt(e.shownText, 10) - e.strataPct) <= 1;
+    const levels = (await O.page.evaluate(() => window.__levels)).filter((l) => l.key).map((l) => { const [tone, text, title] = l.key.split('|'); return { tone, text, title, at: l.at }; });
+    await O.context.close();
+    ev.observerLevels = levels;
+    const errorSeen = levels.find((l) => l.tone === 'error') || null;
+    const warningSeen = levels.find((l) => l.tone === 'warning') || null;
+    ev.errorSeenInUi = errorSeen;
+    const titleOk = levels.every((l) => /^上下文已用 \d{2,3}%（.+读取）$/.test(l.title));
+    const sameMoment = [ev.warning, ev.error].filter(Boolean);
+    const ok = Boolean(errorSeen) && Boolean(warningSeen) && titleOk && sameMoment.length > 0 && sameMoment.every(within) && sameMoment.every((e) => e.shownOnOtherSession === 1 && e.shownOnOwnRow === 0);
+    record('T1', ok ? 'PASS' : 'FAIL', `observer window saw ${levels.map((l) => `${l.text} ${l.tone}`).join(' → ') || 'nothing'}; error colour at turn end ${errorSeen ? 'yes' : 'no'}; same-moment readings ${sameMoment.map((e) => `Slate ${e.shownText} vs Strata ${e.strataPct}%`).join(', ')}; tooltip “上下文已用 n%（…读取）” ${titleOk}; own row shows none`, ev);
   });
 
   await phase('T5', async () => {
@@ -403,68 +427,132 @@ try {
   });
 
   // ============================================================ T9 / T10: with and without Slate
-  const measure = async (srv, label) => {
-    // Same Mem0 state for both sides: the mock remembers what the first run captured.
-    await fetch(`http://127.0.0.1:${mock.port}/__reset`, { method: 'POST' }).catch(() => {});
+  /** Paths where two JSON values differ (strings shown as short excerpts). */
+  const jsonDiff = (a, b, path = '$', out = []) => {
+    if (out.length >= 12) return out;
+    if (typeof a !== typeof b || Array.isArray(a) !== Array.isArray(b) || a === null || b === null || typeof a !== 'object') {
+      if (JSON.stringify(a) !== JSON.stringify(b)) {
+        if (typeof a === 'string' && typeof b === 'string') {
+          let i = 0;
+          while (i < a.length && a[i] === b[i]) i += 1;
+          out.push(`${path} @${i}: …${JSON.stringify(a.slice(Math.max(0, i - 40), i + 60))} ≠ …${JSON.stringify(b.slice(Math.max(0, i - 40), i + 60))}`);
+        } else out.push(`${path}: ${JSON.stringify(a)?.slice(0, 90)} ≠ ${JSON.stringify(b)?.slice(0, 90)}`);
+      }
+      return out;
+    }
+    const keys = Array.isArray(a) ? [...Array(Math.max(a.length, b.length)).keys()] : [...new Set([...Object.keys(a), ...Object.keys(b)])];
+    for (const k of keys) jsonDiff(a[k], b[k], `${path}.${k}`, out);
+    return out;
+  };
+  const freshMem0 = (suffix) => mem0Server(mock.port).replace(`userId: ${TEST_USER}`, `userId: ${TEST_USER}-${suffix}`);
+
+  if (want('t9')) {
+    // The two environments one after the other on the same fixed port (the host writes its
+    // own web URL into the runtime context), each with its own empty Mem0 user, same script.
+    await P.context.close();
+    await stopProc(server.child);
+    const port = await freePort();
+    const runScript = async (profile, suffix) => {
+      const patch = profile === 'trio-all' ? patchFor(freshMem0(suffix)) : patchFor(freshMem0(suffix), null);
+      await writeFile(join(run.dshHome, 'profiles', profile, 'cordis.patch.yml'), patch);
+      const srv = await startWeb(run, { profile, port });
+      procs.push(srv.child);
+      const api = await openPage(browser, srv, { locale: 'zh' });
+      const w = await api.createWorkspace(repo);
+      const sid = await api.newSession(w.workspaceId);
+      const t0 = Date.now();
+      for (const text of [PONG, 'Reply with the single word: ping', 'Reply with the single word: done']) {
+        await api.prompt(sid, text);
+        await waitTurnEnd(api, sid);
+      }
+      const reqs = proxy.since(t0).filter((r) => r.tools?.length > 0);
+      await api.context.close();
+      await stopProc(srv.child);
+      return reqs;
+    };
+    const rb = await runScript('trio-two', 't9b');
+    const ra = await runScript('trio-all', 't9a');
+    const modelMade = (body, path) => {
+      // A path inside a message the model itself produced earlier in the conversation.
+      const m = path.match(/^\$\.messages\.(\d+)\./);
+      return Boolean(m && body?.messages?.[Number(m[1])]?.role === 'assistant');
+    };
+    const perRequest = [];
+    for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
+      const diff = ra[i].bodySha === rb[i].bodySha ? [] : jsonDiff(rb[i].body, ra[i].body);
+      const paths = diff.map((d) => d.split(/[ :]/)[0]);
+      perRequest.push({ i, same: diff.length === 0, bytes: [rb[i].bytes, ra[i].bytes], diff, onlyModelMade: paths.every((p) => modelMade(rb[i].body, p) && modelMade(ra[i].body, p)) });
+    }
+    const allSame = ra.length === rb.length && ra.length > 0 && perRequest.every((x) => x.same);
+    const firstSame = perRequest[0]?.same === true;
+    const ev = { requests: [rb.length, ra.length], port: 'same fixed port for both', perRequest };
+    const summary = perRequest.map((x) => `#${x.i + 1} ${x.same ? 'identical' : x.onlyModelMade ? 'differs only in earlier model replies' : 'differs'}`).join(', ');
+    record('T9', allSame ? 'PASS' : 'FAIL', `${rb.length} / ${ra.length} agent requests (without / with Slate), whole bodies: ${summary}${!firstSame ? '' : ''}`, ev);
+    server = await startAll();
+    P = await openPage(browser, server, { locale: 'zh' });
+  }
+
+  const measureHost = async (srv, label) => {
     const api = await openPage(browser, srv, { locale: 'zh' });
     const w = await api.createWorkspace(repo);
-    const out = { label, requests: [], ttfb: [], hostLag: [] };
-    // T9: one fixed 3-turn script in one session.
-    const sid = await api.newSession(w.workspaceId);
-    const t0 = Date.now();
-    for (const text of [PONG, 'Reply with the single word: ping', 'Reply with the single word: done']) {
-      await api.prompt(sid, text);
-      await waitTurnEnd(api, sid);
-    }
-    const reqs = proxy.since(t0).filter((r) => r.tools?.length > 0);
-    out.systemSha = [...new Set(reqs.map((r) => r.systemSha))];
-    out.firstSystem = reqs[0]?.systemText || '';
-    out.prompt = reqs.reduce((a, r) => a + (r.promptTokens || 0), 0);
-    out.cached = reqs.reduce((a, r) => a + (r.cachedTokens || 0), 0);
-    out.cacheHit = out.prompt ? out.cached / out.prompt : null;
-    // T10: 3 concurrent sessions × 3 rounds.
+    const out = { label, hostLag: [], ttfb: [] };
     const sids = [];
     for (let i = 0; i < 3; i++) sids.push(await api.newSession(w.workspaceId));
-    for (let round = 0; round < 3; round++) {
+    await api.slate('getSnapshot').catch(() => {});
+    await api.helper({ op: 'loop', reset: true });
+    const tLoop = Date.now();
+    for (let round = 0; round < 9; round++) {
       const tr = Date.now();
       await Promise.all(sids.map((s) => api.prompt(s, `Reply with the single word: r${round}`)));
       await Promise.all(sids.map((s) => waitTurnEnd(api, s)));
-      const rs = proxy.since(tr).filter((r) => r.tools?.length > 0 && typeof r.ttfbMs === 'number');
-      out.ttfb.push(...rs.map((r) => r.ttfbMs));
+      if (round === 0) {
+        // Warm-up round (first turn of each session loads the agent): not measured.
+        await api.helper({ op: 'loop', reset: true });
+        continue;
+      }
+      // The first request of each of the 3 sessions after submission (no tools-less title calls).
+      const rs = proxy.since(tr).filter((r) => r.tools?.length > 0).slice(0, 3);
       out.hostLag.push(...rs.map((r) => r.at - tr));
+      out.ttfb.push(...rs.map((r) => r.ttfbMs).filter((x) => typeof x === 'number'));
     }
-    out.ttfbMedian = median(out.ttfb);
+    out.loop = (await api.helper({ op: 'loop' })).value;
+    out.loopWindowMs = Date.now() - tLoop;
     out.hostLagMedian = median(out.hostLag);
     out.slateErrors = api.errors.filter((e) => /slate/i.test(e));
     await api.context.close();
     return out;
   };
-  if (want('t9') || want('t10')) {
+  if (want('t10')) {
+    // Sequential: the two hosts must not compete for CPU while being measured.
     await P.context.close();
     await stopProc(server.child);
-    // Same, empty Mem0 state for both sides: a user id no earlier phase wrote to.
-    const fresh = mem0Server(mock.port).replace(`userId: ${TEST_USER}`, `userId: ${TEST_USER}-t9`);
-    await writeFile(join(run.dshHome, 'profiles', 'trio-all', 'cordis.patch.yml'), patchFor(fresh));
-    await writeFile(join(run.dshHome, 'profiles', 'trio-two', 'cordis.patch.yml'), patchFor(fresh, null));
-    const two = await startAll({}, 'trio-two');
-    const without = await measure(two, 'Mem0 + Strata');
-    await stopProc(two.child);
+    await writeFile(join(run.dshHome, 'profiles', 'trio-all', 'cordis.patch.yml'), patchFor(freshMem0('t10')));
+    await writeFile(join(run.dshHome, 'profiles', 'trio-two', 'cordis.patch.yml'), patchFor(freshMem0('t10'), null));
+    // Alternate three times and pool the samples: one pair of runs moved by ±8 ms between
+    // attempts, more than the 5 ms being judged.
+    const pool = (runs) => ({ hostLag: runs.flatMap((r) => r.hostLag), loops: runs.map((r) => r.loop), runs: runs.map((r) => ({ median: r.hostLagMedian, loop: r.loop })) });
+    const wo = [];
+    const wi = [];
+    for (let k = 0; k < 3; k++) {
+      const two = await startAll({}, 'trio-two');
+      wo.push(await measureHost(two, `Mem0 + Strata #${k + 1}`));
+      await stopProc(two.child);
+      const all = await startAll();
+      wi.push(await measureHost(all, `Mem0 + Strata + Slate #${k + 1}`));
+      await stopProc(all.child);
+    }
+    const without = pool(wo);
+    const withSlate = pool(wi);
+    without.hostLagMedian = median(without.hostLag);
+    withSlate.hostLagMedian = median(withSlate.hostLag);
+    withSlate.loop = { p99: Math.max(...withSlate.loops.map((l) => l?.p99 ?? Infinity)), max: Math.max(...withSlate.loops.map((l) => l?.max ?? Infinity)) };
+    without.loop = { p99: Math.max(...without.loops.map((l) => l?.p99 ?? Infinity)), max: Math.max(...without.loops.map((l) => l?.max ?? Infinity)) };
+    withSlate.loopWindowMs = wi.reduce((a, r) => a + r.loopWindowMs, 0);
     server = await startAll();
-    const withSlate = await measure(server, 'Mem0 + Strata + Slate');
     P = await openPage(browser, server, { locale: 'zh' });
-    if (want('t9')) {
-      const sameSystem = without.systemSha.length === 1 && withSlate.systemSha.length === 1 && without.systemSha[0] === withSlate.systemSha[0];
-      const a = without.firstSystem.split('\n');
-      const b = withSlate.firstSystem.split('\n');
-      const diff = [...a.filter((l) => !b.includes(l)).map((l) => `- ${l.slice(0, 160)}`), ...b.filter((l) => !a.includes(l)).map((l) => `+ ${l.slice(0, 160)}`)].slice(0, 12);
-      const ok = sameSystem && withSlate.cacheHit !== null && without.cacheHit !== null && withSlate.cacheHit >= without.cacheHit;
-      record('T9', ok ? 'PASS' : 'FAIL', `system prompt identical ${sameSystem}; cache hit ${(without.cacheHit * 100).toFixed(1)}% → ${(withSlate.cacheHit * 100).toFixed(1)}% (without → with Slate; run in that order)`, { without: { systemSha: without.systemSha, prompt: without.prompt, cached: without.cached }, with: { systemSha: withSlate.systemSha, prompt: withSlate.prompt, cached: withSlate.cached }, systemLineDiff: diff });
-    }
-    if (want('t10')) {
-      const diff = (withSlate.ttfbMedian - without.ttfbMedian) / without.ttfbMedian;
-      const lagDiff = withSlate.hostLagMedian - without.hostLagMedian;
-      record('T10', Math.abs(diff) <= 0.02 ? 'PASS' : 'FAIL', `TTFT median ${without.ttfbMedian} ms → ${withSlate.ttfbMedian} ms (${(diff * 100).toFixed(1)}%, n=${without.ttfb.length}/${withSlate.ttfb.length}); prompt → first model request median ${without.hostLagMedian} → ${withSlate.hostLagMedian} ms (${lagDiff >= 0 ? '+' : ''}${lagDiff} ms)`, { without: { ttfb: without.ttfb, hostLag: without.hostLag }, with: { ttfb: withSlate.ttfb, hostLag: withSlate.hostLag } });
-    }
+    const lagDiff = withSlate.hostLagMedian - without.hostLagMedian;
+    const ok = Math.abs(lagDiff) <= 5 && withSlate.loop && withSlate.loop.p99 <= 10;
+    record('T10', ok ? 'PASS' : 'FAIL', `submit → request leaves host, median ${without.hostLagMedian} → ${withSlate.hostLagMedian} ms (${lagDiff >= 0 ? '+' : ''}${lagDiff} ms, n=${without.hostLag.length}/${withSlate.hostLag.length}); event-loop delay p99 ${without.loop?.p99} → ${withSlate.loop?.p99} ms (max ${withSlate.loop?.max} ms) over ${Math.round(withSlate.loopWindowMs / 1000)} s`, { without, with: withSlate, note: 'Upstream time to first token is recorded for reference only (not judged).' });
   }
 
   // ============================================================ OSS chip: T3, T4

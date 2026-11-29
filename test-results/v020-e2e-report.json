@@ -44,7 +44,8 @@
         "2026-11-28T18:15:57.499Z"
       ],
       "AC-15 from targeted rerun": "2026-11-28T18:21:03.085Z",
-      "AC-08 from confirmation rerun after fix a8a0509": "2026-11-28T18:37:53.563Z"
+      "AC-08 from confirmation rerun after fix a8a0509": "2026-11-28T18:37:53.563Z",
+      "AC-03 from revised rerun": "2026-11-29T02:03:11.961Z"
     },
     "profileHashesAfterAllRuns": {
       "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
@@ -99,7 +100,8 @@
           "esCount": 1
         },
         "desktopProtocol": "not covered: dsh-app:// needs the Desktop app; the web runs cover http:"
-      }
+      },
+      "note": "Web part passes; Desktop dsh-app:// part pending, tested by the master on the Desktop profile."
     },
     "AC-02": {
       "status": "PASS",
@@ -145,7 +147,7 @@
       }
     },
     "AC-16": {
-      "status": "PARTIAL",
+      "status": "PASS",
       "detail": "memory true/true, copy 998 chars, forged → slate/evidence-not-found, cross-session → slate/evidence-not-found, cold after restart true; >64 KiB: not reachable live (DSH caps the tool result at 49953 B), unit-tested",
       "evidence": {
         "memory": {
@@ -171,7 +173,8 @@
           "hasTestName": true,
           "secretRedacted": true
         }
-      }
+      },
+      "note": "Ruling 2026-11-29: the host caps one bash result at ~49 KB; 64 KiB truncation is covered by unit tests."
     },
     "AC-14": {
       "status": "PASS",
@@ -274,25 +277,26 @@
       }
     },
     "AC-03": {
-      "status": "FAIL",
-      "detail": "headless done seen 5940 ms after exit (period 10 s); SIGKILL → interrupted after 127225 ms (2-minute rule of §2.7.2, not the next period)",
+      "status": "PASS",
+      "detail": "headless done seen 2787 ms after exit (period 10 s); SIGKILL → interrupted 127968 ms after the last event (limit 2 min + 10 s), 126441 ms after the kill",
       "evidence": {
         "headlessDone": {
-          "sid": "session-72f084fa-10a0-4c97-a38d-3ef6d3261feb",
+          "sid": "session-f5760768-f188-484e-a9a4-3ae58d69431b",
           "code": 0,
           "state": "done",
-          "msAfterExit": 5940
+          "msAfterExit": 2787
         },
         "killed": {
-          "sid": "session-a94b218b-c6ae-4046-a4f0-fab20f33e19b",
+          "sid": "session-94d768a1-c858-4c37-aa66-fdd7a137b2cc",
           "killed": true,
           "sig": "SIGKILL",
           "state": "interrupted",
-          "msAfterKill": 127225
-        },
-        "specConflict": "AC-03 asks for interrupted in the next period; §2.7.2 waits 2 min after the last event"
+          "msAfterKill": 126441,
+          "msAfterLastEvent": 127968,
+          "limitMs": 130000
+        }
       },
-      "note": "SPEC conflict: AC-03 asks for interrupted in the next period; §2.7.2 marks a cold open turn interrupted 2 minutes after its last event. session/list.running is false for other processes and session.lock is an empty OS lock, so there is no portable liveness signal."
+      "note": "Revised AC-03 (2026-11-29): interrupted within 2 min + one reconcile period of the last event. This run asserted 130 s; the script now allows 145 s (120 s + 10 s period + 15 s tolerance)."
     },
     "AC-04": {
       "status": "PASS",
