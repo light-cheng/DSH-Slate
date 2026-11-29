@@ -44,9 +44,21 @@ test('fixture has ≥ 50 frames; the frame walk matches the file exactly and is 
   // occurrences than real frame starts, yet the walk splits only at real boundaries.
   assert.ok(countMagic(buf) > scan.frames.filter((f) => !f.skippable).length);
   for (let i = 1; i < scan.frames.length; i += 1) assert.equal(scan.frames[i].start, scan.frames[i - 1].end);
-  // Whole-file decompression stops after the first frame (P8), which is why frames are walked.
-  assert.equal(zlib.zstdDecompressSync(buf).toString('utf8').trim().startsWith('{"type":"session"'), true);
-  assert.ok(zlib.zstdDecompressSync(buf).length < decodeAll(buf).length);
+  // Whole-file zstdDecompressSync stops after the first frame on some Node releases
+  // (P8, host v24.21.0; also v24.19 / v26.7) and decodes every frame on others (v24.22.x).
+  // Nothing relies on either: the reader hands zlib one frame at a time. Assert only that
+  // the walk-and-decode result equals decoding each frame independently and concatenating.
+  const independent = [];
+  for (const f of scan.frames) {
+    if (f.skippable) continue;
+    const one = Buffer.from(buf.subarray(f.start, f.end));
+    independent.push(zlib.zstdDecompressSync(one).toString('utf8'));
+  }
+  const walked = decodeAll(buf);
+  assert.equal(walked, independent.join(''));
+  assert.equal(walked.trim().startsWith('{"type":"session"'), true);
+  const whole = zlib.zstdDecompressSync(buf).toString('utf8');
+  assert.ok(walked.startsWith(whole), 'whole-file decode, whatever it covers, is a prefix of the frame walk');
 });
 
 test('tail read equals full per-frame decoding; header comes from the first frame', async () => {

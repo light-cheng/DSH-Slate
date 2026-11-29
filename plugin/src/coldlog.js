@@ -2,8 +2,10 @@
  * Cold reads of multi-frame zstd session logs (SPEC §2.5.4, FR-04, AC-05).
  *
  * `session.v4.jsonl.zstd` is several zstd frames written back to back (5–17 in M0).
- * `zlib.zstdDecompressSync` and `createZstdDecompress()` both stop after the first
- * frame (P8), so the file is never decompressed whole. Instead the frame structure is
+ * Whole-buffer `zlib.zstdDecompressSync` / `createZstdDecompress()` behaviour on
+ * multi-frame input depends on the Node release: the host's v24.21.0 stops after the
+ * first frame (P8), while v24.22.x decodes every frame. So the file is never
+ * decompressed whole, and only single-frame byte ranges are handed to zlib. The frame structure is
  * walked from the start of the file (magic → Frame_Header → Block_Headers → optional
  * checksum; skippable frames skipped by their length field), never by searching for
  * the magic bytes, and frames are decoded one at a time from the end.
