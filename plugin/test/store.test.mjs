@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -285,6 +285,53 @@ test('renameWithRetry: transient Windows EPERM / EACCES / EBUSY are retried with
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 1000, `gave up after ${elapsed} ms`);
   assert.ok(stuck.calls.length > 1 && stuck.calls.length < 50, `${stuck.calls.length} attempts`);
+});
+
+test('acquireFileLock: Windows EPERM / EACCES / EBUSY on a delete-pending lock wait like a held lock; release retries them', async () => {
+  await withTemp('dsh-slate-v3-winlock-', async (root) => {
+    const lockPath = join(root, 'p.lock');
+    const pending = (codes) => {
+      const calls = { open: 0, rm: 0 };
+      const rmCodes = [...(codes.rm || [])];
+      const openCodes = [...(codes.open || [])];
+      return {
+        calls,
+        fs: {
+          open: async (...args) => {
+            calls.open += 1;
+            const code = openCodes.shift();
+            if (code) throw Object.assign(new Error(`${code}: open`), { code });
+            return open(...args);
+          },
+          rm: async (...args) => {
+            calls.rm += 1;
+            const code = rmCodes.shift();
+            if (code) throw Object.assign(new Error(`${code}: unlink`), { code });
+            return rm(...args);
+          },
+        },
+      };
+    };
+
+    // Windows: three busy opens, then the lock is taken; release retries a busy unlink.
+    const win = pending({ open: ['EPERM', 'EACCES', 'EBUSY'], rm: ['EPERM', 'EBUSY'] });
+    const release = await acquireFileLock(lockPath, { platform: 'win32', fs: win.fs });
+    assert.equal(win.calls.open, 4);
+    assert.equal(JSON.parse(await readFile(lockPath, 'utf8')).pid, process.pid);
+    await release();
+    assert.equal(win.calls.rm, 3);
+    assert.deepEqual(await readdir(root), [], 'lock removed after the busy unlinks');
+
+    // POSIX: EPERM is a real error.
+    const posix = pending({ open: ['EPERM'] });
+    await assert.rejects(() => acquireFileLock(lockPath, { platform: 'darwin', fs: posix.fs }), { code: 'EPERM' });
+    assert.equal(posix.calls.open, 1);
+
+    // Windows: other codes still fail at once.
+    const other = pending({ open: ['ENOSPC'] });
+    await assert.rejects(() => acquireFileLock(lockPath, { platform: 'win32', fs: other.fs }), { code: 'ENOSPC' });
+    assert.equal(other.calls.open, 1);
+  });
 });
 
 test('canonicalizeWorkspacePath + workspaceKey keep legacy keys stable across symlink aliases; legacy reads are read-only', async () => {
