@@ -6,14 +6,22 @@
  * (live: tracker wins, only title / branch refreshed; cold: projcache fast path, log tail
  * decode only when the log fingerprint moved) → identity, goals, migration → snapshot.
  *
- * - Yields the event loop (`setImmediate`) after every session.
+ * - Yields the event loop (`setImmediate`) after every session that touched a file; a run of
+ *   drain-mode skips (below, no I/O) yields every QUIET_YIELD_EVERY sessions.
  * - At most 20 cold decodes per cycle; the rest wait for a follow-up cycle (1 s later,
  *   only while someone is watching or during start-up).
+ * - While such a backlog drains, a session fingerprinted earlier in the same drain whose
+ *   `session/list` `updatedAt` has not moved is not stat'ed again, and the log locator is
+ *   not rebuilt each cycle; the first cycle after the drain re-checks everything.
+ * - Project state files are re-read only when their `(ino, mtimeMs, size)` changes; first-run
+ *   state creation runs MIGRATE_CONCURRENCY projects at a time (each has its own lock).
  * - Single flight: a cycle requested while one runs shares that run.
  * - Timers run only while at least one client is visible (`presence`), every
  *   `refreshSeconds` (0 = manual: no timer).
  */
 
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 import {
   archivedSessionIds,
@@ -43,6 +51,8 @@ export const PRESENCE_TTL_MS = 150 * 1000;
 export const BACKLOG_DELAY_MS = 1000;
 export const SESSIONS_CACHE_VERSION = 1;
 export const CACHE_WRITE_INTERVAL_MS = 60 * 1000;
+export const MIGRATE_CONCURRENCY = 8;
+export const QUIET_YIELD_EVERY = 16;
 
 const STATE_FIELDS = [
   'state', 'stateAt', 'lastEventAt', 'seq', 'turn', 'turnOpen', 'approval', 'question', 'error', 'doneAt',
@@ -138,6 +148,11 @@ export function createReconciler(deps) {
 
   const branches = new Map();
   const ensured = new Set();
+  /** projectId → { fp, state }: project state reused while its file is unchanged. */
+  const projectStates = new Map();
+  /** Start of the backlog drain in progress (0 when the last cycle left no backlog). */
+  let drainStartedAt = 0;
+  let draining = false;
   const stats = { cycles: 0, timedCycles: 0, lastDurationMs: 0, lastCpuMs: 0, decodes: 0, backlog: 0, lastReconciledAt: 0 };
   let inFlight = null;
   let cacheLoaded = false;
@@ -194,14 +209,29 @@ export function createReconciler(deps) {
   }
 
   async function refreshCold(rec, summary, budget) {
+    const needsSeed = rec.live && !rec.seeded;
+    const listedAt = typeof summary?.updatedAt === 'number' ? summary.updatedAt : null;
+    if (draining && !needsSeed && listedAt !== null) {
+      // Fingerprinted earlier in this drain and unchanged since: nothing to do.
+      if (rec.fp && rec.fpAt >= drainStartedAt && rec.fpListedAt === listedAt) return { decoded: false, skipped: true };
+      // Already known to need a decode and the budget is spent: defer without stat'ing.
+      const d = rec.deferred;
+      if (d && d.at >= drainStartedAt && d.listedAt === listedAt && budget.left <= 0) {
+        budget.backlog += 1;
+        return { decoded: false, deferred: true, skipped: true };
+      }
+    }
     const pcPath = projcachePath(dshHome, rec.id);
     const pcFp = await fileFingerprint(pcPath);
     const logPath = await locator.locate(rec.id);
     const logFp = await fileFingerprint(logPath);
     rec.logPath = logPath;
     const fp = `${pcFp}|${logFp}`;
-    const needsSeed = rec.live && !rec.seeded;
-    if (fp === rec.fp && !needsSeed) return { decoded: false };
+    if (fp === rec.fp && !needsSeed) {
+      rec.fpAt = now();
+      rec.fpListedAt = listedAt;
+      return { decoded: false };
+    }
 
     let pc = null;
     if (pcFp && pcFp !== rec.pcFp) {
@@ -219,6 +249,7 @@ export function createReconciler(deps) {
         rec.logFp = logFp;
       } else if (budget.left <= 0) {
         budget.backlog += 1;
+        rec.deferred = { at: now(), listedAt };
         return { decoded: false, deferred: true };
       } else {
         budget.left -= 1;
@@ -246,6 +277,9 @@ export function createReconciler(deps) {
       rec.state = 'idle';
     }
     rec.fp = fp;
+    rec.deferred = null;
+    rec.fpAt = now();
+    rec.fpListedAt = listedAt;
     if (rec.live) rec.seeded = true;
     return { decoded };
   }
@@ -303,6 +337,30 @@ export function createReconciler(deps) {
     }
   }
 
+  async function projectFingerprint(pid) {
+    const dir = store.paths?.projectsDir;
+    if (!dir) return null;
+    try {
+      const st = await stat(join(dir, `${pid}.json`));
+      return `${st.ino}:${st.mtimeMs}:${st.size}`;
+    } catch (error) {
+      return error?.code === 'ENOENT' ? '' : null;
+    }
+  }
+
+  /** `store.readProject`, reused while the state file's fingerprint is unchanged. */
+  async function readProjectCached(pid) {
+    const fp = await projectFingerprint(pid);
+    const hit = projectStates.get(pid);
+    if (fp !== null && hit && hit.fp === fp) return hit.state;
+    const state = await store.readProject(pid);
+    if (fp !== null) {
+      projectStates.set(pid, { fp, state });
+      while (projectStates.size > 2000) projectStates.delete(projectStates.keys().next().value);
+    }
+    return state;
+  }
+
   async function refreshProjects(recs, registry) {
     const byProject = new Map();
     for (const rec of recs) {
@@ -324,8 +382,16 @@ export function createReconciler(deps) {
     }
     if (toMigrate.size > 0) {
       try {
-        const results = await migrateProjects(store, toMigrate, { meta, logger: deps.logger });
-        for (const [pid, result] of Object.entries(results || {})) if (!result?.error) ensured.add(pid);
+        // Each project has its own lock, so first-run state creation (one locked, fsync'd
+        // write per project) runs MIGRATE_CONCURRENCY at a time instead of one by one.
+        const entries = [...toMigrate];
+        const chunks = Array.from({ length: Math.min(MIGRATE_CONCURRENCY, entries.length) }, () => new Map());
+        entries.forEach(([pid, paths], i) => chunks[i % chunks.length].set(pid, paths));
+        const settled = await Promise.allSettled(chunks.map((chunk) => migrateProjects(store, chunk, { meta, logger: deps.logger })));
+        for (const outcome of settled) {
+          if (outcome.status !== 'fulfilled') continue;
+          for (const [pid, result] of Object.entries(outcome.value || {})) if (!result?.error) ensured.add(pid);
+        }
       } catch {
         // retried next cycle
       }
@@ -333,7 +399,7 @@ export function createReconciler(deps) {
     for (const pid of byProject.keys()) {
       let state = null;
       try {
-        state = await store.readProject(pid);
+        state = await readProjectCached(pid);
       } catch {
         state = null;
       }
@@ -354,7 +420,8 @@ export function createReconciler(deps) {
     const registry = registrySessions(ctx);
     const archived = archivedSessionIds(ctx);
     const list = await listSessions(ctx);
-    await locator.refresh?.();
+    // Mid-drain the locator is fresh enough: locate() rebuilds on its own for an unknown id.
+    if (!draining) await locator.refresh?.();
     const ids = new Set([...registry.keys(), ...list.keys()]);
     for (const s of liveSessions(ctx)) ids.add(s.id);
     for (const rec of index.values()) if (rec.live) ids.add(rec.id);
@@ -366,8 +433,16 @@ export function createReconciler(deps) {
     const budget = { left: maxDecodes, backlog: 0 };
     const t = now();
 
+    // Yield after every session that did I/O. A drain-mode skip touches no file and costs
+    // microseconds, so a run of skips yields once every QUIET_YIELD_EVERY sessions.
+    let quietRun = QUIET_YIELD_EVERY;
     for (const id of order) {
-      await yieldNow();
+      if (quietRun >= QUIET_YIELD_EVERY) {
+        await yieldNow();
+        quietRun = 0;
+      }
+      const prevQuiet = quietRun;
+      quietRun = QUIET_YIELD_EVERY;
       const summary = list.get(id);
       if (!isListedSessionVisible(id, summary, archived)) {
         index.delete(id);
@@ -391,7 +466,8 @@ export function createReconciler(deps) {
       rec.cwd = await resolveCwd(rec, summary, reg);
 
       if (!rec.live || !rec.seeded) {
-        await refreshCold(rec, summary, budget);
+        const cold = await refreshCold(rec, summary, budget);
+        if (cold?.skipped) quietRun = prevQuiet + 1;
       }
       if (!rec.live) finalizeCold(rec, { live: false, now: t, runningElsewhere: rec.runningElsewhere });
       if (rec.live && liveSession) {
@@ -426,6 +502,14 @@ export function createReconciler(deps) {
     await identity.flushKnown();
     await writeCache();
 
+    if (budget.backlog > 0) {
+      if (!draining) drainStartedAt = startedAt;
+      draining = true;
+    } else {
+      draining = false;
+      drainStartedAt = 0;
+    }
+
     const cpu = process.cpuUsage(cpu0);
     stats.cycles += 1;
     stats.backlog = budget.backlog;
@@ -441,6 +525,9 @@ export function createReconciler(deps) {
     if (!inFlight) {
       inFlight = cycle()
         .catch((error) => {
+          // A failed cycle ends any drain, so the next one re-checks every session.
+          draining = false;
+          drainStartedAt = 0;
           deps.logger?.debug?.(`dsh-slate: reconcile failed: ${error?.message || error}`);
           return { backlog: 0, error: true };
         })

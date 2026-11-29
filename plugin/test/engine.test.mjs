@@ -8,7 +8,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { createPresence, createScheduler } from '../src/reconcile.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
-import { workspaceKey, canonicalizeWorkspacePath } from '../src/store.js';
+import { createSlateStore, workspaceKey, canonicalizeWorkspacePath } from '../src/store.js';
 import { ev, fakeHost, writeProjcache, writeSessionLog, appendSessionEvents } from './helpers/session-log.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/snapshot-v3.json', import.meta.url), 'utf8'));
@@ -42,6 +42,7 @@ function engineFor(host, home, extra = {}) {
   const engine = createSlateEngine(host.ctx, {
     getSettings: () => settings,
     dshHome: home,
+    store: extra.store,
     git: fakeGit(join(home, 'repos')),
     branchOf: async () => ({ branch: 'feat/x' }),
     now: extra.now,
@@ -147,7 +148,11 @@ test('reconcile: home is unassigned, legacy goals migrate, unchanged fingerprint
     const legacyRaw = JSON.stringify({ schemaVersion: 1, workspacePath: repo, goal: 'Ship 1.0', acceptanceCriteria: ['tests green'], manualOverrides: { goal: true }, updatedAt: '2026-01-01T00:00:00.000Z' });
     await writeFile(legacyFile, legacyRaw);
     const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ['session-a'] }], list: [{ sessionId: 'session-a', updatedAt: t, cwd: repo, projections: { values: { title: 'A' } } }] });
-    const engine = engineFor(host, home);
+    // Count project state reads: they are reused while the state file is unchanged.
+    const realStore = createSlateStore({ dshHome: home });
+    let stateReads = 0;
+    const store = { ...realStore, readProject: (pid) => { stateReads += 1; return realStore.readProject(pid); } };
+    const engine = engineFor(host, home, { store });
     await engine.reconciler.run();
     let snap = engine.hub.current();
     const project = snap.projects[0];
@@ -158,6 +163,15 @@ test('reconcile: home is unassigned, legacy goals migrate, unchanged fingerprint
     const decodes = engine.reconciler.stats.decodes;
     await engine.reconciler.run();
     assert.equal(engine.reconciler.stats.decodes, decodes, 'fingerprint unchanged → no decode');
+
+    const reads = stateReads;
+    await engine.reconciler.run();
+    assert.equal(stateReads, reads, 'unchanged project state file is not re-read');
+    // A goal written by another process (its own store) is picked up on the next cycle.
+    await createSlateStore({ dshHome: home }).setGoal(project.projectId, { text: 'Ship 2.0' }, { expectedRevision: 1 });
+    await engine.reconciler.run();
+    assert.equal(stateReads, reads + 1);
+    assert.equal(engine.hub.current().projects[0].goal.text, 'Ship 2.0');
 
     await appendSessionEvents(file, [ev.turnStart(2, Date.now()), ev.bash('c', 'npm test', Date.now())]);
     await engine.reconciler.run();
@@ -271,13 +285,31 @@ test('cold decode budget: ≤ 20 per cycle, backlog drained by follow-up cycles'
     }
     const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ids }], list: ids.map((id) => ({ sessionId: id, updatedAt: T_OLD, cwd: repo, projections: { values: {} } })) });
     const engine = engineFor(host, home);
+    const stateOf = (id) => engine.hub.current().sessions.find((s) => s.id === id)?.state;
     const r1 = await engine.reconciler.run();
     assert.equal(engine.reconciler.stats.decodes, 20);
     assert.equal(r1.backlog, 25);
+
+    // Mid-drain: session-000 (decoded in cycle 1) moves and session/list says so → re-checked
+    // and re-decoded now; session-001 moves without an updatedAt bump → caught right after the drain.
+    const logOf = (id) => engine.reconciler.locator.locate(id);
+    const failTurn = (t) => [ev.turnStart(2, t), ev.turnEnd({ kind: 'error', error: { message: 'boom' } }, t)];
+    await appendSessionEvents(await logOf('session-000'), failTurn(T_OLD + 1000));
+    host.state.list[0] = { ...host.state.list[0], updatedAt: T_OLD + 1000 };
+    await appendSessionEvents(await logOf('session-001'), failTurn(T_OLD + 1000));
+
+    const r2 = await engine.reconciler.run();
+    assert.equal(engine.reconciler.stats.decodes, 40);
+    assert.equal(r2.backlog, 6, '19 deferred decoded alongside the re-decode of session-000');
+    assert.equal(stateOf('session-000'), 'error');
+    const r3 = await engine.reconciler.run();
+    assert.equal(r3.backlog, 0);
+    assert.equal(engine.reconciler.stats.decodes, 46);
+    assert.equal(stateOf('session-001'), 'done', 'skipped while draining');
     await engine.reconciler.run();
-    await engine.reconciler.run();
-    assert.equal(engine.reconciler.stats.decodes, 45);
-    assert.equal(engine.hub.current().sessions.filter((s) => s.state === 'done').length, 45);
+    assert.equal(engine.reconciler.stats.decodes, 47, 'the first cycle after the drain re-checks every session');
+    assert.equal(stateOf('session-001'), 'error');
+    assert.equal(engine.hub.current().sessions.filter((s) => s.state === 'done').length, 43);
     engine.dispose();
   });
 });
