@@ -171,19 +171,32 @@ test('real git: two worktrees of one repository resolve to one root project', as
 });
 
 test('vendor/project-scope.js is a byte-for-byte copy of Mem0 lib/project-scope.js (sha256 in its header)', async () => {
-  const text = await readFile(join(ROOT, 'src', 'vendor', 'project-scope.js'), 'utf8');
+  // A Windows checkout with core.autocrlf turns LF into CRLF; Mem0's file is LF.
+  const text = (await readFile(join(ROOT, 'src', 'vendor', 'project-scope.js'), 'utf8')).replace(/\r\n/g, '\n');
   const marker = '// ---- end vendor header ----\n';
-  const body = text.slice(text.indexOf(marker) + marker.length);
-  const declared = text.match(/sha256:\s+([0-9a-f]{64})/)[1];
+  const at = text.indexOf(marker);
+  assert.ok(at > 0, 'vendor header marker present');
+  const header = text.slice(0, at);
+  const declared = header.match(/^\/\/ sha256:\s+([0-9a-f]{64})/m)?.[1];
+  assert.ok(declared, 'header records a sha256');
+  const body = text.slice(at + marker.length);
   assert.equal(createHash('sha256').update(body).digest('hex'), declared);
-  // When the sibling Mem0 checkout is present, compare with the source file itself.
+  // When a sibling Mem0 git checkout holds the commit the header records, compare
+  // with the file at that commit (not its working tree, which may be older or newer).
+  const commit = header.match(/^\/\/ Commit:\s+([0-9a-f]{40})/m)?.[1];
+  assert.ok(commit, 'header records the source commit');
   let dirPath = ROOT;
   for (let i = 0; i < 8; i += 1) {
-    const candidate = join(dirPath, 'DSH-Mem0', 'lib', 'project-scope.js');
-    if (existsSync(candidate)) {
-      const src = await readFile(candidate);
+    const repo = join(dirPath, 'DSH-Mem0');
+    if (existsSync(join(repo, 'lib', 'project-scope.js'))) {
+      let src;
+      try {
+        src = execFileSync('git', ['-C', repo, 'show', `${commit}:lib/project-scope.js`], { stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch {
+        return; // not a git checkout, or it does not have that commit yet
+      }
       const hash = createHash('sha256').update(src).digest('hex');
-      if (hash !== declared) assert.fail(`Mem0 project-scope.js changed (${hash}); re-vendor it`);
+      if (hash !== declared) assert.fail(`Mem0 ${commit.slice(0, 7)}:lib/project-scope.js is ${hash}, header says ${declared}`);
       return;
     }
     dirPath = dirname(dirPath);
