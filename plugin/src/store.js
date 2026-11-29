@@ -126,6 +126,39 @@ async function fsyncDirectory(dirPath) {
   }
 }
 
+// Windows refuses a replacing rename with EPERM / EACCES / EBUSY while the target
+// is held open by another handle, is being replaced by a concurrent rename, or is
+// being scanned (Defender, indexer). The condition is transient, so retry with a
+// growing delay like graceful-fs, but with a bounded total. POSIX renames are
+// atomic and never hit this, so other platforms fail on the first error.
+export const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+export const RENAME_RETRY_MAX_MS = 5000;
+
+/**
+ * `rename` that rides out transient Windows replace failures.
+ * @param {string} from
+ * @param {string} to
+ * @param {{ platform?: string, rename?: (from: string, to: string) => Promise<void>, maxMs?: number }} [options]
+ */
+export async function renameWithRetry(from, to, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const doRename = options.rename ?? rename;
+  const maxMs = options.maxMs ?? RENAME_RETRY_MAX_MS;
+  const started = Date.now();
+  let delay = 0;
+  while (true) {
+    try {
+      await doRename(from, to);
+      return;
+    } catch (error) {
+      if (platform !== 'win32' || !RENAME_RETRY_CODES.has(error?.code)) throw error;
+      if (Date.now() - started + delay > maxMs) throw error;
+      if (delay > 0) await sleep(delay);
+      delay = Math.min(delay + 10, 100);
+    }
+  }
+}
+
 /**
  * Write JSON through a temp file: fsync, rename, then fsync the directory.
  * @param {string} filePath
@@ -145,7 +178,7 @@ export async function writeAtomicJson(filePath, value, options = {}) {
     } finally {
       await handle.close();
     }
-    await rename(tmpPath, filePath);
+    await renameWithRetry(tmpPath, filePath);
     await fsyncDirectory(dir);
   } catch (error) {
     await rm(tmpPath, { force: true }).catch(() => {});
