@@ -1,5 +1,5 @@
 {
-  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project.",
+  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project. M8 (reminders, SPEC §2.11 / §5.3): settings carries the effective `remind` (level, master switch, custom toggles and the DSH_SLATE_REMINDERS override merged; relay stays false without Strata strataBudget v2) plus otherSessionAction and awaySummary; the raw remind* keys stay on the Host. capabilities.strataLines = Strata v2 lines() present; capabilities.remind = reminder hooks mounted. Each session has escalated (reminded to the limit without a response: counts as attention, sorts after interrupted when its state is not an attention state), verified (done, last check passed, no code change after it), takenOverBy (session id of a take-over or null) and reminder (its latest log entry or null). projects[].reminderLog = last 50 entries, newest first. Entry fields: at, sessionId, kind (stale/gap/loop/conflict/regress/relay/recon), causeId (pass it to spawnTakeover), summary (facts, in the reminded session language), attempt, delivery (queued/delivered/board/sent/spawned/expired), response (pending/ok/none/escalated), responseText (in the session language, empty while pending) and, beyond §5.3, responseCode (rerun-pass, rerun-fail, check-pass, check-fail, fixed, stopped, handoff, ticked, lapsed, none, escalated; map it to the UI language with remind.response.<code>) and spawnedSessionId when delivery is spawned.",
   "v": 3,
   "revision": 1287,
   "reconciledAt": "2026-11-28T05:59:15.000Z",
@@ -12,14 +12,35 @@
     "dockDetails": false,
     "showContextLevel": true,
     "showProjectBackground": true,
-    "offerSaveToMemory": true
+    "offerSaveToMemory": true,
+    "remind": {
+      "enabled": true,
+      "level": "restrained",
+      "custom": false,
+      "envOverride": null,
+      "types": {
+        "stale": true,
+        "gap": true,
+        "loop": true,
+        "conflict": true,
+        "regress": false,
+        "relay": false,
+        "recon": false
+      },
+      "loopThreshold": 3,
+      "maxRepeats": 2
+    },
+    "otherSessionAction": "send",
+    "awaySummary": true
   },
   "capabilities": {
     "strata": true,
+    "strataLines": false,
     "mem0Context": false,
     "mem0Milestone": false,
     "coldHistory": true,
-    "dispatch": true
+    "dispatch": true,
+    "remind": true
   },
   "projects": [
     {
@@ -36,10 +57,72 @@
       "revision": 3,
       "background": null,
       "counts": {
-        "attention": 3,
-        "running": 1,
+        "attention": 4,
+        "running": 0,
         "done": 1
-      }
+      },
+      "reminderLog": [
+        {
+          "at": "2026-11-28T05:58:40.000Z",
+          "sessionId": "ses_fx06running",
+          "kind": "stale",
+          "causeId": "c1a2b3c4d5e6f7a8b",
+          "summary": "改了 src/store.js，还在用改动前 npm test 的通过结果",
+          "attempt": 2,
+          "delivery": "delivered",
+          "response": "escalated",
+          "responseText": "提醒未回应（2 次）→ 已升级给你",
+          "responseCode": "escalated"
+        },
+        {
+          "at": "2026-11-28T05:52:10.000Z",
+          "sessionId": "ses_fx08done",
+          "kind": "gap",
+          "causeId": "c2b3c4d5e6f7a8b9c",
+          "summary": "改了 src/rpc.js，之后没有跑验证",
+          "attempt": 1,
+          "delivery": "delivered",
+          "response": "ok",
+          "responseText": "已补跑，通过 ✓",
+          "responseCode": "check-pass"
+        },
+        {
+          "at": "2026-11-28T05:40:00.000Z",
+          "sessionId": "ses_fx04failing",
+          "kind": "loop",
+          "causeId": "c3c4d5e6f7a8b9c0d",
+          "summary": "npm test 换了参数仍失败 3 次",
+          "attempt": 1,
+          "delivery": "sent",
+          "response": "pending",
+          "responseText": ""
+        },
+        {
+          "at": "2026-11-28T05:20:00.000Z",
+          "sessionId": "ses_fx01error",
+          "kind": "regress",
+          "causeId": "c5e6f7a8b9c0d1e2f",
+          "summary": "npm test 在「Release notes」通过，这里失败",
+          "attempt": 1,
+          "delivery": "board",
+          "response": "none",
+          "responseText": "未回应",
+          "responseCode": "none"
+        },
+        {
+          "at": "2026-11-28T05:00:00.000Z",
+          "sessionId": "ses_fx06running",
+          "kind": "conflict",
+          "causeId": "c7a8b9c0d1e2f3a4b",
+          "summary": "和「Fix login token refresh」同时改了 src/auth.js",
+          "attempt": 2,
+          "delivery": "spawned",
+          "response": "escalated",
+          "responseText": "提醒未回应（2 次）→ 已升级给你",
+          "responseCode": "escalated",
+          "spawnedSessionId": "ses_fx08done"
+        }
+      ]
     },
     {
       "projectId": "p7b2e4d6f8a0c1e3d",
@@ -52,7 +135,21 @@
         "attention": 2,
         "running": 0,
         "done": 1
-      }
+      },
+      "reminderLog": [
+        {
+          "at": "2026-11-28T05:10:00.000Z",
+          "sessionId": "ses_fx09done",
+          "kind": "stale",
+          "causeId": "c6f7a8b9c0d1e2f3a",
+          "summary": "Changed src/cart.js after npm test passed",
+          "attempt": 1,
+          "delivery": "expired",
+          "response": "ok",
+          "responseText": "Rerun, passed ✓",
+          "responseCode": "rerun-pass"
+        }
+      ]
     },
     {
       "projectId": "unassigned",
@@ -65,14 +162,28 @@
         "attention": 0,
         "running": 1,
         "done": 1
-      }
+      },
+      "reminderLog": [
+        {
+          "at": "2026-11-28T05:31:00.000Z",
+          "sessionId": "ses_fx07running",
+          "kind": "conflict",
+          "causeId": "c4d5e6f7a8b9c0d1e",
+          "summary": "Also changed notes.txt in \"Inbox triage\"",
+          "attempt": 1,
+          "delivery": "queued",
+          "response": "pending",
+          "responseText": ""
+        }
+      ]
     }
   ],
   "sessions": [
     {
       "branch": "fix/token-refresh",
       "live": true,
-      "ratio": 0.81, "ratioAt": "2026-11-28T09:58:00.000Z",
+      "ratio": 0.81,
+      "ratioAt": "2026-11-28T09:58:00.000Z",
       "doneAt": null,
       "milestoneSaved": false,
       "id": "ses_fx01error",
@@ -84,12 +195,28 @@
       "line2": {
         "kind": "error",
         "text": "Rate limit exceeded (429) after 3 retries"
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": {
+        "at": "2026-11-28T05:20:00.000Z",
+        "sessionId": "ses_fx01error",
+        "kind": "regress",
+        "causeId": "c5e6f7a8b9c0d1e2f",
+        "summary": "npm test 在「Release notes」通过，这里失败",
+        "attempt": 1,
+        "delivery": "board",
+        "response": "none",
+        "responseText": "未回应",
+        "responseCode": "none"
       }
     },
     {
       "branch": "release/0.2.0",
       "live": true,
-      "ratio": 0.68, "ratioAt": "2026-11-28T09:58:00.000Z",
+      "ratio": 0.68,
+      "ratioAt": "2026-11-28T09:58:00.000Z",
       "doneAt": null,
       "milestoneSaved": false,
       "id": "ses_fx02approval",
@@ -101,7 +228,11 @@
       "line2": {
         "kind": "approval",
         "text": "npm publish --access public"
-      }
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": null
     },
     {
       "branch": null,
@@ -117,7 +248,11 @@
       "line2": {
         "kind": "question",
         "text": "Which backend should be the default?"
-      }
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": null
     },
     {
       "branch": "feat/observer-counts",
@@ -133,6 +268,20 @@
       "line2": {
         "kind": "failing",
         "text": "exit 1 · npm test"
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": {
+        "at": "2026-11-28T05:40:00.000Z",
+        "sessionId": "ses_fx04failing",
+        "kind": "loop",
+        "causeId": "c3c4d5e6f7a8b9c0d",
+        "summary": "npm test 换了参数仍失败 3 次",
+        "attempt": 1,
+        "delivery": "sent",
+        "response": "pending",
+        "responseText": ""
       }
     },
     {
@@ -149,12 +298,17 @@
       "line2": {
         "kind": "interrupted",
         "text": ""
-      }
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": null
     },
     {
       "branch": "feat/sidebar",
       "live": true,
-      "ratio": 0.66, "ratioAt": "2026-11-28T09:58:00.000Z",
+      "ratio": 0.66,
+      "ratioAt": "2026-11-28T09:58:00.000Z",
       "doneAt": null,
       "milestoneSaved": false,
       "id": "ses_fx06running",
@@ -166,6 +320,21 @@
       "line2": {
         "kind": "todo",
         "text": "todo 3/5 · 会话行两行布局"
+      },
+      "escalated": true,
+      "verified": false,
+      "takenOverBy": "ses_fx08done",
+      "reminder": {
+        "at": "2026-11-28T05:58:40.000Z",
+        "sessionId": "ses_fx06running",
+        "kind": "stale",
+        "causeId": "c1a2b3c4d5e6f7a8b",
+        "summary": "改了 src/store.js，还在用改动前 npm test 的通过结果",
+        "attempt": 2,
+        "delivery": "delivered",
+        "response": "escalated",
+        "responseText": "提醒未回应（2 次）→ 已升级给你",
+        "responseCode": "escalated"
       }
     },
     {
@@ -182,6 +351,20 @@
       "line2": {
         "kind": "progress",
         "text": "正在比较 zsh 与 bash 的 glob 行为。"
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": {
+        "at": "2026-11-28T05:31:00.000Z",
+        "sessionId": "ses_fx07running",
+        "kind": "conflict",
+        "causeId": "c4d5e6f7a8b9c0d1e",
+        "summary": "Also changed notes.txt in \"Inbox triage\"",
+        "attempt": 1,
+        "delivery": "queued",
+        "response": "pending",
+        "responseText": ""
       }
     },
     {
@@ -198,6 +381,21 @@
       "line2": {
         "kind": "evidence",
         "text": "55/55 PASS · npm test"
+      },
+      "escalated": false,
+      "verified": true,
+      "takenOverBy": null,
+      "reminder": {
+        "at": "2026-11-28T05:52:10.000Z",
+        "sessionId": "ses_fx08done",
+        "kind": "gap",
+        "causeId": "c2b3c4d5e6f7a8b9c",
+        "summary": "改了 src/rpc.js，之后没有跑验证",
+        "attempt": 1,
+        "delivery": "delivered",
+        "response": "ok",
+        "responseText": "已补跑，通过 ✓",
+        "responseCode": "check-pass"
       }
     },
     {
@@ -214,6 +412,21 @@
       "line2": {
         "kind": "milestone",
         "text": "存储迁移方案"
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": {
+        "at": "2026-11-28T05:10:00.000Z",
+        "sessionId": "ses_fx09done",
+        "kind": "stale",
+        "causeId": "c6f7a8b9c0d1e2f3a",
+        "summary": "Changed src/cart.js after npm test passed",
+        "attempt": 1,
+        "delivery": "expired",
+        "response": "ok",
+        "responseText": "Rerun, passed ✓",
+        "responseCode": "rerun-pass"
       }
     },
     {
@@ -230,7 +443,11 @@
       "line2": {
         "kind": "evidence",
         "text": "exit 0 · git status"
-      }
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": null
     },
     {
       "branch": null,
@@ -246,7 +463,11 @@
       "line2": {
         "kind": "none",
         "text": ""
-      }
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": null
     },
     {
       "branch": null,
@@ -262,7 +483,11 @@
       "line2": {
         "kind": "progress",
         "text": "Stopped by the user before the second step."
-      }
+      },
+      "escalated": false,
+      "verified": false,
+      "takenOverBy": null,
+      "reminder": null
     }
   ]
 }

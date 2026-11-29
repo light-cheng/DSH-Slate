@@ -1,0 +1,120 @@
+/**
+ * Causes (SPEC §2.11.2 rules 4–7, 9): one cause = (session, kind, key).
+ *
+ * - A cause is reminded once. While it still holds at a later judging point it may be
+ *   reminded again, at least one judging point and at least 2 steps after the last time,
+ *   up to `maxRepeats` reminders in total.
+ * - At the judging point after the cap, a cause that still holds escalates (once): the
+ *   session carries `escalated` until the cause resolves, the user writes to the session,
+ *   or the session is archived. An escalated cause is never reminded again.
+ * - Several causes at once: the first by priority gap > stale > regress > loop > conflict >
+ *   relay > recon is delivered, the rest wait for the next step.
+ * Pure bookkeeping: no I/O, no host calls.
+ */
+
+import { createHash } from 'node:crypto';
+import { REMIND_KINDS } from '../settings.js';
+
+export const MIN_STEPS_BETWEEN = 2;
+export const KIND_PRIORITY = Object.freeze(Object.fromEntries(REMIND_KINDS.map((k, i) => [k, i])));
+export const MAX_CAUSES = 2000;
+
+export function causeIdOf(sessionId, kind, key) {
+  return `c${createHash('sha256').update(`${sessionId}\u0000${kind}\u0000${key}`).digest('hex').slice(0, 16)}`;
+}
+
+/** Sort candidates by the rule-9 priority (stable). */
+export function byPriority(a, b) {
+  return (KIND_PRIORITY[a.kind] ?? 99) - (KIND_PRIORITY[b.kind] ?? 99);
+}
+
+/**
+ * @param {{ now?: () => number }} [opts]
+ */
+export function createCauseBook(opts = {}) {
+  const now = opts.now || Date.now;
+  /** @type {Map<string, object>} */
+  const causes = new Map();
+
+  function get(id) {
+    return causes.get(id) || null;
+  }
+
+  function ensure(sessionId, kind, key) {
+    const id = causeIdOf(sessionId, kind, key);
+    let c = causes.get(id);
+    if (!c) {
+      c = { id, sessionId, kind, key: String(key), state: 'new', attempts: 0, lastRemindStep: -Infinity, lastJudgeAt: 0, judgesSinceRemind: 0, createdAt: now(), escalatedAt: 0, lastEntryId: '', data: {} };
+      causes.set(id, c);
+      if (causes.size > MAX_CAUSES) {
+        for (const [cid, old] of causes) {
+          if (old.state === 'resolved' || old.state === 'closed') causes.delete(cid);
+          if (causes.size <= MAX_CAUSES) break;
+        }
+      }
+    }
+    return c;
+  }
+
+  /**
+   * The cause holds at a judging point. Returns what to do:
+   * `remind` (attempt number), `escalate`, or `wait` (too soon / already escalated).
+   * @param {object} c cause
+   * @param {{ step: number, maxRepeats: number }} at
+   */
+  function judge(c, { step, maxRepeats }) {
+    if (c.state === 'escalated' || c.state === 'closed') return { action: 'wait' };
+    if (c.state === 'resolved') {
+      // The same problem came back: a fresh round.
+      c.state = 'new';
+      c.attempts = 0;
+      c.lastRemindStep = -Infinity;
+      c.judgesSinceRemind = 0;
+    }
+    c.lastJudgeAt = now();
+    if (c.attempts === 0) return { action: 'remind', attempt: 1 };
+    c.judgesSinceRemind += 1;
+    if (c.attempts >= maxRepeats) return { action: 'escalate', attempts: c.attempts };
+    if (c.judgesSinceRemind >= 1 && step - c.lastRemindStep >= MIN_STEPS_BETWEEN) return { action: 'remind', attempt: c.attempts + 1 };
+    return { action: 'wait' };
+  }
+
+  /** Book one reminder that is being delivered (or marked on the board). */
+  function reminded(c, step) {
+    c.attempts += 1;
+    c.lastRemindStep = step;
+    c.judgesSinceRemind = 0;
+    c.state = 'active';
+  }
+
+  function escalate(c) {
+    c.state = 'escalated';
+    c.escalatedAt = now();
+  }
+
+  /** The cause no longer holds (responded or lapsed). Returns the previous state. */
+  function resolve(c) {
+    const prev = c.state;
+    c.state = 'resolved';
+    return prev;
+  }
+
+  /** Stop tracking without a response (e.g. `recon` closed as unanswered). */
+  function close(c) {
+    c.state = 'closed';
+  }
+
+  function forSession(sessionId) {
+    return [...causes.values()].filter((c) => c.sessionId === sessionId);
+  }
+
+  function open(sessionId) {
+    return forSession(sessionId).filter((c) => c.state === 'active' || c.state === 'escalated');
+  }
+
+  function dropSession(sessionId) {
+    for (const [id, c] of causes) if (c.sessionId === sessionId) causes.delete(id);
+  }
+
+  return { get, ensure, judge, reminded, escalate, resolve, close, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
+}

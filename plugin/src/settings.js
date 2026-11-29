@@ -1,11 +1,28 @@
 /**
- * Settings defaults and resolution (SPEC §4.9.2 / §4.9.3).
+ * Settings defaults and resolution (SPEC §4.9.2 / §4.9.3, reminders §2.11.3).
  * Zero dependencies so the Host works even when `lib/config.js` (schemastery) fails to load.
  * M4 builds the settings page on top of this.
  */
 
 export const REFRESH_SECONDS_CHOICES = Object.freeze([10, 30, 60, 300, 0]);
 export const RECENT_DONE_HOURS_CHOICES = Object.freeze([2, 24, 72]);
+export const REMIND_LEVELS = Object.freeze(['off', 'restrained', 'standard', 'active']);
+export const OTHER_SESSION_ACTIONS = Object.freeze(['board', 'send', 'spawn']);
+export const REMIND_LOOP_THRESHOLD_CHOICES = Object.freeze([2, 3, 4]);
+export const REMIND_MAX_REPEATS_CHOICES = Object.freeze([1, 2, 3]);
+/** The seven reminder kinds, in the §2.11.2 rule 9 priority order. */
+export const REMIND_KINDS = Object.freeze(['gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
+/** Environment override of the level (§2.11.3): off | restrained | standard | active. */
+export const REMIND_ENV = 'DSH_SLATE_REMINDERS';
+
+const NONE = Object.freeze({ stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
+/** Level presets (§2.11.3). `relay` is further gated on Strata `strataBudget` v2. */
+export const REMIND_PRESETS = Object.freeze({
+  off: Object.freeze({ types: NONE, loopThreshold: 3, maxRepeats: 2 }),
+  restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true }), loopThreshold: 3, maxRepeats: 2 }),
+  standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true }), loopThreshold: 3, maxRepeats: 2 }),
+  active: Object.freeze({ types: Object.freeze({ stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
+});
 
 /** Must stay identical to the `config` block in `cordis.patch.yml`. */
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -16,6 +33,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   showContextLevel: true,
   showProjectBackground: true,
   offerSaveToMemory: true,
+  remindEnabled: true,
+  remindLevel: 'restrained',
+  otherSessionAction: 'send',
+  awaySummary: true,
 });
 
 /**
@@ -51,11 +72,96 @@ export function resolveSettings(raw) {
     showContextLevel: pickBool('showContextLevel'),
     showProjectBackground: pickBool('showProjectBackground'),
     offerSaveToMemory: pickBool('offerSaveToMemory'),
+    remindEnabled: pickBool('remindEnabled'),
+    remindLevel: pickChoice('remindLevel', REMIND_LEVELS),
+    otherSessionAction: pickChoice('otherSessionAction', OTHER_SESSION_ACTIONS),
+    awaySummary: pickBool('awaySummary'),
+    // Custom reminder keys exist only once the user customises (§4.9.3): absent = follow the level.
+    ...pickCustomRemind(input),
   };
 }
 
-/** Keys the settings page edits, in page order (SPEC §4.9.2). */
-export const SETTINGS_KEYS = Object.freeze(Object.keys(DEFAULT_SETTINGS));
+function pickCustomRemind(input) {
+  const out = {};
+  const types = input.remindTypes;
+  if (types && typeof types === 'object' && !Array.isArray(types)) {
+    const picked = {};
+    for (const kind of REMIND_KINDS) if (typeof types[kind] === 'boolean') picked[kind] = types[kind];
+    if (Object.keys(picked).length > 0) out.remindTypes = picked;
+  }
+  if (REMIND_LOOP_THRESHOLD_CHOICES.includes(input.remindLoopThreshold)) out.remindLoopThreshold = input.remindLoopThreshold;
+  if (REMIND_MAX_REPEATS_CHOICES.includes(input.remindMaxRepeats)) out.remindMaxRepeats = input.remindMaxRepeats;
+  return out;
+}
+
+/** The environment override value, or null (§2.11.3). */
+export function remindEnvOverride(env = process.env) {
+  const raw = typeof env?.[REMIND_ENV] === 'string' ? env[REMIND_ENV].trim().toLowerCase() : '';
+  return REMIND_LEVELS.includes(raw) ? raw : null;
+}
+
+/**
+ * Effective reminder settings (§2.11.3, snapshot `settings.remind`, §5.3): level, master
+ * switch, custom toggles and the environment override merged.
+ * - The env override replaces the level (and the switch): `off` forces reminders off.
+ * - The master switch off reads as `off` but keeps the chosen level.
+ * - Custom toggles start from the level preset; equal to the preset means "not custom".
+ * - `relay` needs Strata `strataBudget` v2 `lines()` (`strataLines`); without it the kind is off.
+ * @param {ReturnType<typeof resolveSettings>} settings
+ * @param {{ env?: object, strataLines?: boolean }} [opts]
+ */
+export function effectiveRemind(settings, opts = {}) {
+  const s = settings && typeof settings === 'object' ? settings : DEFAULT_SETTINGS;
+  const envOverride = remindEnvOverride(opts.env ?? process.env);
+  const chosen = REMIND_LEVELS.includes(s.remindLevel) ? s.remindLevel : DEFAULT_SETTINGS.remindLevel;
+  const level = envOverride || chosen;
+  const enabled = envOverride ? envOverride !== 'off' : (s.remindEnabled !== false && level !== 'off');
+  const preset = REMIND_PRESETS[level];
+  const types = { ...preset.types };
+  let custom = false;
+  if (level !== 'off') {
+    for (const [kind, on] of Object.entries(s.remindTypes || {})) {
+      if (REMIND_KINDS.includes(kind) && types[kind] !== on) {
+        types[kind] = on;
+        custom = true;
+      }
+    }
+  }
+  const loopThreshold = level !== 'off' && REMIND_LOOP_THRESHOLD_CHOICES.includes(s.remindLoopThreshold) ? s.remindLoopThreshold : preset.loopThreshold;
+  const maxRepeats = level !== 'off' && REMIND_MAX_REPEATS_CHOICES.includes(s.remindMaxRepeats) ? s.remindMaxRepeats : preset.maxRepeats;
+  if (loopThreshold !== preset.loopThreshold || maxRepeats !== preset.maxRepeats) custom = true;
+  if (!opts.strataLines) types.relay = false;
+  if (!enabled) for (const kind of REMIND_KINDS) types[kind] = false;
+  return { enabled, level: enabled ? level : 'off', chosenLevel: chosen, custom: enabled && custom, envOverride, types, loopThreshold, maxRepeats };
+}
+
+/**
+ * The `settings` object of the snapshot (§5.3): display keys, the effective `remind`, the
+ * other-session action and the away summary switch. Raw reminder keys stay on the Host.
+ * `opts.remind` passes the engine's own effective value (env override, hooks mounted).
+ */
+export function snapshotSettings(settings, opts = {}) {
+  const s = settings && typeof settings === 'object' ? settings : DEFAULT_SETTINGS;
+  const { chosenLevel: _chosen, ...remind } = opts.remind && typeof opts.remind === 'object' ? opts.remind : effectiveRemind(s, opts);
+  return {
+    refreshSeconds: s.refreshSeconds,
+    recentDoneHours: s.recentDoneHours,
+    dockEnabled: s.dockEnabled,
+    dockDetails: s.dockDetails,
+    showContextLevel: s.showContextLevel,
+    showProjectBackground: s.showProjectBackground,
+    offerSaveToMemory: s.offerSaveToMemory,
+    remind,
+    otherSessionAction: OTHER_SESSION_ACTIONS.includes(s.otherSessionAction) ? s.otherSessionAction : DEFAULT_SETTINGS.otherSessionAction,
+    awaySummary: s.awaySummary !== false,
+  };
+}
+
+/**
+ * Keys the current settings page edits, in page order (SPEC §4.9.2). The reminder and
+ * board cards (M10) extend the page; their keys are in DEFAULT_SETTINGS already.
+ */
+export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory']);
 
 /**
  * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's

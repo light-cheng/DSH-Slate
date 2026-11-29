@@ -9,3 +9,7 @@
         showContextLevel: true
         showProjectBackground: true
         offerSaveToMemory: true
+        remindEnabled: true
+        remindLevel: restrained
+        otherSessionAction: send
+        awaySummary: true

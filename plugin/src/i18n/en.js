@@ -208,6 +208,40 @@ export const en = {
 
   // M5: shared fallback for a session the Host knows no title for (title === '').
   'session.untitled': 'Session {id}',
+
+  // M8: reminders (SPEC §2.11.6, §4.3). Kind names, delivery and response labels for the
+  // reminder row and the reminder log section; `remind.response.<code>` maps the Host's
+  // locale-neutral `responseCode` to the UI language.
+  'remind.kind.stale': 'Stale check',
+  'remind.kind.gap': 'Missing check',
+  'remind.kind.loop': 'Going in circles',
+  'remind.kind.conflict': 'Possible conflict',
+  'remind.kind.regress': 'Possible regression',
+  'remind.kind.relay': 'Hand-off',
+  'remind.kind.recon': 'Checklist',
+  'remind.rowPrefix': 'Slate · ',
+  'remind.escalated': 'Reminder unanswered',
+  'remind.off': 'Reminders are off',
+  'remind.takenOverBy': 'Taken over by "{title}"',
+  'remind.delivery.queued': 'Queued',
+  'remind.delivery.delivered': 'Delivered',
+  'remind.delivery.board': 'Board only',
+  'remind.delivery.sent': 'Sent to "{title}"',
+  'remind.delivery.spawned': 'New session "{title}"',
+  'remind.delivery.expired': 'No longer applies',
+  'remind.response.pending': 'Waiting',
+  'remind.response.none': 'No response',
+  'remind.response.escalated': 'No response ({n}×) → passed to you',
+  'remind.response.rerun-pass': 'Rerun, passed ✓',
+  'remind.response.rerun-fail': 'Rerun, failed',
+  'remind.response.check-pass': 'Checked, passed ✓',
+  'remind.response.check-fail': 'Checked, failed',
+  'remind.response.fixed': 'Fixed, passed ✓',
+  'remind.response.stopped': 'Stopped',
+  'remind.response.handoff': 'Hand-off written ✓',
+  'remind.response.ticked': 'Ticked ✓',
+  'remind.response.lapsed': 'No longer applies',
+  'remind.envOverride': 'Overridden by the DSH_SLATE_REMINDERS environment variable',
 };
 
 export default en;

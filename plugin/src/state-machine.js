@@ -38,6 +38,34 @@ export const TRACKED_EVENT_TYPES = Object.freeze(new Set([
   'session/title',
 ]));
 
+/**
+ * Escalation flag (§2.7.1): not a ninth state but a mark on any state, meaning "Slate
+ * reminded up to the limit and got no response; it is yours now". An escalated session
+ * needs attention whatever its state; inside the attention group it sorts with its own
+ * state's priority, and after `interrupted` when its state is not an attention state.
+ */
+export const ESCALATED_RANK = 5.5;
+
+/** Set or clear the escalation flag. Returns whether it changed. */
+export function setEscalated(rec, on, at = Date.now()) {
+  const value = Boolean(on);
+  if (Boolean(rec.escalated) === value) return false;
+  rec.escalated = value;
+  rec.escalatedAt = value ? at : 0;
+  return true;
+}
+
+/** Whether a session needs the user: an attention state, or the escalation flag. */
+export function needsAttention(state, escalated) {
+  return ATTENTION_STATES.has(state) || Boolean(escalated);
+}
+
+/** Sort rank inside the lists: the state's priority, escalated non-attention states after `interrupted`. */
+export function displayRank(state, escalated) {
+  if (ATTENTION_STATES.has(state)) return STATE_PRIORITY[state];
+  return escalated ? ESCALATED_RANK : (STATE_PRIORITY[state] ?? 99);
+}
+
 export const MACHINE_SESSION_RE = /^\[dsh-[a-z0-9-]+:delegated\s+[a-z0-9_-]+\]/i;
 
 export function createRecord(id) {
@@ -67,6 +95,9 @@ export function createRecord(id) {
     toolCalls: new Map(),
     ratio: null,
     source: 'live',
+    escalated: false,
+    escalatedAt: 0,
+    takenOverBy: null,
   };
 }
 

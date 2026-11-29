@@ -208,6 +208,40 @@ export const zh = {
 
   // M5: shared fallback for a session the Host knows no title for (title === '').
   'session.untitled': '会话 {id}',
+
+  // M8: reminders (SPEC §2.11.6, §4.3). Kind names, delivery and response labels for the
+  // reminder row and the "Slate 提醒记录" section; `remind.response.<code>` maps the Host's
+  // locale-neutral `responseCode` to the UI language.
+  'remind.kind.stale': '验证过期',
+  'remind.kind.gap': '验证缺口',
+  'remind.kind.loop': '原地打转',
+  'remind.kind.conflict': '冲突预警',
+  'remind.kind.regress': '回归哨兵',
+  'remind.kind.relay': '接力提醒',
+  'remind.kind.recon': '清单对账',
+  'remind.rowPrefix': 'Slate · ',
+  'remind.escalated': '提醒未回应',
+  'remind.off': '模型提醒已关闭',
+  'remind.takenOverBy': '已由「{title}」接手',
+  'remind.delivery.queued': '排队中',
+  'remind.delivery.delivered': '已送达',
+  'remind.delivery.board': '只标在项目板',
+  'remind.delivery.sent': '已发给「{title}」',
+  'remind.delivery.spawned': '已开新会话「{title}」',
+  'remind.delivery.expired': '已失效',
+  'remind.response.pending': '等待回应',
+  'remind.response.none': '未回应',
+  'remind.response.escalated': '提醒未回应（{n} 次）→ 已升级给你',
+  'remind.response.rerun-pass': '已重跑，通过 ✓',
+  'remind.response.rerun-fail': '已重跑，未通过',
+  'remind.response.check-pass': '已补跑，通过 ✓',
+  'remind.response.check-fail': '已补跑，未通过',
+  'remind.response.fixed': '已修复，通过 ✓',
+  'remind.response.stopped': '已停手',
+  'remind.response.handoff': '已写交接 ✓',
+  'remind.response.ticked': '已勾选 ✓',
+  'remind.response.lapsed': '已失效',
+  'remind.envOverride': '已被环境变量 DSH_SLATE_REMINDERS 覆盖',
 };
 
 export default zh;

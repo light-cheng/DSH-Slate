@@ -1,0 +1,1142 @@
+/**
+ * Reminder engine (SPEC §2.11, FR-23 – FR-27).
+ *
+ * Judging uses only facts Slate already collects: checks (shell results), per-session file
+ * changes (§2.8.1), the state machine, and Strata's ratio / fold line. It never reads the
+ * model's text to guess intent.
+ *
+ * Flow: the live tracker hands every whitelisted session event to `onEvent` (after the state
+ * machine applied it); the host hooks in `deliver.js` call `planStep` (step start),
+ * `onToolExecuted` (after a tool ran), `onTurnStopping` (end-of-turn gate, active level)
+ * and `onAgentCreated` (session restored). A cause that holds goes through the cause book
+ * (`causes.js`) and is either queued for the session itself, sent to it, or only marked on
+ * the board (`otherSessionAction`, §2.11.5). Every hook path is synchronous and does no I/O;
+ * persistence is scheduled on the next tick.
+ *
+ * Host calls (queue / wake / take-over dispatch) go through the `deliverer` and
+ * `dispatch` objects, so this file never touches an agent itself (gate X2).
+ */
+
+import { randomUUID } from 'node:crypto';
+import { normalizeCommandLoose, runnerSignature } from '../evidence.js';
+import { shellCommandOf } from '../observer.js';
+import { setEscalated } from '../state-machine.js';
+import { redactLine } from '../redact.js';
+import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
+import { byPriority, causeIdOf, createCauseBook } from './causes.js';
+import { buildNotice, detectLang, fallbackTokens, KIND_NAMES, noticeOwner, NOTICE_SOURCE_KIND, renderReminder, renderSummary, responseText } from './text.js';
+
+export const CONFLICT_WINDOW_MS = 30 * 60 * 1000;
+export const REGRESS_WINDOW_MS = 24 * 3600 * 1000;
+export const LOOP_STOP_STEPS = 3;
+export const CONFLICT_STOP_STEPS = 2;
+export const WAKE_SESSION_WINDOW_MS = 6 * 3600 * 1000;
+export const WAKE_GLOBAL_WINDOW_MS = 3600 * 1000;
+export const WAKE_GLOBAL_MAX = 3;
+export const PROJECT_LOG_SNAPSHOT = 50;
+export const PENDING_RESTORE_MAX_AGE_MS = 24 * 3600 * 1000;
+export const RESTORED_ESCALATION_MS = 7 * 24 * 3600 * 1000;
+/** Pending / log entries kept in memory per project. */
+const LOG_MEMORY_MAX = 200;
+const PAUSED_STATES = new Set(['approval', 'question', 'error']);
+
+function textOfContent(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
+}
+
+function sigOf(command) {
+  return runnerSignature(normalizeCommandLoose(command));
+}
+
+/** Facts the engine keeps on a live record (`rec.rm`). */
+export function factsOf(rec) {
+  if (!rec.rm) {
+    rec.rm = {
+      files: [],
+      runners: new Map(),
+      calls: new Map(),
+      step: 0,
+      lang: 'en',
+      langKnown: false,
+      turn: 0,
+      turnCodeEdits: [],
+      turnPassed: false,
+      turnChecklistEdited: false,
+      lastCodeEditAt: 0,
+      lastCodeEditStep: -1,
+      lastGuessEditAt: 0,
+      lastVerifyAt: 0,
+      editStepByPath: new Map(),
+      root: '',
+      otherNoticeStep: -1,
+    };
+  }
+  return rec.rm;
+}
+
+function runnerOf(rm, sig) {
+  let r = rm.runners.get(sig);
+  if (!r) {
+    r = { sig, lastPassAt: 0, lastPassCmd: '', lastResultAt: 0, lastStatus: '', lastCmd: '', turnFails: [], failTurnStreak: 0, lastCallStep: -1, turnLast: '' };
+    rm.runners.set(sig, r);
+    if (rm.runners.size > 40) rm.runners.delete(rm.runners.keys().next().value);
+  }
+  return r;
+}
+
+/**
+ * @param {{
+ *   index: { get: Function, values: Function },
+ *   getRemind: () => ReturnType<import('../settings.js').effectiveRemind>,
+ *   getSettings: () => object,
+ *   deliverer?: ReturnType<import('./deliver.js').createDeliverer>,
+ *   store?: ReturnType<import('./store.js').createRemindStore>,
+ *   roots?: ReturnType<import('../files.js').createRootResolver>,
+ *   titleOf?: (rec: object) => string,
+ *   checklistFileOf?: (projectId: string) => string | null,
+ *   relay?: { read: (session: object) => { ratio: number, line: number } | null },
+ *   dispatch?: { triggerTakeoverSession: Function },
+ *   dispatchCtx?: object,
+ *   onChange?: () => void,
+ *   now?: () => number,
+ *   defer?: (fn: () => void) => void,
+ * }} deps
+ */
+export function createReminderEngine(deps) {
+  const now = deps.now || Date.now;
+  const defer = deps.defer || ((fn) => setImmediate(fn));
+  const onChange = typeof deps.onChange === 'function' ? deps.onChange : () => {};
+  const titleOf = deps.titleOf || (() => '');
+  const book = createCauseBook({ now });
+  /** projectId → log entries (newest last). */
+  const logs = new Map();
+  /** sessionId → pending entries (Slate's own queue, mirrored to pending.json). */
+  const pending = new Map();
+  /** noticeId → notice message (in-memory; rebuilt from text after a restart). */
+  const notices = new Map();
+  const wakes = { global: [], perSession: new Map() };
+  const stats = { judged: 0, reminded: 0, escalated: 0, delivered: 0, expired: 0, totalNs: 0n, maxNs: 0n, calls: 0 };
+  let pendingDirty = false;
+  const logDirty = new Map();
+  const removedSessions = new Set();
+  let loaded = false;
+
+  const remind = () => deps.getRemind();
+  const countTokens = () => deps.deliverer?.countTokens || fallbackTokens;
+
+  // ------------------------------------------------------------------ persistence (next tick)
+
+  function schedulePersist() {
+    if (!deps.store) return;
+    defer(() => {
+      flushPersist().catch(() => {});
+    });
+  }
+
+  async function flushPersist() {
+    if (!deps.store) return;
+    const jobs = [];
+    if (pendingDirty || removedSessions.size) {
+      pendingDirty = false;
+      const out = {};
+      for (const [sid, list] of pending) out[sid] = list.map(({ notice: _n, ...e }) => e);
+      const removeSessions = [...removedSessions];
+      removedSessions.clear();
+      jobs.push(deps.store.savePending(out, { removeSessions }).catch(() => {}));
+    }
+    for (const [pid, entries] of logDirty) {
+      logDirty.delete(pid);
+      jobs.push(deps.store.appendLog(pid, [...entries.values()]).catch(() => {}));
+    }
+    await Promise.all(jobs);
+  }
+
+  /** Load the reminder log and the pending queue from disk (once, at start). */
+  async function load() {
+    if (!deps.store || loaded) return;
+    loaded = true;
+    try {
+      for (const pid of await deps.store.listLogProjects()) {
+        const entries = await deps.store.readLog(pid);
+        const mem = logs.get(pid) || [];
+        const ids = new Set(mem.map((e) => e.id));
+        logs.set(pid, [...entries.filter((e) => !ids.has(e.id)), ...mem].sort((a, b) => a.at - b.at).slice(-LOG_MEMORY_MAX));
+      }
+      const disk = await deps.store.readPending();
+      const t = now();
+      for (const [sid, list] of Object.entries(disk)) {
+        const mine = pending.get(sid) || [];
+        const ids = new Set(mine.map((e) => e.id));
+        for (const e of list) {
+          if (ids.has(e.id)) continue;
+          if ((e.state === 'queued' || e.state === 'injected') && t - (e.createdAt || 0) > PENDING_RESTORE_MAX_AGE_MS) continue;
+          mine.push({ ...e });
+        }
+        if (mine.length) pending.set(sid, mine);
+      }
+      // An escalation outlives a restart: the latest entry of a session says "escalated" (≤ 7 days).
+      const t2 = now();
+      for (const list of logs.values()) {
+        const latest = new Map();
+        for (const e of list) latest.set(e.sessionId, e);
+        for (const e of latest.values()) {
+          if (e.response === 'escalated' && t2 - (e.escalatedAt || e.at) <= RESTORED_ESCALATION_MS) restoredEscalations.add(e.sessionId);
+        }
+      }
+      const edges = await deps.store.readLineage();
+      for (const edge of edges) {
+        if (edge.kind !== 'takeover') continue;
+        const rec = deps.index.get(edge.parent);
+        if (rec) rec.takenOverBy = edge.child;
+        takeovers.set(edge.parent, edge.child);
+      }
+    } catch {
+      // A broken file only loses history.
+    }
+    onChange();
+  }
+  const takeovers = new Map();
+  const restoredEscalations = new Set();
+
+  /** The escalation flag as the board sees it: live flag, or restored from the log after a restart. */
+  function escalated(rec) {
+    return Boolean(rec?.escalated) || (restoredEscalations.has(rec?.id) && !rec?.hidden);
+  }
+
+  // ------------------------------------------------------------------ log
+
+  function logFor(pid) {
+    let list = logs.get(pid);
+    if (!list) logs.set(pid, (list = []));
+    return list;
+  }
+
+  function writeLog(entry) {
+    const list = logFor(entry.projectId);
+    const i = list.findIndex((e) => e.id === entry.id);
+    if (i >= 0) list[i] = entry;
+    else list.push(entry);
+    if (list.length > LOG_MEMORY_MAX) list.splice(0, list.length - LOG_MEMORY_MAX);
+    let dirty = logDirty.get(entry.projectId);
+    if (!dirty) logDirty.set(entry.projectId, (dirty = new Map()));
+    dirty.set(entry.id, { ...entry });
+    schedulePersist();
+    onChange();
+  }
+
+  function entryById(pid, id) {
+    return (logs.get(pid) || []).find((e) => e.id === id) || null;
+  }
+
+  function updateEntry(pid, id, patch) {
+    const e = entryById(pid, id);
+    if (!e) return null;
+    const next = { ...e, ...patch };
+    writeLog(next);
+    return next;
+  }
+
+  // ------------------------------------------------------------------ pending queue
+
+  function pendingOf(sid) {
+    return pending.get(sid) || [];
+  }
+
+  function savePendingEntry(sid, entry) {
+    const list = pendingOf(sid).filter((e) => e.id !== entry.id && !(e.causeId === entry.causeId && (e.state === 'queued' || e.state === 'injected')));
+    list.push(entry);
+    pending.set(sid, list);
+    pendingDirty = true;
+    schedulePersist();
+  }
+
+  function setPendingState(sid, id, state) {
+    const list = pendingOf(sid);
+    const e = list.find((x) => x.id === id);
+    if (!e || e.state === state) return e || null;
+    e.state = state;
+    e.updatedAt = now();
+    pendingDirty = true;
+    schedulePersist();
+    return e;
+  }
+
+  function noticeFor(entry) {
+    let n = notices.get(entry.id);
+    if (!n) {
+      n = buildNotice({ id: entry.id, kind: entry.kind, text: entry.text, lang: entry.lang });
+      notices.set(entry.id, n);
+      if (notices.size > 500) notices.delete(notices.keys().next().value);
+    }
+    return n;
+  }
+
+  function causeHolds(entry) {
+    const c = book.get(entry.causeId);
+    // Unknown after a restart: it held when it was queued (P23 re-inject).
+    return !c || c.state === 'active' || c.state === 'new';
+  }
+
+  // ------------------------------------------------------------------ routing
+
+  function deliverable(rec) {
+    return Boolean(rec && rec.live && !rec.hidden && rec.projectId && deps.deliverer?.agentOf(rec.id));
+  }
+
+  function canWake(sid) {
+    const t = now();
+    wakes.global = wakes.global.filter((x) => t - x < WAKE_GLOBAL_WINDOW_MS);
+    const last = wakes.perSession.get(sid) || 0;
+    return wakes.global.length < WAKE_GLOBAL_MAX && (!last || t - last >= WAKE_SESSION_WINDOW_MS);
+  }
+
+  function noteWake(sid) {
+    const t = now();
+    wakes.global.push(t);
+    wakes.perSession.set(sid, t);
+    if (wakes.perSession.size > 500) wakes.perSession.delete(wakes.perSession.keys().next().value);
+  }
+
+  /** Whether one of ours is in the host inbox, waiting for the next step. */
+  function hasInjected(sid) {
+    return pendingOf(sid).some((e) => e.state === 'injected');
+  }
+
+  /**
+   * Hand the top queued reminder of an idle / restrained session to the host (queue, or
+   * wake on the active level within the budget). Returns the route used.
+   */
+  function pushQueued(rec, { allowWake = false } = {}) {
+    const sid = rec.id;
+    if (hasInjected(sid)) return null;
+    const queued = pendingOf(sid).filter((e) => e.state === 'queued' && causeHolds(e)).sort(byPriority);
+    const top = queued[0];
+    if (!top) return null;
+    const notice = noticeFor(top);
+    let used = null;
+    if (allowWake && canWake(sid) && deps.deliverer.wake(sid, notice)) {
+      noteWake(sid);
+      used = 'followup';
+    } else if (deps.deliverer.queue(sid, notice)) {
+      used = 'inject';
+    }
+    if (used) setPendingState(sid, top.id, 'injected');
+    return used;
+  }
+
+  /**
+   * Issue one reminder for a cause that should be reminded now.
+   * @param {object} rec
+   * @param {object} cause
+   * @param {object} params template placeholders
+   * @param {{ attempt: number, via?: 'event'|'turn-stopping' }} info
+   */
+  function issue(rec, cause, params, info) {
+    const r = remind();
+    const lang = factsOf(rec).lang;
+    const text = renderReminder(cause.kind, params, lang, countTokens());
+    const summary = renderSummary(cause.kind, params, lang);
+    const id = randomUUID();
+    const running = Boolean(rec.turnOpen);
+    const action = deps.getSettings()?.otherSessionAction || 'send';
+    let delivery;
+    let route;
+    if (info.via === 'turn-stopping') {
+      route = 'gate';
+      delivery = 'queued';
+    } else if (running) {
+      route = r.level === 'restrained' ? 'inject' : 'immediate';
+      delivery = 'queued';
+    } else if (action === 'send') {
+      route = r.level === 'active' ? 'wake' : 'inject';
+      delivery = 'sent';
+    } else {
+      route = 'board';
+      delivery = 'board';
+    }
+    book.reminded(cause, factsOf(rec).step);
+    cause.data.remindStep = factsOf(rec).step;
+    cause.data.remindAt = now();
+    const entry = {
+      id,
+      at: now(),
+      sessionId: rec.id,
+      projectId: rec.projectId,
+      kind: cause.kind,
+      causeKey: redactLine(cause.key, 120),
+      causeId: cause.id,
+      summary,
+      attempt: info.attempt,
+      delivery,
+      response: 'pending',
+      lang,
+    };
+    cause.lastEntryId = id;
+    writeLog(entry);
+    stats.reminded += 1;
+    if (route === 'board') return { entry, notice: null };
+    const p = { id, causeId: cause.id, sessionId: rec.id, projectId: rec.projectId, kind: cause.kind, text, lang, createdAt: now(), updatedAt: now(), attempt: info.attempt, state: 'queued', delivery };
+    savePendingEntry(rec.id, p);
+    const notice = noticeFor(p);
+    if (route === 'gate') {
+      setPendingState(rec.id, id, 'injected');
+      return { entry, notice };
+    }
+    if (route === 'inject') pushQueued(rec);
+    else if (route === 'wake') pushQueued(rec, { allowWake: true });
+    // 'immediate': the next pre-step (or post-execute) appends it.
+    return { entry, notice };
+  }
+
+  /** Mark a cause answered: update its latest log entry and expire what is still queued. */
+  function respond(rec, cause, code, { response = 'ok' } = {}) {
+    if (!cause || (cause.state !== 'active' && cause.state !== 'escalated')) return;
+    const wasEscalated = cause.state === 'escalated';
+    book.resolve(cause);
+    const lang = factsOf(rec).lang;
+    const entry = cause.lastEntryId ? entryById(rec.projectId, cause.lastEntryId) : null;
+    if (entry) {
+      const patch = { response, responseCode: code, responseText: responseText(code, lang), respondedAt: now() };
+      if (entry.delivery === 'queued' || entry.delivery === 'sent') {
+        const p = pendingOf(rec.id).find((e) => e.id === entry.id);
+        if (p && (p.state === 'queued' || p.state === 'injected')) {
+          setPendingState(rec.id, p.id, 'expired');
+          patch.delivery = 'expired';
+          stats.expired += 1;
+        }
+      }
+      updateEntry(rec.projectId, entry.id, patch);
+    }
+    for (const p of pendingOf(rec.id)) {
+      if (p.causeId === cause.id && (p.state === 'queued' || p.state === 'injected')) setPendingState(rec.id, p.id, 'expired');
+    }
+    if (wasEscalated) refreshEscalation(rec);
+    onChange();
+  }
+
+  function refreshEscalation(rec) {
+    const any = book.open(rec.id).some((c) => c.state === 'escalated');
+    if (setEscalated(rec, any, now())) onChange();
+  }
+
+  /**
+   * One judging point for a cause that holds.
+   * @returns {boolean} whether a reminder was issued
+   */
+  function holds(rec, kind, key, params, opts = {}) {
+    const r = remind();
+    if (!r.enabled || !r.types[kind]) return false;
+    if (!deliverable(rec)) return false;
+    if (PAUSED_STATES.has(rec.state)) return false;
+    stats.judged += 1;
+    const cause = book.ensure(rec.id, kind, key);
+    cause.data = { ...cause.data, ...opts.data, params };
+    const verdict = book.judge(cause, { step: factsOf(rec).step, maxRepeats: r.maxRepeats });
+    if (verdict.action === 'remind') {
+      if (opts.collect) {
+        opts.collect.push({ rec, cause, params, attempt: verdict.attempt, kind });
+        return true;
+      }
+      issue(rec, cause, params, { attempt: verdict.attempt, via: opts.via });
+      return true;
+    }
+    if (verdict.action === 'escalate') {
+      book.escalate(cause);
+      stats.escalated += 1;
+      const lang = factsOf(rec).lang;
+      if (cause.lastEntryId) {
+        updateEntry(rec.projectId, cause.lastEntryId, { response: 'escalated', responseCode: 'escalated', responseText: responseText('escalated', lang, verdict.attempts), escalatedAt: now() });
+      }
+      for (const p of pendingOf(rec.id)) if (p.causeId === cause.id && (p.state === 'queued' || p.state === 'injected')) setPendingState(rec.id, p.id, 'expired');
+      setEscalated(rec, true, now());
+      onChange();
+    }
+    return false;
+  }
+
+  /** Issue the collected reminders: the first by priority now, the rest stay queued. */
+  function issueCollected(list) {
+    if (!list.length) return;
+    list.sort(byPriority);
+    for (const item of list) issue(item.rec, item.cause, item.params, { attempt: item.attempt });
+  }
+
+  // ------------------------------------------------------------------ facts from events
+
+  function rootOf(rec) {
+    const rm = factsOf(rec);
+    if (deps.roots && rec.cwd) rm.root = deps.roots.rootOf(rec.cwd) || rec.cwd;
+    else rm.root = rm.root || rec.cwd || '';
+    return rm.root;
+  }
+
+  function relPath(rec, raw) {
+    return toProjectRelative(raw, { cwd: rec.cwd || '', root: rootOf(rec) });
+  }
+
+  function isIgnored(rec) {
+    const root = rootOf(rec);
+    return deps.roots && root ? deps.roots.ignoredFor(root) : () => false;
+  }
+
+  function checklistFile(rec) {
+    try {
+      const f = deps.checklistFileOf?.(rec.projectId);
+      return typeof f === 'string' && f ? cleanRel(f) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function recordTouch(rec, rel, { at, via, callId = '' }) {
+    if (!rel) return null;
+    const kind = classifyPath(rel, isIgnored(rec));
+    if (!kind) return null;
+    const rm = factsOf(rec);
+    const touch = addTouch(rm.files, { path: rel, at, via, turn: rm.turn, callId, code: kind === 'code' });
+    if (via === 'bash-guess') {
+      if (kind === 'code') rm.lastGuessEditAt = Math.max(rm.lastGuessEditAt, at);
+      return touch;
+    }
+    rm.editStepByPath.set(rel, rm.step);
+    if (rm.editStepByPath.size > 300) rm.editStepByPath.delete(rm.editStepByPath.keys().next().value);
+    if (kind === 'code') {
+      if (via === 'tool') {
+        rm.lastCodeEditAt = Math.max(rm.lastCodeEditAt, at);
+        rm.lastCodeEditStep = rm.step;
+        if (!rm.turnCodeEdits.includes(rel)) rm.turnCodeEdits.push(rel);
+      } else {
+        rm.lastCodeEditAt = Math.max(rm.lastCodeEditAt, at);
+      }
+    }
+    const ck = checklistFile(rec);
+    if (ck && rel === ck) {
+      rm.turnChecklistEdited = true;
+      for (const c of book.open(rec.id)) if (c.kind === 'recon') respond(rec, c, 'ticked');
+    }
+    if (isHandoffDoc(rel)) {
+      for (const c of book.open(rec.id)) {
+        if (c.kind === 'relay' && (c.data.remindAt || 0) <= at) {
+          respond(rec, c, 'handoff');
+          c.data.rearm = false;
+        }
+      }
+    }
+    return touch;
+  }
+
+  function recomputeLastEdit(rm) {
+    rm.lastCodeEditAt = rm.files.filter((t) => t.code && t.via !== 'bash-guess').reduce((m, t) => Math.max(m, t.at), 0);
+    rm.turnCodeEdits = [...new Set(rm.files.filter((t) => t.code && t.via === 'tool' && t.turn === rm.turn).map((t) => t.path))];
+  }
+
+  function onTurnStart(rec, data) {
+    const rm = factsOf(rec);
+    rm.turn = typeof data.turn === 'number' ? data.turn : rm.turn + 1;
+    rm.turnCodeEdits = [];
+    rm.turnPassed = false;
+    rm.turnChecklistEdited = false;
+    for (const r of rm.runners.values()) {
+      r.turnFails = [];
+      r.turnLast = '';
+    }
+  }
+
+  function onUserMessage(rec, data, at) {
+    const kind = data.source?.kind;
+    if (kind === 'user') {
+      const rm = factsOf(rec);
+      rm.lang = detectLang(textOfContent(data.content));
+      rm.langKnown = true;
+      // A message from the user hands the escalated causes back (rule 7).
+      let changed = false;
+      for (const c of book.open(rec.id)) {
+        if (c.state === 'escalated') {
+          book.close(c);
+          changed = true;
+        }
+      }
+      if (changed || rec.escalated || restoredEscalations.has(rec.id)) {
+        restoredEscalations.delete(rec.id);
+        setEscalated(rec, false, at);
+        onChange();
+      }
+      return;
+    }
+    if (kind === NOTICE_SOURCE_KIND) {
+      const id = typeof data.id === 'string' ? data.id : (typeof data.message?.id === 'string' ? data.message.id : '');
+      markDelivered(rec, id);
+      return;
+    }
+    if (data.source?.form === 'notice') factsOf(rec).otherNoticeStep = factsOf(rec).step;
+  }
+
+  function markDelivered(rec, id) {
+    if (!id) return;
+    const p = setPendingState(rec.id, id, 'delivered');
+    if (!p) return;
+    stats.delivered += 1;
+    const e = entryById(rec.projectId, id);
+    if (e && e.delivery !== 'expired') updateEntry(rec.projectId, id, { delivery: e.delivery === 'sent' ? 'sent' : 'delivered', deliveredAt: now() });
+    // Next queued one (each step at most one): restrained sessions get it injected now.
+    if (rec.turnOpen && remind().level === 'restrained') pushQueued(rec);
+  }
+
+  function onShellResult(rec, ev, collect) {
+    const rm = factsOf(rec);
+    const sig = sigOf(ev.command);
+    if (!sig) return;
+    const r = runnerOf(rm, sig);
+    r.lastResultAt = ev.at;
+    r.lastStatus = ev.status;
+    r.lastCmd = ev.command;
+    r.turnLast = ev.status;
+    rm.lastVerifyAt = Math.max(rm.lastVerifyAt, ev.at);
+    if (ev.status === 'passed') {
+      r.lastPassAt = ev.at;
+      r.lastPassCmd = ev.command;
+      rm.turnPassed = true;
+    } else {
+      r.turnFails.push(ev.command);
+      if (r.turnFails.length > 20) r.turnFails.shift();
+    }
+    // Responses first: a new result answers stale / gap; a pass answers loop / regress.
+    for (const c of book.open(rec.id)) {
+      if (c.kind === 'stale' && c.key === sig) respond(rec, c, ev.status === 'passed' ? 'rerun-pass' : 'rerun-fail');
+      else if (c.kind === 'gap' && (c.data.remindAt || 0) <= ev.at) respond(rec, c, ev.status === 'passed' ? 'check-pass' : 'check-fail');
+      else if ((c.kind === 'loop' || c.kind === 'regress') && c.key === sig && ev.status === 'passed') respond(rec, c, 'fixed');
+    }
+    if (ev.status !== 'failed') return;
+    const rem = remind();
+    // loop ①: N failures of the same runner in this turn, arguments not all identical.
+    if (r.turnFails.length >= rem.loopThreshold && new Set(r.turnFails.map((c) => c.trim())).size > 1) {
+      holds(rec, 'loop', sig, { runner: sig, n: r.turnFails.length }, { collect });
+    }
+    // regress: passed in another session of the project in the last 24 h, and this session
+    // changed code after that pass.
+    const other = lastPassElsewhere(rec, sig, ev.at);
+    if (other && rm.lastCodeEditAt > other.at) {
+      holds(rec, 'regress', sig, { runner: sig, other: titleOf(other.rec), time: other.at }, { collect });
+    }
+  }
+
+  function lastPassElsewhere(rec, sig, at) {
+    let best = null;
+    for (const o of deps.index.values()) {
+      if (o.id === rec.id || o.hidden || o.projectId !== rec.projectId) continue;
+      let passAt = 0;
+      const r = o.rm?.runners?.get(sig);
+      if (r?.lastPassAt) passAt = r.lastPassAt;
+      for (const e of o.evidence || []) {
+        if (e.status === 'passed' && e.interesting && e.at > passAt && sigOf(e.command) === sig) passAt = e.at;
+      }
+      if (passAt && at - passAt <= REGRESS_WINDOW_MS && (!best || passAt > best.at)) best = { rec: o, at: passAt };
+    }
+    return best;
+  }
+
+  /** conflict: this session's write / edit of F vs another session of the project (§2.11.1). */
+  function checkConflict(rec, rel, at, collect) {
+    if (!rel) return;
+    const kind = classifyPath(rel, isIgnored(rec));
+    if (!kind) return;
+    const root = rootOf(rec);
+    let hit = null;
+    for (const o of deps.index.values()) {
+      if (o.id === rec.id || o.hidden || o.projectId !== rec.projectId || !o.rm) continue;
+      const oroot = o.rm.root || o.cwd || '';
+      if (root && oroot && oroot !== root) continue;
+      for (let i = o.rm.files.length - 1; i >= 0; i -= 1) {
+        const t = o.rm.files[i];
+        if (t.path !== rel || t.via === 'bash-guess') continue;
+        if (at - t.at <= CONFLICT_WINDOW_MS && (!hit || t.at > hit.at)) hit = { rec: o, at: t.at };
+        break;
+      }
+    }
+    if (!hit) return;
+    holds(rec, 'conflict', rel, { file: rel, other: titleOf(hit.rec), time: hit.at }, { collect, data: { otherId: hit.rec.id } });
+  }
+
+  function onTurnEnd(rec, data) {
+    const rm = factsOf(rec);
+    const kind = data.reason?.kind;
+    const normalEnd = kind === 'completed' || kind === 'max-tokens' || kind === undefined;
+    const collect = [];
+    // loop ②: the same runner ended N turns in a row with a failure.
+    for (const r of rm.runners.values()) {
+      if (r.turnLast === 'failed') r.failTurnStreak += 1;
+      else if (r.turnLast === 'passed') r.failTurnStreak = 0;
+      if (normalEnd && r.failTurnStreak >= remind().loopThreshold) {
+        holds(rec, 'loop', r.sig, { runner: r.sig, n: r.failTurnStreak }, { collect });
+      }
+    }
+    if (normalEnd) {
+      judgeGap(rec, collect);
+      judgeStale(rec, collect);
+      judgeRecon(rec, collect);
+    }
+    issueCollected(collect);
+    sweepConflicts();
+  }
+
+  function judgeGap(rec, collect, via) {
+    const rm = factsOf(rec);
+    if (rm.turnCodeEdits.length === 0) return false;
+    if (rm.lastVerifyAt >= rm.lastCodeEditAt) return false;
+    return holds(rec, 'gap', `turn ${rm.turn}`, { files: rm.turnCodeEdits.slice() }, { collect, via });
+  }
+
+  function judgeStale(rec, collect) {
+    const rm = factsOf(rec);
+    const editAt = Math.max(rm.lastCodeEditAt, rm.lastGuessEditAt);
+    for (const r of rm.runners.values()) {
+      if (!r.lastPassAt || r.lastStatus !== 'passed') continue;
+      if (!(editAt > r.lastPassAt && r.lastResultAt < editAt)) continue;
+      const files = [...new Set(rm.files.filter((t) => t.code && t.at > r.lastPassAt).map((t) => t.path))].reverse();
+      holds(rec, 'stale', r.sig, { cmd: r.lastPassCmd, time: r.lastPassAt, files }, { collect });
+    }
+  }
+
+  function judgeRecon(rec, collect) {
+    const rm = factsOf(rec);
+    // An earlier checklist nudge still unanswered at this turn end: "no response" (§2.11.1).
+    for (const c of book.open(rec.id)) {
+      if (c.kind === 'recon' && c.key !== `turn ${rm.turn}` && c.state === 'active') {
+        book.close(c);
+        if (c.lastEntryId) updateEntry(rec.projectId, c.lastEntryId, { response: 'none', responseCode: 'none', responseText: responseText('none', rm.lang) });
+      }
+    }
+    const file = checklistFile(rec);
+    if (!file || !rm.turnPassed || rm.turnCodeEdits.length === 0 || rm.turnChecklistEdited) return;
+    holds(rec, 'recon', `turn ${rm.turn}`, { file }, { collect });
+  }
+
+  /** conflict "no longer applies": the other session ended its turn and left F alone for 30 min. */
+  function sweepConflicts() {
+    const t = now();
+    for (const c of book.all()) {
+      if (c.kind !== 'conflict' || (c.state !== 'active' && c.state !== 'escalated')) continue;
+      const rec = deps.index.get(c.sessionId);
+      const other = deps.index.get(c.data.otherId);
+      if (!rec) continue;
+      if (!other || other.hidden) {
+        respond(rec, c, 'lapsed');
+        continue;
+      }
+      const last = (other.rm?.files || []).filter((x) => x.path === c.key && x.via !== 'bash-guess').reduce((m, x) => Math.max(m, x.at), 0);
+      if (!other.turnOpen && t - last > CONFLICT_WINDOW_MS) respond(rec, c, 'lapsed');
+    }
+  }
+
+  /** Step-based answers (loop "stopped", conflict "stopped") at a new step. */
+  function stepAnswers(rec) {
+    const rm = factsOf(rec);
+    for (const c of book.open(rec.id)) {
+      if (c.state !== 'active') continue;
+      const since = rm.step - (c.data.remindStep ?? rm.step);
+      if (c.kind === 'loop' && since >= LOOP_STOP_STEPS) {
+        const r = rm.runners.get(c.key);
+        if (!r || r.lastCallStep <= c.data.remindStep) respond(rec, c, 'stopped');
+      } else if (c.kind === 'conflict' && since >= CONFLICT_STOP_STEPS) {
+        const lastEdit = rm.editStepByPath.get(c.key) ?? -1;
+        if (lastEdit <= c.data.remindStep) respond(rec, c, 'stopped');
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ public API
+
+  /**
+   * A whitelisted session event, after the state machine applied it.
+   * @param {object} rec
+   * @param {object} event
+   */
+  function onEvent(rec, event) {
+    const started = process.hrtime.bigint();
+    try {
+      const type = event?.type;
+      const data = event?.data || {};
+      const at = typeof event?.time === 'number' && event.time > 0 ? event.time : now();
+      const rm = factsOf(rec);
+      if (rec.cwd && !rm.root) rootOf(rec);
+      switch (type) {
+        case 'turn/start':
+          onTurnStart(rec, data);
+          break;
+        case 'user/message':
+          onUserMessage(rec, data, at);
+          break;
+        case 'tool/call': {
+          const callId = typeof data.callId === 'string' ? data.callId : '';
+          const fp = fileToolPathOf(data);
+          if (fp) {
+            rm.calls.set(callId, { name: data.name, rel: relPath(rec, fp) });
+            recordTouch(rec, rm.calls.get(callId).rel, { at, via: 'tool', callId });
+          } else {
+            const command = shellCommandOf(data);
+            if (command) {
+              const sig = sigOf(command);
+              if (sig) runnerOf(rm, sig).lastCallStep = rm.step;
+              for (const g of guessBashWrites(command)) recordTouch(rec, relPath(rec, g), { at, via: 'bash-guess', callId });
+            }
+          }
+          if (rm.calls.size > 64) rm.calls.delete(rm.calls.keys().next().value);
+          break;
+        }
+        case 'tool/result': {
+          const msg = data.message || {};
+          const callId = (typeof msg.toolCallId === 'string' && msg.toolCallId) || (typeof msg.callId === 'string' && msg.callId) || (typeof msg.source?.callId === 'string' && msg.source.callId) || '';
+          const call = rm.calls.get(callId);
+          const collect = [];
+          if (call) {
+            if (msg.isError || data.error) {
+              if (dropCallTouches(rm.files, callId)) recomputeLastEdit(rm);
+            } else {
+              checkConflict(rec, call.rel, at, collect);
+            }
+          } else {
+            const ev = (rec.evidence || []).find((e) => e.callId === callId);
+            if (ev && ev.interesting) onShellResult(rec, ev, collect);
+          }
+          issueCollected(collect);
+          break;
+        }
+        case 'turn/end':
+          onTurnEnd(rec, data);
+          break;
+        default:
+          break;
+      }
+    } catch {
+      // never throw into the host's session observers
+    } finally {
+      const spent = process.hrtime.bigint() - started;
+      stats.calls += 1;
+      stats.totalNs += spent;
+      if (spent > stats.maxNs) stats.maxNs = spent;
+    }
+  }
+
+  /** `workspace/changes` paths of the last turn (relative already). */
+  function onTurnDiff(rec, paths) {
+    const at = now();
+    for (const p of paths || []) recordTouch(rec, cleanRel(p), { at, via: 'turn-diff' });
+  }
+
+  /** The precise absolute path the host reports after a file tool ran (P25) replaces the model's spelling. */
+  function onToolExecuted(sid, exec, result) {
+    const rec = deps.index.get(sid);
+    if (!rec) return null;
+    const rm = factsOf(rec);
+    const callId = typeof exec?.callId === 'string' ? exec.callId : (typeof exec?.id === 'string' ? exec.id : '');
+    const abs = typeof result?.value?.path === 'string' ? result.value.path : '';
+    const call = rm.calls.get(callId);
+    if (call && abs) {
+      const rel = toProjectRelative(abs, { cwd: rec.cwd || '', root: rootOf(rec) });
+      if (rel && rel !== call.rel) {
+        dropCallTouches(rm.files, callId);
+        call.rel = rel;
+        recordTouch(rec, rel, { at: now(), via: 'tool', callId });
+      }
+    }
+    // Immediate delivery for running sessions (standard and up): one queued reminder now.
+    const r = remind();
+    if (!r.enabled || r.level === 'restrained' || !rec.turnOpen) return null;
+    if (hasInjected(sid)) return null;
+    const top = pendingOf(sid).filter((e) => e.state === 'queued' && causeHolds(e)).sort(byPriority)[0];
+    if (!top) return null;
+    setPendingState(sid, top.id, 'injected');
+    return noticeFor(top);
+  }
+
+  /**
+   * Step start: decide the messages of this step after every inner listener ran.
+   * Returns `{ messages, reinject }`: `messages` is null when the decision stays as it is.
+   * @param {string} sid
+   * @param {object | null} session
+   * @param {object[]} messages the decision's messages (already including claimed inbox items)
+   */
+  function planStep(sid, session, messages) {
+    const started = process.hrtime.bigint();
+    try {
+      const rec = deps.index.get(sid);
+      if (!rec) return { messages: null, reinject: [] };
+      const rm = factsOf(rec);
+      rm.step += 1;
+      stepAnswers(rec);
+      if (rec.turnOpen) judgeRelay(rec, session);
+      const list = Array.isArray(messages) ? messages : [];
+      let out = null;
+      const reinject = [];
+      const mine = [];
+      let other = false;
+      for (const m of list) {
+        const owner = noticeOwner(m);
+        if (owner === 'slate') mine.push(m);
+        else if (owner === 'other') other = true;
+      }
+      const entryOf = (m) => pendingOf(sid).find((e) => e.id === m.id) || null;
+      // rule 10: queued ones whose cause cleared before they were claimed are dropped.
+      const stale = mine.filter((m) => {
+        const e = entryOf(m);
+        return e && !causeHolds(e);
+      });
+      for (const m of stale) {
+        setPendingState(sid, m.id, 'expired');
+        const e = entryById(rec.projectId, m.id);
+        if (e) updateEntry(rec.projectId, m.id, { delivery: 'expired' });
+      }
+      let keep = mine.filter((m) => !stale.includes(m));
+      if (other && keep.length) {
+        // rule 9: another plugin already speaks in this step — ours moves to the next step.
+        reinject.push(...keep);
+        keep = [];
+      } else if (keep.length > 1) {
+        const ranked = keep.slice().sort((a, b) => byPriority(entryOf(a) || { kind: 'zz' }, entryOf(b) || { kind: 'zz' }));
+        reinject.push(...ranked.slice(1));
+        keep = ranked.slice(0, 1);
+      }
+      if (stale.length || reinject.length) {
+        const drop = new Set([...stale, ...reinject]);
+        out = list.filter((m) => !drop.has(m));
+      }
+      const r = remind();
+      if (!other && keep.length === 0 && r.enabled && rec.turnOpen && r.level !== 'restrained' && !hasInjected(sid)) {
+        const top = pendingOf(sid).filter((e) => e.state === 'queued' && causeHolds(e)).sort(byPriority)[0];
+        if (top) {
+          setPendingState(sid, top.id, 'injected');
+          out = [...(out || list), noticeFor(top)];
+        }
+      } else if (!other && keep.length === 0 && r.enabled && rec.turnOpen && r.level === 'restrained' && !hasInjected(sid) && reinject.length === 0) {
+        pushQueued(rec);
+      }
+      for (const m of reinject) setPendingState(sid, m.id, 'injected');
+      return { messages: out, reinject };
+    } catch {
+      return { messages: null, reinject: [] };
+    } finally {
+      const spent = process.hrtime.bigint() - started;
+      stats.calls += 1;
+      stats.totalNs += spent;
+      if (spent > stats.maxNs) stats.maxNs = spent;
+    }
+  }
+
+  function judgeRelay(rec, session) {
+    const r = remind();
+    if (!r.enabled || !r.types.relay || !deps.relay || !session) return;
+    if (r.level !== 'standard' && r.level !== 'active' && !r.custom) return;
+    let read = null;
+    try {
+      read = deps.relay.read(session);
+    } catch {
+      read = null;
+    }
+    if (!read || typeof read.ratio !== 'number' || typeof read.line !== 'number') return;
+    const existing = book.get(causeIdOf(rec.id, 'relay', 'session'));
+    if (read.ratio >= read.line) {
+      // Once answered, the hand-off reminder re-arms only after the ratio went back under the line.
+      if (existing && existing.state === 'resolved' && existing.data.rearm === false) return;
+      holds(rec, 'relay', 'session', {}, {});
+    } else {
+      if (existing) existing.data.rearm = true;
+      for (const c of book.open(rec.id)) if (c.kind === 'relay') respond(rec, c, 'lapsed');
+    }
+  }
+
+  /**
+   * End of turn about to happen (active level only): the gate for a missing check.
+   * Returns the notice to inject, or null.
+   */
+  function onTurnStopping(sid) {
+    const rec = deps.index.get(sid);
+    const r = remind();
+    if (!rec || !r.enabled || r.level !== 'active' || !r.types.gap) return null;
+    const collect = [];
+    judgeGap(rec, collect, 'turn-stopping');
+    if (!collect.length) return null;
+    const item = collect[0];
+    const { notice } = issue(item.rec, item.cause, item.params, { attempt: item.attempt, via: 'turn-stopping' });
+    return notice;
+  }
+
+  /** Session (re)created in this process (P23): what was queued for it before a restart, to hand over again. */
+  function onAgentCreated(sid) {
+    const out = [];
+    const r = remind();
+    for (const e of pendingOf(sid)) {
+      if ((e.state !== 'injected' && e.state !== 'queued') || !causeHolds(e)) continue;
+      if (!r.enabled) continue;
+      out.push(noticeFor(e));
+      setPendingState(sid, e.id, 'injected');
+    }
+    return out;
+  }
+
+  /** Archived, deleted or filtered sessions: drop their queue and their escalation. */
+  function sweep() {
+    for (const sid of [...pending.keys()]) {
+      const rec = deps.index.get(sid);
+      if (!rec || rec.hidden) {
+        pending.delete(sid);
+        removedSessions.add(sid);
+        book.dropSession(sid);
+        pendingDirty = true;
+      }
+    }
+    for (const rec of deps.index.values()) {
+      if (rec.hidden && rec.escalated) setEscalated(rec, false, now());
+      if (rec.hidden) restoredEscalations.delete(rec.id);
+    }
+    sweepConflicts();
+    if (pendingDirty) schedulePersist();
+  }
+
+  /** Latest log entry per session, in snapshot shape (§5.3). */
+  function sessionReminder(rec) {
+    const list = logs.get(rec.projectId);
+    if (!list) return null;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i].sessionId === rec.id) return publicEntry(list[i]);
+    }
+    return null;
+  }
+
+  function publicEntry(e) {
+    const out = {
+      at: new Date(e.at).toISOString(),
+      sessionId: e.sessionId,
+      kind: e.kind,
+      causeId: e.causeId,
+      summary: e.summary,
+      attempt: e.attempt,
+      delivery: e.delivery,
+      response: e.response,
+      responseText: e.responseText || '',
+    };
+    if (e.responseCode) out.responseCode = e.responseCode;
+    if (e.spawnedSessionId) out.spawnedSessionId = e.spawnedSessionId;
+    return out;
+  }
+
+  /** The project's last `limit` entries, newest first. */
+  function projectLog(pid, limit = PROJECT_LOG_SNAPSHOT) {
+    const list = logs.get(pid) || [];
+    return list.slice(-limit).reverse().map(publicEntry);
+  }
+
+  /** Paged log (RPC getReminderLog). */
+  function pageLog(pid, { before, limit = 50 } = {}) {
+    const cap = Math.max(1, Math.min(200, Number.isInteger(limit) ? limit : 50));
+    const beforeMs = typeof before === 'string' ? Date.parse(before) : NaN;
+    const list = (logs.get(pid) || []).filter((e) => !Number.isFinite(beforeMs) || e.at < beforeMs);
+    const page = list.slice(-cap).reverse().map(publicEntry);
+    return { entries: page, more: list.length > cap };
+  }
+
+  /** Whether a done session's last check passed and no code changed after it (§2.13). */
+  function verified(rec, state) {
+    if (state !== 'done') return false;
+    const last = (rec.evidence || []).filter((e) => e.interesting !== false).slice(-1)[0];
+    if (!last || last.status !== 'passed') return false;
+    const edit = rec.rm ? rec.rm.lastCodeEditAt : 0;
+    return !(edit > last.at);
+  }
+
+  /** The cause a take-over may be started for (§2.11.5): escalated, or the setting is spawn. */
+  function takeoverCause(sid, causeId) {
+    const c = book.get(causeId);
+    if (!c || c.sessionId !== sid) return null;
+    const spawn = deps.getSettings()?.otherSessionAction === 'spawn';
+    if (c.state === 'escalated' || (spawn && (c.state === 'active' || c.state === 'escalated'))) return c;
+    return null;
+  }
+
+  /** Build the take-over brief (facts only, project-relative paths) and start the session. */
+  async function spawnTakeover(rec, causeId) {
+    const c = takeoverCause(rec.id, causeId);
+    if (!c) {
+      const err = new Error('This problem cannot be handed over');
+      err.code = 'slate/cause-not-found';
+      throw err;
+    }
+    if (!deps.dispatch?.triggerTakeoverSession) {
+      const err = new Error('Dispatch is not available');
+      err.code = 'slate/dispatch-unavailable';
+      throw err;
+    }
+    const lang = factsOf(rec).lang;
+    const title = titleOf(rec) || (lang === 'zh' ? `会话 ${rec.id.replace(/^session-/, '').slice(0, 8)}` : `Session ${rec.id.replace(/^session-/, '').slice(0, 8)}`);
+    const entry = c.lastEntryId ? entryById(rec.projectId, c.lastEntryId) : null;
+    const p = c.data.params || {};
+    const files = [...new Set([...(p.files || []), ...(p.file ? [p.file] : [])])].slice(0, 5);
+    const cmd = p.cmd || p.runner || '';
+    const lines = lang === 'zh'
+      ? [
+        `接手会话「${title}」。`,
+        '',
+        '## 现场',
+        `- 问题：${KIND_NAMES.zh[c.kind]}${entry?.summary ? `，${entry.summary}` : ''}`,
+        ...(cmd ? [`- 相关命令：\`${cmd}\``] : []),
+        ...(files.length ? [`- 相关文件：${files.join('、')}`] : []),
+        ...(rec.progress ? [`- 原会话最后的进展：${rec.progress}`] : []),
+        '',
+        '先确认现状再继续。',
+      ]
+      : [
+        `Take over the session "${title}".`,
+        '',
+        '## Where it stands',
+        `- Problem: ${KIND_NAMES.en[c.kind]}${entry?.summary ? `, ${entry.summary}` : ''}`,
+        ...(cmd ? [`- Command: \`${cmd}\``] : []),
+        ...(files.length ? [`- Files: ${files.join(', ')}`] : []),
+        ...(rec.progress ? [`- Last progress in that session: ${rec.progress}`] : []),
+        '',
+        'Check the current state before you continue.',
+      ];
+    const prompt = lines.map((l) => redactLine(l, 400)).join('\n');
+    const newTitle = Array.from(`${lang === 'zh' ? '接手：' : 'Take over: '}${title}`).slice(0, 60).join('');
+    const workspacePath = rec.workspacePath || rec.cwd;
+    const result = await deps.dispatch.triggerTakeoverSession(deps.dispatchCtx, { workspacePath, sessionId: rec.id, prompt, title: newTitle });
+    const child = result.sessionId;
+    rec.takenOverBy = child;
+    takeovers.set(rec.id, child);
+    if (entry) updateEntry(rec.projectId, entry.id, { delivery: 'spawned', spawnedSessionId: child, spawnedTitle: newTitle });
+    try {
+      await deps.store?.addLineage({ child, parent: rec.id, kind: 'takeover', causeId: c.id, at: now() });
+    } catch {
+      // lineage is best effort
+    }
+    onChange();
+    return { sessionId: child };
+  }
+
+  return {
+    onEvent,
+    onTurnDiff,
+    onToolExecuted,
+    planStep,
+    onTurnStopping,
+    onAgentCreated,
+    markDelivered: (sid, id) => {
+      const rec = deps.index.get(sid);
+      if (rec) markDelivered(rec, id);
+    },
+    sweep,
+    load,
+    flush: flushPersist,
+    sessionReminder,
+    projectLog,
+    pageLog,
+    verified,
+    spawnTakeover,
+    takenOverBy: (sid) => takeovers.get(sid) || null,
+    escalated,
+    book,
+    pending,
+    logs,
+    stats,
+  };
+}

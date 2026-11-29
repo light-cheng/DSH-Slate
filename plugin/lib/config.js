@@ -5,9 +5,15 @@
 // descriptions document the keys for any generic config view.
 
 import z from '@deepseek-ai/schemastery';
-import { DEFAULT_SETTINGS, RECENT_DONE_HOURS_CHOICES, REFRESH_SECONDS_CHOICES } from '../src/settings.js';
+import {
+  DEFAULT_SETTINGS, OTHER_SESSION_ACTIONS, RECENT_DONE_HOURS_CHOICES, REFRESH_SECONDS_CHOICES,
+  REMIND_KINDS, REMIND_LEVELS, REMIND_LOOP_THRESHOLD_CHOICES, REMIND_MAX_REPEATS_CHOICES,
+} from '../src/settings.js';
 
 const choice = (values, fallback) => z.union(values.map((v) => z.const(v))).default(fallback);
+// Custom reminder keys have no default: unset = follow the level (§4.9.3).
+const optionalChoice = (values) => z.union(values.map((v) => z.const(v)));
+const remindTypes = z.object(Object.fromEntries(REMIND_KINDS.map((kind) => [kind, z.boolean()])));
 
 export const Config = z.object({
   refreshSeconds: choice(REFRESH_SECONDS_CHOICES, DEFAULT_SETTINGS.refreshSeconds).description('Check all sessions every N seconds; 0 = manual'),
@@ -17,6 +23,13 @@ export const Config = z.object({
   showContextLevel: z.boolean().default(DEFAULT_SETTINGS.showContextLevel).description('Show context usage (DSH-Strata)'),
   showProjectBackground: z.boolean().default(DEFAULT_SETTINGS.showProjectBackground).description('Show project background (DSH-Mem0)'),
   offerSaveToMemory: z.boolean().default(DEFAULT_SETTINGS.offerSaveToMemory).description('Offer to save finished sessions to memory'),
+  remindEnabled: z.boolean().default(DEFAULT_SETTINGS.remindEnabled).description('Remind the model when something is off'),
+  remindLevel: choice(REMIND_LEVELS, DEFAULT_SETTINGS.remindLevel).description('Reminder level: off | restrained | standard | active'),
+  otherSessionAction: choice(OTHER_SESSION_ACTIONS, DEFAULT_SETTINGS.otherSessionAction).description('When another session has a problem: board | send | spawn'),
+  awaySummary: z.boolean().default(DEFAULT_SETTINGS.awaySummary).description('Show a summary when you come back'),
+  remindTypes: remindTypes.description('Custom: turn single reminder kinds on or off (unset = follow the level)'),
+  remindLoopThreshold: optionalChoice(REMIND_LOOP_THRESHOLD_CHOICES).description('Custom: failures before "going in circles" (unset = follow the level)'),
+  remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: reminders per problem (unset = follow the level)'),
 }).i18n({
   zh: {
     refreshSeconds: '刷新频率：10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动（0）。立即生效。',
@@ -26,6 +39,13 @@ export const Config = z.object({
     showContextLevel: '显示上下文用量（DSH-Strata）。',
     showProjectBackground: '显示项目背景（DSH-Mem0）。',
     offerSaveToMemory: '允许把完成的会话存入记忆。',
+    remindEnabled: '提醒模型：发现问题时往出问题的会话末尾追加一条短提醒，并写明不是你发的。',
+    remindLevel: '提醒强度：关闭 / 克制 / 标准 / 积极。',
+    otherSessionAction: '其他会话出问题时：只标在项目板 / 发给那个会话 / 开新会话接手。',
+    awaySummary: '回来时显示摘要。',
+    remindTypes: '自定义：逐项开关 7 种提醒（不设置时跟随所选档）。',
+    remindLoopThreshold: '自定义：原地打转，同一处失败几次算（不设置时跟随所选档）。',
+    remindMaxRepeats: '自定义：同一问题最多提醒几次（不设置时跟随所选档）。',
   },
   en: {
     refreshSeconds: 'Refresh: 10 s / 30 s / 60 s / 5 min / manual (0). Applies immediately.',
@@ -35,5 +55,12 @@ export const Config = z.object({
     showContextLevel: 'Show context usage (DSH-Strata).',
     showProjectBackground: 'Show project background (DSH-Mem0).',
     offerSaveToMemory: 'Offer to save finished sessions to memory.',
+    remindEnabled: 'Remind the model: when something is off, append one short reminder to that session, marked as not from you.',
+    remindLevel: 'Reminder level: Off / Light / Standard / Active.',
+    otherSessionAction: 'When another session has a problem: board only / send to that session / start a new session.',
+    awaySummary: 'Show a summary when you come back.',
+    remindTypes: 'Custom: turn each of the 7 reminder kinds on or off (unset follows the level).',
+    remindLoopThreshold: 'Custom: failures before "going in circles" (unset follows the level).',
+    remindMaxRepeats: 'Custom: reminders per problem at most (unset follows the level).',
   },
 }).volatile();

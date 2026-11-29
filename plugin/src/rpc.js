@@ -12,7 +12,7 @@
  */
 
 import { exportLegacy, listLegacy } from './legacy.js';
-import { DEFAULT_SETTINGS } from './settings.js';
+import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
 import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
@@ -39,8 +39,8 @@ export function createEmptySnapshot(options = {}) {
     revision: 0,
     reconciledAt: null,
     eventAt: null,
-    settings: { ...DEFAULT_SETTINGS, ...(options.settings || {}) },
-    capabilities: { strata: false, mem0Context: false, mem0Milestone: false, coldHistory: false, dispatch: false },
+    settings: snapshotSettings({ ...DEFAULT_SETTINGS, ...(options.settings || {}) }),
+    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: false, dispatch: false, remind: false },
     projects: [],
     sessions: [],
   };
@@ -556,6 +556,39 @@ export function createEngineEndpoints(engine) {
 
     saveMilestone() {
       throw rpcError('slate/unavailable', 'Saving to memory is not available yet');
+    },
+
+    /** §5.2 (new direction): the reminder log of a project, newest first, paged by `before`. */
+    getReminderLog(payload) {
+      if (payload.projectId !== 'unassigned') requireProject(payload.projectId);
+      if (!engine.reminders) return { entries: [], more: false };
+      if (payload.before !== undefined && (typeof payload.before !== 'string' || !Number.isFinite(Date.parse(payload.before)))) {
+        throw rpcError('slate/invalid-params', 'before must be an ISO time');
+      }
+      if (payload.limit !== undefined && (!Number.isInteger(payload.limit) || payload.limit < 1 || payload.limit > 200)) {
+        throw rpcError('slate/invalid-params', 'limit must be 1–200');
+      }
+      return engine.reminders.pageLog(payload.projectId, { before: payload.before, limit: payload.limit ?? 50 });
+    },
+
+    /**
+     * §2.11.5 "start a new session to take over": only for a session live in this process
+     * whose cause escalated, or when the setting is `spawn`. The brief is built on the Host;
+     * the client passes ids only.
+     */
+    async spawnTakeover(payload) {
+      const rec = requireSession(payload.sessionId);
+      if (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId)) {
+        throw rpcError('slate/invalid-params', 'causeId is invalid');
+      }
+      if (!engine.reminders) throw rpcError('slate/unavailable', 'Reminders are not available');
+      if (!getLiveSession(engine.ctx, rec.id) && !engine.ctx.get?.('agents')?.get?.(rec.id)) {
+        throw rpcError('slate/session-not-live', 'Only a session open in this window can be handed over');
+      }
+      const result = await engine.reminders.spawnTakeover(rec, payload.causeId);
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return result;
     },
   };
 }

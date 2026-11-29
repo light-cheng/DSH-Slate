@@ -9,7 +9,9 @@ const session = { id: 'session-1' };
 
 test('strataBudget: missing, wrong version, throwing or bad shapes count as absent', () => {
   assert.equal(strataBudget(ctxWith({})), null);
-  assert.equal(strataBudget(ctxWith({ strataBudget: { version: 2, pressure: () => ({ ratio: 0.7 }) } })), null);
+  // v2 only adds lines() (§3.1 rule 5): it is accepted like v1; v3 is not.
+  assert.notEqual(strataBudget(ctxWith({ strataBudget: { version: 2, pressure: () => ({ ratio: 0.7 }) } })), null);
+  assert.equal(strataBudget(ctxWith({ strataBudget: { version: 3, pressure: () => ({ ratio: 0.7 }) } })), null);
   assert.equal(strataBudget(ctxWith({ strataBudget: { version: 1 } })), null);
   assert.equal(strataBudget({ get() { throw new Error('boom'); } }), null);
   assert.equal(samplePressure(ctxWith({ strataBudget: { version: 1, pressure() { throw new Error('x'); } } }), session), null);
