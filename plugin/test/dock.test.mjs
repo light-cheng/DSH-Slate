@@ -23,7 +23,7 @@ function snap(sessions, settings = {}) {
 function ses(id, state, at = T0, extra = {}) {
   return { id, projectId: 'p3f9a1c0d2e4b6a8c', title: `Session ${id}`, state, stateAt: iso(at), lastActivityAt: iso(at), live: true, doneAt: state === 'done' ? iso(at) : null, ...extra };
 }
-const countsOf = (partial) => ({ error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, running: 0, done: 0, idle: 0, ...partial });
+const countsOf = (partial) => ({ error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, unanswered: 0, running: 0, done: 0, idle: 0, ...partial });
 
 // ---------------------------------------------------------------- short line
 
@@ -346,8 +346,9 @@ test('settings page: unset / set semantics like Strata; defaults shared with the
   assert.match(page, /form\.mutate\(ops, snapshot\.revision\)/);
   assert.equal(zh['settings.dockDetailsHint'], '打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。');
   assert.equal(en['settings.dockDetailsHint'], 'On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.');
-  assert.equal(zh['settings.subtitle'], '监控本机各工作区的会话状态与验证记录，按项目归并。');
-  assert.equal(en['settings.subtitle'], 'Watches session status and checks across your workspaces, grouped by project.');
+  // M10: new-direction wording (§4.9.1).
+  assert.equal(zh['settings.subtitle'], '监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。');
+  assert.equal(en['settings.subtitle'], 'Watches session status and checks across your workspaces, grouped by project, and reminds the working model when something is off.');
 });
 
 test('dockDetails note equals the sibling DSH-Strata page word for word (when the sibling checkout is present)', async (t) => {

@@ -36,18 +36,166 @@ function dockRememberTrigger(trigger) {
   }
 }
 
-/** The 18px S1 glyph: three tracks and a pulse node, `fill="currentColor"`. */
-function SlateGlyph({ className = 'slate-glyph', success = false, running = false, state } = {}) {
-  const cls = [className, success ? 'is-success' : '', running ? 'is-running' : '', state === 'unavailable' ? 'is-unavailable' : '']
-    .filter(Boolean)
-    .join(' ');
+/** The 18px S1 glyph, static: three tracks and a pulse node, `fill="currentColor"` (tab title). */
+function SlateGlyph({ className = 'slate-glyph' } = {}) {
   return h(
     'svg',
-    { className: cls, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
+    { className, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
     h('rect', { x: 5, y: 7, width: 22, height: 3.2, rx: 1.6, opacity: 0.34 }),
     h('rect', { x: 5, y: 14.4, width: 14, height: 3.2, rx: 1.6, opacity: 0.72 }),
     h('circle', { className: 'slate-pulse', cx: 24.5, cy: 16, r: 2.4 }),
     h('rect', { x: 5, y: 21.8, width: 18, height: 3.2, rx: 1.6 })
+  );
+}
+
+const DOCK_REDUCE_QUERY = '(prefers-reduced-motion: reduce)';
+function dockReducedNow() {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(DOCK_REDUCE_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
+/** `prefers-reduced-motion: reduce`, live. */
+function useDockReducedMotion() {
+  const [reduced, setReduced] = React.useState(dockReducedNow);
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia(DOCK_REDUCE_QUERY);
+    const sync = () => setReduced(query.matches);
+    sync();
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', sync);
+      return () => query.removeEventListener('change', sync);
+    }
+    query.addListener?.(sync);
+    return () => query.removeListener?.(sync);
+  }, []);
+  return reduced;
+}
+
+let dockGlyphSerial = 0;
+
+/**
+ * The dock glyph with colour and motion D (§4.8.2 / §4.8.3). The resting look comes
+ * from props (React attributes); an event plays as a short requestAnimationFrame
+ * loop that writes 3–4 SVG attributes per frame and puts the resting values back at
+ * the end. Nothing runs while idle; running is one CSS transform (`.slate-sweep`).
+ * Under reduced motion no event plays and the resting look changes colour only
+ * (the hollow node and the dashed lanes are static shapes and stay).
+ */
+function SlateDockGlyph({ tone = 'fg', hollow = false, sweep = false, motion = null, reduced = false }) {
+  const ids = React.useRef(null);
+  if (!ids.current) {
+    dockGlyphSerial += 1;
+    ids.current = { clip: `slate-sweep-clip-${dockGlyphSerial}`, mask: `slate-dash-mask-${dockGlyphSerial}` };
+  }
+  const merged = tone === 'success' && !reduced;
+  const rest = dockRestGeometry({ merged });
+  const restRef = React.useRef(rest);
+  restRef.current = rest;
+  const els = { t1: React.useRef(null), t2: React.useRef(null), t3: React.useRef(null), node: React.useRef(null), nodeG: React.useRef(null) };
+  const handle = React.useRef(0);
+  const [playing, setPlaying] = React.useState(null);
+  const prev = React.useRef({ motionId: motion?.id ?? 0, merged, look: `${tone}|${hollow}` });
+
+  const paint = (f) => {
+    const t1 = els.t1.current;
+    const t2 = els.t2.current;
+    const t3 = els.t3.current;
+    const node = els.node.current;
+    const nodeG = els.nodeG.current;
+    if (!t1 || !t2 || !t3 || !node || !nodeG) return;
+    t1.setAttribute('width', f.t1w.toFixed(2));
+    t2.setAttribute('width', f.t2w.toFixed(2));
+    t3.setAttribute('width', f.t3w.toFixed(2));
+    node.setAttribute('r', f.r.toFixed(2));
+    node.setAttribute('opacity', f.nodeOpacity.toFixed(2));
+    if (f.nodeDx || f.nodeDy) nodeG.setAttribute('transform', `translate(${f.nodeDx.toFixed(2)} ${f.nodeDy.toFixed(2)})`);
+    else nodeG.removeAttribute('transform');
+  };
+  const stop = () => {
+    if (!handle.current) return;
+    cancelAnimationFrame(handle.current);
+    handle.current = 0;
+    paint(restRef.current);
+    setPlaying(null);
+  };
+  const play = (kind, pop) => {
+    if (handle.current) cancelAnimationFrame(handle.current);
+    handle.current = 0;
+    if (typeof requestAnimationFrame !== 'function') return;
+    const duration = DOCK_MOTION_MS[kind];
+    let start = 0;
+    setPlaying(kind);
+    const frame = (now) => {
+      if (!start) start = now;
+      const elapsed = now - start;
+      paint(dockMotionFrame(kind, elapsed, restRef.current, { pop }));
+      if (elapsed < duration) handle.current = requestAnimationFrame(frame);
+      else {
+        handle.current = 0;
+        paint(restRef.current);
+        setPlaying(null);
+      }
+    };
+    handle.current = requestAnimationFrame(frame);
+  };
+
+  React.useLayoutEffect(() => {
+    const before = prev.current;
+    const look = `${tone}|${hollow}`;
+    const motionId = motion?.id ?? 0;
+    prev.current = { motionId, merged, look };
+    if (reduced) {
+      stop();
+      return;
+    }
+    let kind = null;
+    let pop = false;
+    if (motion && motionId !== before.motionId) {
+      kind = motion.kind;
+      pop = kind === 'clear' && before.look !== look;
+      // The done shape only plays while the glyph is actually ice blue (red wins).
+      if (kind === 'extend' && !merged) kind = null;
+    } else if (before.merged && !merged && tone !== 'unavailable' && tone !== 'error') {
+      kind = 'retract';
+    }
+    if (kind) play(kind, pop);
+  }, [motion?.id, merged, tone, hollow, reduced]);
+
+  React.useEffect(() => () => {
+    if (handle.current) cancelAnimationFrame(handle.current);
+    handle.current = 0;
+  }, []);
+
+  const cls = ['slate-glyph', `is-${tone}`, hollow ? 'is-hollow' : '', sweep && !reduced ? 'is-sweep' : ''].filter(Boolean).join(' ');
+  return h(
+    'svg',
+    { className: cls, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false', 'data-motion': playing || undefined },
+    h(
+      'defs',
+      null,
+      h('clipPath', { id: ids.current.clip }, h('rect', { x: 5, y: 14.4, width: 14, height: 3.2, rx: 1.6 })),
+      // Unavailable: the lanes break into dashes (cuts 1.8 wide at x 9.2 / 14.6 / 20).
+      h(
+        'mask',
+        { id: ids.current.mask, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 32, height: 32 },
+        h('rect', { x: 0, y: 0, width: 32, height: 32, fill: 'white' }),
+        h('rect', { x: 9.2, y: 0, width: 1.8, height: 32, fill: 'black' }),
+        h('rect', { x: 14.6, y: 0, width: 1.8, height: 32, fill: 'black' }),
+        h('rect', { x: 20, y: 0, width: 1.8, height: 32, fill: 'black' })
+      )
+    ),
+    h(
+      'g',
+      { className: 'slate-tracks', mask: tone === 'unavailable' ? `url(#${ids.current.mask})` : undefined },
+      h('rect', { ref: els.t1, className: 'slate-t1', x: 5, y: 7, width: rest.t1w, height: 3.2, rx: 1.6, opacity: 0.34 }),
+      h('rect', { ref: els.t2, className: 'slate-t2', x: 5, y: 14.4, width: rest.t2w, height: 3.2, rx: 1.6, opacity: 0.72 }),
+      h('rect', { ref: els.t3, className: 'slate-t3', x: 5, y: 21.8, width: rest.t3w, height: 3.2, rx: 1.6 }),
+      h('g', { clipPath: `url(#${ids.current.clip})` }, h('rect', { className: 'slate-sweep', x: 0, y: 14.4, width: 5, height: 3.2 }))
+    ),
+    h('g', { ref: els.nodeG, className: 'slate-node' }, h('circle', { ref: els.node, className: 'slate-pulse', cx: 24.5, cy: 16, r: rest.r, opacity: rest.nodeOpacity }))
   );
 }
 
@@ -72,6 +220,8 @@ function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, session
   const [flashUntil, setFlashUntil] = React.useState(0);
   const [announce, setAnnounce] = React.useState('');
   const [recent, setRecent] = React.useState(() => dockRecentMemory.list);
+  const [motion, setMotion] = React.useState(null);
+  const reduced = useDockReducedMotion();
   const [frozen, setFrozen] = React.useState(null);
   const [, setTick] = React.useState(0);
   const hovered = React.useRef(false);
@@ -100,6 +250,7 @@ function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, session
     setDwell(null);
     setLastTrigger(null);
     setFlashUntil(0);
+    setMotion(null);
   }, [sessionId]);
 
   // Observe each new snapshot once (§4.8 triggers; the first one only records).
@@ -111,6 +262,8 @@ function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, session
     const observed = dockObserve(memo.current, snapshot, { t: tRef.current, currentSessionId: sessionId || null, now });
     memo.current = observed.memo;
     if (observed.flash) setFlashUntil(now + DOCK_SHOW_MS);
+    // One event animation per observation (§4.8.3 rule 6); the glyph skips it under reduced motion.
+    if (observed.motion) setMotion((current) => ({ kind: observed.motion, id: (current?.id || 0) + 1 }));
     const trigger = observed.trigger;
     if (!trigger) return;
     dockRememberTrigger(trigger);
@@ -189,7 +342,7 @@ function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, session
         'data-dwell': view.dwelling ? 'true' : undefined,
         'data-details': view.details ? 'true' : undefined,
       },
-      h(SlateGlyph, { success: view.success, running: view.running, state: view.state }),
+      h(SlateDockGlyph, { tone: view.tone, hollow: view.hollow, sweep: view.sweep, motion, reduced }),
       // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).
       h('span', { key: view.label, className: 'slate-dock-text', 'aria-hidden': 'true' }, view.label)
     ),

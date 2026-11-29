@@ -64,6 +64,318 @@ function SlateToggle({ label, hint, checked, onChange, disabled }) {
   );
 }
 
+const SETTINGS_STEP_EASE = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+/**
+ * Reminder level bar (§4.9.4): a radiogroup of four stops on one rail. The fill
+ * walks from the old stop to the new one in 340 + 180 × stops crossed ms (cubic
+ * ease-in-out) trailing a few 2px grains; on arrival the current stop shows its
+ * small hollow centre and halo. Reduced motion jumps straight there, no grains.
+ */
+function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
+  const index = Math.max(0, REMIND_LEVELS.indexOf(value));
+  const last = REMIND_LEVELS.length - 1;
+  const [frac, setFrac] = React.useState(index / last);
+  const [arrived, setArrived] = React.useState(true);
+  const fracRef = React.useRef(index / last);
+  const anim = React.useRef(0);
+  const grains = React.useRef(null);
+  const buttons = React.useRef([]);
+  const focusAfter = React.useRef(false);
+
+  React.useEffect(() => {
+    const from = fracRef.current;
+    const to = index / last;
+    if (anim.current) cancelAnimationFrame(anim.current);
+    anim.current = 0;
+    if (reduced || from === to || typeof requestAnimationFrame !== 'function') {
+      fracRef.current = to;
+      setFrac(to);
+      setArrived(true);
+    } else {
+      const duration = 340 + 180 * Math.round(Math.abs(to - from) * last);
+      const dir = to > from ? 1 : -1;
+      let start = 0;
+      let lastGrain = 0;
+      setArrived(false);
+      const frame = (now) => {
+        if (!start) start = now;
+        const k = Math.min(1, (now - start) / duration);
+        const f = from + (to - from) * SETTINGS_STEP_EASE(k);
+        fracRef.current = f;
+        setFrac(f);
+        if (k < 1) {
+          if (now - lastGrain > 150) {
+            lastGrain = now;
+            settingsSpawnGrain(grains.current, f, dir);
+          }
+          anim.current = requestAnimationFrame(frame);
+        } else {
+          anim.current = 0;
+          setArrived(true);
+        }
+      };
+      anim.current = requestAnimationFrame(frame);
+    }
+    if (focusAfter.current) {
+      focusAfter.current = false;
+      buttons.current[index]?.focus?.();
+    }
+    return undefined;
+  }, [index, reduced]);
+  React.useEffect(() => () => {
+    if (anim.current) cancelAnimationFrame(anim.current);
+  }, []);
+
+  const pick = (i, focus = false) => {
+    if (disabled) return;
+    const next = Math.max(0, Math.min(last, i));
+    focusAfter.current = focus;
+    onChange(REMIND_LEVELS[next]);
+  };
+  const onKeyDown = (event) => {
+    const keys = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
+    if (!(event.key in keys)) return;
+    event.preventDefault();
+    pick(keys[event.key], true);
+  };
+
+  return h(
+    'div',
+    { className: 'slate-steps', role: 'radiogroup', 'aria-label': label, 'aria-disabled': disabled ? 'true' : undefined, 'data-slate-level': value, onKeyDown },
+    h(
+      'div',
+      { className: 'slate-steps-inner' },
+      h('span', { className: 'slate-steps-rail', 'aria-hidden': 'true' }),
+      h('span', { className: 'slate-steps-fill', 'aria-hidden': 'true', style: { transform: `scaleX(${frac.toFixed(4)})` } }),
+      h('span', { className: 'slate-steps-grains', 'aria-hidden': 'true', ref: grains }),
+      REMIND_LEVELS.map((level, i) => {
+        const pos = i / last;
+        const st = i === index && arrived ? 'current' : i !== index && pos <= frac + 1e-4 ? 'done' : 'todo';
+        return h(
+          'button',
+          {
+            key: level,
+            ref: (el) => {
+              buttons.current[i] = el;
+            },
+            type: 'button',
+            role: 'radio',
+            className: 'slate-step',
+            'aria-checked': i === index,
+            tabIndex: i === index ? 0 : -1,
+            'data-st': st,
+            'data-level': level,
+            disabled,
+            style: { left: `${pos * 100}%` },
+            onClick: () => pick(i),
+          },
+          h('span', { className: 'slate-step-dot', 'aria-hidden': 'true' }, h('span', { className: 'slate-step-check' }), h('span', { className: 'slate-step-inner' })),
+          h(
+            'span',
+            { className: 'slate-step-name' },
+            h('span', null, t(`settings.level.${level}`)),
+            level === REMIND_DEFAULTS.remindLevel ? h('span', { className: 'slate-step-default' }, t('settings.level.default')) : null
+          )
+        );
+      })
+    )
+  );
+}
+
+/** One 2px grain at the end of the moving fill, fading out in 380–640 ms (Web Animations, no React). */
+function settingsSpawnGrain(container, frac, dir) {
+  if (!container || typeof container.animate !== 'function' || typeof document === 'undefined') return;
+  const grain = document.createElement('span');
+  grain.className = 'slate-steps-grain';
+  grain.style.left = `${(frac * 100).toFixed(3)}%`;
+  grain.style.top = `${(8 + (Math.random() - 0.5) * 8).toFixed(1)}px`;
+  container.appendChild(grain);
+  const dx = -dir * (6 + Math.random() * 14);
+  const dy = (Math.random() - 0.5) * 8;
+  const run = grain.animate(
+    [
+      { transform: 'translate(0, 0) scale(1)', opacity: 0.9 },
+      { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(.4)`, opacity: 0 },
+    ],
+    { duration: 380 + Math.random() * 260, easing: 'ease-out' }
+  );
+  run.onfinish = () => grain.remove();
+}
+
+/** "Remind the model" card (§4.9.2, first card). */
+function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLevel }) {
+  const [open, setOpen] = React.useState(false);
+  const locked = !writable || Boolean(envLevel);
+  const off = !rdraft.remindEnabled;
+  const shown = envLevel ? { ...rdraft, remindLevel: envLevel, overrides: { types: {} } } : rdraft;
+  const line = remindLevelLine(t, shown, { hasRelay });
+  const eff = remindEffective(rdraft);
+  const custom = remindIsCustom(rdraft);
+  const kinds = remindVisibleKinds(hasRelay);
+  const bodyDisabled = locked || off;
+  return h(
+    'section',
+    { className: 'slate-card', 'data-slate-remind': 'true', 'data-off': off ? 'true' : undefined },
+    h(
+      'div',
+      { className: 'slate-card-head' },
+      h('h4', { className: 'slate-card-title' }, t('settings.card.remind')),
+      h(SlateSwitch, { label: t('settings.card.remind'), checked: rdraft.remindEnabled, disabled: !writable, onChange: (on) => setR({ ...rdraft, remindEnabled: on }) })
+    ),
+    h(
+      'div',
+      { className: 'slate-field' },
+      h('span', { className: 'slate-label' }, t('settings.remindLevel')),
+      h(SlateLevelBar, { t, label: t('settings.remindLevel'), value: shown.remindLevel, disabled: bodyDisabled, reduced, onChange: (level) => setR(remindSetLevel(rdraft, level)) }),
+      h(
+        'p',
+        { className: 'slate-level-line', 'data-slate-level-line': 'true' },
+        h('b', null, line.name),
+        line.base ? h('span', { className: 'slate-level-base' }, line.base) : null,
+        t('settings.levelDesc.sep'),
+        line.body
+      ),
+      envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('settings.envOverride')) : null
+    ),
+    h('p', { className: 'slate-hint' }, t('settings.remindHint')),
+    h(
+      'div',
+      { className: 'slate-custom' },
+      h(
+        'button',
+        { type: 'button', className: 'slate-disclosure', 'aria-expanded': open, 'data-slate-custom-toggle': 'true', onClick: () => setOpen(!open) },
+        h('span', { className: 'slate-disclosure-mark', 'aria-hidden': 'true' }),
+        t('settings.custom')
+      ),
+      open
+        ? h(
+            'div',
+            { className: 'slate-custom-body', 'data-slate-custom': 'true' },
+            rdraft.remindLevel === 'off'
+              ? h('p', { className: 'slate-hint' }, t('settings.customOffHint'))
+              : [
+                  ...kinds.map((kind) =>
+                    h(SlateToggle, {
+                      key: kind,
+                      label: t(`settings.kind.${kind}`),
+                      hint: t(`settings.kindHint.${kind}`),
+                      checked: eff.types[kind],
+                      disabled: bodyDisabled,
+                      onChange: (on) => setR(remindSetType(rdraft, kind, on)),
+                    })
+                  ),
+                  h(SlateSegments, {
+                    key: 'loop',
+                    label: t('settings.loopThreshold'),
+                    value: eff.loopThreshold,
+                    choices: REMIND_LOOP_CHOICES,
+                    labelOf: (n) => t('settings.times', { n }),
+                    onChange: (n) => setR(remindSetNumber(rdraft, 'loopThreshold', n)),
+                    disabled: bodyDisabled,
+                  }),
+                  h(SlateSegments, {
+                    key: 'max',
+                    label: t('settings.maxRepeats'),
+                    value: eff.maxRepeats,
+                    choices: REMIND_MAX_CHOICES,
+                    labelOf: (n) => t('settings.times', { n }),
+                    onChange: (n) => setR(remindSetNumber(rdraft, 'maxRepeats', n)),
+                    disabled: bodyDisabled,
+                  }),
+                  custom
+                    ? h(
+                        'button',
+                        { key: 'back', type: 'button', className: 'slate-text-button', 'data-slate-back-to-preset': 'true', disabled: bodyDisabled, onClick: () => setR(remindSetLevel(rdraft, rdraft.remindLevel)) },
+                        t('settings.backToPreset', { level: t(`settings.level.${rdraft.remindLevel}`) })
+                      )
+                    : null,
+                ]
+          )
+        : null
+    ),
+    h(SlateSegments, {
+      label: t('settings.otherSessionAction'),
+      value: rdraft.otherSessionAction,
+      choices: OTHER_SESSION_ACTIONS,
+      labelOf: (choice) => `${t(`settings.other.${choice}`)}${choice === REMIND_DEFAULTS.otherSessionAction ? t('settings.defaultSuffix') : ''}`,
+      onChange: (choice) => setR({ ...rdraft, otherSessionAction: choice }),
+      disabled: bodyDisabled,
+    }),
+    h('p', { className: 'slate-level-line slate-other-line' }, t(`settings.otherDesc.${rdraft.otherSessionAction}`)),
+    h('p', { className: 'slate-hint' }, t('settings.otherScope'))
+  );
+}
+
+/** "Board" card (§4.9.2): the come-back summary switch and manually chosen checklists. */
+function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
+  const [status, setStatus] = React.useState({});
+  const manual = (projects || []).filter((project) => project?.checklist?.manual === true && project.checklist.file);
+  const clear = async (project) => {
+    try {
+      await callRpc('clearChecklistSource', { projectId: project.projectId, revision: project.revision ?? 0 });
+      setStatus((current) => ({ ...current, [project.projectId]: 'cleared' }));
+    } catch {
+      setStatus((current) => ({ ...current, [project.projectId]: 'failed' }));
+    }
+  };
+  const restore = async () => {
+    try {
+      for (const project of projects || []) {
+        if (project?.projectId) await callRpc('setChecklistHint', { projectId: project.projectId, kind: null, action: 'resetAll' });
+      }
+      setStatus((current) => ({ ...current, hints: 'restored' }));
+    } catch {
+      setStatus((current) => ({ ...current, hints: 'failed' }));
+    }
+  };
+  return h(
+    'section',
+    { className: 'slate-card', 'data-slate-board': 'true' },
+    h('h4', { className: 'slate-card-title' }, t('settings.card.board')),
+    h(SlateToggle, { label: t('settings.awaySummary'), checked: rdraft.awaySummary, disabled: !writable, onChange: (on) => setR({ ...rdraft, awaySummary: on }) }),
+    manual.length
+      ? h(
+          'div',
+          { className: 'slate-field', 'data-slate-checklists': 'true' },
+          h('span', { className: 'slate-label' }, t('settings.checklist')),
+          manual.map((project) =>
+            h(
+              'div',
+              { key: project.projectId, className: 'slate-legacy-row' },
+              h(
+                'span',
+                null,
+                project.checklist.section
+                  ? t('settings.checklistRow', { project: project.name || t('sidebar.project.unassigned'), file: project.checklist.file, section: project.checklist.section })
+                  : t('settings.checklistRowFile', { project: project.name || t('sidebar.project.unassigned'), file: project.checklist.file })
+              ),
+              status[project.projectId] === 'failed' ? h('span', { className: 'slate-error' }, t('settings.checklistFailed')) : null,
+              h('button', { type: 'button', className: 'slate-secondary', disabled: status[project.projectId] === 'cleared', onClick: () => void clear(project) }, t('settings.checklistClear'))
+            )
+          )
+        )
+      : null,
+    h('p', { className: 'slate-hint' }, t('settings.checklistHint')),
+    h(
+      'div',
+      { className: 'slate-inline' },
+      h('button', { type: 'button', className: 'slate-text-button', 'data-slate-restore-hints': 'true', onClick: () => void restore() }, t('settings.checklistRestoreHints')),
+      status.hints === 'restored' ? h('span', { className: 'slate-ok' }, t('settings.checklistHintsRestored')) : null,
+      status.hints === 'failed' ? h('span', { className: 'slate-error' }, t('settings.checklistFailed')) : null
+    )
+  );
+}
+
+/** A bare switch (card title row). */
+function SlateSwitch({ label, checked, onChange, disabled }) {
+  return h(
+    'button',
+    { type: 'button', className: 'slate-toggle', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'data-on': checked ? 'true' : 'false', disabled, onClick: () => onChange(!checked) },
+    h('span')
+  );
+}
+
 function SlateLegacyCard({ t, callRpc, locale }) {
   const [rows, setRows] = React.useState([]);
   const [status, setStatus] = React.useState({});
@@ -124,10 +436,21 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
   const [state, setState] = React.useState({ phase: 'idle', message: '' });
   const [confirmReset, setConfirmReset] = React.useState(false);
   const [capabilities, setCapabilities] = React.useState(() => feed.getState().snapshot?.capabilities || null);
+  // M10: reminder / board keys (§4.9.2), kept apart from the M4 keys in src/settings.js.
+  const [rdraft, setRdraft] = React.useState(null);
+  const [rinitial, setRinitial] = React.useState(null);
+  const [hostSettings, setHostSettings] = React.useState(() => feed.getState().snapshot?.settings || null);
+  const [projects, setProjects] = React.useState(() => feed.getState().snapshot?.projects || []);
+  const reduced = useDockReducedMotion();
 
   React.useEffect(() => (form?.subscribe ? form.subscribe(() => setSnapshot(form.getSnapshot())) : undefined), [form]);
   React.useEffect(() => {
-    const sync = () => setCapabilities(feed.getState().snapshot?.capabilities || null);
+    const sync = () => {
+      const snap = feed.getState().snapshot;
+      setCapabilities(snap?.capabilities || null);
+      setHostSettings(snap?.settings || null);
+      setProjects(Array.isArray(snap?.projects) ? snap.projects : []);
+    };
     const unsubscribe = feed.subscribe(sync);
     sync();
     return unsubscribe;
@@ -140,27 +463,39 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       if (!current || !draft || JSON.stringify(draft) === JSON.stringify(current)) setDraft(next);
       return next;
     });
+    const nextR = resolveRemindDraft(snapshot.value);
+    setRinitial((current) => {
+      if (!current || !rdraft || JSON.stringify(rdraft) === JSON.stringify(current)) setRdraft(nextR);
+      return nextR;
+    });
   }, [snapshot]);
 
   const header = h('div', null, h('h3', { className: 'slate-title' }, t('settings.title')), h('p', { className: 'slate-sub' }, t('settings.subtitle')));
-  if (!form || !draft || !initial) {
+  if (!form || !draft || !initial || !rdraft || !rinitial) {
     return h('div', { className: 'slate-page', 'data-slate-settings': 'true', lang: locale }, header, h('p', { className: 'slate-sub' }, t('settings.loading')));
   }
 
   const writable = snapshot.writable !== false;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || remindSaveOps(rdraft, rinitial).length > 0;
   const set = (key) => (value) => {
     setDraft({ ...draft, [key]: value });
     setState({ phase: 'idle', message: '' });
   };
+  const setR = (next) => {
+    setRdraft(next);
+    setState({ phase: 'idle', message: '' });
+  };
 
   const save = async () => {
-    const ops = settingsSaveOps(draft, initial);
+    const ops = [...settingsSaveOps(draft, initial), ...remindSaveOps(rdraft, rinitial)];
     if (!ops.length) return;
     setState({ phase: 'saving', message: '' });
     try {
       const accepted = await form.mutate(ops, snapshot.revision);
-      if (accepted) setInitial({ ...draft });
+      if (accepted) {
+        setInitial({ ...draft });
+        setRinitial(normalizeRemindDraft(rdraft));
+      }
       setState(accepted ? { phase: 'saved', message: t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
       setState({ phase: 'error', message: t('settings.saveFailed') });
@@ -175,10 +510,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     setConfirmReset(false);
     setState({ phase: 'saving', message: '' });
     try {
-      const accepted = await form.mutate(settingsResetOps(), snapshot.revision);
+      const accepted = await form.mutate([...settingsResetOps(), ...remindResetOps()], snapshot.revision);
       if (accepted) {
         setDraft({ ...DEFAULT_SETTINGS });
         setInitial({ ...DEFAULT_SETTINGS });
+        setRdraft(remindDefaultDraft());
+        setRinitial(remindDefaultDraft());
       }
       setState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
@@ -209,9 +546,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
+    // Card order (§4.9.2): remind → board → refresh → status bar → works with → earlier records.
+    h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindEnvOverride(hostSettings) }),
+    h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
       'section',
-      { className: 'slate-card' },
+      { className: 'slate-card', 'data-slate-refresh': 'true' },
       h('h4', { className: 'slate-card-title' }, t('settings.card.refresh')),
       h(SlateSegments, {
         label: t('settings.refreshSeconds'),
@@ -233,7 +573,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     ),
     h(
       'section',
-      { className: 'slate-card' },
+      { className: 'slate-card', 'data-slate-dock': 'true' },
       h('h4', { className: 'slate-card-title' }, t('settings.card.dock')),
       h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })

@@ -26,10 +26,20 @@ export const DOCK_SHORT_MAX_ZH = 12;
 export const DOCK_SHORT_MAX_EN = 16;
 
 export const DOCK_ATTENTION_STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted']);
-/** Short-line priority (§4.8 table). */
-export const DOCK_SHORT_ORDER = Object.freeze([...DOCK_ATTENTION_STATES, 'running']);
-/** State priority (§2.7.1); lower is more important. */
-export const DOCK_RANK = Object.freeze({ error: 1, approval: 2, question: 3, failing: 4, interrupted: 5, running: 6, done: 7, idle: 8 });
+/**
+ * M10 (§4.8.1): a session with the escalation mark (`escalated: true`, set by the
+ * reminder engine) and no attention state of its own counts as "unanswered".
+ * A session with both counts by its state only.
+ */
+export const DOCK_ALERT_KINDS = Object.freeze([...DOCK_ATTENTION_STATES, 'unanswered']);
+/** Red kinds (§4.8.2): the glyph stays red while any of these is present. */
+export const DOCK_RED_KINDS = Object.freeze(['error', 'failing']);
+/** "Waiting for you" kinds (§4.8.3): no colour change, a raise and a hollow node. */
+export const DOCK_WAITING_KINDS = Object.freeze(['approval', 'question', 'interrupted', 'unanswered']);
+/** Short-line priority (§4.8.1 table): "unanswered" after interrupted, before running. */
+export const DOCK_SHORT_ORDER = Object.freeze([...DOCK_ATTENTION_STATES, 'unanswered', 'running']);
+/** State priority (§2.7.1, plus "unanswered" from §4.8.1); lower is more important. */
+export const DOCK_RANK = Object.freeze({ error: 1, approval: 2, question: 3, failing: 4, interrupted: 5, unanswered: 6, running: 7, done: 8, idle: 9 });
 
 const PREFIX_RE = /^Slate\s·\s/;
 const CJK_RE = /[　-鿿＀-￯]/;
@@ -94,16 +104,30 @@ export function dockOthers(snapshot, currentSessionId) {
   return out;
 }
 
+/**
+ * What the dock calls a session: its state when that needs you, `unanswered` when
+ * only the escalation mark does (§4.8.1), otherwise its state.
+ */
+export function dockKind(session) {
+  const state = session?.state;
+  if (DOCK_ATTENTION_STATES.includes(state)) return state;
+  if (session?.escalated === true) return 'unanswered';
+  return state;
+}
+
 export function dockCounts(sessions) {
-  const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, running: 0, done: 0, idle: 0 };
+  const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, unanswered: 0, running: 0, done: 0, idle: 0 };
   for (const session of sessions || []) {
     if (Object.prototype.hasOwnProperty.call(counts, session?.state)) counts[session.state] += 1;
+    // The mark adds a count only where the state does not already need you (no double count).
+    if (dockKind(session) === 'unanswered') counts.unanswered += 1;
   }
   return counts;
 }
 
+/** Sessions that need you: attention states plus "unanswered". */
 export function dockAttentionTotal(counts) {
-  return DOCK_ATTENTION_STATES.reduce((sum, state) => sum + (counts?.[state] || 0), 0);
+  return DOCK_ALERT_KINDS.reduce((sum, kind) => sum + (counts?.[kind] || 0), 0);
 }
 
 /**
@@ -122,9 +146,9 @@ export function dockShort(t, { counts, unavailable = false } = {}) {
   return { kind: 'ready', text: t('dock.short.ready') };
 }
 
-/** One session's full sentence (`Slate · <title> …`). */
-export function dockSessionSentence(t, session) {
-  return t(`dock.full.${session.state}`, { title: dockTruncateTitle(dockSessionTitle(t, session)) });
+/** One session's full sentence (`Slate · <title> …`); `kind` defaults to the session's dock kind. */
+export function dockSessionSentence(t, session, kind = dockKind(session)) {
+  return t(`dock.full.${kind}`, { title: dockTruncateTitle(dockSessionTitle(t, session)) });
 }
 
 /** The Host sends `title: ''` when it knows none; show `会话 <short id>` / `Session <short id>`. */
@@ -148,7 +172,7 @@ export function dockSummaryFull(t, { others, counts, unavailable = false }) {
   const attention = dockAttentionTotal(counts);
   if (attention >= 2) return t('dock.full.multi', { n: attention });
   if (attention === 1) {
-    const session = others.find((item) => DOCK_ATTENTION_STATES.includes(item.state));
+    const session = others.find((item) => DOCK_ALERT_KINDS.includes(dockKind(item)));
     if (session) return dockSessionSentence(t, session);
   }
   const running = counts?.running || 0;
@@ -161,42 +185,81 @@ export function dockSummaryFull(t, { others, counts, unavailable = false }) {
  *
  * - A dwell fires when an attention category's count goes up (which covers a
  *   higher-priority category appearing) or a non-current session goes
- *   `running → done`.
+ *   `running → done`. M10: "unanswered" (the escalation mark) is a category too.
  * - Counts going down or states clearing update the short line silently.
  * - The first snapshot only records where we are. An event first seen more than
  *   DOCK_FRESH_MS after it happened (reconnect / reload) is recorded silently.
  * - The ice-blue flash needs a live `running → done` that is fresh.
+ * - M10 (§4.8.3): `motion` names the one event animation to play, or null.
  *
- * @returns {{ memo: object, notices: object[], trigger: object | null, flash: boolean }}
+ * @returns {{ memo: object, notices: object[], trigger: object | null, flash: boolean, cleared: boolean, motion: string | null }}
  */
 export function dockObserve(memo, snapshot, { t, currentSessionId = null, now = Date.now() } = {}) {
   const others = dockOthers(snapshot, currentSessionId);
   const counts = dockCounts(others);
   const states = new Map(others.map((session) => [session.id, session.state]));
-  const next = { states, counts };
-  if (!memo) return { memo: next, notices: [], trigger: null, flash: false };
+  const kinds = new Map(others.map((session) => [session.id, dockKind(session)]));
+  const next = { states, kinds, counts };
+  if (!memo) return { memo: next, notices: [], trigger: null, flash: false, cleared: false, motion: null };
 
   const notices = [];
   let flash = false;
   for (const session of others) {
-    const before = memo.states.get(session.id);
-    if (before === session.state) continue;
-    const at = dockStateTime(session) || now;
+    const kind = kinds.get(session.id);
+    const beforeKind = memo.kinds ? memo.kinds.get(session.id) : memo.states.get(session.id);
+    const beforeState = memo.states.get(session.id);
+    if (beforeKind === kind && beforeState === session.state) continue;
+    const at = dockEventTime(session, kind, now);
     const fresh = now - at <= DOCK_FRESH_MS;
     if (!fresh) continue;
-    if (DOCK_ATTENTION_STATES.includes(session.state)) {
-      if ((counts[session.state] || 0) <= (memo.counts[session.state] || 0)) continue;
+    if (DOCK_ALERT_KINDS.includes(kind)) {
+      if (beforeKind === kind) continue;
+      if ((counts[kind] || 0) <= (memo.counts[kind] || 0)) continue;
     } else if (session.state === 'done') {
-      if (before !== 'running') continue;
+      if (beforeState !== 'running') continue;
       if (session.live === true) flash = true;
     } else {
       continue;
     }
-    const text = dockSessionSentence(t, session);
-    notices.push({ kind: session.state, rank: DOCK_RANK[session.state], at, sessionId: session.id, text, entry: dockStripPrefix(text) });
+    const text = dockSessionSentence(t, session, kind);
+    notices.push({ kind, rank: DOCK_RANK[kind], at, sessionId: session.id, text, entry: dockStripPrefix(text) });
   }
   notices.sort((a, b) => a.rank - b.rank || b.at - a.at);
-  return { memo: next, notices, trigger: dockTrigger(t, notices), flash };
+  const cleared = dockCleared(memo, next, others, now);
+  return { memo: next, notices, trigger: dockTrigger(t, notices), flash, cleared, motion: dockMotionEvent({ notices, flash, cleared }) };
+}
+
+/**
+ * When the change behind `kind` happened. The escalation mark carries no time of
+ * its own in the snapshot (§5.3); `escalatedAt` is used when the Host sends one,
+ * otherwise a live change of the mark counts as fresh.
+ */
+function dockEventTime(session, kind, now) {
+  if (kind === 'unanswered') return session.escalatedAt ? toTime(session.escalatedAt) || now : now;
+  return dockStateTime(session) || now;
+}
+
+/**
+ * "Cleared" (§4.8.3): some category that needs you dropped to 0, and at least one
+ * of the sessions that left it did so recently (or left the list). Changes found
+ * late by a reconcile pass or after a reconnect do not animate.
+ */
+function dockCleared(memo, next, others, now) {
+  const byId = new Map(others.map((session) => [session.id, session]));
+  const beforeKinds = memo.kinds || memo.states;
+  for (const kind of DOCK_ALERT_KINDS) {
+    if (!(memo.counts[kind] > 0) || (next.counts[kind] || 0) !== 0) continue;
+    for (const [id, before] of beforeKinds) {
+      if (before !== kind) continue;
+      const session = byId.get(id);
+      // Gone from the list (archived) while the dock was watching.
+      if (!session) return true;
+      // The mark was lifted while the state stayed put: a live change (no time on the mark).
+      if (kind === 'unanswered' && session.state === memo.states.get(id)) return true;
+      if (now - (dockStateTime(session) || now) <= DOCK_FRESH_MS) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -205,7 +268,7 @@ export function dockObserve(memo, snapshot, { t, currentSessionId = null, now = 
  */
 export function dockTrigger(t, notices) {
   if (!notices?.length) return null;
-  const attention = notices.filter((notice) => DOCK_ATTENTION_STATES.includes(notice.kind));
+  const attention = notices.filter((notice) => DOCK_ALERT_KINDS.includes(notice.kind));
   if (attention.length >= 2) {
     const text = t('dock.full.multi', { n: attention.length });
     return {
@@ -225,8 +288,11 @@ export function dockTrigger(t, notices) {
 /** A trigger still describes the world while every member session keeps its state. */
 export function dockTriggerValid(trigger, others) {
   if (!trigger) return false;
-  const byId = new Map((others || []).map((session) => [session.id, session.state]));
-  return (trigger.members || []).every((member) => byId.get(member.sessionId) === member.kind);
+  const byId = new Map((others || []).map((session) => [session.id, session]));
+  return (trigger.members || []).every((member) => {
+    const session = byId.get(member.sessionId);
+    return !!session && (session.state === member.kind || dockKind(session) === member.kind);
+  });
 }
 
 /** Newest first, at most DOCK_RECENT_MAX; a replaced notice stays in the list (Strata `pushRecent`). */
@@ -283,8 +349,9 @@ export function dockView(t, { snapshot, currentSessionId = null, failures = 0, n
   const full = details ? liveTrigger?.text || summary : liveDwell?.notice.text || summary;
   const label = details ? full : liveDwell ? liveDwell.notice.text : short.text;
   const attention = others
-    .filter((session) => DOCK_ATTENTION_STATES.includes(session.state))
-    .sort((a, b) => DOCK_RANK[a.state] - DOCK_RANK[b.state] || dockStateTime(b) - dockStateTime(a));
+    .filter((session) => DOCK_ALERT_KINDS.includes(dockKind(session)))
+    .sort((a, b) => DOCK_RANK[dockKind(a)] - DOCK_RANK[dockKind(b)] || dockStateTime(b) - dockStateTime(a));
+  const look = dockAppearance({ counts, unavailable, success: !unavailable && now < flashUntil });
   const projects = new Map((Array.isArray(snapshot?.projects) ? snapshot.projects : []).map((project) => [project.projectId, project.kind === 'unassigned' ? t('sidebar.project.unassigned') : project.name]));
   return {
     hidden,
@@ -296,12 +363,130 @@ export function dockView(t, { snapshot, currentSessionId = null, failures = 0, n
     dwelling: !details && Boolean(liveDwell),
     success: !unavailable && now < flashUntil,
     running: !unavailable && counts.running > 0,
+    tone: look.tone,
+    hollow: look.hollow,
+    sweep: look.sweep,
     counts,
     attentionRows: attention.slice(0, DOCK_ATTENTION_ROWS).map((session) => ({
       sessionId: session.id,
-      state: session.state,
-      text: [t(`dock.state.${session.state}`), projects.get(session.projectId) || '', dockSessionTitle(t, session)].filter(Boolean).join(' · '),
+      state: dockKind(session),
+      text: [t(`dock.state.${dockKind(session)}`), projects.get(session.projectId) || '', dockSessionTitle(t, session)].filter(Boolean).join(' · '),
     })),
     summaryLine: t('dock.card.summary', { running: counts.running, done: counts.done }),
   };
+}
+
+// ---------------------------------------------------------------------------
+// M10: colour and motion D, "the lanes themselves move" (SPEC §4.8.2 / §4.8.3).
+// Pure parts only: which event plays, the resting look, and the geometry of each
+// frame. src/dock.js drives the frames with a short requestAnimationFrame loop
+// that runs only while an event plays (idle: 0 frames).
+
+/** Event durations in ms (§4.8.3). `clear` = three 420 ms lanes, 90 ms apart. */
+export const DOCK_MOTION_MS = Object.freeze({ bump: 540, raise: 1500, extend: 620, retract: 520, clear: 600 });
+/** Lane stagger and per-lane duration for `clear`. */
+export const DOCK_CLEAR_STAGGER_MS = 90;
+export const DOCK_CLEAR_LANE_MS = 420;
+/** Running sweep loop (CSS only), seconds. */
+export const DOCK_SWEEP_S = 3.4;
+
+/**
+ * One event per observation, by priority 报错 > 等你处理 > 完成 > 已清除 (rule 6).
+ * Notices only exist for fresh, live changes, so reconcile passes, reconnects and
+ * the first snapshot never animate (rule 5).
+ */
+export function dockMotionEvent({ notices = [], flash = false, cleared = false } = {}) {
+  if (notices.some((notice) => DOCK_RED_KINDS.includes(notice.kind))) return 'bump';
+  if (notices.some((notice) => DOCK_WAITING_KINDS.includes(notice.kind))) return 'raise';
+  if (flash) return 'extend';
+  if (cleared) return 'clear';
+  return null;
+}
+
+/**
+ * The resting look (§4.8.2 / §4.8.3):
+ * - tone: `unavailable` (light grey, dashed lanes) > `error` (red while error /
+ *   failing is present) > `success` (ice blue until flashUntil) > `fg`. Red wins
+ *   over ice blue without clearing the flash, so blue comes back if red clears in time.
+ * - hollow: a waiting kind is present (the node is a ring until all of them clear).
+ * - sweep: running sessions and nothing red or waiting.
+ */
+export function dockAppearance({ counts, unavailable = false, success = false } = {}) {
+  if (unavailable) return { tone: 'unavailable', hollow: false, sweep: false };
+  const red = DOCK_RED_KINDS.some((kind) => (counts?.[kind] || 0) > 0);
+  const waiting = DOCK_WAITING_KINDS.some((kind) => (counts?.[kind] || 0) > 0);
+  return {
+    tone: red ? 'error' : success ? 'success' : 'fg',
+    hollow: waiting,
+    sweep: !red && !waiting && (counts?.running || 0) > 0,
+  };
+}
+
+/**
+ * Resting geometry in viewBox units. `merged` is the ice-blue "done" shape: the
+ * middle lane reaches the node (14 → 21.9) and the node is gone (r 1.6, opacity 0).
+ */
+export function dockRestGeometry({ merged = false } = {}) {
+  return { t1w: 22, t2w: merged ? 21.9 : 14, t3w: 18, r: merged ? 1.6 : 2.4, nodeOpacity: merged ? 0 : 1, nodeDx: 0, nodeDy: 0 };
+}
+
+export const dockEase = Object.freeze({
+  in: (t) => t * t * t,
+  out: (t) => 1 - Math.pow(1 - t, 3),
+  inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  outBack: (t) => {
+    const c = 1.7;
+    return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
+  },
+});
+
+const clamp01 = (value) => (value < 0 ? 0 : value > 1 ? 1 : value);
+/** One hit: 40 % in (ease-in), 60 % back (ease-out). */
+const hit = (u) => (u <= 0 || u >= 1 ? 0 : u < 0.4 ? dockEase.in(u / 0.4) : 1 - dockEase.out((u - 0.4) / 0.6));
+
+/**
+ * Geometry of one frame, `elapsed` ms into event `kind`, around the resting
+ * geometry `rest`. At or past the end it is exactly `rest`.
+ * @param {'bump'|'raise'|'extend'|'retract'|'clear'} kind
+ * @param {{ pop?: boolean }} [opts] clear: the node pops 0.7 → 1 (the resting look changed)
+ */
+export function dockMotionFrame(kind, elapsed, rest, { pop = false } = {}) {
+  const duration = DOCK_MOTION_MS[kind];
+  if (!duration || elapsed >= duration) return { ...rest };
+  const t = clamp01(elapsed / duration);
+  const f = { ...rest };
+  if (kind === 'bump') {
+    // Two knocks to the left: -3, then -1.8 (0.6x). At the bottom of a knock (> 75 %)
+    // the middle lane is pushed 14 → 12.8 and springs back.
+    const o = t < 0.5 ? hit(t / 0.5) : 0.6 * hit((t - 0.5) / 0.5);
+    f.nodeDx = -3 * o;
+    f.t2w = rest.t2w - 1.2 * Math.max(0, (o - 0.75) / 0.25);
+  } else if (kind === 'raise') {
+    // Up 3.4 in 35 % (ease-out), hold 25 %, down in 40 % (ease-in-out).
+    const y = t < 0.35 ? dockEase.out(t / 0.35) : t < 0.6 ? 1 : 1 - dockEase.inOut((t - 0.6) / 0.4);
+    f.nodeDy = -3.4 * y;
+  } else if (kind === 'extend') {
+    const e = dockEase.inOut(t);
+    const k = Math.max(0, (e - 0.55) / 0.45);
+    f.t2w = 14 + 7.9 * e;
+    f.r = 2.4 - 0.8 * k;
+    f.nodeOpacity = 1 - k;
+  } else if (kind === 'retract') {
+    const e = dockEase.inOut(t);
+    const k = Math.max(0, (t - 0.35) / 0.65);
+    f.t2w = 21.9 - 7.9 * e;
+    f.r = 1.6 + 0.8 * dockEase.outBack(k);
+    f.nodeOpacity = Math.min(1, k * 1.5);
+  } else if (kind === 'clear') {
+    const lanes = ['t1w', 't2w', 't3w'];
+    lanes.forEach((key, i) => {
+      const u = (elapsed - i * DOCK_CLEAR_STAGGER_MS) / DOCK_CLEAR_LANE_MS;
+      if (u > 0 && u < 1) f[key] = rest[key] - 2.4 * Math.sin(u * Math.PI);
+    });
+    if (pop) {
+      const u = clamp01(elapsed / DOCK_CLEAR_LANE_MS);
+      f.r = rest.r * (0.7 + 0.3 * dockEase.outBack(u));
+    }
+  }
+  return f;
 }

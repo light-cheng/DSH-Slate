@@ -248,7 +248,8 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
     }
   }
   // §4.11: no implementation jargon in Dock / settings copy (Token only in the allowed note).
-  const JARGON = [/状态机/, /对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
+  // M10: 「清单对账」 is the user-facing name of a reminder kind fixed by SPEC §4.9.4 / §2.11.1; other 对账 stays banned.
+  const JARGON = [/状态机/, /(?<!清单)对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
   for (const [lang, dict] of [['zh', zh], ['en', en]]) {
     for (const [key, value] of Object.entries(dict)) {
       if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;
@@ -287,6 +288,53 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
   assert.deepEqual([...new Set(varFailures)], [], `Host CSS variable gate failed:\n${[...new Set(varFailures)].join('\n')}`);
 }
 
+// ---- M10: X17, the Dock uses only the three family colours plus light grey (SPEC §4.8.2 / §4.12).
+// Static half: no warning token anywhere in the Dock sources; glyph / dock-button rules may only
+// colour with label-primary (foreground), state-error-primary (red), the two ice blues
+// (`.slate-glyph.is-success` only, X5) and label-tertiary (light grey); the short line's grey
+// text may also use label-secondary on hover. Runtime half: scripts/dock-ui-test.mjs.
+{
+  const COLOR_PROPS = /^(?:color|fill|stroke|background(?:-color)?|border(?:-[a-z]+)?-color|outline-color|filter|box-shadow|text-shadow)$/;
+  const GLYPH_OK = new Set(['--dsw-alias-label-primary', '--dsw-alias-state-error-primary', '--dsw-alias-label-tertiary']);
+  const TEXT_OK = new Set([...GLYPH_OK, '--dsw-alias-label-secondary']);
+  const x17 = (cssText, label) => {
+    const out = [];
+    if (/state-warn/i.test(cssText)) out.push(`X17 ${label}: warning (yellow) token`);
+    const clean = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = m[1].trim();
+      const glyph = /\.slate-glyph\b/.test(selector);
+      const button = /\.slate-dock(?:-text)?(?=[\s:.,\[]|$)/.test(selector);
+      if (!glyph && !button) continue;
+      for (const decl of m[2].split(';')) {
+        const [prop, ...rest] = decl.split(':');
+        const name = (prop || '').trim().toLowerCase();
+        const value = rest.join(':').trim();
+        if (!COLOR_PROPS.test(name) || !value) continue;
+        for (const v of value.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)) {
+          if (!(glyph ? GLYPH_OK : TEXT_OK).has(v[1])) out.push(`X17 ${label}: ${v[1]} in ${selector} { ${name} }`);
+        }
+        for (const hex of value.match(/#[0-9a-f]{3,8}\b/gi) || []) {
+          if (!/^#(?:7dd3fc|38bdf8)$/i.test(hex) || !/\.slate-glyph\.is-success$/.test(selector)) out.push(`X17 ${label}: ${hex} in ${selector}`);
+        }
+        if (/\b(?:yellow|orange|gold|amber)\b|rgba?\(|hsla?\(/i.test(value)) out.push(`X17 ${label}: colour function / named colour in ${selector} { ${name} }`);
+      }
+    }
+    return out;
+  };
+  const x17Failures = [];
+  x17Failures.push(...x17(await readFile(join(root, 'src', 'dock.css'), 'utf8'), 'src/dock.css'));
+  for (const rel of ['src/dock.js', 'src/dock-model.js']) {
+    if (/state-warn/.test(await readFile(join(root, rel), 'utf8'))) x17Failures.push(`X17 ${rel}: warning (yellow) token`);
+  }
+  // Reverse check (AC-21): the gate must catch a yellow Dock and a stray colour.
+  assert.ok(x17('.slate-glyph.is-error { color: var(--dsw-alias-state-warn-primary); }', 'probe').length > 0, 'X17 gate misses a yellow glyph');
+  assert.ok(x17('.slate-glyph { color: var(--dsw-alias-label-secondary); }', 'probe').length > 0, 'X17 gate misses a non-family glyph colour');
+  assert.ok(x17('.slate-dock { color: #eab308; }', 'probe').length > 0, 'X17 gate misses a hex colour on the dock');
+  assert.deepEqual(x17('.slate-glyph.is-error { color: var(--dsw-alias-state-error-primary); }', 'probe'), []);
+  assert.deepEqual(x17Failures, [], `M10 gate X17 failed:\n${x17Failures.join('\n')}`);
+}
+
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))
   .filter((file) => file.endsWith('.test.mjs'))
@@ -302,4 +350,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M4 X10/X11-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M4 X10/X11-static + M10 X17-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

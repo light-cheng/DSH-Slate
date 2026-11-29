@@ -60,7 +60,7 @@ const i18nHelperBlock = [
 // exposes SLATE_M4 = { SlateGlyph, mountSlateDock, mountSlateSettings } to apply().
 const m4Css = await readFile(join(root, 'src', 'dock.css'), 'utf8');
 const m4Parts = await Promise.all(
-  ['settings.js', 'dock-model.js', 'dock.js', 'settings-page.js'].map((file) => readFile(join(root, 'src', file), 'utf8'))
+  ['settings.js', 'settings-remind.js', 'dock-model.js', 'dock.js', 'settings-page.js'].map((file) => readFile(join(root, 'src', file), 'utf8'))
 );
 const m4Block = [
   '    const SLATE_M4 = (() => {',
