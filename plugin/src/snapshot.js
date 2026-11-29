@@ -67,7 +67,8 @@ export function line2Of(rec, state) {
  * Build the snapshot body (everything except `revision`).
  * @param {{
  *   records: Iterable<object>,
- *   projects: Map<string, { name: string, kind: string, goal: object | null, revision: number }>,
+ *   projects: Map<string, { name: string, kind: string, revision: number }>,
+ *   checklistFor?: (projectId: string) => object | null,
  *   settings: object,
  *   capabilities: object,
  *   now: number,
@@ -122,6 +123,7 @@ export function buildSnapshotBody(input) {
     if (typeof pid === 'string' && pid && !counts.has(pid)) counts.set(pid, { attention: 0, running: 0, done: 0 });
   }
   const projects = [];
+  const m9 = m9ProjectTally(sessions);
   for (const [projectId, c] of counts) {
     const meta = input.projects.get(projectId) || {};
     const unassigned = projectId === UNASSIGNED_ID;
@@ -129,9 +131,9 @@ export function buildSnapshotBody(input) {
       projectId,
       name: unassigned ? '' : String(meta.name || ''),
       kind: unassigned ? 'unassigned' : (meta.kind || 'cwd'),
-      goal: !unassigned && meta.goal ? { text: meta.goal.text, criteria: Array.isArray(meta.goal.criteria) ? meta.goal.criteria : [] } : null,
       revision: unassigned ? 0 : (Number.isInteger(meta.revision) ? meta.revision : 0),
       background: null,
+      ...m9ProjectFields(projectId, unassigned, m9, input),
       counts: c,
       reminderLog: reminders ? reminders.projectLog(projectId) : [],
     });
@@ -265,4 +267,38 @@ export function createSnapshotHub(deps) {
     },
     stats,
   };
+}
+
+// ---------------------------------------------------------------------------
+// M9: project card fields (SPEC §4.2.1 ②, §5.3). The retired goal is not in the
+// snapshot (§2.9.6); `checklist` comes from `src/checklist.js` via `checklistFor`.
+// ---------------------------------------------------------------------------
+
+/** Per project: number of listed sessions and the branch of the newest one. */
+function m9ProjectTally(sessions) {
+  const out = new Map();
+  for (const s of sessions) {
+    const t = out.get(s.projectId) || { count: 0, branch: null, at: '' };
+    t.count += 1;
+    const at = String(s.lastActivityAt || '');
+    if (s.branch && at >= t.at) {
+      t.branch = s.branch;
+      t.at = at;
+    }
+    out.set(s.projectId, t);
+  }
+  return out;
+}
+
+function m9ProjectFields(projectId, unassigned, tally, input) {
+  const t = tally.get(projectId);
+  let checklist = null;
+  if (!unassigned && typeof input.checklistFor === 'function') {
+    try {
+      checklist = input.checklistFor(projectId) || null;
+    } catch {
+      checklist = null;
+    }
+  }
+  return { branch: unassigned ? null : (t?.branch || null), sessionCount: t?.count || 0, checklist };
 }

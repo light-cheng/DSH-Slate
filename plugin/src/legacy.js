@@ -7,7 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { formatDeliveryMarkdown, safeWorkspaceName } from './export.js';
+import { formatDeliveryMarkdown, formatGoalMarkdown, safeWorkspaceName } from './export.js';
 import {
   canonicalizeWorkspacePath,
   createEmptyProjectState,
@@ -16,6 +16,7 @@ import {
   GOAL_CRITERION_MAX,
   GOAL_TEXT_MAX,
   isLegacyKey,
+  isProjectId,
   workspaceKey,
 } from './store.js';
 
@@ -506,7 +507,40 @@ export async function listLegacy(store) {
     const project = readLegacyRecord(await store.readLegacyRaw(key).catch(() => null));
     if (project) out.push(summarizeLegacyRecord(key, project));
   }
+  out.push(...(await listLegacyGoals(store)));
   return out;
+}
+
+// ---- M9: retired project goals, read-only and exportable (SPEC §2.9.6) ----
+
+export const GOAL_KEY_PREFIX = 'goal:';
+
+/**
+ * Every v3 project that still has a `goal` (migrated `legacy` or a 0.2.0 `user` goal):
+ * `{ key: 'goal:<projectId>', kind: 'goal', project }`. No paths are returned.
+ * @param {ReturnType<import('./store.js').createSlateStore>} store
+ */
+export async function listLegacyGoals(store) {
+  if (typeof store?.listProjectIds !== 'function') return [];
+  const out = [];
+  let known = {};
+  for (const projectId of await store.listProjectIds().catch(() => [])) {
+    const state = await store.readProject(projectId).catch(() => null);
+    if (!state?.goal?.text) continue;
+    if (!state.name && !Object.keys(known).length && typeof store.readKnownProjects === 'function') {
+      known = (await store.readKnownProjects().catch(() => null))?.projects || {};
+    }
+    out.push({ key: `${GOAL_KEY_PREFIX}${projectId}`, kind: 'goal', project: state.name || known[projectId]?.name || projectId });
+  }
+  return out;
+}
+
+async function exportGoal(store, key, locale) {
+  const projectId = key.slice(GOAL_KEY_PREFIX.length);
+  if (!isProjectId(projectId)) throw createStoreError('slate/invalid-params', 'Invalid legacy key');
+  const state = await store.readProject(projectId).catch(() => null);
+  if (!state?.goal?.text) throw createStoreError('slate/legacy-not-found', 'Legacy record not found');
+  return { markdown: formatGoalMarkdown({ name: state.name, goal: state.goal }, locale) };
 }
 
 /**
@@ -518,6 +552,7 @@ export async function listLegacy(store) {
  * @returns {Promise<{ markdown: string }>}
  */
 export async function exportLegacy(store, key, locale = 'zh') {
+  if (typeof key === 'string' && key.startsWith(GOAL_KEY_PREFIX)) return exportGoal(store, key, locale);
   if (!isLegacyKey(key)) throw createStoreError('slate/invalid-params', 'Invalid legacy key');
   const keys = await store.listLegacyKeys();
   if (!keys.includes(key)) throw createStoreError('slate/legacy-not-found', 'Legacy record not found');

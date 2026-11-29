@@ -1,7 +1,7 @@
 // M5 integration: contract points between the M2 engine and the M3 / M4 Client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
@@ -52,7 +52,7 @@ async function withTwoRepos(fn) {
   }
 }
 
-test('resolveProject: a live blank draft resolves to its project, which stays listed with 0 sessions and accepts setGoal', async () => {
+test('resolveProject: a live blank draft resolves to its project, which stays listed with 0 sessions and shows its checklist', async () => {
   await withTwoRepos(async ({ engine, rpc, home }) => {
     const snap0 = engine.hub.current();
     assert.equal(snap0.sessions.some((s) => s.id === 'session-draft'), false, 'draft is filtered');
@@ -74,14 +74,20 @@ test('resolveProject: a live blank draft resolves to its project, which stays li
     assert.deepEqual(listed.counts, { attention: 0, running: 0, done: 0 });
     assert.equal(JSON.stringify(engine.hub.current()).includes('/repos/'), false, 'no paths');
 
-    const set = await rpc('setGoal', { projectId: beta, text: 'Start beta', revision: listed.revision });
+    // §5.1 (new direction): the mounted 0-session project shows its checklist and hints.
+    assert.equal(listed.checklist.status, 'nofile');
+    assert.equal(listed.checklist.hint, 'nofile');
+    assert.equal((await rpc('setGoal', { projectId: beta, text: 'Start beta' })).error.code, 'slate/unknown-endpoint');
+    await writeFile(join(home, 'repos', 'beta', 'notes.md'), '# Notes\n## Plan\n- [x] a\n- [ ] b\n');
+    const set = await rpc('setChecklistSource', { projectId: beta, file: 'notes.md', section: 'Plan', revision: listed.revision });
     assert.equal(set.ok, true, JSON.stringify(set));
-    assert.deepEqual(engine.hub.current().projects.find((p) => p.projectId === beta).goal, { text: 'Start beta', criteria: [] });
+    const ck = engine.hub.current().projects.find((p) => p.projectId === beta).checklist;
+    assert.deepEqual([ck.status, ck.file, ck.section, ck.manual, ck.done, ck.total], ['ok', 'notes.md', 'Plan', true, 1, 2]);
 
     // The Client view falls back to the resolved project.
     const view = sbCurrentView(engine.hub.current(), 'session-draft', beta);
     assert.equal(view.projectId, beta);
-    assert.equal(view.project.goal.text, 'Start beta');
+    assert.equal(view.project.checklist.file, 'notes.md');
     assert.equal(sbCurrentView(engine.hub.current(), 'session-a', beta).projectId, alpha, 'a listed session wins over the fallback');
   });
 });

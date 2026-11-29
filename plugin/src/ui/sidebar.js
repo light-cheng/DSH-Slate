@@ -142,181 +142,508 @@ function SbHeader({ t, view, setView, snapshot, failures, headerNow, refreshing,
   );
 }
 
-/* -------------------------------------------------------------------- goal */
+/* --------------------------------------------------- away summary slot (§2.13, data: M11) */
 
-function SbGoal({ t, project, goal, callRpc, onSaved }) {
-  const [editing, setEditing] = sbUseState(false);
-  const [showCriteria, setShowCriteria] = sbUseState(false);
-  const [text, setText] = sbUseState('');
-  const [criteriaText, setCriteriaText] = sbUseState('');
-  const [saving, setSaving] = sbUseState(false);
-  const [error, setError] = sbUseState('');
-  const inputRef = sbUseRef(null);
-
-  const criteria = Array.isArray(goal?.criteria) ? goal.criteria.filter((c) => typeof c === 'string' && c.trim()) : [];
-  const goalText = typeof goal?.text === 'string' ? goal.text.trim() : '';
-
-  const startEdit = () => {
-    setText(goalText);
-    setCriteriaText(criteria.join('\n'));
-    setError('');
-    setEditing(true);
-  };
-
-  sbUseEffect(() => {
-    if (editing && inputRef.current) inputRef.current.focus();
-  }, [editing]);
-
-  const cancel = () => {
-    if (saving) return;
-    setEditing(false);
-    setError('');
-  };
-
-  const save = async (forceClear = false) => {
-    if (saving) return;
-    const next = sbNormalizeGoalInput(forceClear ? '' : text, forceClear ? '' : criteriaText);
-    const payload = { projectId: project.projectId };
-    if (Number.isInteger(project.revision)) payload.revision = project.revision;
-    setSaving(true);
-    setError('');
-    try {
-      if (next.text) {
-        await callRpc('setGoal', { ...payload, text: next.text, criteria: next.criteria });
-        onSaved(project.projectId, { text: next.text, criteria: next.criteria });
-      } else {
-        await callRpc('clearGoal', payload);
-        onSaved(project.projectId, null);
-      }
-      setEditing(false);
-    } catch (err) {
-      // Show the failure in place; the previous goal was never replaced (§4.2).
-      setError(err?.code === 'slate/conflict' ? t('sidebar.goal.conflict') : t('sidebar.goal.saveFailed', { message: sbErrorMessage(t, err) }));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (editing) {
-    return h(
-      'div',
-      { className: 'sl-goal-wrap', 'data-editing': 'true' },
-      h(
-        'div',
-        { className: 'sl-goal-editor' },
-        h(
-          'div',
-          { className: 'sl-goal-row' },
-          h('input', {
-            ref: inputRef,
-            className: 'sl-input',
-            type: 'text',
-            value: text,
-            maxLength: 120,
-            'aria-label': t('sidebar.goal.inputLabel'),
-            placeholder: t('sidebar.goal.placeholder'),
-            disabled: saving,
-            onChange: (e) => setText(e.target.value),
-            onKeyDown: (e) => {
-              if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
-                e.preventDefault();
-                void save();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancel();
-              }
-            },
-          }),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'sl-goal-more',
-              'aria-label': t('sidebar.goal.criteriaToggle'),
-              title: t('sidebar.goal.criteria'),
-              'aria-expanded': showCriteria ? 'true' : 'false',
-              onClick: () => setShowCriteria((v) => !v),
-            },
-            '⋯'
-          )
-        ),
-        showCriteria
-          ? h('textarea', {
-              className: 'sl-textarea',
-              rows: 4,
-              value: criteriaText,
-              'aria-label': t('sidebar.goal.criteria'),
-              placeholder: t('sidebar.goal.criteriaHint'),
-              disabled: saving,
-              onChange: (e) => setCriteriaText(e.target.value),
-              onKeyDown: (e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  cancel();
-                } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  void save();
-                }
-              },
-            })
-          : null,
-        h(
-          'div',
-          { className: 'sl-goal-actions' },
-          h(
-            'button',
-            { type: 'button', className: 'sl-btn-sm is-primary', disabled: saving, onClick: () => void save() },
-            saving ? t('sidebar.goal.saving') : t('sidebar.goal.save')
-          ),
-          h('button', { type: 'button', className: 'sl-btn-sm', disabled: saving, onClick: cancel }, t('sidebar.goal.cancel')),
-          goalText
-            ? h('button', { type: 'button', className: 'sl-text-btn sl-goal-clear', disabled: saving, onClick: () => void save(true) }, t('sidebar.goal.clear'))
-            : null
-        ),
-        error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
-      )
-    );
+/**
+ * "You were away" banner (§4.2.1 ①). M9 places it; M11 computes `away` from the
+ * snapshot and `localStorage('dsh-slate:away')`. Only non-zero parts are shown.
+ * `away`: { durationText, done, verified, failing, errors, waiting, checklistFrom, checklistTo, reminders, unanswered }
+ */
+function SbAwayBanner({ t, away, onClose }) {
+  if (!away) return null;
+  const num = (n) => h('span', { className: 'sl-away-num' }, String(n));
+  const parts = [];
+  if (away.done > 0) parts.push(h('span', { key: 'done' }, ...sbAwayText(t, 'away.done', away.done, num), away.verified > 0 ? t('away.verified', { k: away.verified }) : null));
+  if (away.failing > 0) parts.push(h('span', { key: 'failing', className: 'sl-away-err' }, ...sbAwayText(t, 'away.failing', away.failing, num)));
+  if (away.errors > 0) parts.push(h('span', { key: 'errors', className: 'sl-away-err' }, ...sbAwayText(t, 'away.errors', away.errors, num)));
+  if (away.waiting > 0) parts.push(h('span', { key: 'waiting' }, ...sbAwayText(t, 'away.waiting', away.waiting, num)));
+  if (Number.isFinite(away.checklistFrom) && Number.isFinite(away.checklistTo) && away.checklistTo !== away.checklistFrom) {
+    parts.push(h('span', { key: 'ck' }, t('away.checklist'), ' ', num(`${away.checklistFrom} → ${away.checklistTo}`)));
   }
-
+  if (away.reminders > 0) parts.push(h('span', { key: 'rem' }, ...sbAwayText(t, 'away.reminders', away.reminders, num), away.unanswered > 0 ? t('away.unanswered', { u: away.unanswered }) : null));
+  const joined = [];
+  parts.forEach((p, i) => {
+    if (i) joined.push(h('span', { key: `sep${i}`, className: 'sl-away-sep' }, ' · '));
+    joined.push(p);
+  });
   return h(
     'div',
-    { className: 'sl-goal-wrap' },
+    { className: 'sl-away', role: 'status', 'data-section': 'away' },
+    h('div', { className: 'sl-away-main' }, h('div', { className: 'sl-away-title' }, t('away.title', { time: away.durationText || '' })), joined.length ? h('div', { className: 'sl-away-sum' }, joined) : null),
+    h('button', { type: 'button', className: 'sl-away-x', 'aria-label': t('away.close'), title: t('away.close'), onClick: onClose }, '✕')
+  );
+}
+
+/** `{n}` rendered as a monospace number inside a localized phrase. */
+function sbAwayText(t, key, n, num) {
+  const text = t(key, { n: '\u0000' });
+  const [head, tail = ''] = text.split('\u0000');
+  return [head, num(n), tail];
+}
+
+/* ------------------------------------------------------------- project card (§4.2.1 ②) */
+
+const SB_CHECK_SVG = () =>
+  h(
+    'svg',
+    { viewBox: '0 0 12 12', 'aria-hidden': 'true' },
+    h('path', { d: 'M2.5 6.3l2.3 2.3 4.7-5', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' })
+  );
+
+/** Text with `code` spans (hint copy quotes `- [ ]` / `- [x]`). */
+function sbCodeText(text) {
+  return String(text)
+    .split('`')
+    .map((part, i) => (i % 2 ? h('code', { key: i, className: 'sl-code' }, part) : part));
+}
+
+function sbBaseName(file) {
+  const parts = String(file || '').split('/');
+  return parts[parts.length - 1] || '';
+}
+
+function sbCkErrorText(t, err) {
+  if (err?.code === 'slate/conflict') return t('checklist.error.conflict');
+  if (err?.code === 'slate/invalid-file') return t('checklist.error.invalidFile');
+  if (err?.code === 'slate/checklist-changed') return t('checklist.error.changed');
+  return t('sidebar.action.failed', { message: sbErrorMessage(t, err) });
+}
+
+/** Inline "file (project-relative) + optional section" editor (§2.12.5). */
+function SbChecklistSource({ t, project, ck, onWrite, onDone }) {
+  const [file, setFile] = sbUseState(() => (ck?.manual && ck.file ? ck.file : ''));
+  const [section, setSection] = sbUseState(() => (ck?.manual && ck.section ? ck.section : ''));
+  const [busy, setBusy] = sbUseState(false);
+  const [error, setError] = sbUseState('');
+  const save = async () => {
+    if (busy || !file.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const payload = { projectId: project.projectId, file: file.trim(), section: section.trim() || null };
+      if (Number.isInteger(project.revision)) payload.revision = project.revision;
+      await onWrite('setChecklistSource', payload);
+      onDone(true);
+    } catch (err) {
+      setError(sbCkErrorText(t, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onKey = (e) => {
+    if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+      e.preventDefault();
+      void save();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      onDone(false);
+    }
+  };
+  return h(
+    'div',
+    { className: 'sl-ck-source', 'data-ck-source': 'true' },
+    h('input', { className: 'sl-input', type: 'text', value: file, maxLength: 200, autoFocus: true, disabled: busy, placeholder: t('checklist.source.file'), 'aria-label': t('checklist.source.file'), onChange: (e) => setFile(e.target.value), onKeyDown: onKey }),
+    h('input', { className: 'sl-input', type: 'text', value: section, maxLength: 120, disabled: busy, placeholder: t('checklist.source.section'), 'aria-label': t('checklist.source.section'), onChange: (e) => setSection(e.target.value), onKeyDown: onKey }),
     h(
       'div',
-      { className: 'sl-goal-row' },
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'sl-goal-btn',
-          'data-empty': goalText ? 'false' : 'true',
-          title: goalText || t('sidebar.goal.placeholder'),
-          'aria-label': goalText ? `${t('sidebar.goal.edit')}: ${goalText}` : t('sidebar.goal.placeholder'),
-          onClick: startEdit,
-        },
-        goalText || t('sidebar.goal.placeholder')
-      ),
-      goalText
+      { className: 'sl-ck-source-actions' },
+      h('button', { type: 'button', className: 'sl-btn-sm is-primary', disabled: busy || !file.trim(), onClick: () => void save() }, busy ? t('sidebar.action.working') : t('checklist.source.save')),
+      h('button', { type: 'button', className: 'sl-btn-sm', disabled: busy, onClick: () => onDone(false) }, t('checklist.source.cancel')),
+      ck?.manual
         ? h(
             'button',
             {
               type: 'button',
-              className: 'sl-goal-more',
-              'aria-label': t('sidebar.goal.criteriaToggle'),
-              title: t('sidebar.goal.criteria'),
-              'aria-expanded': showCriteria ? 'true' : 'false',
-              onClick: () => setShowCriteria((v) => !v),
+              className: 'sl-text-btn',
+              disabled: busy,
+              onClick: async () => {
+                setBusy(true);
+                setError('');
+                try {
+                  const payload = { projectId: project.projectId };
+                  if (Number.isInteger(project.revision)) payload.revision = project.revision;
+                  await onWrite('clearChecklistSource', payload);
+                  onDone(true);
+                } catch (err) {
+                  setError(sbCkErrorText(t, err));
+                } finally {
+                  setBusy(false);
+                }
+              },
             },
-            '⋯'
+            t('checklist.source.clear')
           )
         : null
     ),
-    showCriteria && goalText
-      ? criteria.length
-        ? h('ol', { className: 'sl-criteria-list' }, criteria.map((c, i) => h('li', { key: i }, c)))
-        : h('div', { className: 'sl-criteria-empty' }, t('sidebar.goal.criteriaEmpty'))
+    error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+  );
+}
+
+/** One faint hint line with inline text buttons (§2.12.5). */
+function SbChecklistHint({ t, project, ck, mode, ctx, onWrite, setNote }) {
+  const [editing, setEditing] = sbUseState(false);
+  const [busy, setBusy] = sbUseState(false);
+  const [error, setError] = sbUseState('');
+  const kind = mode;
+  const markShown = () => onWrite('setChecklistHint', { projectId: project.projectId, kind, action: 'shown' }).catch(() => {});
+  const ask = async (askKind) => {
+    if (busy || !ctx.currentSessionId) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await ctx.callRpc('askChecklist', { projectId: project.projectId, sessionId: ctx.currentSessionId, kind: askKind, locale: ctx.locale });
+      const delivery = ['prompted', 'queued', 'board', 'spawned'].includes(res?.delivery) ? res.delivery : 'prompted';
+      setNote(t(`checklist.ask.${delivery}`));
+    } catch (err) {
+      setError(sbCkErrorText(t, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const off = () => {
+    setBusy(true);
+    onWrite('setChecklistHint', { projectId: project.projectId, kind, action: 'off' })
+      .catch((err) => setError(sbCkErrorText(t, err)))
+      .finally(() => setBusy(false));
+  };
+  let text = '';
+  if (kind === 'nofile') text = t('checklist.hint.nofile');
+  else if (kind === 'nobox') text = t('checklist.hint.nobox', { file: ck.file || '' });
+  else text = t('checklist.hint.nosection', { file: ck.file || '', section: ck.section || '' });
+  const btn = (key, label, onClick, extra = {}) =>
+    h('button', { key, type: 'button', className: 'sl-ck-hint-btn', 'data-hint-action': key, disabled: busy || extra.disabled, onClick }, label);
+  const buttons = [];
+  if (kind === 'nofile') buttons.push(btn('create', t('checklist.hint.create'), () => void ask('create'), { disabled: !ctx.currentSessionId || !ctx.canAsk }));
+  if (kind === 'nobox') buttons.push(btn('organize', t('checklist.hint.organize'), () => void ask('organize'), { disabled: !ctx.currentSessionId || !ctx.canAsk }));
+  buttons.push(btn('specify', kind === 'nosection' ? t('checklist.hint.respecify') : t('checklist.hint.specify'), () => setEditing(true)));
+  buttons.push(btn('off', t('checklist.hint.off'), off));
+  const joined = [];
+  buttons.forEach((b, i) => {
+    if (i) joined.push(h('span', { key: `d${i}`, className: 'sl-ck-hint-dot', 'aria-hidden': 'true' }, '·'));
+    joined.push(b);
+  });
+  return h(
+    'div',
+    { className: 'sl-ck-hint-wrap', 'data-hint': kind },
+    h('div', { className: 'sl-ck-hint', role: 'note' }, h('span', { className: 'sl-ck-hint-text' }, ...sbCodeText(text)), ' ', joined),
+    editing
+      ? h(SbChecklistSource, {
+          t,
+          project,
+          ck,
+          onWrite,
+          onDone: (saved) => {
+            setEditing(false);
+            if (saved) void markShown();
+          },
+        })
       : null,
     error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+  );
+}
+
+function SbChecklistItem({ t, item, ck, next, project, ctx, dispatchOpen, setDispatchOpen }) {
+  const [brief, setBrief] = sbUseState('');
+  const [busy, setBusy] = sbUseState(false);
+  const [error, setError] = sbUseState('');
+  const isNext = !item.done && item.index === next;
+  const canGo = !item.done && !item.dispatched && ctx.canDispatchNew;
+  const open = () => {
+    setBrief(t('checklist.dispatch.brief', { file: ck.file || '', n: item.index, text: item.text }));
+    setError('');
+    setDispatchOpen(item.index);
+  };
+  const send = async () => {
+    const text = brief.trim().slice(0, 2000);
+    if (!text || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await ctx.callRpc('dispatchSession', {
+        projectId: project.projectId,
+        brief: text,
+        checklistItem: { file: ck.file, index: item.index, textHash: sbChecklistTextHash(item.text) },
+      });
+      setDispatchOpen(0);
+      if (res && typeof res.sessionId === 'string' && res.sessionId) ctx.navigate(res.sessionId, { force: true });
+    } catch (err) {
+      setError(sbCkErrorText(t, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const row = h(
+    'li',
+    {
+      key: `i${item.index}`,
+      className: `sl-ck-item${isNext ? ' is-next' : ''}`,
+      'data-index': item.index,
+      'data-done': item.done ? 'true' : 'false',
+      'data-next': isNext ? 'true' : undefined,
+      tabIndex: canGo ? 0 : undefined,
+    },
+    h('span', { className: 'sl-ck-box', 'aria-hidden': 'true' }, item.done ? SB_CHECK_SVG() : null),
+    h('span', { className: 'sl-ck-text', title: item.text }, item.text),
+    h('span', { className: 'sl-visually-hidden' }, item.done ? t('checklist.item.done') : t('checklist.item.open')),
+    isNext ? h('span', { className: 'sl-ck-tag is-solid' }, t('checklist.next')) : null,
+    item.dispatched ? h('span', { className: 'sl-ck-tag', 'data-tag': 'dispatched' }, t('checklist.dispatched')) : null,
+    canGo && dispatchOpen !== item.index
+      ? h('button', { type: 'button', className: 'sl-ck-go', 'data-action': 'ck-dispatch', onClick: open }, t('checklist.dispatch.open'))
+      : null
+  );
+  if (dispatchOpen !== item.index) return row;
+  return [
+    row,
+    h(
+      'li',
+      { key: `d${item.index}`, className: 'sl-ck-dispatch', 'data-ck-dispatch': item.index },
+      h('span', { className: 'sl-ck-dispatch-label' }, t('checklist.dispatch.label')),
+      h('textarea', {
+        className: 'sl-textarea',
+        rows: 3,
+        value: brief,
+        maxLength: 2000,
+        autoFocus: true,
+        disabled: busy,
+        'aria-label': t('checklist.dispatch.label'),
+        onChange: (e) => setBrief(e.target.value),
+        onKeyDown: (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setDispatchOpen(0);
+          } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            void send();
+          }
+        },
+      }),
+      h(
+        'div',
+        { className: 'sl-ck-dispatch-actions' },
+        h('button', { type: 'button', className: 'sl-btn-sm is-primary', 'data-action': 'ck-dispatch-send', disabled: busy || !brief.trim(), onClick: () => void send() }, busy ? t('sidebar.action.working') : t('checklist.dispatch.send')),
+        h('button', { type: 'button', className: 'sl-btn-sm', disabled: busy, onClick: () => setDispatchOpen(0) }, t('checklist.dispatch.cancel'))
+      ),
+      error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+    ),
+  ];
+}
+
+/** Checklist middle window, progress row and "expand all" (§2.12.3). */
+function SbChecklist({ t, project, ck, ctx, onWrite }) {
+  const [all, setAll] = sbUseState(false);
+  const [full, setFull] = sbUseState({ status: 'idle', items: [], truncated: false });
+  const [dispatchOpen, setDispatchOpen] = sbUseState(0);
+  const [editing, setEditing] = sbUseState(false);
+  const fileKey = `${ck.file}|${ck.section || ''}|${ck.done}/${ck.total}`;
+
+  sbUseEffect(() => {
+    if (!all) return undefined;
+    let alive = true;
+    setFull((f) => ({ ...f, status: f.items.length ? 'ready' : 'loading' }));
+    ctx
+      .callRpc('getChecklist', { projectId: project.projectId })
+      .then((res) => alive && setFull({ status: 'ready', items: Array.isArray(res?.items) ? res.items : [], truncated: res?.truncated === true }))
+      .catch(() => alive && setFull({ status: 'failed', items: [], truncated: false }));
+    return () => {
+      alive = false;
+    };
+  }, [all, project.projectId, fileKey, ctx.callRpc]);
+
+  const ratio = sbChecklistRatio(ck);
+  const gaps = sbChecklistGaps(ck);
+  const label = t('checklist.barLabel', { a: ck.done, b: ck.total });
+  const pathTitle = ck.section ? `${ck.file} › ${ck.section}` : ck.file;
+  const expand = () => setAll(true);
+  const gap = (key, text) => h('li', { key, className: 'sl-ck-gap-li' }, h('button', { type: 'button', className: 'sl-ck-gap', 'data-gap': key, onClick: expand }, text));
+
+  let items;
+  if (all) {
+    if (full.status === 'loading') items = [h('li', { key: 'loading', className: 'sl-ck-note' }, t('sidebar.detail.loading'))];
+    else if (full.status === 'failed') items = [h('li', { key: 'failed', className: 'sl-ck-note' }, t('checklist.loadFailed'))];
+    else items = full.items.map((it) => h(SbChecklistItem, { key: it.index, t, item: it, ck, next: ck.next, project, ctx, dispatchOpen, setDispatchOpen }));
+  } else {
+    items = [];
+    if (gaps.allDone) items.push(gap('all-done', t('checklist.gap.allDone', { n: ck.total })));
+    else if (gaps.before > 0) items.push(gap('before', gaps.beforeAllDone ? t('checklist.gap.beforeDone', { n: gaps.before }) : t('checklist.gap.before', { n: gaps.before })));
+    for (const it of ck.window) items.push(h(SbChecklistItem, { key: it.index, t, item: it, ck, next: ck.next, project, ctx, dispatchOpen, setDispatchOpen }));
+    if (!gaps.allDone && gaps.after > 0) items.push(gap('after', gaps.afterHasDone ? t('checklist.gap.after', { n: gaps.after }) : t('checklist.gap.afterOpen', { n: gaps.after })));
+  }
+
+  return h(
+    'div',
+    { className: 'sl-ck', 'data-checklist': 'ok' },
+    h(
+      'div',
+      { className: 'sl-ck-prog' },
+      h('span', { className: 'sl-ck-count' }, `${ck.done}/${ck.total}`),
+      h('span', { className: 'slate-ck-bar', role: 'img', 'aria-label': label, title: label }, h('i', { style: { width: `${Math.round(ratio * 1000) / 10}%` } })),
+      h('span', { className: 'sl-ck-file', title: pathTitle }, sbBaseName(ck.file)),
+      all ? h('button', { type: 'button', className: 'sl-text-btn', 'data-action': 'ck-specify', onClick: () => setEditing((v) => !v) }, t('checklist.hint.specify')) : null,
+      h('button', { type: 'button', className: 'sl-text-btn', 'data-action': 'ck-all', 'aria-expanded': all ? 'true' : 'false', onClick: () => { setAll(!all); setEditing(false); } }, all ? t('checklist.collapse') : t('checklist.expandAll'))
+    ),
+    editing ? h(SbChecklistSource, { t, project, ck, onWrite, onDone: () => setEditing(false) }) : null,
+    h('ul', { className: `sl-ck-list${all ? ' is-all' : ''}` }, items),
+    all && full.truncated ? h('div', { className: 'sl-ck-note' }, t('checklist.truncated')) : null,
+    !all && ck.truncated ? h('div', { className: 'sl-ck-note' }, t('checklist.truncated')) : null
+  );
+}
+
+function SbBackgroundLine({ t, background }) {
+  const [open, setOpen] = sbUseState(false);
+  const first = String(background.text).split(/(?<=[。！？.!?])\s*/)[0] || background.text;
+  return h(
+    'div',
+    { className: 'sl-pc-bg-wrap', 'data-section': 'background' },
+    h(
+      'button',
+      { type: 'button', className: 'sl-pc-bg', 'aria-expanded': open ? 'true' : 'false', onClick: () => setOpen(!open) },
+      h('span', { className: 'sl-pc-bg-k' }, t('sidebar.background.label')),
+      h('span', { className: 'sl-pc-bg-v' }, open ? '' : first),
+      h('span', { className: 'sl-pc-bg-src' }, t('sidebar.background.source')),
+      h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, open ? '▾' : '▸')
+    ),
+    open ? h('div', { className: 'sl-bg-body' }, background.text) : null
+  );
+}
+
+function SbProjectCard({ t, view, ctx, onWrite }) {
+  const [note, setNoteState] = sbUseState('');
+  sbUseEffect(() => {
+    if (!note) return undefined;
+    const id = setTimeout(() => setNoteState(''), 6000);
+    return () => clearTimeout(id);
+  }, [note]);
+  const project = view.project || { projectId: view.projectId, name: '', kind: '' };
+  const name = view.unassigned ? t('sidebar.project.unassigned') : project.name || '';
+  const branch = sbBranch(view.mine && view.mine.branch ? view.mine : project);
+  const count = Number.isFinite(project.sessionCount) ? project.sessionCount : 0;
+  const meta = [branch, count > 0 ? sbPlural(t, 'project.sessions', count) : ''].filter(Boolean).join(' · ');
+  const mode = sbChecklistMode(project, view.unassigned);
+  const ck = project.checklist;
+  const background = sbBackground(project, { settings: ctx.settings, capabilities: ctx.capabilities });
+  return h(
+    'section',
+    { className: 'sl-pcard', 'data-section': 'project', 'aria-label': name || t('sidebar.view.current') },
+    h('div', { className: 'sl-pc-top' }, name ? h('span', { className: 'sl-pc-name', title: name }, name) : null, meta ? h('span', { className: 'sl-pc-meta' }, meta) : null),
+    mode === 'list' ? h(SbChecklist, { key: `${project.projectId}|${ck.file}|${ck.section || ''}`, t, project, ck, ctx, onWrite }) : null,
+    mode && mode !== 'list' ? h(SbChecklistHint, { key: `${project.projectId}|${mode}`, t, project, ck, mode, ctx, onWrite, setNote: setNoteState }) : null,
+    note ? h('div', { className: 'sl-ck-note', role: 'status' }, note) : null,
+    background ? h(SbBackgroundLine, { t, background }) : null
+  );
+}
+
+/* ---------------------------------------------------------- needs you: chips (§4.2.1 ③) */
+
+function SbNeedChips({ t, sessions, projects, ctx }) {
+  const [openId, setOpenId] = sbUseState('');
+  const open = sessions.find((s) => s.id === openId) || null;
+  return h(
+    'section',
+    { className: 'sl-sec sl-need', 'data-section': 'need' },
+    h('div', { className: 'sl-sec-head' }, t('board.need', { n: sessions.length })),
+    h(
+      'div',
+      { className: 'sl-chips' },
+      sessions.map((s) => {
+        const title = sbSessionTitle(t, s);
+        const up = sbIsEscalated(s);
+        const stateLabel = t(`sidebar.state.${s.state}`);
+        return h(
+          'button',
+          {
+            key: s.id,
+            type: 'button',
+            className: 'sl-chip',
+            'data-session-id': s.id,
+            'data-escalated': up ? 'true' : undefined,
+            'aria-expanded': openId === s.id ? 'true' : 'false',
+            title: up ? `${title} · ${stateLabel} · ${t('remind.unanswered')}` : `${title} · ${stateLabel}`,
+            onClick: () => {
+              ctx.setExpandedId('');
+              setOpenId(openId === s.id ? '' : s.id);
+            },
+          },
+          h('span', { className: 'sl-glyph', 'data-s': s.state, 'aria-hidden': 'true' }, SB_GLYPHS[s.state]),
+          h('span', { className: 'sl-chip-t' }, title),
+          up ? h('span', { className: 'sl-up', 'aria-label': t('remind.unanswered') }, '↑') : null
+        );
+      })
+    ),
+    open ? h('div', { className: 'sl-chip-open' }, h(SbRow, { t, session: open, project: projects.get(open.projectId) || null, showProject: false, ctx, chipOpen: true })) : null
+  );
+}
+
+/* ----------------------------------------------------------- reminder log (§4.2.1 ⑤) */
+
+function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollapsed }) {
+  const on = sbRemindOn(ctx.settings);
+  const log = sbReminderLog(project);
+  if (on && !log.entries.length) return null;
+  const isCollapsed = collapsed.remindLog === true;
+  const right = on ? t('board.remindLog.sub', { u: log.unanswered, e: log.escalated }) : '';
+  const away = ctx.away && ctx.away.sinceMs ? ctx.away : null;
+  const rows = [];
+  if (!isCollapsed) {
+    if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
+    else {
+      let mode = '';
+      for (const [i, e] of log.entries.entries()) {
+        if (away) {
+          const m = Date.parse(e.at) >= away.sinceMs ? 'away' : 'earlier';
+          if (m !== mode) {
+            rows.push(h('div', { key: `div-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
+            mode = m;
+          }
+        }
+        const s = sessionsById.get(e.sessionId) || null;
+        const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: e.sessionId || '' });
+        const resp = sbReminderResponse(t, e);
+        rows.push(
+          h(
+            'button',
+            { key: `${e.at}-${i}`, type: 'button', className: 'sl-rl', 'data-session-id': e.sessionId || '', onClick: () => e.sessionId && ctx.navigate(e.sessionId) },
+            h(
+              'span',
+              { className: 'sl-rl-l1' },
+              h('span', { className: 'sl-rl-time' }, sbFormatClock(e.at, ctx.rowNow)),
+              h('span', { className: 'sl-rl-kind' }, sbReminderKind(t, e.kind)),
+              h('span', { className: 'sl-rl-arrow', 'aria-hidden': 'true' }, '→'),
+              h('span', { className: 'sl-rl-resp', 'data-tone': resp.tone }, resp.tone === 'escalated' ? '↑ ' : resp.tone === 'none' ? '○ ' : '', resp.text)
+            ),
+            h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-who' }, title), e.summary ? ` · ${e.summary}` : '')
+          )
+        );
+      }
+    }
+  }
+  return h(
+    'section',
+    { className: 'sl-sec', 'data-section': 'remind-log' },
+    h(
+      'button',
+      { type: 'button', className: 'sl-sec-head is-toggle', 'aria-expanded': isCollapsed ? 'false' : 'true', onClick: () => toggleCollapsed('remindLog', !isCollapsed) },
+      h('span', null, t('board.remindLog', { n: on ? log.entries.length : 0 })),
+      h('span', { className: 'sl-sec-right' }, right ? h('span', { className: 'sl-sec-sub' }, right) : null, h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, isCollapsed ? '▸' : '▾'))
+    ),
+    rows
+  );
+}
+
+/* --------------------------------------------------------- recently done line (§4.2.1 ⑥) */
+
+function SbDoneLine({ t, sessions, projects, ctx }) {
+  const [open, setOpen] = sbUseState(false);
+  const titles = sessions.map((s) => sbSessionTitle(t, s)).join(' · ');
+  return h(
+    'section',
+    { className: 'sl-sec', 'data-section': 'done' },
+    h(
+      'button',
+      { type: 'button', className: 'sl-done-line', 'aria-expanded': open ? 'true' : 'false', onClick: () => setOpen(!open) },
+      h('span', { className: 'sl-done-n' }, t('board.done', { n: sessions.length })),
+      h('span', { className: 'sl-done-titles' }, open ? t('checklist.collapse') : titles)
+    ),
+    open ? h(SbRows, { t, sessions, projects, showProject: false, ctx }) : null
   );
 }
 
@@ -591,8 +918,10 @@ function SbDetail({ t, session, project, ctx }) {
 
 /* --------------------------------------------------------------------- row */
 
-function SbRow({ t, session, project, showProject, ctx }) {
+function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
   const { expandedId, setExpandedId, menuId, setMenuId, notice, navigate, rowNow, currentSessionId, settings, capabilities } = ctx;
+  const escalated = sbIsEscalated(session);
+  const reminder = sbReminderLine(t, session, settings, rowNow);
   const expanded = expandedId === session.id;
   const menuOpen = menuId === session.id;
   const tone = sbStateTone(session.state);
@@ -616,13 +945,16 @@ function SbRow({ t, session, project, showProject, ctx }) {
       className: 'sl-row-wrap',
       'data-session-id': session.id,
       'data-state': session.state,
-      'data-attention': tone && sbIsAttention(session.state) ? tone : undefined,
+      'data-attention': tone && sbIsAttention(session.state) ? tone : escalated ? 'escalated' : undefined,
+      'data-escalated': escalated ? 'true' : undefined,
+      'data-chip-open': chipOpen ? 'true' : undefined,
       'data-current': session.id === currentSessionId ? 'true' : undefined,
     },
     h(
       'div',
       {
         className: 'sl-row',
+        'data-remind': reminder ? 'true' : undefined,
         role: 'button',
         tabIndex: 0,
         'aria-expanded': expanded ? 'true' : 'false',
@@ -642,6 +974,7 @@ function SbRow({ t, session, project, showProject, ctx }) {
         h('span', { className: 'sl-glyph', 'data-s': session.state, role: 'img', 'aria-label': stateLabel, title: stateLabel }, SB_GLYPHS[session.state]),
         projectName ? h('span', { className: 'sl-proj-prefix', title: projectName }, `${projectName} ·`) : null,
         h('span', { className: 'sl-title', title }, title),
+        escalated ? h('span', { className: 'sl-up', role: 'img', 'aria-label': t('remind.unanswered'), title: t('remind.unanswered') }, '↑') : null,
         branch ? h('span', { className: 'sl-branch', title: branch }, branch) : null,
         ratio
           ? h(
@@ -657,7 +990,18 @@ function SbRow({ t, session, project, showProject, ctx }) {
           : null,
         time ? h('span', { className: 'sl-time' }, time) : null
       ),
-      h('div', { className: 'sl-line2', 'data-empty': line2.empty ? 'true' : 'false', title: line2.empty ? undefined : line2.text }, line2.text)
+      h('div', { className: 'sl-line2', 'data-empty': line2.empty ? 'true' : 'false', title: line2.empty ? undefined : line2.text }, line2.text),
+      // §4.3 reminder line: only the newest Slate reminder, one line.
+      reminder
+        ? h(
+            'div',
+            { className: 'sl-remind', title: reminder.title || undefined },
+            'Slate · ',
+            h('span', { className: 'sl-remind-kind' }, reminder.kind),
+            ' → ',
+            h('span', { className: 'sl-remind-resp', 'data-tone': reminder.resp.tone }, reminder.resp.tone === 'escalated' ? '↑ ' : reminder.resp.tone === 'none' ? '○ ' : '', reminder.resp.text)
+          )
+        : null
     ),
     h(
       'button',
@@ -742,61 +1086,33 @@ function SbSection({ id, title, collapsible, collapsed, onToggle, children }) {
   );
 }
 
-function SbCurrentView({ t, snapshot, ctx, goalOverride, onGoalSaved, collapsed, toggleCollapsed }) {
-  const [showAll, setShowAll] = sbUseState(false);
+function SbCurrentView({ t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, projectOverride }) {
   const projects = sbUseMemo(() => sbProjectsById(snapshot), [snapshot]);
-  const v = sbUseMemo(() => sbCurrentView(snapshot, ctx.currentSessionId, ctx.resolvedProjectId), [snapshot, ctx.currentSessionId, ctx.resolvedProjectId]);
+  const sessionsById = sbUseMemo(() => new Map(sbSessions(snapshot).map((s) => [s.id, s])), [snapshot]);
+  const base = sbUseMemo(() => sbCurrentView(snapshot, ctx.currentSessionId, ctx.resolvedProjectId), [snapshot, ctx.currentSessionId, ctx.resolvedProjectId]);
 
-  if (!v.projectId) return h('div', { className: 'sl-empty' }, t('sidebar.empty.noProject'));
+  if (!base.projectId) return h('div', { className: 'sl-view', 'data-view': 'current' }, h('div', { className: 'sl-empty' }, t('sidebar.empty.noProject')));
 
-  const project = v.project || { projectId: v.projectId, name: '', kind: '' };
-  let goal = project.goal || null;
-  if (goalOverride && goalOverride.projectId === v.projectId && !(snapshot.revision > goalOverride.baseRevision)) {
-    goal = goalOverride.goal;
+  // A checklist write shows at once; the next snapshot with a newer revision takes over.
+  let v = base;
+  if (projectOverride && projectOverride.projectId === base.projectId && !(snapshot.revision > projectOverride.baseRevision)) {
+    v = { ...base, project: { ...(base.project || {}), ...projectOverride.project } };
   }
-  const visibleRest = showAll ? v.rest : v.rest.slice(0, SB_LIST_LIMIT);
-  const hidden = v.rest.length - visibleRest.length;
-  const background = sbBackground(project, { settings: snapshot.settings, capabilities: snapshot.capabilities });
+  const project = v.project || { projectId: v.projectId, name: '', kind: '' };
+  const nothing = !v.need.length && !v.running.length && !v.done.length;
 
   return h(
     'div',
     { className: 'sl-view', 'data-view': 'current', 'data-project-id': v.projectId },
-    v.unassigned ? null : h(SbGoal, { key: v.projectId, t, project, goal, callRpc: ctx.callRpc, onSaved: onGoalSaved }),
-    v.attention.length
-      ? h(
-          SbSection,
-          { id: 'attention', title: t('sidebar.section.attention', { n: v.attention.length }) },
-          h(SbRows, { t, sessions: v.attention, projects, showProject: false, ctx })
-        )
+    h(SbAwayBanner, { t, away: ctx.away, onClose: ctx.closeAway }),
+    h(SbProjectCard, { t, view: v, ctx, onWrite }),
+    v.need.length ? h(SbNeedChips, { t, sessions: v.need, projects, ctx }) : null,
+    v.running.length
+      ? h(SbSection, { id: 'running', title: t('sidebar.section.running', { n: v.running.length }) }, h(SbRows, { t, sessions: v.running, projects, showProject: false, ctx }))
       : null,
-    v.rest.length
-      ? h(
-          SbSection,
-          { id: 'sessions', title: t('sidebar.section.sessions', { n: v.rest.length }) },
-          h(SbRows, { t, sessions: visibleRest, projects, showProject: false, ctx }),
-          hidden > 0
-            ? h(
-                'button',
-                { type: 'button', className: 'sl-more-rows', onClick: () => setShowAll(true) },
-                sbPlural(t, 'sidebar.showEarlier', hidden)
-              )
-            : null
-        )
-      : null,
-    !v.attention.length && !v.rest.length ? h('div', { className: 'sl-empty' }, t('sidebar.empty.current')) : null,
-    background
-      ? h(
-          SbSection,
-          {
-            id: 'background',
-            title: t('sidebar.section.background', { n: background.items }),
-            collapsible: true,
-            collapsed: collapsed.background !== false,
-            onToggle: () => toggleCollapsed('background', collapsed.background === false),
-          },
-          h('div', { className: 'sl-bg-body' }, background.text, h('div', { className: 'sl-bg-src' }, t('sidebar.background.source')))
-        )
-      : null
+    h(SbReminderLog, { t, project, sessionsById, ctx, collapsed, toggleCollapsed }),
+    v.done.length ? h(SbDoneLine, { t, sessions: v.done, projects, ctx }) : null,
+    nothing ? h('div', { className: 'sl-empty' }, t('sidebar.empty.current')) : null
   );
 }
 
@@ -854,7 +1170,7 @@ function SlateSidebar(props) {
   const [notice, setNotice] = sbUseState(null);
   const [refreshing, setRefreshing] = sbUseState(false);
   const [refreshFailed, setRefreshFailed] = sbUseState(false);
-  const [goalOverride, setGoalOverride] = sbUseState(null);
+  const [projectOverride, setProjectOverride] = sbUseState(null);
 
   const latestRef = sbUseRef(feedState.snapshot);
   const frozenRef = sbUseRef(false);
@@ -1059,10 +1375,23 @@ function SlateSidebar(props) {
     now: rowNow,
     canFix: (s) => sbCanFix(s, { protocol, capabilities: snapshot?.capabilities }),
     canDispatch: (s) => sbCanDispatch(s, { protocol, capabilities: snapshot?.capabilities }),
+    // M9: new-session dispatch from a checklist item, and "ask the model" hint buttons.
+    canDispatchNew: SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) && snapshot?.capabilities?.dispatch === true,
+    canAsk: SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) && snapshot?.capabilities?.dispatch === true,
+    locale,
+    // M11 fills the away summary (§2.13); until then the banner and log split stay hidden.
+    away: null,
+    closeAway: () => {},
   };
 
-  const onGoalSaved = (projectId, goal) => {
-    setGoalOverride({ projectId, goal, baseRevision: Number(latestRef.current?.revision) || 0 });
+  // Checklist writes (§2.12.5): the reply carries the project as the Host now sees it.
+  const onWrite = async (endpoint, payload) => {
+    const res = await callRpc(endpoint, payload);
+    const project = res && typeof res === 'object' ? res.project : null;
+    if (project && typeof project.projectId === 'string') {
+      setProjectOverride({ projectId: project.projectId, project, baseRevision: Number(latestRef.current?.revision) || 0 });
+    }
+    return res;
   };
 
   let body;
@@ -1071,7 +1400,7 @@ function SlateSidebar(props) {
   } else if (view === 'all') {
     body = h(SbAllView, { t, snapshot, ctx, collapsed, toggleCollapsed });
   } else {
-    body = h(SbCurrentView, { t, snapshot, ctx, goalOverride, onGoalSaved, collapsed, toggleCollapsed });
+    body = h(SbCurrentView, { t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, projectOverride });
   }
 
   return h(

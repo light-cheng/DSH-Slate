@@ -16,7 +16,7 @@ const RETIRED_ENDPOINTS = [
   'verifyTask', 'archiveTask', 'deleteTask', 'deleteCheck', 'setIssueStatus', 'deleteIssue',
   'attachObservedCheck', 'dismissObservedCheck', 'getCheckOutput', 'getWorkspaceContext',
   'quickInit', 'dispatchFixSession', 'dispatchTaskSession', 'project_progress_report', 'project_progress_get',
-  'toString', '__proto__', 'constructor', '',
+  'setGoal', 'clearGoal', 'toString', '__proto__', 'constructor', '',
 ];
 
 async function withStore(fn) {
@@ -288,24 +288,6 @@ test('refresh is limited to once per 3 s per client; presence validates clientId
     assert.equal(engine.presence.anyVisible(), false);
     assert.equal((await rpc('presence', { clientId: '../x', visible: true })).error.code, 'slate/invalid-params');
     assert.equal((await rpc('saveMilestone', { sessionId: 'session-a' })).error.code, 'slate/unavailable');
-  });
-});
-
-test('setGoal / clearGoal: known projects only, optimistic revision, conflict refreshes the view', async () => {
-  await withEngine(async ({ engine, rpc }) => {
-    const pid = engine.hub.current().projects.find((p) => p.kind !== 'unassigned').projectId;
-    const set = await rpc('setGoal', { projectId: pid, text: 'Ship it', criteria: ['green'], revision: 1 });
-    assert.equal(set.ok, true, JSON.stringify(set));
-    assert.deepEqual(set.value.project.goal, { text: 'Ship it', criteria: ['green'] });
-    assert.equal(set.value.project.revision, 2);
-    assert.deepEqual(engine.hub.current().projects.find((p) => p.projectId === pid).goal, { text: 'Ship it', criteria: ['green'] });
-    const stale = await rpc('setGoal', { projectId: pid, text: 'Other', revision: 1 });
-    assert.equal(stale.error.code, 'slate/conflict');
-    assert.equal((await rpc('setGoal', { projectId: 'p0000000000000000', text: 'x' })).error.code, 'slate/invalid-project');
-    assert.equal((await rpc('setGoal', { projectId: 'unassigned', text: 'x' })).error.code, 'slate/invalid-project');
-    assert.equal((await rpc('setGoal', { projectId: pid, text: '  ' })).error.code, 'slate/invalid-params');
-    const cleared = await rpc('clearGoal', { projectId: pid, revision: 2 });
-    assert.equal(cleared.value.project.goal, null);
   });
 });
 

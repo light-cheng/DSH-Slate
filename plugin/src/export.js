@@ -257,3 +257,29 @@ function scrubAbsolutePaths(text, paths, replacement) {
   }
   return sanitizeLocalPaths(out);
 }
+
+/**
+ * M9 (SPEC §2.9.6): read-only export of a retired project goal — one line of goal text,
+ * then the acceptance criteria as a list. Local paths are replaced with `~`.
+ * @param {{ name?: string, goal: { text: string, criteria?: string[] } }} input
+ * @param {string} [locale]
+ * @param {{ extraPaths?: string[] }} [options]
+ * @returns {string}
+ */
+export function formatGoalMarkdown(input, locale = 'zh', options = {}) {
+  const t = createTranslator(normalizeLocale(locale) || 'zh');
+  const extra = Array.isArray(options.extraPaths) ? options.extraPaths.filter((p) => typeof p === 'string' && p.length > 1) : [];
+  const clean = (value) => {
+    let s = sanitizeLocalPaths(String(value ?? ''));
+    for (const p of extra) s = s.split(p).join('~');
+    return s.replace(/\s+/g, ' ').trim();
+  };
+  const name = clean(input?.name) || t('workspace.fallbackName');
+  const criteria = (Array.isArray(input?.goal?.criteria) ? input.goal.criteria : []).map(clean).filter(Boolean);
+  const lines = [`# ${t('export.goalTitle')} · ${name}`, '', clean(input?.goal?.text) || t('export.goalEmpty'), ''];
+  lines.push(`## ${t('export.section.criteria')}`, '');
+  if (criteria.length) for (const c of criteria) lines.push(`- ${c}`);
+  else lines.push(t('export.criteriaEmpty'));
+  lines.push('');
+  return lines.join('\n');
+}

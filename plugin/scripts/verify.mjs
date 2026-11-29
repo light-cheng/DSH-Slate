@@ -335,6 +335,50 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
   assert.deepEqual(x17Failures, [], `M10 gate X17 failed:\n${x17Failures.join('\n')}`);
 }
 
+// ---- M9: X7 checklist-bar whitelist and X19 read-only project files (SPEC §4.12) ----
+{
+  const m9Failures = [];
+  // X7: `.slate-ck-bar` is the one bar allowed; it lives only in the checklist progress row
+  // of the project card (SbChecklist in src/ui/sidebar.js) and its fill is the only
+  // percentage width anywhere in the Client sources.
+  for (const [rel, text] of gateSources) {
+    if (rel.startsWith(`lib${'/'}`) || rel.startsWith('lib\\')) continue;
+    if (/\.m?js$/.test(rel)) {
+      const bars = text.match(/slate-ck-bar/g) || [];
+      if (bars.length && rel !== join('src', 'ui', 'sidebar.js')) m9Failures.push(`X7 ${rel}: .slate-ck-bar outside the project card`);
+      if (bars.length > 1) m9Failures.push(`X7 ${rel}: .slate-ck-bar rendered more than once`);
+      const pctWidths = text.match(/width:\s*`[^`]*%`|width:\s*['"][^'"]*\d%['"]/g) || [];
+      if (pctWidths.length && rel !== join('src', 'ui', 'sidebar.js')) m9Failures.push(`X7 ${rel}: percentage width`);
+      if (pctWidths.length > 1) m9Failures.push(`X7 ${rel}: more than one percentage width`);
+      if (bars.length === 1) {
+        const fn = text.slice(text.lastIndexOf('\nfunction ', text.indexOf('slate-ck-bar')), text.indexOf('slate-ck-bar'));
+        if (!/^\nfunction SbChecklist\(/.test(fn)) m9Failures.push(`X7 ${rel}: .slate-ck-bar must be rendered by SbChecklist`);
+      }
+    } else if (rel.endsWith('.css')) {
+      const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selector = m[1].trim();
+        if (/(?:^|[\s,.])[\w-]*bar\b/.test(selector.replace(/\[[^\]]*\]/g, '')) && !/^\.slate-ck-bar(?:\s*>\s*i)?$/.test(selector) && /\b(?:height|width)\s*:\s*[0-3]px/.test(m[2])) {
+          m9Failures.push(`X7 ${rel}: bar-like rule ${selector}`);
+        }
+      }
+    }
+  }
+  // X19: Slate never writes project files. fs write calls only in src/store.js (and M8's
+  // src/remind/store.js), which only write under ${DSH_HOME}/storages/dsh-slate/.
+  const X19_WRITE = /\b(?:writeFile|appendFile|writeFileSync|appendFileSync|createWriteStream|rename|renameSync|unlink|unlinkSync|rmSync|mkdir|mkdirSync|copyFile|truncate|symlink|chmod|utimes)\s*\(|\brm\(\s*[a-zA-Z]|open\([^)]*['"](?:w|a|r\+|wx|ax|w\+|a\+)['"]/;
+  const X19_ALLOWED = new Set([join('src', 'store.js'), join('src', 'remind', 'store.js')]);
+  for (const [rel, text] of gateSources) {
+    if (!/\.m?js$/.test(rel) || rel.startsWith('lib') || rel.startsWith('locale')) continue;
+    if (rel === 'index.js' || rel.startsWith('src')) {
+      if (!X19_ALLOWED.has(rel) && X19_WRITE.test(text)) m9Failures.push(`X19 ${rel}: file write outside src/store.js`);
+    }
+  }
+  const storeText = gateSources.find(([rel]) => rel === join('src', 'store.js'))?.[1] || '';
+  if (!/join\(base, 'storages', 'dsh-slate'\)/.test(storeText)) m9Failures.push('X19 src/store.js: storage root must stay under storages/dsh-slate');
+  assert.deepEqual(m9Failures, [], `M9 gates (X7 whitelist / X19) failed:\n${m9Failures.join('\n')}`);
+}
+
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))
   .filter((file) => file.endsWith('.test.mjs'))
@@ -350,4 +394,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M4 X10/X11-static + M10 X17-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M9 X7-whitelist/X19 + M4 X10/X11-static + M10 X17-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

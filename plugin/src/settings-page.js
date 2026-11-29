@@ -409,7 +409,8 @@ function SlateLegacyCard({ t, callRpc, locale }) {
       h(
         'div',
         { key: row.key, className: 'slate-legacy-row' },
-        h('span', null, t('settings.legacyRow', { folder: row.folder, tasks: row.tasks, issues: row.issues })),
+        // M9 (§2.9.6): retired project goals are listed as "<project> · goal".
+        h('span', null, row.kind === 'goal' ? t('settings.legacyGoalRow', { project: row.project }) : t('settings.legacyRow', { folder: row.folder, tasks: row.tasks, issues: row.issues })),
         status[row.key] === 'copied'
           ? h('span', { className: 'slate-ok' }, t('settings.legacyCopied'))
           : status[row.key] === 'failed'

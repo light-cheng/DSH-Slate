@@ -301,20 +301,6 @@ export function createEngineEndpoints(engine) {
     return engine.projects.get(projectId) || { name: '', kind: 'cwd', goal: null, revision: 0 };
   }
 
-  function projectFragment(projectId) {
-    const snap = engine.hub.current();
-    const fromSnap = snap?.projects?.find((p) => p.projectId === projectId);
-    const meta = engine.projects.get(projectId) || {};
-    return {
-      revision: snap?.revision ?? 0,
-      project: {
-        ...(fromSnap || { projectId, name: meta.name || '', kind: meta.kind || 'cwd', background: null, counts: { attention: 0, running: 0, done: 0 } }),
-        goal: meta.goal ? { text: meta.goal.text, criteria: Array.isArray(meta.goal.criteria) ? meta.goal.criteria : [] } : null,
-        revision: meta.revision ?? 0,
-      },
-    };
-  }
-
   function findEvidence(rec, evidenceId) {
     if (typeof evidenceId !== 'string' || !/^e[0-9a-f]{16}$/.test(evidenceId)) {
       throw rpcError('slate/invalid-params', 'evidenceId is invalid');
@@ -338,29 +324,6 @@ export function createEngineEndpoints(engine) {
       ? content
       : (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => String(b.text || '')).join('\n') : '');
     return engine.redactBlock(text, 64 * 1024);
-  }
-
-  async function updateGoal(projectId, run) {
-    try {
-      const state = await run();
-      const prev = engine.projects.get(projectId) || {};
-      engine.projects.set(projectId, { ...prev, goal: state?.goal || null, revision: state?.revision ?? prev.revision ?? 0 });
-    } catch (error) {
-      if (error?.code === 'slate/conflict') {
-        try {
-          const fresh = await engine.store.readProject(projectId);
-          const prev = engine.projects.get(projectId) || {};
-          engine.projects.set(projectId, { ...prev, goal: fresh?.goal || null, revision: fresh?.revision ?? 0 });
-          engine.hub.markDirty();
-        } catch {
-          // keep the old view
-        }
-      }
-      throw error;
-    }
-    engine.hub.markDirty();
-    engine.hub.flushNow?.();
-    return projectFragment(projectId);
   }
 
   return {
@@ -437,7 +400,7 @@ export function createEngineEndpoints(engine) {
         } catch {
           state = null;
         }
-        engine.projects.set(projectId, { name: id.name || state?.name || '', kind: id.kind || state?.kind || 'cwd', goal: state?.goal || null, revision: state?.revision ?? 0 });
+        engine.projects.set(projectId, { name: id.name || state?.name || '', kind: id.kind || state?.kind || 'cwd', goal: state?.goal || null, checklist: state?.checklist || null, hintsOff: state?.hintsOff || [], hintsShown: state?.hintsShown || [], revision: state?.revision ?? 0 });
       }
       if (engine.mountedProjects) {
         engine.mountedProjects.delete(projectId);
@@ -470,24 +433,8 @@ export function createEngineEndpoints(engine) {
       return {};
     },
 
-    async setGoal(payload) {
-      const meta = requireProject(payload.projectId);
-      if (typeof payload.text !== 'string' || !payload.text.trim()) throw rpcError('slate/invalid-params', 'Goal text is required');
-      if (payload.criteria !== undefined && !Array.isArray(payload.criteria)) throw rpcError('slate/invalid-params', 'criteria must be a list');
-      const expectedRevision = Number.isInteger(payload.revision) ? payload.revision : undefined;
-      const kind = ['git', 'root', 'cwd'].includes(meta.kind) ? meta.kind : undefined;
-      return updateGoal(payload.projectId, () => engine.store.setGoal(
-        payload.projectId,
-        { text: payload.text, criteria: payload.criteria },
-        { expectedRevision, name: meta.name || undefined, kind }
-      ));
-    },
-
-    async clearGoal(payload) {
-      requireProject(payload.projectId);
-      const expectedRevision = Number.isInteger(payload.revision) ? payload.revision : undefined;
-      return updateGoal(payload.projectId, () => engine.store.clearGoal(payload.projectId, { expectedRevision }));
-    },
+    // `setGoal` / `clearGoal` were removed with the goal (SPEC §2.9.6): calling them now
+    // returns `slate/unknown-endpoint`. Checklist endpoints live in `checklist-rpc.js` (M9).
 
     async dispatchFix(payload) {
       const rec = requireSession(payload.sessionId);

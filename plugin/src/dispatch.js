@@ -318,3 +318,27 @@ export async function triggerTaskSession(ctx, { workspacePath, sessionId = '', p
   await queuePrompt(ctx, gateway, resolved, text, 'slate-task');
   return { sessionId: resolved, reused: reuse };
 }
+
+// ---- M9: title for a session dispatched from a checklist item (SPEC §2.12.4) ----
+
+/**
+ * Best-effort `session/rename`. The method is P24 (verified by M8 on a real Host); a
+ * failure leaves the default title and never undoes the dispatch.
+ * @param {object} ctx
+ * @param {string} sessionId
+ * @param {string} title ≤ 40 characters
+ */
+export async function renameSession(ctx, sessionId, title) {
+  const gateway = requireGateway(ctx);
+  const text = Array.from(String(title || '').replace(/\s+/g, ' ').trim()).slice(0, 40).join('');
+  if (!sessionId || !text) return false;
+  const peer = resolveBrowserPeer(ctx);
+  await gateway.invoke({
+    namespace: 'session',
+    method: 'rename',
+    args: { request: { sessionId, title: text } },
+    signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+    ...(peer ? { peer } : {}),
+  });
+  return true;
+}

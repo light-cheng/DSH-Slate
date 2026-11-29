@@ -444,6 +444,9 @@ export function createReconciler(deps) {
         name: info?.name || state?.name || '',
         kind: info?.kind || state?.kind || 'cwd',
         goal: state?.goal || null,
+        checklist: state?.checklist || null,
+        hintsOff: state?.hintsOff || [],
+        hintsShown: state?.hintsShown || [],
         revision: state?.revision ?? 0,
       });
     }
@@ -536,6 +539,12 @@ export function createReconciler(deps) {
     }
     await refreshBranches(recs);
     await refreshProjects(recs, registry);
+    // M9: re-check each project's checklist fingerprint (§2.12.2 "刷新").
+    try {
+      await deps.afterProjects?.(recs);
+    } catch {
+      // A checklist read failure never stops a reconcile.
+    }
     await identity.flushKnown();
     await writeCache();
 
