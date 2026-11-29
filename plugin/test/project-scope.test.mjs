@@ -1,14 +1,12 @@
-// Vendored Mem0 project-scope (SPEC §2.6.2): the body is a byte-for-byte copy
-// whose sha256 the header records, and a home folder reached through a
+// Vendored Mem0 project-scope (SPEC §2.6.2): a home folder reached through a
 // symlink (a home moved to another disk and linked back, or macOS `/var` ->
 // `/private/var`) is still the home. Modeled on DSH-Mem0 test/home-symlink.test.js.
+// The body-vs-header sha256 check lives in identity.test.mjs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { createHash } from 'node:crypto'
 import { ProjectResolver, chipDetail, displayPath, homeVariants } from '../src/vendor/project-scope.js'
 
 // Long names throughout: realpathSync.native expands Windows 8.3 short names
@@ -65,17 +63,4 @@ test('home through a symlink: displayPath shows ~ for the link and the real path
 test('homeVariants: an unresolvable home keeps its given form only', () => {
   assert.deepEqual(homeVariants('/no/such/home-for-slate'), ['/no/such/home-for-slate'])
   assert.deepEqual(homeVariants(''), [])
-})
-
-test('vendored project-scope body matches the sha256 in its header', () => {
-  const file = fileURLToPath(new URL('../src/vendor/project-scope.js', import.meta.url))
-  // A Windows checkout with core.autocrlf turns LF into CRLF; Mem0's file is LF.
-  const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-  const marker = '// ---- end vendor header ----\n'
-  const at = text.indexOf(marker)
-  assert.ok(at > 0, 'vendor header marker present')
-  const recorded = text.slice(0, at).match(/^\/\/ sha256:\s+([0-9a-f]{64})/m)?.[1]
-  assert.ok(recorded, 'header records a sha256')
-  const body = text.slice(at + marker.length)
-  assert.equal(createHash('sha256').update(body).digest('hex'), recorded)
 })
