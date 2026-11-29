@@ -11,8 +11,11 @@
  * - At most 20 cold decodes per cycle; the rest wait for a follow-up cycle (1 s later,
  *   only while someone is watching or during start-up).
  * - While such a backlog drains, a session fingerprinted earlier in the same drain whose
- *   `session/list` `updatedAt` has not moved is not stat'ed again, and the log locator is
- *   not rebuilt each cycle; the first cycle after the drain re-checks everything.
+ *   `session/list` `updatedAt` has not moved is not stat'ed again; the first cycle after
+ *   the drain re-checks everything.
+ * - The log locator is not force-rebuilt each cycle (it rebuilds past its 15 s TTL or for an
+ *   unknown id), and the projcache dir is listed once per cycle so sessions without a
+ *   projcache file skip their stat.
  * - Project state files are re-read only when their `(ino, mtimeMs, size)` changes; first-run
  *   state creation runs MIGRATE_CONCURRENCY projects at a time (each has its own lock).
  * - Single flight: a cycle requested while one runs shares that run.
@@ -20,8 +23,8 @@
  *   `refreshSeconds` (0 = manual: no timer).
  */
 
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 import {
   archivedSessionIds,
@@ -208,6 +211,17 @@ export function createReconciler(deps) {
     rec.source = 'log';
   }
 
+  /** Names in the projcache dir, read once per cycle (null: unknown, stat every file). */
+  let pcNames = null;
+  async function listProjcacheNames() {
+    const dir = dirname(projcachePath(dshHome, 'x'));
+    try {
+      return new Set(await readdir(dir));
+    } catch (error) {
+      return error?.code === 'ENOENT' ? new Set() : null;
+    }
+  }
+
   async function refreshCold(rec, summary, budget) {
     const needsSeed = rec.live && !rec.seeded;
     const listedAt = typeof summary?.updatedAt === 'number' ? summary.updatedAt : null;
@@ -222,7 +236,8 @@ export function createReconciler(deps) {
       }
     }
     const pcPath = projcachePath(dshHome, rec.id);
-    const pcFp = await fileFingerprint(pcPath);
+    // No stat (and no ENOENT error object) for a session the dir listing says has no projcache.
+    const pcFp = pcNames && !pcNames.has(`${rec.id}.json`) ? '' : await fileFingerprint(pcPath);
     const logPath = await locator.locate(rec.id);
     const logFp = await fileFingerprint(logPath);
     rec.logPath = logPath;
@@ -420,8 +435,9 @@ export function createReconciler(deps) {
     const registry = registrySessions(ctx);
     const archived = archivedSessionIds(ctx);
     const list = await listSessions(ctx);
-    // Mid-drain the locator is fresh enough: locate() rebuilds on its own for an unknown id.
-    if (!draining) await locator.refresh?.();
+    // The locator rebuilds itself when older than its TTL or asked for an unknown id, so a
+    // cycle does not force a full rebuild of the sessions tree.
+    pcNames = await listProjcacheNames();
     const ids = new Set([...registry.keys(), ...list.keys()]);
     for (const s of liveSessions(ctx)) ids.add(s.id);
     for (const rec of index.values()) if (rec.live) ids.add(rec.id);

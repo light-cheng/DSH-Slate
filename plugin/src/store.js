@@ -135,21 +135,21 @@ export const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 export const RENAME_RETRY_MAX_MS = 5000;
 
 /**
- * `rename` that rides out transient Windows replace failures.
- * @param {string} from
- * @param {string} to
- * @param {{ platform?: string, rename?: (from: string, to: string) => Promise<void>, maxMs?: number }} [options]
+ * Run `op`, retrying transient Windows EPERM / EACCES / EBUSY with the same bounded
+ * backoff as `renameWithRetry`. Other platforms and other codes fail at once.
+ * @template T
+ * @param {() => Promise<T>} op
+ * @param {{ platform?: string, maxMs?: number }} [options]
+ * @returns {Promise<T>}
  */
-export async function renameWithRetry(from, to, options = {}) {
+export async function withWindowsRetry(op, options = {}) {
   const platform = options.platform ?? process.platform;
-  const doRename = options.rename ?? rename;
   const maxMs = options.maxMs ?? RENAME_RETRY_MAX_MS;
   const started = Date.now();
   let delay = 0;
   while (true) {
     try {
-      await doRename(from, to);
-      return;
+      return await op();
     } catch (error) {
       if (platform !== 'win32' || !RENAME_RETRY_CODES.has(error?.code)) throw error;
       if (Date.now() - started + delay > maxMs) throw error;
@@ -157,6 +157,17 @@ export async function renameWithRetry(from, to, options = {}) {
       delay = Math.min(delay + 10, 100);
     }
   }
+}
+
+/**
+ * `rename` that rides out transient Windows replace failures.
+ * @param {string} from
+ * @param {string} to
+ * @param {{ platform?: string, rename?: (from: string, to: string) => Promise<void>, maxMs?: number }} [options]
+ */
+export async function renameWithRetry(from, to, options = {}) {
+  const doRename = options.rename ?? rename;
+  await withWindowsRetry(() => doRename(from, to), options);
 }
 
 /**
@@ -189,24 +200,38 @@ export async function writeAtomicJson(filePath, value, options = {}) {
 /**
  * Cross-process `.lock` file: 15 s timeout; a holder whose pid is gone or whose
  * lock is older than 15 s is evicted.
+ *
+ * On Windows a lock file another process just deleted stays "delete pending" until
+ * every handle to it closes; creating, reading or stat'ing it meanwhile fails with
+ * EPERM / EACCES / EBUSY. That means "still held", so it takes the normal wait path
+ * (bounded by the 15 s timeout) instead of failing. Removal retries the same codes.
  * @param {string} lockPath
+ * @param {{ platform?: string, fs?: { open?: typeof open, rm?: typeof rm } }} [options]
  * @returns {Promise<() => Promise<void>>}
  */
-export async function acquireFileLock(lockPath) {
+export async function acquireFileLock(lockPath, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const doOpen = options.fs?.open ?? open;
+  const doRm = options.fs?.rm ?? rm;
+  const isWinBusy = (error) => platform === 'win32' && RENAME_RETRY_CODES.has(error?.code);
+  const removeLock = () => withWindowsRetry(() => doRm(lockPath, { force: true }), { platform }).catch(() => {});
   await mkdir(dirname(lockPath), { recursive: true });
   const started = Date.now();
+  const waitOrTimeout = async () => {
+    if (Date.now() - started > LOCK_TIMEOUT_MS) {
+      throw createStoreError('slate/lock-timeout', `Timed out waiting for lock: ${basename(lockPath)}`);
+    }
+    await sleep(8 + Math.floor(Math.random() * 24));
+  };
   while (true) {
+    let handle;
     try {
-      const handle = await open(lockPath, 'wx', 0o600);
-      try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, ts: Date.now() }), 'utf8');
-      } finally {
-        await handle.close();
-      }
-      return async () => {
-        await rm(lockPath, { force: true }).catch(() => {});
-      };
+      handle = await doOpen(lockPath, 'wx', 0o600);
     } catch (error) {
+      if (isWinBusy(error)) {
+        await waitOrTimeout();
+        continue;
+      }
       if (error?.code !== 'EEXIST') throw error;
 
       // A lock that vanished between EEXIST and this check was released: retry at once.
@@ -217,6 +242,10 @@ export async function acquireFileLock(lockPath) {
         raw = await readFile(lockPath, 'utf8');
       } catch (readError) {
         if (readError?.code === 'ENOENT') continue;
+        if (isWinBusy(readError)) {
+          await waitOrTimeout();
+          continue;
+        }
         raw = null;
       }
       let info = null;
@@ -233,7 +262,15 @@ export async function acquireFileLock(lockPath) {
       } else {
         // Empty or partial content: the holder may still be writing it. Only a lock file
         // that has stayed unreadable for the whole stale window is evicted.
-        const lockStat = await stat(lockPath).catch(() => null);
+        let lockStat = null;
+        try {
+          lockStat = await stat(lockPath);
+        } catch (statError) {
+          if (isWinBusy(statError)) {
+            await waitOrTimeout();
+            continue;
+          }
+        }
         if (!lockStat) continue;
         if (Date.now() - lockStat.mtimeMs > STALE_LOCK_MS) {
           shouldEvict = true;
@@ -241,15 +278,24 @@ export async function acquireFileLock(lockPath) {
       }
 
       if (shouldEvict) {
-        await rm(lockPath, { force: true }).catch(() => {});
+        await removeLock();
         continue;
       }
 
-      if (Date.now() - started > LOCK_TIMEOUT_MS) {
-        throw createStoreError('slate/lock-timeout', `Timed out waiting for lock: ${basename(lockPath)}`);
-      }
-      await sleep(8 + Math.floor(Math.random() * 24));
+      await waitOrTimeout();
+      continue;
     }
+    try {
+      try {
+        await handle.writeFile(JSON.stringify({ pid: process.pid, ts: Date.now() }), 'utf8');
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      await removeLock();
+      throw error;
+    }
+    return removeLock;
   }
 }
 
