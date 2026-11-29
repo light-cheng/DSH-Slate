@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { createEmptySnapshot, createRpcDispatcher, registerRpc, RPC_PATH, SSE_PATH } from '../src/rpc.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { canonicalizeWorkspacePath, createSlateStore, workspaceKey } from '../src/store.js';
+// A made-up key, split so the source never holds a complete token shape.
+const FAKE_SK = 'sk-' + 'abcdefghijklmnop1234';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/snapshot-v3.json', import.meta.url), 'utf8'));
 
@@ -223,7 +225,7 @@ async function withEngine(fn) {
 
 test('getSessionDetail / getEvidenceOutput: ring buffer, short output, cross-session and forged ids refused (AC-16)', async () => {
   await withEngine(async ({ engine, a, b, rpc }) => {
-    const long = `${'line of output with sk-abcdefghijklmnop1234\n'.repeat(3000)}[exit code: 1]`;
+    const long = `${('line of output with ' + FAKE_SK + '\n').repeat(3000)}[exit code: 1]`;
     for (const e of [ev.turnStart(), ev.bash('c1', 'npm test'), ev.result('c1', long), ev.bash('c2', 'npm run lint'), ev.result('c2', 'ok\n[exit code: 0]'), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
     engine.tracker.handleEvent(b, ev.turnStart());
     const detail = await rpc('getSessionDetail', { sessionId: 'session-a' });
@@ -232,14 +234,14 @@ test('getSessionDetail / getEvidenceOutput: ring buffer, short output, cross-ses
     const [lint, testEv] = detail.value.evidence;
     assert.equal(lint.command, 'npm run lint');
     assert.equal(testEv.status, 'failed');
-    assert.equal(JSON.stringify(detail.value).includes('sk-abcdefghijklmnop1234'), false);
+    assert.equal(JSON.stringify(detail.value).includes(FAKE_SK), false);
 
     const out = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: testEv.id });
     assert.equal(out.ok, true);
     assert.equal(out.value.truncated, true);
     assert.ok(Buffer.byteLength(out.value.content) <= 64 * 1024);
     assert.ok(out.value.bytes > 64 * 1024);
-    assert.equal(out.value.content.includes('sk-abcdefghijklmnop1234'), false, 'output is redacted');
+    assert.equal(out.value.content.includes(FAKE_SK), false, 'output is redacted');
     const short = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: lint.id });
     assert.deepEqual(short.value, { content: 'ok\n[exit code: 0]', bytes: 17, truncated: false });
 

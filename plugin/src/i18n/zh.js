@@ -167,7 +167,8 @@ export const zh = {
   'sidebar.empty.all': '没有进行中的会话',
   'sidebar.empty.current': '这个项目还没有会话',
   'sidebar.empty.noProject': '当前会话还没有可显示的状态',
-  'sidebar.ratio.title': '上一轮结束时上下文已用 {n}%',
+  'sidebar.ratio.title': '上下文已用 {n}%（{time}读取）',
+  'sidebar.ratio.titleNoTime': '上下文已用 {n}%',
   'sidebar.more': '更多操作',
   'sidebar.menu.open': '打开会话',
   'sidebar.menu.saveMemory': '存入记忆',
@@ -204,6 +205,9 @@ export const zh = {
   'sidebar.nav.failed': '没能打开这个会话',
   'sidebar.project.unassigned': '未归属项目',
   'sidebar.error.generic': '请稍后再试',
+
+  // M5: shared fallback for a session the Host knows no title for (title === '').
+  'session.untitled': '会话 {id}',
 };
 
 export default zh;

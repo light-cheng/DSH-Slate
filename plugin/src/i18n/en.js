@@ -167,7 +167,8 @@ export const en = {
   'sidebar.empty.all': 'Nothing running',
   'sidebar.empty.current': 'No sessions in this project yet',
   'sidebar.empty.noProject': 'Nothing to show for this session yet',
-  'sidebar.ratio.title': 'Context {n}% at last turn end',
+  'sidebar.ratio.title': 'Context {n}% (read {time})',
+  'sidebar.ratio.titleNoTime': 'Context {n}%',
   'sidebar.more': 'More actions',
   'sidebar.menu.open': 'Open session',
   'sidebar.menu.saveMemory': 'Save to memory',
@@ -204,6 +205,9 @@ export const en = {
   'sidebar.nav.failed': 'Could not open this session',
   'sidebar.project.unassigned': 'No project',
   'sidebar.error.generic': 'Try again later',
+
+  // M5: shared fallback for a session the Host knows no title for (title === '').
+  'session.untitled': 'Session {id}',
 };
 
 export default en;

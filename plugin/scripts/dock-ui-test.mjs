@@ -21,11 +21,11 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadPlaywright } from './playwright-entry.mjs';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
 const DSH_BIN = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-const PLAYWRIGHT_ENTRY = process.env.PLAYWRIGHT_ENTRY || '/Users/light/.npm/_npx/41b79885fbdb2a18/node_modules/playwright/index.mjs';
 const SHOTS_DIR = process.env.M4_SHOTS_DIR || join(REPO_ROOT, 'test-results', 'm4-shots');
 const RUN_DIR = join(REPO_ROOT, '.test-runtime', `m4-dock-${Date.now().toString(36)}`);
 const DSH_HOME = join(RUN_DIR, 'dsh-home');
@@ -170,7 +170,7 @@ async function main() {
     assert.equal(/did not activate|JsonSchemaError/i.test(server.output()), false, `activation warnings:\n${server.output()}`);
     note('isolated DSH started', `DSH 0.2.2-rc.5 web profile, ${server.url.replace(/\?.*$/, '')}`);
 
-    const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
+    const { chromium } = await loadPlaywright();
     browser = await chromium.launch({ headless: true, ...(chromiumPath ? { executablePath: chromiumPath } : {}) });
     const consoleErrors = [];
     const newPage = async ({ colorScheme = 'light', locale = 'en', fakeSse = false, reducedMotion = 'no-preference', width = 1400, height = 900 } = {}) => {

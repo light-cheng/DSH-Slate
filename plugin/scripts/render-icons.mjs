@@ -7,9 +7,9 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadPlaywright } from './playwright-entry.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PLAYWRIGHT_ENTRY = process.env.PLAYWRIGHT_ENTRY || '/Users/light/.npm/_npx/41b79885fbdb2a18/node_modules/playwright/index.mjs';
 const executablePath = [
   join(homedir(), 'Library', 'Caches', 'ms-playwright', 'chromium_headless_shell-1234', 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell'),
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -33,7 +33,7 @@ const jobs = [
   ['assets/tab-icon-dark.png', GLYPH('#e6edf3'), 48],
 ];
 
-const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
+const { chromium } = await loadPlaywright();
 const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
 try {
   const page = await browser.newPage({ deviceScaleFactor: 1 });

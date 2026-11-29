@@ -306,14 +306,14 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 
 | 优先级 | 状态 | 中文标签 | 英文标签 | 分组 | 颜色 |
 |---|---|---|---|---|---|
-| 1 | `error` | 报错 | Error | 需介入 | `state-error` |
-| 2 | `approval` | 待审批 | Needs approval | 需介入 | `state-warning` |
-| 3 | `question` | 待回答 | Needs answer | 需介入 | `state-warning` |
-| 4 | `failing` | 未通过 | Failing | 需介入 | `state-error` |
-| 5 | `interrupted` | 中断 | Stopped | 需介入 | `state-warning` |
+| 1 | `error` | 报错 | Error | 需介入 | `state-error-primary` |
+| 2 | `approval` | 待审批 | Needs approval | 需介入 | `state-warn-primary` |
+| 3 | `question` | 待回答 | Needs answer | 需介入 | `state-warn-primary` |
+| 4 | `failing` | 未通过 | Failing | 需介入 | `state-error-primary` |
+| 5 | `interrupted` | 中断 | Stopped | 需介入 | `state-warn-primary` |
 | 6 | `running` | 运行中 | Running | 运行中 | `label-primary` |
 | 7 | `done` | 已完成 | Done | 近期完成 | `label-tertiary` |
-| 8 | `idle` | 空闲 | Idle | 不进 `全部` | `label-quaternary` |
+| 8 | `idle` | 空闲 | Idle | 不进 `全部` | `label-dimmed` |
 
 #### 2.7.2 迁移表
 
@@ -356,7 +356,7 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 | 来源 | 提取内容 | 上限 |
 |---|---|---|
 | shell `tool/call` + `tool/result` | `Evidence { id, callId, toolName, command（脱敏，≤200）, status: passed/failed, exitCode, summary（≤360）, counts?, at, source: live/log }`。`counts` 从输出里识别 `N/M passed`、`Tests: N passed`、`N passing` 等常见格式，识别不到就不填。退出码取输出末尾的 `[exit code: N]`：0.2.2-rc.5 实测非零退出时 `tool/result.isError` 仍为 `false`，前面可能有一段 `[stderr]`。被中止的调用是 `isError: true`、文本 `Error: tool call aborted`，不产生证据 | 每会话 5 条，滑动窗口 |
-| 完整输出 | 实时轨中长度超过 360 字的输出原文放进内存环形缓冲：20 条，每条 ≤ 64 KiB，脱敏后存。冷会话不落盘，按需从日志读（FR-14） | — |
+| 完整输出 | 实时轨中长度超过 360 字的输出原文放进内存环形缓冲：20 条，每条 ≤ 64 KiB，脱敏后存。冷会话不落盘，按需从日志读（FR-14）。宿主 0.2.2-rc.5 的单条 bash 结果上限约 49 KB，64 KiB 是防御性上限（截断由单元测试覆盖） | — |
 | `todo/write` 会话事件的 `todos`（冷会话读 projcache `rows.todos`） | `{ done, total, current（in_progress 项，≤40） }` | 每会话 1 份 |
 | `workspace/changes` + `workspaceChanges.summary` | `{ total, added, deleted, top: ≤5 个 files[].path }`，字段名与宿主一致，路径已是相对路径（P5）。Headless 会话和冷会话隐藏 | 每会话保留最后一轮 |
 | `strata/fold-landed` | `{ foldId, tier, topic（≤60，脱敏）, at }`，**不存 `summary` 原文** | 每会话 3 条 |
@@ -562,7 +562,7 @@ ctx.emit('slate/milestone-accepted', {
 
 ### 4.1 全局视觉约束
 
-- 颜色只用宿主 token：`--dsw-alias-label-{primary,secondary,tertiary,quaternary}`、`--dsw-alias-border-l{1,2,3}`、`--dsw-alias-bg-layer-{1,2,3}`、`--dsw-alias-state-error`、`--dsw-alias-state-warning`。字体用 `--dsw-font-family`。
+- 颜色只用宿主 token：`--dsw-alias-label-{primary,secondary,tertiary,dimmed}`、`--dsw-alias-border-l{1,2,3}`、`--dsw-alias-bg-layer-{1,2,3}`、`--dsw-alias-state-error-primary`、`--dsw-alias-state-warn-primary`。字体用 `--dsw-font-family`。这些是 DSH 0.2.2-rc.5 实际定义的变量名，与 DSH-Strata、DSH-Mem0 一致（早先草稿写的 `-state-error`、`-state-warning`、`-label-quaternary` 在宿主中不存在）。`verify` 校验样式里引用的每个 `--dsw-*` 都在宿主变量清单 `scripts/host-css-vars.json` 中。
 - 不使用绿色。主体不使用任何蓝色。`#7dd3fc` 和 `#38bdf8` **只能**出现在 `.slate-glyph.is-success` 选择器里。
 - 红色只用于 `error` / `failing` 和 ≥75% 的水位；黄色（warning）只用于 `approval` / `question` / `interrupted` 和 ≥65% 的水位。
 - 状态必须同时有文字或图形，不能只靠颜色区分。
@@ -662,7 +662,8 @@ ctx.emit('slate/milestone-accepted', {
 - 只对其他会话显示，当前会话那一行不显示。
 - `ratio < 0.65` 不显示；`≥ 0.65` 显示纯数字 `68%`（warning 色）；`≥ 0.75` 显示纯数字（error 色）。数字为 `Math.round(ratio * 100)`，判定阈值用 `ratio` 本身。
 - 不画进度条，不写 `tight` / `critical` / `紧` / `危`。
-- `title` 与 `aria-label` 写「上一轮结束时上下文已用 68%」/ `Context 68% at last turn end`，明确这不是实时值。
+- 显示的是最近一次采样（轮次结束或对账时）。Strata 之后整理了上下文、下一次采样低于阈值时，数字随之变化或消失。
+- `title` 与 `aria-label` 写「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`，时间是采样时刻（快照字段 `ratioAt`），格式同 §4.2「更新于」（刚刚 / N 分钟前 / HH:mm / MM-DD），明确这不是实时值。
 - 设置项 `showContextLevel` 关闭，或没有 Strata 时完全不渲染。
 
 ### 4.7 「存入记忆」入口
@@ -901,6 +902,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 - SSE 正常时前端不轮询；断线时按 `3s → 6s → 12s` 退避，轮询 `getSnapshot`；页面隐藏时暂停轮询。
 - **一个 Client 窗口只建一条 SSE**：Dock 和侧栏共用模块级 store。
 - 每个 RPC 处理都会校验：`sessionId` 必须在索引中且未被过滤；`projectId` 必须在索引中。客户端不能传路径。
+- **受控例外 `resolveProject`**：侧栏挂在空白草稿上时，该会话按 §2.5.3 不进索引，`当前项目` 无从得出。`resolveProject` 只接受**本进程 `ctx.sessions` 里的活跃会话**；subagent、机器维护会话、已归档和不存在的 id 一律返回 `slate/session-not-found`；只返回 `{ projectId, name, kind }`，不返回路径和会话内容。解析出的项目以 0 会话留在快照里（≤ 32 个，30 分钟），以便设定目标。
 
 ### 5.2 RPC 端点
 
@@ -908,8 +910,9 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 |---|---|---|---|
 | `getSnapshot` | `{}` | Snapshot | 轮询兜底 |
 | `getSessionDetail` | `{ sessionId }` | `{ evidence[], changes?, todo?, folds[], lastReply? }` | 展开详情 |
-| `getEvidenceOutput` | `{ sessionId, evidenceId }` | `{ content, bytes, truncated }` | 先查内存环形缓冲，再从冷日志定位 `callId` 对应的 `tool/result`。≤ 64 KiB，脱敏；日志超出 §2.5.4 上限时返回 `slate/output-unavailable` |
-| `refresh` | `{}` | `{ accepted }` | 每个 Client 3 秒内最多一次 |
+| `getEvidenceOutput` | `{ sessionId, evidenceId }` | `{ content, bytes, truncated }` | 先查内存环形缓冲，再从冷日志定位 `callId` 对应的 `tool/result`。≤ 64 KiB，脱敏；日志超出 §2.5.4 上限时返回 `slate/output-unavailable`。宿主单条 bash 结果上限约 49 KB，64 KiB 是防御性上限 |
+| `resolveProject` | `{ sessionId }` | `{ projectId, name, kind }` | 受控例外（§5.1）：只解析本进程的活跃会话，供挂在空白草稿上的侧栏定位 `当前项目` |
+| `refresh` | `{ clientId }` | `{ accepted }` | 每个 Client 3 秒内最多一次 |
 | `presence` | `{ clientId, visible }` | `{}` | 驱动定时对账的暂停与恢复 |
 | `setGoal` | `{ projectId, text, criteria? }` | Snapshot 片段 | 加锁写入 v3 状态 |
 | `clearGoal` | `{ projectId }` | 同上 | — |
@@ -935,12 +938,12 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
   "sessions": [{ "id": "ses_…", "projectId": "p…", "title": "…", "branch": "feat/x",
                  "state": "approval", "stateAt": "ISO", "lastActivityAt": "ISO", "live": true,
                  "line2": { "kind": "approval", "text": "npm publish --access public" },
-                 "ratio": 0.68, "doneAt": null, "milestoneSaved": false }]
+                 "ratio": 0.68, "ratioAt": "ISO", "doneAt": null, "milestoneSaved": false }]
 }
 ```
 
 - 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。
-- `ratio` 只在 ≥ 0.65 且设置开启、Strata 存在时出现。
+- `ratio` 只在 ≥ 0.65 且设置开启、Strata 存在时出现；`ratioAt` 是它的采样时刻（§4.6）。
 - 体积上限 64 KiB。超出时按以下顺序裁剪：先砍 `idle`，再砍超过 30 条的 `done`，最后截断各项目会话列表；同时置 `truncated: true`。
 - 推送节流：同一 revision 不重复推送，250ms 内的多次变化合并为一次。另有 20s keepalive。
 
@@ -1018,7 +1021,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 |---|---|---|---|
 | AC-01 | 0 Token | 隔离 DSH 中，同一会话在装与不装 Slate 时：组装后的系统提示词字节 SHA-256 相同；`tools` 列表相同；runtime context 段数相同；Slate 运行 10 分钟期间模型请求次数为 0 | FR-01 |
 | AC-02 | 实时状态 | 真实会话依次经历运行、触发审批、批准、跑一条失败测试后结束轮次：侧栏依次显示 `running` → `approval` → `running` → `failing`，每次变化 ≤ 1 秒 | FR-02, FR-06 |
-| AC-03 | 跨进程与冷会话 | 用 Headless `dsh` 在同一 `DSH_HOME` 下跑完一轮：Web 侧在一个对账周期内显示该会话为 `done`；强杀运行中的 Headless 进程后，下一周期显示 `interrupted` | FR-03, FR-04 |
+| AC-03 | 跨进程与冷会话 | 用 Headless `dsh` 在同一 `DSH_HOME` 下跑完一轮：Web 侧在一个对账周期内显示该会话为 `done`；强杀运行中的 Headless 进程后，≤ 2 分钟 + 一个对账周期内显示 `interrupted`（§2.7.2：冷读尾部有 `turn/start` 而无 `turn/end`，且最后一条事件早于 2 分钟；其他进程的会话没有可移植的存活信号） | FR-03, FR-04 |
 | AC-04 | 节律与暂停 | 周期设为 10 秒并隐藏页面 60 秒：期间定时对账次数为 0，实时事件仍在更新内存；恢复可见后 ≤ 1 秒对账一次；手动模式下没有定时器 | FR-03 |
 | AC-05 | 多帧 zstd | 用 ≥ 50 帧的日志夹具：结果与逐帧全量解码一致；追加一帧后只增量走新增部分（解码字节数可断言）；尾部截断或损坏时不崩溃，回退到最后一个完整帧；字节流中嵌入魔数巧合时不误切 | FR-04 |
 | AC-06 | 过滤 | `[dsh-mem0:delegated review]` 会话、subagent 会话、空白草稿、已归档会话都不出现；runtime-context 快照不改变任何状态 | FR-04, FR-06 |
@@ -1028,10 +1031,10 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移成功（`source: legacy`）；v1 文件 SHA-256 不变；设置页「旧版记录」能导出 Markdown 且不含绝对路径；本地 v2 文件可读、不崩溃 | FR-10 |
 | AC-11 | 侧栏 UI | 浅色与深色、中文与英文、360 / 420 / 600px 宽度下：头部、四段、三态分组符合 §4.2；会话行为 2 行、54±1px；空分组隐藏；同一会话不会同时出现在需介入和会话列表 | FR-11 |
 | AC-12 | 悬停冻结 | 悬停期间连续推送 5 份快照：列表 DOM 序列化不变；离开后 150ms 内应用最新一份；Dock 在此期间照常更新 | FR-11, FR-15 |
-| AC-13 | 水位 | 其他会话 ratio 为 0.60 / 0.68 / 0.80 时：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；当前会话那一行不显示；卸载 Strata 后无任何占位 | FR-11, FR-18 |
+| AC-13 | 水位 | 其他会话 ratio 为 0.60 / 0.68 / 0.80 时：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
 | AC-14 | 导航 | 点击会话行、需介入行、Dock 悬停卡条目，都能打开目标会话且侧栏保持在「项目」Tab；已归档会话就地提示，不跳到空主界面 | FR-12 |
 | AC-15 | 派发与修复 | 点击 `failing` 会话的「新建会话修复」：真实创建新会话，提示词带失败命令与摘要（已脱敏），不含 `project_progress`；向一个 `idle` 会话派发后，它进入 `running` | FR-13 |
-| AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注；跨会话的 `evidenceId` 和伪造 id 都被拒绝 | FR-14 |
+| AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注（宿主单条 bash 结果上限约 49 KB，实机触发不到，由单元测试覆盖）；跨会话的 `evidenceId` 和伪造 id 都被拒绝 | FR-14 |
 | AC-17 | Dock | 短句表全部用例符合 §4.8；字数单元测试全过；`dockDetails` 默认关闭，平时只显示短句；新增审批时驻留 8 秒，悬停时暂停，结束后该提示出现在悬停卡「最近」列表（最新在前、≤5 条、被替换的提示仍保留、重载后清空、旧事件不写入）；打开 `dockDetails` 后底部栏一直显示完整句；设置页说明与 Strata 逐字一致；`running → done` 闪冰蓝 8 秒；对账、重载、需介入变化都不闪；连续 2 次取不到快照时显示 `状态不可用` | FR-15 |
 | AC-18 | 设置页 | 字段与默认值符合 §4.9.2；页首与操作行符合 §4.9.1；点「保存」后 ≤ 1 秒生效（定时器间隔可断言），不重启；与默认值相同的字段发 `unset`；没有 hero、内部键名和宽度项 | FR-16 |
 | AC-19 | 通信 | `/dsh/` 子路径下 RPC 与 SSE 的 404 次数为 0；未认证请求返回 401；Desktop `dsh-app://app/` 下 SSE 和派发按钮可用；SSE 稳定 10 秒期间额外轮询为 0 次；一个窗口只有 1 条 SSE | FR-17 |
@@ -1080,7 +1083,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 
 | 编号 | 阶段 | 场景 | 通过标准 |
 |---|---|---|---|
-| T1 | 1 | 把另一会话的上下文推过 65% 和 75% | Slate 那一行依次显示 warning 和 error 数字；当前会话不显示；数字与该会话 Strata Dock 上一轮结束时的 `上下文 %` 相差 ≤ 1 个百分点 |
+| T1 | 1 | 把另一会话的上下文推过 65% 和 75% | Slate 那一行先后显示过 warning 色与 error 色（error 来自轮次结束时的采样；Strata 随后整理上下文、下一次采样低于 75% 时变回 warning 或消失，属预期）；当前会话不显示；同一时刻 Slate 数字与该会话 Strata 卡片的 `上下文 %` 相差 ≤ 1 个百分点 |
 | T2 | 1 | 触发一次 L2 折叠 | 该会话详情的「阶段」出现 topic；Slate 存储与快照中 grep 不到 `summary` 原文 |
 | T3 | 1 | 带 origin 的仓库开两个 worktree，各开一个会话（Mem0 为 OSS 冒烟环境） | Slate 只有一个项目；项目名与 Mem0 chip 文本逐字相等 |
 | T4 | 1 | 在 `~` 和 `default-workspace` 各开一个会话 | Slate 归入「未归属项目」；Mem0 chip 显示全局 |
@@ -1088,8 +1091,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | T6 | 2 | OSS、分区开启、已有项目摘要 | 「项目背景 (N)」出现且文本已脱敏；关闭 `projectPartitions` 后下一份快照里隐藏 |
 | T7 | 2 | 对一个 `done` 会话点「存入记忆」 | 测试 user id 的项目分区里新增 1 条记忆，metadata 为 `source: dsh`、`via: dsh-slate`；再次点击不重复写；测试结束后删除 |
 | T8 | 1 | 三个 Dock 并排，右侧栏打开，composer 宽 560px | 顺序依次为 Mem0、Strata、Slate；不换行、不重叠；Slate 短句 ≤ 12 汉字宽 |
-| T9 | 1 | 同一脚本分别在只装 Mem0 + Strata、三者都装的环境下跑 | 后者缓存命中率不低于前者；系统提示词字节相同 |
-| T10 | 1 | 3 个会话并发运行，Slate 周期设为 10 秒 | 三者都装时，各会话的 `ttftMs` 中位数与不装 Slate 时相差 ≤ 2% |
+| T9 | 1 | 同一脚本分别在只装 Mem0 + Strata、三者都装的环境下跑（Mem0 状态相同） | 两种环境发给模型的**前两个**请求（系统提示词 + tools + 全部 messages；此时模型的回复尚未让两边分叉）在屏蔽宿主自己写入的两类字段后逐字节相同：①宿主时间戳（runtime-context 中的 ISO 日期时间，含可选的 `[时区]`），②宿主 Web 地址的端口（`http://127.0.0.1:<port>`）。两种环境先后在同一固定端口上运行 |
+| T10 | 1 | 3 个会话并发运行，Slate 周期设为 10 秒 | 宿主侧「用户消息提交 → 请求离开宿主」的中位数，装与不装 Slate 相差 ≤ 5 ms；装 Slate 时宿主事件循环卡顿 p99 ≤ 10 ms。不比较首字延迟（上游网络噪声远大于 Slate 的影响） |
 
 ### 6.4 分阶段实施拆单
 

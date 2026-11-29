@@ -240,7 +240,11 @@ function createSnapshotFeed({ callRpc, isLiveHttp }) {
       clearPollTimer();
       if (state.status !== 'live') emit({ status: 'live' });
     };
-    es.addEventListener('open', markHealthy);
+    es.addEventListener('open', () => {
+      markHealthy();
+      // A stream (re)opened while the page is hidden must not count as visible.
+      if (isHidden()) reportPresence();
+    });
     es.addEventListener('snapshot', (event) => {
       if (source !== es) return;
       markHealthy();
@@ -257,8 +261,18 @@ function createSnapshotFeed({ callRpc, isLiveHttp }) {
     });
   }
 
+  // §2.4.3 / §5.2: an open SSE stream counts as a visible window; tell the Host when the
+  // page is hidden or shown again so timed reconciles pause and resume.
+  const reportPresence = () => {
+    if (!isLiveHttp) return;
+    Promise.resolve()
+      .then(() => callRpc('presence', { clientId, visible: !isHidden() }))
+      .catch(() => {});
+  };
+
   const onVisibility = () => {
     if (!started) return;
+    reportPresence();
     if (isHidden()) {
       clearPollTimer();
       return;

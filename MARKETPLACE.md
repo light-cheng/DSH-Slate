@@ -14,7 +14,7 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 ## Publishing Checklist (npm + GitHub Release — Live via OIDC)
 
 1. **Public GitHub repository**: <https://github.com/light-cheng/DSH-Slate>
-   - Topics: `dsh-plugin`, `dsh`, `deepseek`, `project-progress`, `sidebar`; default branch `main`.
+   - Topics: `dsh-plugin`, `dsh`, `deepseek`, `session-status`, `sidebar`; default branch `main`.
 2. **npm Trusted Publisher (OIDC)** configured on [npmjs.com](https://www.npmjs.com/) for `@lightcheng/dsh-slate`:
    - **Organization / Owner**: `light-cheng`
    - **Repository**: `DSH-Slate`
@@ -33,19 +33,19 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 
 ## awesome-dsh-plugin Submission
 
-Submitted via [awesome-dsh-plugin/awesome-dsh-plugin#17699](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699) (`data/plugins/light-cheng__DSH-Slate--plugin.yml`; automated `PR check` passed, waiting on the 24-hour `MIN_AGE_DAYS = 1` repository gate auto-rescan):
+Submitted via [awesome-dsh-plugin/awesome-dsh-plugin#17699](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699) (`data/plugins/light-cheng__DSH-Slate--plugin.yml`). The entry below is the text to use once 0.2.0 is released; until then the published entry still describes 0.1.2:
 
 ```yaml
 url: https://github.com/light-cheng/DSH-Slate/tree/main/plugin
 name: light-cheng/DSH-Slate
 category: workflow
 description:
-  en: "Workspace-isolated project progress panel in the DSH right sidebar: automatic session progress sync, shell-verified checks separating completion from acceptance, zero-token Git/session hints, bounded Quick Init, manual overrides with one-click restore, and native monochrome UI."
-  zh: "DSH 原生右侧栏项目进度面板：工作区状态严格隔离、日常会话主动同步进展、真实命令退出码核对验收、0 token Git/历史会话线索与一键快速初始化、手动覆盖保护及单色原生视觉。"
+  en: "Session status across your DSH workspaces, grouped by project: what needs you, what is running, what just finished. Right-sidebar Projects tab and a status-bar line; no model calls, no tools, nothing added to the prompt. Works with DSH-Strata and DSH-Mem0."
+  zh: "按项目归并查看本机各工作区的 DSH 会话状态：哪些需要你、哪些在运行、哪些刚完成。右侧栏「项目」Tab 与底部栏一行短句；不调用模型、不注册工具、不改提示词。可与 DSH-Strata、DSH-Mem0 联动。"
 icon: https://raw.githubusercontent.com/light-cheng/DSH-Slate/main/plugin/icon.png
 ```
 
 Notes verified against `dshmarket` and `awesome-dsh-plugin`:
 - Using `/tree/main/plugin` in `url` sets `subpath = "plugin"` (filename slug `light-cheng__DSH-Slate--plugin.yml`) so `dshmarket` resolves `plugin/package.json`, `plugin/screenshots.json`, and `repository.directory = "plugin"`.
-- `screenshots.json` is kept in sync at both repository root (`plugin/assets/screenshots/...`) and `plugin/screenshots.json` (`assets/screenshots/...`) with 6 verified PNGs (`<= MAX_SCREENSHOTS = 6`).
+- `screenshots.json` is kept in sync at both repository root (`plugin/assets/screenshots/...`) and `plugin/screenshots.json` (`assets/screenshots/...`) with 6 PNGs (`<= MAX_SCREENSHOTS = 6`), taken from a fresh `scripts/e2e-020.mjs` run.
 - Because npm publishing ships `@lightcheng/dsh-slate`, users can install directly via `dsh plugin --profile desktop add @lightcheng/dsh-slate` or from DSH Plugin Marketplace.

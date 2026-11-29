@@ -351,3 +351,15 @@ test('createShellPairer: M0 result shapes, LRU 200, session cleanup, evidence ve
   assert.equal(classifyExecution('ls', { status: 'passed' }), null);
   assert.deepEqual(classifyExecution('npm publish', { status: 'failed' }), { interesting: false });
 });
+
+test('M5: the host marker is the last [exit code: N]; an echoed look-alike cannot fake a failure', () => {
+  const masked = 'npm test 2>&1; echo "[exit code: $?]"';
+  // The command prints its own marker first; dsh-tool-bash appends the real one last.
+  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]\n[exit code: 0]', false, masked), { status: 'masked', exitCode: null });
+  assert.deepEqual(parseShellOutputStatus('✔ cart total\n[exit code: 0]\n[exit code: 0]', false, masked), { status: 'masked', exitCode: null });
+  // Plain commands are unchanged.
+  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]', false, 'npm test'), { status: 'failed', exitCode: 1 });
+  assert.deepEqual(parseShellOutputStatus('✔ ok\n[exit code: 0]', false, 'npm test'), { status: 'passed', exitCode: 0 });
+  // A real non-zero exit still counts even if an earlier line printed a zero marker.
+  assert.deepEqual(parseShellOutputStatus('note: [exit code: 0] seen in a log\n✖ fail\n[exit code: 2]', false, 'npm test'), { status: 'failed', exitCode: 2 });
+});

@@ -97,6 +97,8 @@ export function buildSnapshotBody(input) {
     const ratio = rec.ratio?.ratio;
     if (capabilities.strata && settings.showContextLevel && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
       entry.ratio = Math.round(ratio * 100) / 100;
+      // When the ratio was sampled (turn end or reconcile): the client shows it as "read {time}".
+      if (rec.ratio.at) entry.ratioAt = iso(rec.ratio.at);
     }
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };
@@ -107,6 +109,9 @@ export function buildSnapshotBody(input) {
   }
   sessions.sort((a, b) => (STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state]) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
 
+  for (const pid of input.extraProjectIds || []) {
+    if (typeof pid === 'string' && pid && !counts.has(pid)) counts.set(pid, { attention: 0, running: 0, done: 0 });
+  }
   const projects = [];
   for (const [projectId, c] of counts) {
     const meta = input.projects.get(projectId) || {};

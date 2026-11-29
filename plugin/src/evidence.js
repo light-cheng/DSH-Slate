@@ -471,8 +471,12 @@ export function hasMaskedExitCode(command) {
  * @returns {{ status: 'passed' | 'failed' | 'running' | 'masked', exitCode: number | null }}
  */
 export function parseShellOutputStatus(text, isError, command = '') {
-  const exitMatch = text.match(/\[exit code:\s*(-?\d+)\]/m);
-  const parsedExitCode = exitMatch ? Number(exitMatch[1]) : null;
+  // dsh-tool-bash appends its marker after the command's own output, so the host's
+  // marker is the LAST one. A command can print look-alike markers itself (for example
+  // `npm test; echo "[exit code: $?]"`); reading the first one made a masked command
+  // count as failed when its tests failed but never as passed after a fix (M5).
+  const exitMatches = [...text.matchAll(/\[exit code:\s*(-?\d+)\]/gm)];
+  const parsedExitCode = exitMatches.length ? Number(exitMatches[exitMatches.length - 1][1]) : null;
   if (isError) {
     return { status: 'failed', exitCode: parsedExitCode };
   }

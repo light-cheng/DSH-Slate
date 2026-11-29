@@ -24,11 +24,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadPlaywright } from './playwright-entry.mjs';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
 const DSH_BIN = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-const PLAYWRIGHT_ENTRY = '/Users/light/.npm/_npx/41b79885fbdb2a18/node_modules/playwright/index.mjs';
 const STRESS_PROFILE = 'slate-ui-stress';
 
 function resolveChromiumExecutable() {
@@ -226,6 +226,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     add(mk(currentId, p0, 'idle', 20_000, { title: 'Only idle sessions here' }));
   }
   if (!strata) for (const s of sessions) delete s.ratio;
+  for (const s of sessions) if (typeof s.ratio === 'number') s.ratioAt = iso(3 * 60_000);
   for (const s of sessions) {
     const p = projects.find((x) => x.projectId === s.projectId);
     if (['error', 'approval', 'question', 'failing', 'interrupted'].includes(s.state)) p.counts.attention++;
@@ -398,6 +399,8 @@ async function auditView(page, label, { view, currentId }) {
         l2Font: l2 ? parseFloat(getComputedStyle(l2).fontSize) : 0,
         ratio: wrap.querySelector('.sl-ratio')?.textContent || '',
         ratioTone: wrap.querySelector('.sl-ratio')?.getAttribute('data-tone') || '',
+        ratioTitle: wrap.querySelector('.sl-ratio')?.getAttribute('title') || '',
+        ratioAria: wrap.querySelector('.sl-ratio')?.getAttribute('aria-label') || '',
         ratioColor: wrap.querySelector('.sl-ratio') ? getComputedStyle(wrap.querySelector('.sl-ratio')).color : '',
         bar: getComputedStyle(wrap).borderLeftColor,
         attention: wrap.getAttribute('data-attention') || '',
@@ -409,10 +412,10 @@ async function auditView(page, label, { view, currentId }) {
       collapsed: sec.querySelector('.sl-sec-head')?.getAttribute('aria-expanded') === 'false',
     }));
     const probe = document.createElement('span');
-    probe.style.color = 'var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error))';
+    probe.style.color = 'var(--dsw-alias-state-error-primary)';
     root.appendChild(probe);
     const errorColor = getComputedStyle(probe).color;
-    probe.style.color = 'var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning))';
+    probe.style.color = 'var(--dsw-alias-state-warn-primary)';
     const warnColor = getComputedStyle(probe).color;
     probe.remove();
     return {
@@ -463,6 +466,9 @@ async function auditView(page, label, { view, currentId }) {
     if (row.ratio) {
       assert.match(row.ratio, /^\d{2,3}%$/, `[${label}] level must be a bare number`);
       assert.equal(row.ratioColor, row.ratioTone === 'error' ? r.errorColor : r.warnColor, `[${label}] level colour`);
+      // §4.6 / AC-13: hover and aria text name the number and when it was read.
+      assert.match(row.ratioTitle, /^(?:上下文已用 \d{2,3}%（.+读取）|Context \d{2,3}% \(read .+\))$/, `[${label}] level title ${row.ratioTitle}`);
+      assert.equal(row.ratioAria, row.ratioTitle, `[${label}] level aria-label`);
     }
     if (row.attention) assert.equal(row.bar, row.attention === 'error' ? r.errorColor : r.warnColor, `[${label}] 2px bar colour for ${row.id}`);
   }
@@ -512,7 +518,7 @@ async function main() {
     web = await startWebServer({ dshHome, cwd: ws });
     assert.deepEqual(web.warnings, [], `host activation warnings: ${web.warnings.join('\n')}`);
 
-    const { chromium } = await import(pathToFileURL(PLAYWRIGHT_ENTRY).href);
+    const { chromium } = await loadPlaywright();
     const executablePath = resolveChromiumExecutable();
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
 
@@ -542,6 +548,8 @@ async function main() {
           else if (endpoint === 'getEvidenceOutput') value = evidenceOutput();
           else if (endpoint === 'refresh') value = { accepted: true };
           else if (endpoint === 'setGoal' || endpoint === 'clearGoal') value = {};
+          else if (endpoint === 'presence') value = {};
+          else if (endpoint === 'resolveProject') value = { projectId: rpc.resolveProjectId || '' };
           else if (endpoint === 'dispatchFix') value = { sessionId: rpc.currentId };
           else if (endpoint === 'dispatchSession') value = { sessionId: rpc.currentId, reused: true };
           else return route.fulfill({ json: { ok: false, error: { code: 'slate/unknown-endpoint', message: endpoint } } });
@@ -712,7 +720,7 @@ async function main() {
         await goalInput.press('Enter');
         await root.locator('.sl-goal-btn').waitFor({ state: 'visible', timeout: 5000 });
         const setCall = rpc.calls.find((c) => c.endpoint === 'setGoal');
-        assert.deepEqual(setCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, expectedRevision: 3, text: '新目标：侧栏 UI 验收', criteria: ['npm run verify 全绿', 'AC-11 至 AC-15 全部通过'] });
+        assert.deepEqual(setCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, revision: 3, text: '新目标：侧栏 UI 验收', criteria: ['npm run verify 全绿', 'AC-11 至 AC-15 全部通过'] });
         assert.equal(await root.locator('.sl-goal-btn').textContent(), '新目标：侧栏 UI 验收', 'saved goal shows at once');
         rpc.mode.setGoal = 'slate/conflict';
         await root.locator('.sl-goal-btn').click();

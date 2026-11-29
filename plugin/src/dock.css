@@ -11,7 +11,7 @@ body[data-ds-dark-theme] .slate-glyph.is-success { color: #7dd3fc; filter: drop-
 body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; }
 .slate-glyph.is-success { animation: slate-flash 1.2s ease-out 1; }
 .slate-glyph.is-running .slate-pulse { animation: slate-pulse 2.4s ease-in-out infinite; }
-.slate-glyph.is-unavailable { color: var(--dsw-alias-label-quaternary); }
+.slate-glyph.is-unavailable { color: var(--dsw-alias-label-dimmed); }
 .slate-dock-text { overflow: hidden; text-overflow: ellipsis; animation: slate-fade .25s ease; }
 @keyframes slate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
 @keyframes slate-flash { 0% { opacity: .35; } 35% { opacity: 1; } 60% { opacity: .55; } 100% { opacity: 1; } }
@@ -70,4 +70,4 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; }
 .slate-secondary { background: transparent; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l2); }
 .slate-primary:disabled, .slate-secondary:disabled { opacity: .5; cursor: default; }
 .slate-ok { color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.slate-error { color: var(--dsw-alias-state-error); font-size: 12px; margin: 0; }
+.slate-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; margin: 0; }

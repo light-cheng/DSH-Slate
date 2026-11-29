@@ -1,0 +1,638 @@
+{
+  "meta": {
+    "model": "workbuddy/deepseek-v4.1-flash",
+    "host": "DSH 0.2.2-rc.5",
+    "startedAt": "2026-11-28T18:31:56.945Z",
+    "profileHashesBefore": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "packages": {
+      "slate": "lightcheng-dsh-slate-0.2.0.tgz",
+      "strata": "lightcheng-dsh-strata-0.5.1.tgz",
+      "mem0": "dsh-mem0-0.4.1.tgz"
+    },
+    "siblingHeads": {
+      "strata": "741acd4",
+      "mem0": "6b9d5bf"
+    },
+    "activationWarnings": false,
+    "slateErrors": [],
+    "mockMem0Log": {
+      "requests": 13,
+      "memories": 12
+    },
+    "runRemoved": true,
+    "profileHashesAfter": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "realProfilesUnchanged": true,
+    "finishedAt": "2026-11-28T18:34:16.371Z",
+    "composition": {
+      "T2,T5,T10(otherRun)": "2026-11-28T18:24:12.576Z",
+      "T3,T8,shots": "2026-11-28T18:28:22.358Z",
+      "T1,T9,T10": "2026-11-28T18:31:56.945Z",
+      "T4": "2026-11-28T18:37:21.076Z",
+      "T1": "2026-11-29T02:06:40.605Z",
+      "T9,T10": "2026-11-29T02:12:10.706Z",
+      "T9 (masked, first two requests)": "2026-11-29T02:23:43.227Z"
+    },
+    "profileHashesAfterAllRuns": {
+      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    }
+  },
+  "results": {
+    "T2": {
+      "status": "PASS",
+      "detail": "fold tier 1 \"automatic digest (3 messages)\" → detail folds 3; summary found in Slate storage 0, in snapshot/detail false",
+      "evidence": {
+        "turns": [
+          {
+            "turn": 1,
+            "folds": 3
+          }
+        ],
+        "detailFolds": [
+          {
+            "tier": 1,
+            "topic": "automatic digest (2 messages)",
+            "at": "2026-11-28T18:25:45.139Z"
+          },
+          {
+            "tier": 1,
+            "topic": "automatic digest (16 messages)",
+            "at": "2026-11-28T18:25:45.131Z"
+          },
+          {
+            "tier": 1,
+            "topic": "automatic digest (3 messages)",
+            "at": "2026-11-28T18:25:45.119Z"
+          }
+        ],
+        "fold": {
+          "tier": 1,
+          "topic": "automatic digest (3 messages)",
+          "summaryChars": 341
+        },
+        "summaryInSlateStorage": 0,
+        "summaryInSnapshotOrDetail": false,
+        "needles": 5
+      }
+    },
+    "T5": {
+      "status": "PASS",
+      "detail": "mem0Context false, background 0, save-to-memory items 0, placeholders 0, console errors 0",
+      "evidence": {
+        "capabilities": {
+          "strata": true,
+          "mem0Context": false,
+          "mem0Milestone": false,
+          "coldHistory": true,
+          "dispatch": true
+        },
+        "backgroundBlock": 0,
+        "saveToMemory": [],
+        "menuItems": [],
+        "placeholders": 0,
+        "consoleErrors": 0,
+        "consoleErrorsSample": [],
+        "mentionsBackground": false
+      }
+    },
+    "T3": {
+      "status": "PASS",
+      "detail": "two worktrees → one project true \"trio-shared\"; Mem0 chip \"trio-shared\" / \"trio-shared\"",
+      "evidence": {
+        "sameProject": true,
+        "projectName": "trio-shared",
+        "projectsNamedLikeRepo": 1,
+        "chipA": {
+          "aria": "Mem0 memory partition: project trio-shared",
+          "text": "Project"
+        },
+        "chipB": {
+          "aria": "Mem0 memory partition: project trio-shared",
+          "text": "Project"
+        },
+        "chipNameA": "trio-shared",
+        "chipNameB": "trio-shared"
+      }
+    },
+    "T8": {
+      "status": "PASS",
+      "detail": "composer 560 px, order Mem0 → Strata → Slate true, one row true, Slate \"待命\" 22 px ≤ 12 汉字 132 px",
+      "evidence": {
+        "mem0": {
+          "left": 296,
+          "right": 382.984375,
+          "top": 876,
+          "bottom": 894,
+          "width": 86.984375
+        },
+        "strata": {
+          "left": 394.984375,
+          "right": 481.359375,
+          "top": 876,
+          "bottom": 894,
+          "width": 86.375
+        },
+        "slate": {
+          "left": 493.359375,
+          "right": 542.359375,
+          "top": 876,
+          "bottom": 894,
+          "width": 49
+        },
+        "composer": 560,
+        "slateText": "待命",
+        "slateTextWidth": 22,
+        "cjk12": 132,
+        "viewport": 1299
+      }
+    },
+    "T1": {
+      "status": "PASS",
+      "detail": "observer window saw 67% warning → 81% error → 68% warning; error colour at turn end yes; same-moment readings Slate 67% vs Strata 67.2%, Slate 68% vs Strata 67.8%; tooltip “上下文已用 n%（…读取）” true; own row shows none",
+      "evidence": {
+        "turns": [
+          {
+            "turn": 1,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 2,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 3,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 4,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 5,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 6,
+            "state": "done",
+            "ratio": null
+          },
+          {
+            "turn": 7,
+            "state": "done",
+            "ratio": 0.67
+          },
+          {
+            "turn": 8,
+            "state": "done",
+            "ratio": 0.81
+          }
+        ],
+        "warning": {
+          "slatePct": 67,
+          "shownText": "67%",
+          "tone": "warning",
+          "strataPct": 67.2,
+          "strataCard": "Strata · Session savings\n~2.2K saved this session (tidied 5×)\nLast: 10:07 turned an older tool output into a card, freeing ~4.4K\nNow: the context is about 67.2% full (26.9K / 40.0K)\nNext: at about 82.",
+          "shownOnOtherSession": 1,
+          "shownOnOwnRow": 0
+        },
+        "error": {
+          "slatePct": 81,
+          "shownText": "68%",
+          "tone": "warning",
+          "strataPct": 67.8,
+          "strataCard": "Strata · Session savings\n~4.4K saved this session (tidied 6×)\nLast: 10:07 cleared outdated runtime context, freeing ~5.2K\nNow: the context is about 67.8% full (27.1K / 40.0K)\nNext: at about 82.2% it t",
+          "shownOnOtherSession": 1,
+          "shownOnOwnRow": 0
+        },
+        "observerLevels": [
+          {
+            "tone": "warning",
+            "text": "67%",
+            "title": "上下文已用 67%（刚刚读取）",
+            "at": 1795918045971
+          },
+          {
+            "tone": "error",
+            "text": "81%",
+            "title": "上下文已用 81%（刚刚读取）",
+            "at": 1795918053870
+          },
+          {
+            "tone": "warning",
+            "text": "68%",
+            "title": "上下文已用 68%（刚刚读取）",
+            "at": 1795918056270
+          }
+        ],
+        "errorSeenInUi": {
+          "tone": "error",
+          "text": "81%",
+          "title": "上下文已用 81%（刚刚读取）",
+          "at": 1795918053870
+        }
+      }
+    },
+    "T9": {
+      "status": "PASS",
+      "detail": "first 2 agent requests, host time stamps and web URL port masked: #1 identical (49379 B, 2 masks), #2 identical (49478 B, 2 masks)",
+      "evidence": {
+        "requests": [
+          3,
+          3
+        ],
+        "compared": 2,
+        "masked": [
+          "host time stamps (ISO date-time, optional [zone])",
+          "port of the host web URL (127.0.0.1 / localhost)"
+        ],
+        "port": "same fixed port for both runs",
+        "perRequest": [
+          {
+            "i": 0,
+            "same": true,
+            "maskedBytes": [
+              49379,
+              49379
+            ],
+            "masks": [
+              2,
+              2
+            ],
+            "rawSame": false,
+            "diff": []
+          },
+          {
+            "i": 1,
+            "same": true,
+            "maskedBytes": [
+              49478,
+              49478
+            ],
+            "masks": [
+              2,
+              2
+            ],
+            "rawSame": false,
+            "diff": []
+          }
+        ]
+      },
+      "note": "Ruling 2026-11-29: mask host time stamps and the host web URL port, compare the first two agent requests byte for byte. Unmasked, the bodies differed only in the host time stamp.",
+      "previousStrictRun": {
+        "status": "FAIL",
+        "detail": "3 / 3 agent requests (without / with Slate), whole bodies: #1 differs, #2 differs, #3 differs"
+      }
+    },
+    "T10": {
+      "status": "PASS",
+      "detail": "submit → request leaves host, median 65 → 62 ms (-3 ms, n=72/72); event-loop delay p99 5.720000000000001 → 4.57 ms (max 37.28 ms) over 77 s",
+      "evidence": {
+        "without": {
+          "hostLag": [
+            66,
+            70,
+            72,
+            55,
+            67,
+            70,
+            79,
+            81,
+            83,
+            66,
+            69,
+            78,
+            76,
+            85,
+            91,
+            58,
+            65,
+            67,
+            54,
+            57,
+            58,
+            56,
+            58,
+            61,
+            61,
+            64,
+            71,
+            51,
+            58,
+            64,
+            54,
+            59,
+            61,
+            67,
+            68,
+            70,
+            64,
+            67,
+            68,
+            52,
+            70,
+            71,
+            60,
+            65,
+            67,
+            77,
+            80,
+            83,
+            64,
+            65,
+            69,
+            60,
+            64,
+            67,
+            54,
+            58,
+            59,
+            60,
+            63,
+            68,
+            43,
+            46,
+            47,
+            74,
+            78,
+            79,
+            52,
+            54,
+            59,
+            61,
+            67,
+            69
+          ],
+          "loops": [
+            {
+              "p50": 1.0500000000000007,
+              "p99": 5.720000000000001,
+              "max": 22.08,
+              "raw": {
+                "p50": 11.05,
+                "p99": 15.72
+              },
+              "count": 2002
+            },
+            {
+              "p50": 1.0600000000000005,
+              "p99": 3.8900000000000006,
+              "max": 16.54,
+              "raw": {
+                "p50": 11.06,
+                "p99": 13.89
+              },
+              "count": 2148
+            },
+            {
+              "p50": 1.0600000000000005,
+              "p99": 4.970000000000001,
+              "max": 27.979999999999997,
+              "raw": {
+                "p50": 11.06,
+                "p99": 14.97
+              },
+              "count": 2220
+            }
+          ],
+          "runs": [
+            {
+              "median": 67,
+              "loop": {
+                "p50": 1.0500000000000007,
+                "p99": 5.720000000000001,
+                "max": 22.08,
+                "raw": {
+                  "p50": 11.05,
+                  "p99": 15.72
+                },
+                "count": 2002
+              }
+            },
+            {
+              "median": 66,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 3.8900000000000006,
+                "max": 16.54,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 13.89
+                },
+                "count": 2148
+              }
+            },
+            {
+              "median": 62,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 4.970000000000001,
+                "max": 27.979999999999997,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 14.97
+                },
+                "count": 2220
+              }
+            }
+          ],
+          "hostLagMedian": 65,
+          "loop": {
+            "p99": 5.720000000000001,
+            "max": 27.979999999999997
+          }
+        },
+        "with": {
+          "hostLag": [
+            62,
+            69,
+            71,
+            85,
+            91,
+            94,
+            54,
+            58,
+            59,
+            69,
+            71,
+            72,
+            73,
+            78,
+            81,
+            54,
+            55,
+            60,
+            58,
+            63,
+            66,
+            57,
+            58,
+            64,
+            55,
+            59,
+            60,
+            55,
+            56,
+            58,
+            56,
+            62,
+            66,
+            72,
+            80,
+            83,
+            60,
+            63,
+            64,
+            65,
+            67,
+            68,
+            54,
+            56,
+            60,
+            62,
+            64,
+            65,
+            63,
+            65,
+            66,
+            44,
+            47,
+            49,
+            48,
+            55,
+            59,
+            55,
+            56,
+            59,
+            74,
+            75,
+            76,
+            70,
+            73,
+            76,
+            56,
+            58,
+            61,
+            55,
+            61,
+            63
+          ],
+          "loops": [
+            {
+              "p50": 1.0600000000000005,
+              "p99": 4.57,
+              "max": 37.28,
+              "raw": {
+                "p50": 11.06,
+                "p99": 14.57
+              },
+              "count": 2072
+            },
+            {
+              "p50": 1.0500000000000007,
+              "p99": 4.199999999999999,
+              "max": 13.690000000000001,
+              "raw": {
+                "p50": 11.05,
+                "p99": 14.2
+              },
+              "count": 2153
+            },
+            {
+              "p50": 1.0600000000000005,
+              "p99": 4.48,
+              "max": 12.350000000000001,
+              "raw": {
+                "p50": 11.06,
+                "p99": 14.48
+              },
+              "count": 2093
+            }
+          ],
+          "runs": [
+            {
+              "median": 65,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 4.57,
+                "max": 37.28,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 14.57
+                },
+                "count": 2072
+              }
+            },
+            {
+              "median": 62,
+              "loop": {
+                "p50": 1.0500000000000007,
+                "p99": 4.199999999999999,
+                "max": 13.690000000000001,
+                "raw": {
+                  "p50": 11.05,
+                  "p99": 14.2
+                },
+                "count": 2153
+              }
+            },
+            {
+              "median": 60,
+              "loop": {
+                "p50": 1.0600000000000005,
+                "p99": 4.48,
+                "max": 12.350000000000001,
+                "raw": {
+                  "p50": 11.06,
+                  "p99": 14.48
+                },
+                "count": 2093
+              }
+            }
+          ],
+          "hostLagMedian": 62,
+          "loop": {
+            "p99": 4.57,
+            "max": 37.28
+          },
+          "loopWindowMs": 77472
+        },
+        "note": "Upstream time to first token is recorded for reference only (not judged)."
+      },
+      "earlierSingleRuns": {
+        "first": "-8 ms",
+        "second": "+5.5 ms (event-loop p99 4.2 ms)"
+      }
+    },
+    "T4": {
+      "status": "PASS",
+      "detail": "home → unassigned, default-workspace → unassigned; Mem0 chip global true / true",
+      "evidence": {
+        "defaultWorkspacePath": "~/Documents/deepseek-harness/default-workspace",
+        "defaultWorkspaceIsHosts": true,
+        "homeKind": "unassigned",
+        "defaultKind": "unassigned",
+        "chipA": {
+          "aria": "Mem0 memory partition: global",
+          "text": "Global"
+        },
+        "chipB": {
+          "aria": "Mem0 memory partition: global",
+          "text": "Global"
+        }
+      },
+      "note": "Run with LIVE_RUN_ROOT=/private/tmp/... : the temporary HOME must be outside any git checkout and free of symlinks (see /tmp -> /private/tmp note)."
+    }
+  }
+}

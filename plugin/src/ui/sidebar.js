@@ -177,7 +177,7 @@ function SbGoal({ t, project, goal, callRpc, onSaved }) {
     if (saving) return;
     const next = sbNormalizeGoalInput(forceClear ? '' : text, forceClear ? '' : criteriaText);
     const payload = { projectId: project.projectId };
-    if (Number.isInteger(project.revision)) payload.expectedRevision = project.revision;
+    if (Number.isInteger(project.revision)) payload.revision = project.revision;
     setSaving(true);
     setError('');
     try {
@@ -601,7 +601,7 @@ function SbRow({ t, session, project, showProject, ctx }) {
   const branch = sbBranch(session);
   const time = sbFormatTime(t, session.lastActivityAt || session.stateAt, rowNow);
   const stateLabel = t(`sidebar.state.${session.state}`);
-  const title = typeof session.title === 'string' && session.title.trim() ? session.title.trim() : session.id;
+  const title = sbSessionTitle(t, session);
   const projectName = showProject && project ? (project.kind === SB_UNASSIGNED_KIND ? t('sidebar.project.unassigned') : project.name || '') : '';
   const canSave = sbCanSaveToMemory(session, project, { settings, capabilities });
 
@@ -649,8 +649,8 @@ function SbRow({ t, session, project, showProject, ctx }) {
               {
                 className: 'sl-ratio',
                 'data-tone': ratio.tone,
-                title: t('sidebar.ratio.title', { n: ratio.pct }),
-                'aria-label': t('sidebar.ratio.title', { n: ratio.pct }),
+                title: sbRatioLabel(t, ratio, rowNow),
+                'aria-label': sbRatioLabel(t, ratio, rowNow),
               },
               `${ratio.pct}%`
             )
@@ -745,7 +745,7 @@ function SbSection({ id, title, collapsible, collapsed, onToggle, children }) {
 function SbCurrentView({ t, snapshot, ctx, goalOverride, onGoalSaved, collapsed, toggleCollapsed }) {
   const [showAll, setShowAll] = sbUseState(false);
   const projects = sbUseMemo(() => sbProjectsById(snapshot), [snapshot]);
-  const v = sbUseMemo(() => sbCurrentView(snapshot, ctx.currentSessionId), [snapshot, ctx.currentSessionId]);
+  const v = sbUseMemo(() => sbCurrentView(snapshot, ctx.currentSessionId, ctx.resolvedProjectId), [snapshot, ctx.currentSessionId, ctx.resolvedProjectId]);
 
   if (!v.projectId) return h('div', { className: 'sl-empty' }, t('sidebar.empty.noProject'));
 
@@ -863,6 +863,32 @@ function SlateSidebar(props) {
   const releaseTimer = sbUseRef(null);
   const bodyRef = sbUseRef(null);
   latestRef.current = feedState.snapshot;
+
+  // §4.2: "This project" follows the mounted session's working directory. A blank draft
+  // is filtered out of the snapshot (§2.5.3), so ask the Host once per session id.
+  const [resolved, setResolved] = sbUseState({ sessionId: '', projectId: '' });
+  const mountedListed = Boolean(
+    currentSessionId && Array.isArray(feedState.snapshot?.sessions) && feedState.snapshot.sessions.some((s) => s && s.id === currentSessionId)
+  );
+  const hasSnapshot = Boolean(feedState.snapshot);
+  sbUseEffect(() => {
+    if (!currentSessionId || mountedListed || !hasSnapshot || resolved.sessionId === currentSessionId) return undefined;
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => callRpc('resolveProject', { sessionId: currentSessionId }))
+      .then(
+        (value) => {
+          if (!cancelled) setResolved({ sessionId: currentSessionId, projectId: typeof value?.projectId === 'string' ? value.projectId : '' });
+        },
+        () => {
+          if (!cancelled) setResolved({ sessionId: currentSessionId, projectId: '' });
+        }
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSessionId, mountedListed, hasSnapshot, resolved.sessionId, callRpc]);
+  const resolvedProjectId = resolved.sessionId === currentSessionId ? resolved.projectId : '';
 
   // Follow the feed unless frozen. Nothing shown yet means nothing to hold still.
   const shownRef = sbUseRef(shown);
@@ -983,7 +1009,7 @@ function SlateSidebar(props) {
     setRefreshing(true);
     setRefreshFailed(false);
     try {
-      await callRpc('refresh', {});
+      await callRpc('refresh', feed?.clientId ? { clientId: feed.clientId } : {});
       if (feed && typeof feed.refreshNow === 'function') await feed.refreshNow();
     } catch {
       setRefreshFailed(true);
@@ -1027,6 +1053,7 @@ function SlateSidebar(props) {
     notice,
     rowNow,
     currentSessionId,
+    resolvedProjectId,
     settings: snapshot?.settings || {},
     capabilities: snapshot?.capabilities || {},
     now: rowNow,

@@ -13,6 +13,9 @@
 
 import { exportLegacy, listLegacy } from './legacy.js';
 import { DEFAULT_SETTINGS } from './settings.js';
+import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
+import { isMachineSession } from './state-machine.js';
+import { sessionWorkingDirectory } from './vendor/project-scope.js';
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
 export const SSE_PATH = '/api/dsh-slate/events';
@@ -237,6 +240,8 @@ export function registerRpc(connCtx, deps) {
 
 export const REFRESH_MIN_INTERVAL_MS = 3000;
 export const BRIEF_MAX_CHARS = 2000;
+export const MOUNTED_PROJECTS_MAX = 32;
+export const MOUNTED_PROJECT_TTL_MS = 30 * 60 * 1000;
 
 function rpcError(code, message) {
   const err = new Error(message);
@@ -292,7 +297,7 @@ export function createEngineEndpoints(engine) {
         break;
       }
     }
-    if (!seen) throw rpcError('slate/invalid-project', 'Unknown project');
+    if (!seen && !engine.mountedProjects?.has(projectId)) throw rpcError('slate/invalid-project', 'Unknown project');
     return engine.projects.get(projectId) || { name: '', kind: 'cwd', goal: null, revision: 0 };
   }
 
@@ -386,6 +391,64 @@ export function createEngineEndpoints(engine) {
       const rec = requireSession(payload.sessionId);
       const ev = findEvidence(rec, payload.evidenceId);
       return outputOf(rec, ev);
+    },
+
+    /**
+     * M5 (SPEC §4.2): the project of the session a sidebar is mounted in, including a
+     * blank draft that the snapshot filters out (§2.5.3). The client passes only the
+     * session id; the Host finds the cwd (live session → session/list → workspace
+     * registry). The project stays listed in the snapshot while it is mounted.
+     */
+    async resolveProject(payload) {
+      const sessionId = payload.sessionId;
+      if (typeof sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,200}$/.test(sessionId)) {
+        throw rpcError('slate/invalid-params', 'sessionId is required');
+      }
+      // Controlled exception to "ids must be in the index" (§5.1): only a session that is
+      // live in this process may be resolved, so a blank draft gets its project while a
+      // guessed or foreign id cannot. Subagent, machine-maintained, archived and unknown
+      // sessions are refused. Only { projectId, name, kind } is returned.
+      const notFound = () => rpcError('slate/session-not-found', 'Unknown session');
+      const live = getLiveSession(engine.ctx, sessionId);
+      if (!live || !engine.identity) throw notFound();
+      if (archivedSessionIds(engine.ctx).has(sessionId)) throw notFound();
+      const rec = engine.index.get(sessionId);
+      if (rec?.hidden) throw notFound();
+      const item = (await listHostSessions(engine.ctx, { timeoutMs: 4000 })).get(sessionId);
+      const header = live.header && typeof live.header === 'object' ? live.header : {};
+      if (item?.origin === 'subagent' || header.origin === 'subagent' || item?.parentSessionId || header.parentSessionId) throw notFound();
+      const title = item?.projections?.values?.title || rec?.listTitle || rec?.eventTitle || '';
+      if (isMachineSession({ title: typeof title === 'string' ? title : '', firstUserText: rec?.firstUserText || null })) throw notFound();
+      let cwd = '';
+      try {
+        cwd = sessionWorkingDirectory(live, engine.ctx.get?.('workingDirectory')) || '';
+      } catch {
+        cwd = '';
+      }
+      if (!cwd && typeof item?.cwd === 'string') cwd = item.cwd;
+      if (!cwd) throw notFound();
+      const id = await engine.identity.resolveCwd(cwd);
+      if (!id?.projectId) throw notFound();
+      const projectId = id.projectId;
+      if (!engine.projects.has(projectId) && /^p[0-9a-f]{16}$/.test(projectId)) {
+        let state = null;
+        try {
+          state = await engine.store.readProject(projectId);
+        } catch {
+          state = null;
+        }
+        engine.projects.set(projectId, { name: id.name || state?.name || '', kind: id.kind || state?.kind || 'cwd', goal: state?.goal || null, revision: state?.revision ?? 0 });
+      }
+      if (engine.mountedProjects) {
+        engine.mountedProjects.delete(projectId);
+        engine.mountedProjects.set(projectId, now());
+        while (engine.mountedProjects.size > MOUNTED_PROJECTS_MAX) engine.mountedProjects.delete(engine.mountedProjects.keys().next().value);
+      }
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      const unassigned = projectId === 'unassigned';
+      const meta = engine.projects.get(projectId) || {};
+      return { projectId, name: unassigned ? '' : String(meta.name || id.name || ''), kind: unassigned ? 'unassigned' : String(meta.kind || id.kind || 'cwd') };
     },
 
     async refresh(payload) {
