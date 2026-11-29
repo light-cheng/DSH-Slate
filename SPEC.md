@@ -585,7 +585,7 @@ ${DSH_HOME}/storages/dsh-slate/
 
 1. **短**：每条提醒 ≤ 120 token。有 Strata 时用 `strataBudget.countTokens`，否则按 `ceil(字符数 / 3)` 保守估算；超长时先截断文件列表与命令，再截断事实句，从不截掉开头的声明。
 2. **自报身份**：正文第一行固定为 `【Slate 自动提醒，不是用户发的】` / `[Slate auto-reminder, not from the user]`；`source.summary` 为 `Slate · <种类名>`，对话里显示为折叠行。
-3. **只说事实，加一句建议**：说清观察到的事实（哪条命令、什么时候、哪个文件、哪个会话），再给一句可选的建议。不下命令，不要求删除、回滚或推送，不提 Slate 的内部术语。
+3. **只说事实，加一句建议**：说清观察到的事实（哪条命令、什么时候、哪个文件、哪个会话），再给一句可选的建议。不下命令，不要求删除、回滚或推送，不提 Slate 的内部术语。**不写偏好**：不出现「用户希望 / 总是 / 以后都」一类可能被记忆插件抽成用户偏好的句式（§3.6.1 M1）。
 4. **同一原因只提醒一次**：原因 = `(会话, 种类, 键)`。同一原因在下一个判定时机仍成立（未回应）才再提醒；两次之间至少隔一个判定时机且至少 2 步。
 5. **有上限**：同一原因最多提醒 `maxReminders` 次（克制 / 标准 2 次，积极 3 次，自定义 1–3 次）。
 6. **升级**：到上限后的下一个判定时机原因仍成立，就给会话设 `escalated` 标记（§2.7.1），提醒记录写「提醒未回应（N 次）→ 已升级给你」，Dock 驻留一次完整句（§4.8）。升级之后不再给这个原因发提醒。
@@ -594,7 +594,7 @@ ${DSH_HOME}/storages/dsh-slate/
 9. **每步最多一条插件提醒**：
    - Slate 自己每步最多一条：同时成立的多个原因按优先级 **验证缺口 > 验证过期 > 回归哨兵 > 原地打转 > 冲突预警 > 接力提醒 > 清单对账** 取第一个，其余留在待发队列，下一步再看。
    - 避让 Strata：Slate 用 prepend 的 `agent/pre-step` 监听器先 `await next()`；结果里已有其他插件的 `notice`（`source.kind === 'strata' && form === 'notice'`，P26）时，本步不追加，改用 `inject()` 顺延到下一步。Strata 不用改。
-   - Mem0 当前不在步内追加 `notice`（以 Mem0 主控确认为准，§3.6）。
+   - Mem0 当前不在步内追加 `notice`（以 Mem0 主控确认为准，§3.6.1 M3）。
 10. **失效清理**：排队中的提醒在被领取前原因已解除的，Slate 在自己的 pre-step 监听器里把它从本步 `messages` 中移除（按探针，inbox 中的项由 pre-step 领取进 `messages`；实现时以单元与实机测试确认），记录为「已失效」。
 
 #### 2.11.3 提醒强度
@@ -874,9 +874,22 @@ ctx.emit('slate/milestone-accepted', {
 | `mem0Context` v1 | 消费 | — | 实现（Mem0 仓库独立 PR） |
 | `slate/milestone-accepted` | 发出 | — | 监听并写入（配置键 `captureSlateMilestones`） |
 | 联合测试 T1–T10 | 牵头 | 提供测试 profile 配置 | 提供 mock 后端与测试 user id |
-| 待 Mem0 确认 | — | — | ① `projectBackground` 的内存镜像方案；② `captureSlateMilestones` 默认值；③ 写入时是否做抽取；④（新方向）Mem0 是否会在步内追加 `notice`，「每步最多一条插件提醒」是否需要 Mem0 配合 |
 | `strataBudget` v2 `lines(session)`（新方向） | 消费；没有时隐藏接力提醒 | 实现（Strata 仓库独立 PR，只增不改 v1） | — |
-| 待 Strata 确认（新方向） | — | ① v2 接口形态（§3.2.1）；② 交接线取哪一条、提前多少；③ Strata 的 `notice` 特征 `source.kind === 'strata' && form === 'notice'` 作为稳定约定 | — |
+| 待 Strata 确认 | — | S1 v2 `lines()` 与交接线；S2 `strata/notice` 标记稳定；S3 Slate 的 notice 在 Strata 里怎么算 | — |
+| 待 Mem0 确认 | — | — | M1 自动记忆不收录 notice；M2 原有三项（内存镜像、`captureSlateMilestones` 默认值、是否抽取）；M3 是否在步内追加 notice |
+
+#### 3.6.1 需要对方配合的事项与退路
+
+编号与 Slate 主控的汇总清单一致（S1–S3 给 Strata，M1–M3 给 Mem0）。「确定需要」= Slate 设计已依赖；「待确认」= 只需对方回答，可能不用改。
+
+| 编号 | 对方 | 事项 | 性质 | 没配合时 Slate 怎么退 |
+|---|---|---|---|---|
+| S1 | Strata | `strataBudget` 只新增每会话折叠线读取 `lines(session)`，版本升为 2，v1 的 `pressure` / `allowance` / `countTokens` 不变（提案见 §3.2.1）。一并请 Strata 定：接力提醒以哪条线为准（`autoFoldPct` 还是 `autoFoldForcePct`，或 `forcePct`）、提前多少发 | 确定需要 | 没有 `lines` 时**接力提醒整项隐藏、不可开启**（设置页、档说明、自定义里都不出现），其他 6 种提醒不受影响；不读 Strata 内部接口（X20） |
+| S2 | Strata | 确认 `source.kind === 'strata' && form === 'notice'` 这个标记的名字与出现位置保持稳定，要改时先告诉 Slate 主控。Strata 不用改代码 | 待确认 | 标记变了、认不出时，改用兜底：扫描本步已写出的 `user/message` 事件里非 `dsh-slate` 的 `notice`（P26）；T12 / X21 负责发现回归 |
+| S3 | Strata | 确认 Strata 把 Slate 的 notice（`source.kind: 'dsh-slate'`、`form: 'notice'`）和自己的提醒一样对待：不算用户输入，折叠和摘录时照同样方式处理（`DSH-Strata/lib/layout.js:62`）。如需 Slate 加前缀或字段才能识别，请给出格式 | 待确认 | Slate 的提醒本身已自报身份（第一行固定声明）、≤ 120 token、只写事实，即使被当成用户输入折进摘要，误导与开销都有限；Strata 给出识别格式后 Slate 照加（`source` 可扩展字段，不改正文） |
+| M1 | Mem0 | 自动记忆不要把 notice 消息（Strata 的和 Slate 的）当成用户的话抽成记忆。`DSH-Mem0/lib/capture-filter.js` 写着「用户自己的话总是送去抽取」，需确认；如果会抽，需要 Mem0 跳过 `form === 'notice'` 的消息 | 待确认，可能需要改 | Slate 提醒正文**只写事实、不写偏好**（不出现「用户希望 / 总是 / 以后都」一类可被抽成偏好的句式），第一行声明不是用户发的，降低被误抽的危害；M8 的文案测试（`remind-text.test`）检查这条 |
+| M2 | Mem0 | 原有三项：① `projectBackground` 的内存镜像方案；② `captureSlateMilestones` 默认值；③ 写入时是否做抽取 | 待确认（之前就挂着） | Phase 2 不开：项目背景与「存入记忆」按 §3.4 整块隐藏，Phase 1 照常 |
+| M3 | Mem0 | Mem0 是否会在一步之内追加 notice（例如召回结果、失败提醒）；会的话请给出标记（`source.kind` / `form`），Slate 一起避让 | 待确认 | 目前只避让 Strata 的 `notice`；若 Mem0 也在步内追加，某一步可能出现 Mem0 + Slate 两条，直到拿到标记后加入避让名单；S2 的兜底扫描对任何非 `dsh-slate` 的 `notice` 都生效，可先顶上 |
 
 ---
 
@@ -1614,7 +1627,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | `test/remind-engine.test.mjs`（新方向） | §2.11.1 七种提醒的触发与不触发、回应判定、代码 / 文档文件区分、原地打转与宿主重复提醒的边界、冲突预警的时间窗与来源限制、需介入状态下暂停 |
 | `test/remind-causes.test.mjs`（新方向） | 原因去重、再提醒间隔、上限、升级与解除、优先级取舍（每步一条）、失效清理 |
 | `test/remind-deliver.test.mjs`（新方向） | 4 档与自定义的投递矩阵；prepend 顺序下看到 Strata `notice` 时顺延；`inject` / `followup` / 唤醒预算；绝不调用 `steer` 与 `send(…'next-turn'…)`；`agent/created` 补发；持久队列的读写与损坏恢复 |
-| `test/remind-text.test.mjs`（新方向） | 全部模板 × 中英 × 最长占位：≤ 120 token（`countTokens` 与回退估算两种）、固定声明、无绝对路径、脱敏 |
+| `test/remind-text.test.mjs`（新方向） | 全部模板 × 中英 × 最长占位：≤ 120 token（`countTokens` 与回退估算两种）、固定声明、无绝对路径、脱敏、不含偏好句式（§3.6.1 M1） |
 | `test/checklist.test.mjs`（新方向） | 来源顺序、根目录与 `docs/`、手动指定不回退、小节范围、复选框识别（代码块排除、嵌套拉平）、中段窗口与 gap 文案、2000 条上限、路径校验、只读 |
 | `test/away.test.mjs`（新方向） | 离开判定、汇总计数（已验证的定义）、只显示非零项、提醒记录分段 |
 | `test/inbox.test.mjs`（新方向） | `pendingInteraction` 形状夹具（0.2.2-rc.5）：approval / question / plan-review 的作答参数；形状不符、`answerable` 为假、没有 `uiSession` 时退回跳转 |
@@ -1720,4 +1733,4 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 15 | 旧目标的去处 | 不在项目板显示，只在设置页「旧版记录」导出 | §2.9.6 |
 | 16 | 强度档的英文名 | `Off / Light / Standard / Active` | §4.9.4 |
 
-另有两项需要兄弟插件确认（不由用户定，§3.6）：Strata 的 `strataBudget` v2 接口形态、交接线取哪条与提前量；Mem0 是否在步内追加 `notice`。
+另有需要兄弟插件确认的事项（不由用户定），编号与退路见 §3.6.1：Strata S1–S3（v2 `lines()` 与交接线、`strata/notice` 标记稳定、Slate notice 在 Strata 里怎么算），Mem0 M1–M3（自动记忆不收录 notice、原有三项、是否在步内追加 notice）。
