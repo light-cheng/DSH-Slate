@@ -270,7 +270,10 @@ function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, session
     setLastTrigger(trigger);
     setAnnounce(trigger.text);
     if (snapshot.settings?.dockDetails === true) setDwell(null);
-    else setDwell((current) => dockNextDwell(current, trigger, now, hovered.current));
+    else {
+      const others = dockOthers(snapshot, sessionId || null);
+      setDwell((current) => dockNextDwell(current, trigger, now, hovered.current, others));
+    }
   }, [feedState.snapshot, sessionId]);
 
   // Settle on time (end of the dwell or of the flash), not on the next snapshot.

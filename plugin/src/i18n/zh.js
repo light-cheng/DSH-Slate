@@ -170,6 +170,7 @@ export const zh = {
   'settings.loopThreshold': "原地打转：同一处失败几次算",
   'settings.maxRepeats': "同一问题最多提醒",
   'settings.times': "{n} 次",
+  'settings.timesOne': '{n} 次',
   'settings.backToPreset': "回到「{level}」预设",
   'settings.otherSessionAction': "其他会话出问题时",
   'settings.other.board': "只标在项目板",

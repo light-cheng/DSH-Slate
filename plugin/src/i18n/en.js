@@ -170,6 +170,7 @@ export const en = {
   'settings.loopThreshold': "Going in circles: failures before it counts",
   'settings.maxRepeats': "Reminders per problem, at most",
   'settings.times': "{n} times",
+  'settings.timesOne': '{n} time',
   'settings.backToPreset': "Back to the \"{level}\" preset",
   'settings.otherSessionAction': "When another session has a problem",
   'settings.other.board': "Board only",

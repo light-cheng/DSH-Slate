@@ -321,11 +321,14 @@ export function dockDwellActive(dwell, now) {
 
 /**
  * A new trigger while a notice is on show: keep the more important of the two
- * (ties go to the new one) and start the 8 s again.
+ * (ties go to the new one) and start the 8 s again. With `others` (the sessions
+ * the dock counts), a notice on show that no longer describes them (its session
+ * moved on, e.g. error → approval) gives way, so the new notice is not lost.
  */
-export function dockNextDwell(current, trigger, now, paused = false) {
+export function dockNextDwell(current, trigger, now, paused = false, others = null) {
   if (!trigger) return current;
-  const keep = dockDwellActive(current, now) && current.notice.rank < trigger.rank ? current.notice : trigger;
+  const stillTrue = !others || dockTriggerValid(current?.notice, others);
+  const keep = dockDwellActive(current, now) && stillTrue && current.notice.rank < trigger.rank ? current.notice : trigger;
   return dockStartDwell(keep, now, paused);
 }
 

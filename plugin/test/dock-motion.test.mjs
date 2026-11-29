@@ -69,6 +69,18 @@ test('unanswered: full sentence, hover-card row word, dwell trigger on a new mar
   assert.equal(M.dockTriggerValid(marked.trigger, [ses('a', 'running')]), false);
 });
 
+test('dwell: a notice whose session moved on gives way to the new one (error → approval keeps the approval)', () => {
+  const error = { kind: 'error', rank: 1, text: 'E', members: [{ sessionId: 'a', kind: 'error' }] };
+  const approval = { kind: 'approval', rank: 2, text: 'A', members: [{ sessionId: 'a', kind: 'approval' }] };
+  const shown = M.dockStartDwell(error, T0);
+  const others = [ses('a', 'approval')];
+  assert.equal(M.dockNextDwell(shown, approval, T0 + 1000, false, others).notice, approval);
+  assert.equal(M.dockNextDwell(shown, approval, T0 + 1000, false, [ses('a', 'error'), ses('b', 'approval')]).notice, error, 'still true: the more important one stays');
+  assert.equal(M.dockNextDwell(shown, approval, T0 + 1000).notice, error, 'without others: old behaviour');
+  const view = M.dockView(tz, { snapshot: snap(others), now: T0 + 1000, dwell: M.dockNextDwell(shown, { ...approval, text: 'Slate · Session a 等你审批' }, T0 + 1000, false, others) });
+  assert.equal(view.label, 'Slate · Session a 等你审批');
+});
+
 // ---------------------------------------------------------------- §4.8.2 colours
 
 test('appearance: red for error / failing; waiting kinds keep the foreground; unavailable grey', () => {

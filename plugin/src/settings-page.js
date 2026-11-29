@@ -76,7 +76,8 @@ function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
   const index = Math.max(0, REMIND_LEVELS.indexOf(value));
   const last = REMIND_LEVELS.length - 1;
   const [frac, setFrac] = React.useState(index / last);
-  const [arrived, setArrived] = React.useState(true);
+  // The stop the fill last reached; only that stop is drawn as current (no flash before the walk).
+  const [arrivedAt, setArrivedAt] = React.useState(index);
   const fracRef = React.useRef(index / last);
   const anim = React.useRef(0);
   const grains = React.useRef(null);
@@ -91,13 +92,13 @@ function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
     if (reduced || from === to || typeof requestAnimationFrame !== 'function') {
       fracRef.current = to;
       setFrac(to);
-      setArrived(true);
+      setArrivedAt(index);
     } else {
       const duration = 340 + 180 * Math.round(Math.abs(to - from) * last);
       const dir = to > from ? 1 : -1;
       let start = 0;
       let lastGrain = 0;
-      setArrived(false);
+      setArrivedAt(-1);
       const frame = (now) => {
         if (!start) start = now;
         const k = Math.min(1, (now - start) / duration);
@@ -112,7 +113,7 @@ function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
           anim.current = requestAnimationFrame(frame);
         } else {
           anim.current = 0;
-          setArrived(true);
+          setArrivedAt(index);
         }
       };
       anim.current = requestAnimationFrame(frame);
@@ -151,7 +152,7 @@ function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
       h('span', { className: 'slate-steps-grains', 'aria-hidden': 'true', ref: grains }),
       REMIND_LEVELS.map((level, i) => {
         const pos = i / last;
-        const st = i === index && arrived ? 'current' : i !== index && pos <= frac + 1e-4 ? 'done' : 'todo';
+        const st = i === index && arrivedAt === index ? 'current' : i !== index && pos <= frac + 1e-4 ? 'done' : 'todo';
         return h(
           'button',
           {
@@ -270,7 +271,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
                     label: t('settings.loopThreshold'),
                     value: eff.loopThreshold,
                     choices: REMIND_LOOP_CHOICES,
-                    labelOf: (n) => t('settings.times', { n }),
+                    labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
                     onChange: (n) => setR(remindSetNumber(rdraft, 'loopThreshold', n)),
                     disabled: bodyDisabled,
                   }),
@@ -279,7 +280,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
                     label: t('settings.maxRepeats'),
                     value: eff.maxRepeats,
                     choices: REMIND_MAX_CHOICES,
-                    labelOf: (n) => t('settings.times', { n }),
+                    labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
                     onChange: (n) => setR(remindSetNumber(rdraft, 'maxRepeats', n)),
                     disabled: bodyDisabled,
                   }),
