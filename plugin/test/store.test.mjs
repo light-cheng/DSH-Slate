@@ -11,6 +11,7 @@ import {
   createSlateStore,
   GOAL_CRITERIA_MAX,
   GOAL_TEXT_MAX,
+  renameWithRetry,
   SESSIONS_CACHE_MAX_BYTES,
   STATE_SCHEMA_VERSION,
   workspaceKey,
@@ -25,8 +26,18 @@ async function withTemp(prefix, fn) {
   try {
     return await fn(root);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    // Windows can report ENOTEMPTY / EPERM while just-deleted entries are still pending.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+}
+
+// Let every promise settle before rethrowing, so no child process is still writing
+// into the temp dir while withTemp removes it (and its error does not mask the real one).
+async function settleAll(promises) {
+  const results = await Promise.allSettled(promises);
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return results.map((r) => r.value);
 }
 
 function runNode(file, args) {
@@ -150,7 +161,7 @@ test('AC-09: 64 concurrent writes across 8 processes plus 20 in-process writes l
       const id = `p${(900000 + i).toString(16).padStart(16, '0')}`;
       return store.mutateKnownProjects((cur) => ({ ...cur, projects: { ...cur.projects, [id]: { name: `local-${i}`, kind: 'cwd', aliases: [] } } }));
     });
-    await Promise.all([
+    await settleAll([
       ...Array.from({ length: WORKERS }, (_, w) => runNode(workerFile, [dshHome, String(w + 1), String(PER), PID_A])),
       ...local,
     ]);
@@ -233,13 +244,47 @@ test('sessions cache: unlocked atomic write, cacheVersion mismatch / corrupt / o
     await assert.rejects(() => store.writeSessionsCache({ sessions: [] }), { code: 'slate/invalid-params' });
 
     // Last writer wins under concurrency, file stays parseable, no temp files
-    await Promise.all(Array.from({ length: 30 }, (_, i) => store.writeSessionsCache({ cacheVersion: 1, n: i })));
+    await settleAll(Array.from({ length: 30 }, (_, i) => store.writeSessionsCache({ cacheVersion: 1, n: i })));
     const final = await store.readSessionsCache(1);
     assert.ok(Number.isInteger(final.n));
     const dir = await readdir(join(store.paths.root, 'v3', 'cache'));
     assert.deepEqual(dir, ['sessions.json']);
     assert.equal((await readdir(store.paths.stateDir).catch(() => [])).length, 0, 'cache writes take no state lock');
   });
+});
+
+test('renameWithRetry: transient Windows EPERM / EACCES / EBUSY are retried within a bounded total; POSIX and other codes fail at once', async () => {
+  const flaky = (codes) => {
+    const calls = [];
+    return {
+      calls,
+      rename: async (from, to) => {
+        calls.push([from, to]);
+        const code = codes.shift();
+        if (code) throw Object.assign(new Error(`${code}: rename`), { code });
+      },
+    };
+  };
+
+  const win = flaky(['EPERM', 'EACCES', 'EBUSY', 'EPERM']);
+  await renameWithRetry('a.tmp', 'a.json', { platform: 'win32', rename: win.rename });
+  assert.equal(win.calls.length, 5);
+  assert.deepEqual(win.calls[4], ['a.tmp', 'a.json']);
+
+  const posix = flaky(['EPERM']);
+  await assert.rejects(() => renameWithRetry('a.tmp', 'a.json', { platform: 'darwin', rename: posix.rename }), { code: 'EPERM' });
+  assert.equal(posix.calls.length, 1);
+
+  const other = flaky(['ENOENT']);
+  await assert.rejects(() => renameWithRetry('a.tmp', 'a.json', { platform: 'win32', rename: other.rename }), { code: 'ENOENT' });
+  assert.equal(other.calls.length, 1);
+
+  const stuck = flaky(Array(10000).fill('EPERM'));
+  const started = Date.now();
+  await assert.rejects(() => renameWithRetry('a.tmp', 'a.json', { platform: 'win32', rename: stuck.rename, maxMs: 150 }), { code: 'EPERM' });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 1000, `gave up after ${elapsed} ms`);
+  assert.ok(stuck.calls.length > 1 && stuck.calls.length < 50, `${stuck.calls.length} attempts`);
 });
 
 test('canonicalizeWorkspacePath + workspaceKey keep legacy keys stable across symlink aliases; legacy reads are read-only', async () => {
