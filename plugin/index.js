@@ -73,11 +73,21 @@ export function createSlateEngine(ctx, options) {
   const CHECKLIST_ROOTS_MAX = 4;
   const DISPATCH_UNKNOWN_CHILD_MS = 10 * 60 * 1000;
 
+  /** cwds of a project's sessions, newest first (one pass over the index). */
+  function cwdsByProject(recs) {
+    const out = new Map();
+    const sorted = recs.filter((r) => !r.hidden && r.projectId && (r.cwd || r.workspacePath)).sort((a, b) => index.activityOf(b) - index.activityOf(a));
+    for (const r of sorted) {
+      const list = out.get(r.projectId) || [];
+      if (list.length < 8) list.push(r.cwd || r.workspacePath);
+      out.set(r.projectId, list);
+    }
+    return out;
+  }
+
   /** Main worktree root(s) first, then the worktrees of the newest sessions (§2.12.1 #3). */
-  function checklistRoots(projectId) {
-    const recs = [...index.values()].filter((r) => !r.hidden && r.projectId === projectId && (r.cwd || r.workspacePath));
-    recs.sort((a, b) => index.activityOf(b) - index.activityOf(a));
-    const cwds = recs.map((r) => r.cwd || r.workspacePath);
+  function checklistRoots(projectId, grouped = null) {
+    const cwds = [...((grouped || cwdsByProject([...index.values()])).get(projectId) || [])];
     if (mountedCwds.has(projectId)) cwds.unshift(mountedCwds.get(projectId));
     const mains = [];
     const trees = [];
@@ -90,9 +100,9 @@ export function createSlateEngine(ctx, options) {
     return [...new Set([...mains, ...trees])].slice(0, CHECKLIST_ROOTS_MAX);
   }
 
-  async function refreshChecklist(projectId) {
+  async function refreshChecklist(projectId, grouped = null) {
     if (!projectId || projectId === UNASSIGNED_ID) return false;
-    const roots = checklistRoots(projectId);
+    const roots = checklistRoots(projectId, grouped);
     if (!roots.length) return false;
     const meta = projects.get(projectId) || {};
     const changed = await checklists.refresh(projectId, { roots, manual: meta.checklist || null });
@@ -100,7 +110,12 @@ export function createSlateEngine(ctx, options) {
     return changed;
   }
 
+  // lineage.json changes only on a Slate dispatch: our own appends reload it at once;
+  // another process's appear within LINEAGE_RELOAD_MS (it only drives the "已派发" tag).
+  const LINEAGE_RELOAD_MS = 60 * 1000;
+  let lineageAt = 0;
   async function reloadLineage() {
+    lineageAt = now();
     try {
       lineage = await store.readLineage();
     } catch {
@@ -220,11 +235,15 @@ export function createSlateEngine(ctx, options) {
       reminders.sweep();
       hub.markDirty();
     },
+    // Per cycle: one grouping pass, then a stat-only stamp check per project; a project's
+    // directories are re-read only when a stamp moved (src/checklist.js `refresh`).
     afterProjects: async (recs) => {
-      await reloadLineage();
-      const pids = new Set(recs.map((r) => r.projectId).filter((p) => p && p !== UNASSIGNED_ID));
+      if (!lineageAt || now() - lineageAt >= LINEAGE_RELOAD_MS) await reloadLineage();
+      const grouped = cwdsByProject(recs);
+      const pids = new Set(grouped.keys());
+      pids.delete(UNASSIGNED_ID);
       for (const pid of liveMountedProjects()) if (pid !== UNASSIGNED_ID) pids.add(pid);
-      for (const pid of pids) await refreshChecklist(pid);
+      for (const pid of pids) await refreshChecklist(pid, grouped);
     },
   });
 

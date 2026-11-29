@@ -196,42 +196,39 @@ export async function resolveManualFile(root, rawFile) {
   return { rel: parts.join('/'), abs: realFile };
 }
 
-async function findCaseInsensitive(dir, name) {
-  let entries;
+async function listDir(dir) {
   try {
-    entries = await readdir(dir, { withFileTypes: true });
+    return await readdir(dir, { withFileTypes: true });
   } catch {
     return null;
   }
+}
+
+function pick(entries, name, wantDir = false) {
   const lower = name.toLowerCase();
-  const hit = entries.find((e) => e.name.toLowerCase() === lower && (e.isFile() || e.isSymbolicLink()));
+  const hit = (entries || []).find((e) => e.name.toLowerCase() === lower && (wantDir ? e.isDirectory() : e.isFile() || e.isSymbolicLink()));
   return hit ? hit.name : null;
 }
 
-async function findDocsDir(root) {
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch {
-    return null;
-  }
-  const hit = entries.find((e) => e.name.toLowerCase() === 'docs' && e.isDirectory());
-  return hit ? hit.name : null;
-}
-
-/** Candidate default files in one root, in lookup order (root before docs/). */
+/**
+ * Candidate default files in one root, in lookup order (root before docs/). Reads each
+ * directory once. `dirs` lists the directories looked at (their mtime is part of the
+ * change stamp: adding, removing or renaming a file there changes it).
+ */
 export async function defaultCandidates(root) {
-  const docs = await findDocsDir(root);
-  const out = [];
+  const rootEntries = await listDir(root);
+  const docs = pick(rootEntries, 'docs', true);
+  const docsEntries = docs ? await listDir(join(root, docs)) : null;
+  const files = [];
   for (const name of CHECKLIST_NAMES) {
-    const inRoot = await findCaseInsensitive(root, name);
-    if (inRoot) out.push(inRoot);
-    if (docs) {
-      const inDocs = await findCaseInsensitive(join(root, docs), name);
-      if (inDocs) out.push(`${docs}/${inDocs}`);
-    }
+    const inRoot = pick(rootEntries, name);
+    if (inRoot) files.push(inRoot);
+    const inDocs = docs ? pick(docsEntries, name) : null;
+    if (inDocs) files.push(`${docs}/${inDocs}`);
   }
-  return out;
+  const dirs = rootEntries ? [root] : [];
+  if (docs && docsEntries) dirs.push(join(root, docs));
+  return Object.assign(files, { dirs });
 }
 
 /**
@@ -308,6 +305,8 @@ export function createChecklistService(deps = {}) {
   async function find(input) {
     const roots = [...new Set((input.roots || []).filter((r) => typeof r === 'string' && r))];
     const manual = input.manual && typeof input.manual.file === 'string' && input.manual.file ? input.manual : null;
+    const examined = [];
+    const dirs = [];
     if (manual) {
       const section = manual.section ? normalizeSectionTitle(manual.section) : null;
       for (const root of roots) {
@@ -320,42 +319,77 @@ export function createChecklistService(deps = {}) {
         const entry = await load(resolved.abs).catch(() => null);
         if (!entry) continue;
         const parsed = parsedFrom(entry, section);
-        const base = { file: resolved.rel, section, manual: true, root, abs: resolved.abs, fp: entry.fp };
+        const base = { file: resolved.rel, section, manual: true, root, abs: resolved.abs, fp: entry.fp, stampFiles: [resolved.abs], stampDirs: [] };
         if (!parsed.fileHasBoxes) return { ...base, status: 'nobox', items: [], truncated: false };
         if (section && (!parsed.sectionFound || parsed.total === 0)) return { ...base, status: 'nosection', items: [], truncated: false };
         return { ...base, status: 'ok', items: parsed.items, truncated: parsed.truncated || entry.oversized };
       }
       // The manual file vanished or no longer qualifies: no fallback (§2.12.1 #4).
-      return { status: 'nofile', file: manual.file, section, manual: true, items: [], truncated: false, fp: null, root: roots[0] || '' };
+      // A vanished manual file is re-checked through its roots (no stamp), never by fallback.
+      return { status: 'nofile', file: manual.file, section, manual: true, items: [], truncated: false, fp: null, root: roots[0] || '', stampFiles: null, stampDirs: null };
     }
     let firstExisting = null;
+    const stamp = () => ({ stampFiles: [...examined], stampDirs: [...dirs] });
     for (const root of roots) {
-      for (const rel of await defaultCandidates(root)) {
+      const candidates = await defaultCandidates(root);
+      dirs.push(...candidates.dirs);
+      for (const rel of candidates) {
         const abs = join(root, ...rel.split('/'));
         const entry = await load(abs).catch(() => null);
         if (!entry) continue;
+        examined.push(abs);
         const parsed = parsedFrom(entry, null);
         if (parsed.fileHasBoxes) {
-          return { status: 'ok', file: rel, section: null, manual: false, root, abs, fp: entry.fp, items: parsed.items, truncated: parsed.truncated || entry.oversized };
+          return { status: 'ok', file: rel, section: null, manual: false, root, abs, fp: entry.fp, items: parsed.items, truncated: parsed.truncated || entry.oversized, ...stamp() };
         }
         if (!firstExisting) firstExisting = { status: 'nobox', file: rel, section: null, manual: false, root, abs, fp: entry.fp, items: [], truncated: false };
       }
     }
-    return firstExisting || { status: 'nofile', file: null, section: null, manual: false, items: [], truncated: false, fp: null, root: roots[0] || '' };
+    // Every root and docs/ was looked at; any new, removed or renamed file there changes a dir mtime.
+    return { ...(firstExisting || { status: 'nofile', file: null, section: null, manual: false, items: [], truncated: false, fp: null, root: roots[0] || '' }), ...stamp() };
   }
+
+  /**
+   * Change stamp of a result: mtimes of the directories looked at and `(mtimeMs, size)`
+   * of every file read. Equal stamps mean nothing a lookup depends on has changed.
+   */
+  async function stampOf(result) {
+    if (!result?.stampFiles || !result?.stampDirs) return null;
+    const parts = [];
+    for (const dir of result.stampDirs) {
+      try {
+        parts.push(`d${(await stat(dir)).mtimeMs}`);
+      } catch {
+        parts.push('d-');
+      }
+    }
+    for (const file of result.stampFiles) parts.push(`f${(await fingerprintOf(file)) ?? '-'}`);
+    return parts.join('|');
+  }
+
+  const inputKey = (input) => JSON.stringify([[...new Set((input.roots || []).filter(Boolean))], input.manual?.file || null, input.manual?.section ? normalizeSectionTitle(input.manual.section) : null]);
 
   /**
    * Re-find a project's checklist and keep the result. Returns true when the visible
    * result changed (status, file or fingerprint).
    */
-  async function refresh(projectId, input) {
+  async function refresh(projectId, input, options = {}) {
+    const prev = results.get(projectId);
+    const key = inputKey(input);
+    // Fast path (§5.5 "按 (mtimeMs, size) 失效"): same roots and source, and the stamp of
+    // every directory and file the last lookup used is unchanged → nothing to re-read.
+    if (options.force !== true && prev && prev.inputKey === key && prev.stamp) {
+      const now = await stampOf(prev);
+      if (now !== null && now === prev.stamp) return false;
+    }
     let result;
     try {
       result = await find(input);
     } catch {
-      result = { status: 'nofile', file: null, section: null, manual: false, items: [], truncated: false, fp: null, root: '' };
+      result = { status: 'nofile', file: null, section: null, manual: false, items: [], truncated: false, fp: null, root: '', stampFiles: null, stampDirs: null };
     }
-    const prev = results.get(projectId);
+    result.inputKey = key;
+    result.stamp = await stampOf(result);
     results.set(projectId, result);
     while (results.size > 2000) results.delete(results.keys().next().value);
     return !prev || prev.status !== result.status || prev.file !== result.file || prev.fp !== result.fp || prev.section !== result.section || prev.root !== result.root;

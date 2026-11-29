@@ -189,6 +189,45 @@ test('find: the main worktree root first, then a linked worktree; results cache 
   }
 });
 
+test('refresh: stamp fast path — unchanged stamps re-read nothing; edits, new files, renames and a new docs/ are picked up', async () => {
+  const root = await tmp();
+  try {
+    const { readChecklistFile } = await import('../src/checklist.js');
+    let reads = 0;
+    const svc = createChecklistService({ readFile: async (abs) => { reads += 1; return readChecklistFile(abs); } });
+    const input = { roots: [root] };
+    const tick = () => new Promise((r) => setTimeout(r, 15));
+    assert.equal(await svc.refresh('p1', input), true, 'first lookup');
+    assert.equal(svc.get('p1').status, 'nofile');
+    assert.equal(await svc.refresh('p1', input), false, 'nothing changed');
+    await tick();
+    await writeFile(join(root, 'SPEC.md'), 'prose only\n');
+    assert.equal(await svc.refresh('p1', input), true, 'a new file in the root');
+    assert.deepEqual([svc.get('p1').status, svc.get('p1').file], ['nobox', 'SPEC.md']);
+    const r0 = reads;
+    assert.equal(await svc.refresh('p1', input), false);
+    assert.equal(reads, r0, 'unchanged → no read');
+    await tick();
+    await writeFile(join(root, 'SPEC.md'), '- [x] a\n- [ ] b\n');
+    assert.equal(await svc.refresh('p1', input), true, 'the nobox file gained checkboxes');
+    assert.deepEqual([svc.get('p1').status, checklistWindow(svc.get('p1').items).done], ['ok', 1]);
+    await tick();
+    await mkdir(join(root, 'docs'));
+    await writeFile(join(root, 'docs', 'PROGRESS.md'), '- [ ] p\n');
+    assert.equal(await svc.refresh('p1', input), true, 'a new docs/ with a higher-priority file');
+    assert.equal(svc.get('p1').file, 'docs/PROGRESS.md');
+    await tick();
+    const { rename } = await import('node:fs/promises');
+    await rename(join(root, 'docs', 'PROGRESS.md'), join(root, 'docs', 'old.md'));
+    assert.equal(await svc.refresh('p1', input), true, 'a rename inside docs/');
+    assert.equal(svc.get('p1').file, 'SPEC.md');
+    assert.equal(await svc.refresh('p1', { roots: [root], manual: { file: 'docs/old.md' } }), true, 'a new manual source is a new lookup');
+    assert.equal(svc.get('p1').file, 'docs/old.md');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('manual path validation (AC-09): .., absolute, symlink escape, non-.md, missing, too deep are refused', async () => {
   const base = await tmp();
   try {
