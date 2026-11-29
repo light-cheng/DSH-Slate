@@ -386,22 +386,25 @@ function TabTitle({ getLocale, subscribeLocale }) {
     ['dark', typeof ICON_DARK_DATA_URL === 'string' ? ICON_DARK_DATA_URL : ''],
   ];
 
+  // M4: the 18px monochrome S1 glyph (SPEC §4.10); the PNG data URLs remain as a fallback.
+  const glyph = typeof SLATE_M4 === 'object' && SLATE_M4?.SlateGlyph ? h(SLATE_M4.SlateGlyph, { className: 'slate-tab-glyph' }) : null;
   return h(
     'span',
     { className: 'sl-tab-title' },
-    icons.map(([variant, src]) =>
-      src
-        ? h('img', {
-            key: variant,
-            className: `sl-tab-icon sl-tab-icon-${variant}`,
-            src,
-            alt: '',
-            'aria-hidden': 'true',
-            width: 16,
-            height: 16,
-          })
-        : null
-    ),
+    glyph ||
+      icons.map(([variant, src]) =>
+        src
+          ? h('img', {
+              key: variant,
+              className: `sl-tab-icon sl-tab-icon-${variant}`,
+              src,
+              alt: '',
+              'aria-hidden': 'true',
+              width: 16,
+              height: 16,
+            })
+          : null
+      ),
     h('span', null, title)
   );
 }
@@ -638,6 +641,11 @@ function apply(ctx) {
       ),
     'dsh-slate: sidebar right pane tab title'
   );
+
+  // ---- M4: Composer Dock (conversation.composer.dock, order 0) and settings page
+  // (plugins.bundle.config). Both reuse the module-level `feed`: no second SSE.
+  SLATE_M4.mountSlateDock(ctx, { feed, openSession, getLocale, subscribeLocale });
+  SLATE_M4.mountSlateSettings(ctx, { feed, callRpc, getLocale, subscribeLocale });
 }
 
 module.exports = { name, inject, apply };

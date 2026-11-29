@@ -4,11 +4,11 @@ window.__ModuleLoader__.load({
     var module = { exports: {} };
     var exports = module.exports;
     const STYLE_CSS = "/* DSH-Slate 0.2.0 — M1 shell. Graphite only; DSH native tokens, fonts and sizes.\n   Long text wraps with overflow-wrap: break-word (gate X6). M3 rewrites this sheet. */\n\n.slate-root {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-height: 100%;\n  padding: 12px;\n  background: var(--dsw-alias-bg-base, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f2328);\n  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif);\n  font-size: max(14px, var(--dsh-content-font-size, 14px));\n  line-height: 1.5;\n  overflow-wrap: break-word;\n  word-break: normal;\n}\n\n.slate-empty {\n  margin: 24px 0 0;\n  color: var(--dsw-alias-label-secondary, #656d76);\n  font-size: 12px;\n  text-align: center;\n}\n\n.sl-tab-title {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  line-height: 1;\n}\n\n.sl-tab-icon {\n  width: 16px;\n  height: 16px;\n  flex: none;\n  display: block;\n  object-fit: contain;\n}\n\n.sl-tab-icon-dark {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-light {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-dark {\n  display: block;\n}\n";
-    const ICON_DARK_DATA_URL = "data:image/png;base64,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";
-    const ICON_LIGHT_DATA_URL = "data:image/png;base64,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";
+    const ICON_DARK_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACdElEQVR4nOyYO2/TUBTHz7Fj8sAJcRQVOy1DKhClW6WiMrAwMPAYGfgIbMx8A0Y+AisjLIydQBVYYkACFSEBgobWJTiJ82pt34MtwdBHrtM8fBvk32LL95x7z98+554rSzDjSDDjJAJEkwgQTSJANIkA0aSiDL4TZam5V1F8NwMx4spK37fTW9Uq9nl2XAGmaSqpZu8O832ZQbzIvguKxlZMoueriO4gO24KVRYXjTB4EES4dsW2DZ5NZAqJxmcZnzfO/QKGptUYSg4IgiFrXSjntng2CENgWZbaYtkcxIh6Xu3oiJ0ou6EEnGaSRiaa/78TxwURSdt291Zwc4UB+y3LyrpezH6J8oss4lqrVUaP1ghkDcYAwbezUuF1sYj24bFGg7SO77xEwLV/z4hgTwJ8YJTVp/x5OdSIclh3nhGiAhMAiVz0uvd1XT+wPdbqzpPg8vAYF1c6Awt6Pm8NmpNbA9hoX51U8CHhXJQ+u3rkOdC1AS4KebAMHGKvAcbIPYk9MeSegrlfgHrO2+D1/IJJgbTzqZR/c3QhNAd4MDkN74A3JUSwTpRaarSvE+ECjAX7uqnlN24geodHthu9KvO8jSCauQMDhI8rZfURb9ZTc5QIttH0jt29GVyXwm0UFHg1XyhsRvklZyHRJAJEM1QfsJr9iz5zx9yFjkeWlB9z5zKfYUS4RWwRqW7dMRHxMkyXD0ZJXQnW2YcTwk0h127fjSH4kOWfdec2jMDM1wA3hXZ3Kb8vtT8GRvMwVeibUcpfQs4PrEFENrKgMyo1u3MvuJlKKgUBvA/y/8Uowf/1n22SRiaaRIBoEgGiSQSIZuYF/AEAAP//4OwUfAAAAAZJREFUAwC8O9jNZcxhJwAAAABJRU5ErkJggg==";
+    const ICON_LIGHT_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACaklEQVR4nOyYz28SQRTH38zuUIpKQmJN3GxBAQW5mWjqwasHfxw9+Cd48+x/4NE/watHTRqPnjSNNvFg0gBxKWwpCcZIrCXCwu5z1oMaCrNbfuyUZj4JyWbem+F9Yd68t0NhyaGw5CgBslECZKMEyEYJkI0e5GCa5iohcYOsxOIQIdh3epo23K/X6z2RX5AARtmZ+5RSDRAhUmIMPE+7zp9e8c9gkptwCxnZ7MU/wUvC/24/BpFP4BaSDXV0V2gXGVu1WgvR/QmSQHAPms3qvsiHQAjW1kpnabKfgCg5POy22+1ukFsoAScZVchkc/orcYTQTPbKXUDtmkfwO3XhbaNR2Q2aFJjEhnH1PIvjBiJNwQwQ4nVw2H9v23Zn1JZOp1NET7zh0Wz8G8W+B+TxnlV+IVxXZDQMI6HHky+5F4N5gDDodzuPRo/HdLbwnBDyZMyMQQ8GZtuyvk5aUpgDNJa8ObfgffhabDV14+gwuTVhBmMuK4GAyHPAw8mN2XhQ2AUL/wHPOfjIu9BvMC88aLca5Q9jLNvj3BHRc4jzCQSEqcS6eal4mxI0YRYI1u1adYs/DUdNmUzhMmiwxTP9wv/jvIN/ZtfKT4XLwkkhn19Je/odglD0j1EX4V1rt1IJmqZ6IdkoAbIJVQfMXC4PLpvtFJqENmg2LesLTIkwif03scQ5d5sfbwVYIPy+Y8e2KL+B2HHgmAi3UDw5fLDo4H34r1hazw3vwRSc7iT+9YNsIqDwVmAuIDT2rOomTEGYQsbWs8WH3HEhW4mv+7lRK78GOG6T93f+cqMKmWyUANkoAbJRAmSz9AJ+AwAA//9pCEz8AAAABklEQVQDAPstshb1t1YQAAAAAElFTkSuQmCC";
     const SLATE_I18N = (() => {
-      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","workspace.fallbackName":"当前项目","common.tbd":"待定","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","task.status.verified":"已验收","task.status.failed":"验收未通过","task.status.awaitingAcceptance":"待验收","task.status.blocked":"阻塞中","task.status.planned":"待开始","task.status.inProgress":"进行中","export.title":"项目交付摘要","export.workspaceLabel":"工作区","export.updatedAtLabel":"更新时间","export.notUpdated":"尚未更新","export.section.goal":"项目目标","export.goalEmpty":"未设置","export.section.criteria":"验收标准","export.criteriaEmpty":"暂无验收标准","export.section.tasks":"任务与验收结果","export.tasksEmpty":"暂无任务记录","export.col.task":"任务","export.col.priority":"优先级","export.col.status":"状态","export.col.evidence":"验证记录","export.archivedTag":"已归档","export.evidence.verifiedWithCmd":"实测通过 [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"实测通过","export.evidence.manualConfirmed":"人工确认","export.evidence.failedWithCmd":"未通过 [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"未通过","export.evidence.awaiting":"待验收","export.evidence.running":"验收中","export.section.issues":"待修问题","export.issuesEmpty":"暂无问题记录","export.issuesOpenHeading":"未解决","export.issuesResolvedHeading":"已解决","export.issuesNoneOpen":"无未解决问题","export.issuesNoneResolved":"无已解决问题"};
-      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","workspace.fallbackName":"Current project","common.tbd":"TBD","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","task.status.verified":"Verified","task.status.failed":"Verification failed","task.status.awaitingAcceptance":"Awaiting acceptance","task.status.blocked":"Blocked","task.status.planned":"Planned","task.status.inProgress":"In progress","export.title":"Project Delivery Summary","export.workspaceLabel":"Workspace","export.updatedAtLabel":"Updated","export.notUpdated":"Not yet updated","export.section.goal":"Project Goal","export.goalEmpty":"Not set","export.section.criteria":"Acceptance Criteria","export.criteriaEmpty":"No acceptance criteria recorded.","export.section.tasks":"Tasks & Checks","export.tasksEmpty":"No tasks recorded.","export.col.task":"Task","export.col.priority":"Priority","export.col.status":"Status","export.col.evidence":"Checks","export.archivedTag":"Archived","export.evidence.verifiedWithCmd":"Verified [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"Verified","export.evidence.manualConfirmed":"Manually confirmed","export.evidence.failedWithCmd":"Failed [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"Failed","export.evidence.awaiting":"Awaiting acceptance","export.evidence.running":"Running check","export.section.issues":"Issues","export.issuesEmpty":"No issues recorded.","export.issuesOpenHeading":"Open","export.issuesResolvedHeading":"Resolved","export.issuesNoneOpen":"No open issues.","export.issuesNoneResolved":"No resolved issues."};
+      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","workspace.fallbackName":"当前项目","common.tbd":"待定","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","task.status.verified":"已验收","task.status.failed":"验收未通过","task.status.awaitingAcceptance":"待验收","task.status.blocked":"阻塞中","task.status.planned":"待开始","task.status.inProgress":"进行中","export.title":"项目交付摘要","export.workspaceLabel":"工作区","export.updatedAtLabel":"更新时间","export.notUpdated":"尚未更新","export.section.goal":"项目目标","export.goalEmpty":"未设置","export.section.criteria":"验收标准","export.criteriaEmpty":"暂无验收标准","export.section.tasks":"任务与验收结果","export.tasksEmpty":"暂无任务记录","export.col.task":"任务","export.col.priority":"优先级","export.col.status":"状态","export.col.evidence":"验证记录","export.archivedTag":"已归档","export.evidence.verifiedWithCmd":"实测通过 [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"实测通过","export.evidence.manualConfirmed":"人工确认","export.evidence.failedWithCmd":"未通过 [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"未通过","export.evidence.awaiting":"待验收","export.evidence.running":"验收中","export.section.issues":"待修问题","export.issuesEmpty":"暂无问题记录","export.issuesOpenHeading":"未解决","export.issuesResolvedHeading":"已解决","export.issuesNoneOpen":"无未解决问题","export.issuesNoneResolved":"无已解决问题","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。不调用模型，不占对话 Token。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.showContextLevel":"显示上下文用量（DSH-Strata）","settings.showProjectBackground":"显示项目背景（DSH-Mem0）","settings.offerSaveToMemory":"允许把完成的会话存入记忆","settings.noStrata":"未检测到 DSH-Strata","settings.noMem0":"未检测到 DSH-Mem0 的项目背景服务","settings.card.legacy":"旧版记录","settings.legacyRow":"{folder} · {tasks} 项任务 · {issues} 个问题","settings.legacyCopy":"复制为 Markdown","settings.legacyCopied":"已复制","settings.legacyFailed":"复制失败","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…"};
+      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","workspace.fallbackName":"Current project","common.tbd":"TBD","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","task.status.verified":"Verified","task.status.failed":"Verification failed","task.status.awaitingAcceptance":"Awaiting acceptance","task.status.blocked":"Blocked","task.status.planned":"Planned","task.status.inProgress":"In progress","export.title":"Project Delivery Summary","export.workspaceLabel":"Workspace","export.updatedAtLabel":"Updated","export.notUpdated":"Not yet updated","export.section.goal":"Project Goal","export.goalEmpty":"Not set","export.section.criteria":"Acceptance Criteria","export.criteriaEmpty":"No acceptance criteria recorded.","export.section.tasks":"Tasks & Checks","export.tasksEmpty":"No tasks recorded.","export.col.task":"Task","export.col.priority":"Priority","export.col.status":"Status","export.col.evidence":"Checks","export.archivedTag":"Archived","export.evidence.verifiedWithCmd":"Verified [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"Verified","export.evidence.manualConfirmed":"Manually confirmed","export.evidence.failedWithCmd":"Failed [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"Failed","export.evidence.awaiting":"Awaiting acceptance","export.evidence.running":"Running check","export.section.issues":"Issues","export.issuesEmpty":"No issues recorded.","export.issuesOpenHeading":"Open","export.issuesResolvedHeading":"Resolved","export.issuesNoneOpen":"No open issues.","export.issuesNoneResolved":"No resolved issues.","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. No model calls, no conversation tokens.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.showContextLevel":"Show context usage (DSH-Strata)","settings.showProjectBackground":"Show project background (DSH-Mem0)","settings.offerSaveToMemory":"Offer to save finished sessions to memory","settings.noStrata":"DSH-Strata not detected","settings.noMem0":"DSH-Mem0 project background service not detected","settings.card.legacy":"Earlier records","settings.legacyRow":"{folder} · {tasks} tasks · {issues} issues","settings.legacyCopy":"Copy as Markdown","settings.legacyCopied":"Copied","settings.legacyFailed":"Could not copy","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…"};
       const DICTIONARIES = { zh, en };
 
       /**
@@ -465,22 +465,25 @@ function TabTitle({ getLocale, subscribeLocale }) {
     ['dark', typeof ICON_DARK_DATA_URL === 'string' ? ICON_DARK_DATA_URL : ''],
   ];
 
+  // M4: the 18px monochrome S1 glyph (SPEC §4.10); the PNG data URLs remain as a fallback.
+  const glyph = typeof SLATE_M4 === 'object' && SLATE_M4?.SlateGlyph ? h(SLATE_M4.SlateGlyph, { className: 'slate-tab-glyph' }) : null;
   return h(
     'span',
     { className: 'sl-tab-title' },
-    icons.map(([variant, src]) =>
-      src
-        ? h('img', {
-            key: variant,
-            className: `sl-tab-icon sl-tab-icon-${variant}`,
-            src,
-            alt: '',
-            'aria-hidden': 'true',
-            width: 16,
-            height: 16,
-          })
-        : null
-    ),
+    glyph ||
+      icons.map(([variant, src]) =>
+        src
+          ? h('img', {
+              key: variant,
+              className: `sl-tab-icon sl-tab-icon-${variant}`,
+              src,
+              alt: '',
+              'aria-hidden': 'true',
+              width: 16,
+              height: 16,
+            })
+          : null
+      ),
     h('span', null, title)
   );
 }
@@ -717,9 +720,951 @@ function apply(ctx) {
       ),
     'dsh-slate: sidebar right pane tab title'
   );
+
+  // ---- M4: Composer Dock (conversation.composer.dock, order 0) and settings page
+  // (plugins.bundle.config). Both reuse the module-level `feed`: no second SSE.
+  SLATE_M4.mountSlateDock(ctx, { feed, openSession, getLocale, subscribeLocale });
+  SLATE_M4.mountSlateSettings(ctx, { feed, callRpc, getLocale, subscribeLocale });
 }
 
 module.exports = { name, inject, apply };
+    const SLATE_M4 = (() => {
+      const DOCK_CSS = "/* DSH-Slate Composer Dock (SPEC §4.8), S1 glyph (§4.10) and settings page (§4.9).\n   Host tokens only. The two ice-blue values appear only in `.slate-glyph.is-success`\n   (gate X5 / X10). Theme selector follows DSH-Mem0: body[data-ds-dark-theme]. */\n\n.slate-dock-wrap { position: relative; display: inline-flex; max-width: 100%; }\n.slate-dock { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; line-height: 1.5; padding: 0 2px; cursor: pointer; white-space: nowrap; max-width: 100%; }\n.slate-dock:hover { color: var(--dsw-alias-label-secondary); }\n.slate-dock:focus-visible { outline: 1px solid var(--dsw-alias-border-l3); outline-offset: 1px; border-radius: 4px; }\n.slate-glyph { width: 18px; height: 18px; flex: none; color: currentColor; overflow: visible; transition: color .25s ease, filter .25s ease; }\nbody[data-ds-dark-theme] .slate-glyph.is-success { color: #7dd3fc; filter: drop-shadow(0 0 2px color-mix(in srgb, #7dd3fc 65%, transparent)); }\nbody:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; }\n.slate-glyph.is-success { animation: slate-flash 1.2s ease-out 1; }\n.slate-glyph.is-running .slate-pulse { animation: slate-pulse 2.4s ease-in-out infinite; }\n.slate-glyph.is-unavailable { color: var(--dsw-alias-label-quaternary); }\n.slate-dock-text { overflow: hidden; text-overflow: ellipsis; animation: slate-fade .25s ease; }\n@keyframes slate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }\n@keyframes slate-flash { 0% { opacity: .35; } 35% { opacity: 1; } 60% { opacity: .55; } 100% { opacity: 1; } }\n@keyframes slate-fade { from { opacity: .25; } to { opacity: 1; } }\n@media (prefers-reduced-motion: reduce) {\n  .slate-dock-text, .slate-glyph, .slate-glyph .slate-pulse, .slate-glyph.is-success, .slate-glyph.is-running .slate-pulse { animation: none; transition: none; }\n}\n.slate-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }\n\n/* Hover card: same box as .strata-dock-card, opens upwards, 8px transparent bridge. */\n.slate-dock-card { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 60; box-sizing: border-box; width: max-content; min-width: 240px; max-width: min(380px, 90vw); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 20px rgba(0, 0, 0, .14); padding: 8px 10px; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); white-space: normal; text-align: left; display: none; flex-direction: column; gap: 2px; }\n.slate-dock-card::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }\n.slate-dock-wrap:hover .slate-dock-card, .slate-dock-wrap:focus-within .slate-dock-card { display: flex; }\n.slate-dock-card-title { font-weight: 600; color: var(--dsw-alias-label-primary); }\n.slate-dock-card-lead { color: var(--dsw-alias-label-primary); margin-bottom: 2px; overflow-wrap: anywhere; }\n.slate-dock-card-line { color: var(--dsw-alias-label-secondary); }\n.slate-dock-card-recent { display: flex; flex-direction: column; gap: 1px; padding: 3px 0; margin: 2px 0; border-top: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1); }\n.slate-dock-card-attention { display: flex; flex-direction: column; gap: 1px; }\n.slate-dock-card-item { display: block; max-width: 100%; border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-dock-card-item:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }\n.slate-dock-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }\n.slate-dock-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); cursor: pointer; text-decoration: underline; }\n.slate-dock-link:hover { color: var(--dsw-alias-label-primary); }\n\n/* Tab title glyph (18px, monochrome). */\n.slate-tab-glyph { width: 18px; height: 18px; flex: none; display: block; color: currentColor; }\n\n/* ---- Settings page (§4.9.1): same layout as the Strata page, graphite only. ---- */\n.slate-page { display: flex; flex-direction: column; gap: 14px; max-width: 820px; padding: 2px 0 18px; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }\n.slate-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; }\n.slate-sub { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 12px; }\n.slate-card { border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }\n.slate-card-title { font-size: 13px; font-weight: 600; margin: 0; }\n.slate-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.slate-label { font-size: 12px; color: var(--dsw-alias-label-secondary); font-weight: 500; }\n.slate-segments { display: grid; grid-template-columns: repeat(var(--slate-segments, 3), minmax(0, 1fr)); gap: 8px; }\n.slate-segment { border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: transparent; color: var(--dsw-alias-label-secondary); padding: 7px 8px; font: inherit; font-size: 12px; cursor: pointer; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-segment:hover { background: var(--dsw-alias-bg-layer-2); }\n.slate-segment[data-active=\"true\"] { border-color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-weight: 600; }\n.slate-segment:disabled { opacity: .5; cursor: default; }\n.slate-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); margin: 0; }\n.slate-toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }\n.slate-toggle-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }\n.slate-toggle-label { font-size: 12px; font-weight: 500; }\n.slate-toggle { position: relative; flex: 0 0 auto; width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-3); padding: 0; cursor: pointer; }\n.slate-toggle span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); transition: left .12s; }\n.slate-toggle[data-on=\"true\"] { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }\n.slate-toggle[data-on=\"true\"] span { left: 16px; background: var(--dsw-alias-bg-layer-1); }\n.slate-toggle:disabled { opacity: .5; cursor: default; }\n@media (prefers-reduced-motion: reduce) { .slate-toggle span { transition: none; } }\n.slate-legacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.slate-legacy-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.slate-primary, .slate-secondary { border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }\n.slate-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); }\n.slate-secondary { background: transparent; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l2); }\n.slate-primary:disabled, .slate-secondary:disabled { opacity: .5; cursor: default; }\n.slate-ok { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.slate-error { color: var(--dsw-alias-state-error); font-size: 12px; margin: 0; }\n";
+      /**
+       * Settings defaults and resolution (SPEC §4.9.2 / §4.9.3).
+       * Zero dependencies so the Host works even when `lib/config.js` (schemastery) fails to load.
+       * M4 builds the settings page on top of this.
+       */
+      const REFRESH_SECONDS_CHOICES = Object.freeze([10, 30, 60, 300, 0]);
+      const RECENT_DONE_HOURS_CHOICES = Object.freeze([2, 24, 72]);
+
+      /** Must stay identical to the `config` block in `cordis.patch.yml`. */
+      const DEFAULT_SETTINGS = Object.freeze({
+        refreshSeconds: 60,
+        recentDoneHours: 24,
+        dockEnabled: true,
+        dockDetails: false,
+        showContextLevel: true,
+        showProjectBackground: true,
+        offerSaveToMemory: true,
+      });
+
+      /**
+       * Unwrap a schemastery volatile reference, leaving plain objects as they are
+       * (same contract as DSH-Strata `lib/settings.js`).
+       * @param {unknown} raw
+       * @returns {Record<string, unknown>}
+       */
+      function unwrapConfig(raw) {
+        let value = raw;
+        try {
+          value = raw && typeof raw.get === 'function' ? raw.get() : raw;
+        } catch {
+          value = null;
+        }
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      }
+
+      /**
+       * Resolve the effective settings: unknown or out-of-range values fall back to defaults.
+       * @param {unknown} raw plugin `config` (plain object or volatile reference)
+       * @returns {typeof DEFAULT_SETTINGS}
+       */
+      function resolveSettings(raw) {
+        const input = unwrapConfig(raw);
+        const pickChoice = (key, choices) => (choices.includes(input[key]) ? input[key] : DEFAULT_SETTINGS[key]);
+        const pickBool = (key) => (typeof input[key] === 'boolean' ? input[key] : DEFAULT_SETTINGS[key]);
+        return {
+          refreshSeconds: pickChoice('refreshSeconds', REFRESH_SECONDS_CHOICES),
+          recentDoneHours: pickChoice('recentDoneHours', RECENT_DONE_HOURS_CHOICES),
+          dockEnabled: pickBool('dockEnabled'),
+          dockDetails: pickBool('dockDetails'),
+          showContextLevel: pickBool('showContextLevel'),
+          showProjectBackground: pickBool('showProjectBackground'),
+          offerSaveToMemory: pickBool('offerSaveToMemory'),
+        };
+      }
+
+      /** Keys the settings page edits, in page order (SPEC §4.9.2). */
+      const SETTINGS_KEYS = Object.freeze(Object.keys(DEFAULT_SETTINGS));
+
+      /**
+       * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's
+       * page): unchanged keys are skipped; a value equal to its default is `unset` so a
+       * later default applies; anything else is `set`.
+       * @returns {{ op: 'set' | 'unset', path: string[], value?: unknown }[]}
+       */
+      function settingsSaveOps(draft, initial) {
+        const ops = [];
+        for (const key of SETTINGS_KEYS) {
+          if (draft[key] === initial[key]) continue;
+          ops.push(draft[key] === DEFAULT_SETTINGS[key] ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: draft[key] });
+        }
+        return ops;
+      }
+
+      /** "Restore defaults": every key unset. */
+      function settingsResetOps() {
+        return SETTINGS_KEYS.map((key) => ({ op: 'unset', path: [key] }));
+      }
+      /**
+       * Composer Dock model (SPEC §4.8): pure functions, no React, no DOM.
+       *
+       * Shared by the Client bundle (scripts/build.mjs concatenates this file with its
+       * ESM syntax stripped) and by `test/dock.test.mjs`. Every function that produces
+       * copy takes the translator `t` from `src/i18n/index.js` as an argument.
+       *
+       * Dwell semantics are copied from DSH-Strata `client.js` (`startDwell`,
+       * `pauseDwell`, `resumeDwell`, `pushRecent`, `RECENT_MAX = 5`).
+       */
+
+      /** How long a new notice stays on the dock (and the ice-blue success colour). */
+      const DOCK_SHOW_MS = 8000;
+      /** An event first seen later than this after it happened is shown silently (§2.7.3 rule 5). */
+      const DOCK_FRESH_MS = 15000;
+      /** Notices kept for the hover card, window-wide, in Client memory only. */
+      const DOCK_RECENT_MAX = 5;
+      /** Consecutive failed snapshot fetches before the dock says the status is unavailable. */
+      const DOCK_UNAVAILABLE_AFTER = 2;
+      /** Titles inside full sentences are cut to this many characters. */
+      const DOCK_TITLE_MAX = 16;
+      /** Rows in the hover card's "needs you" block. */
+      const DOCK_ATTENTION_ROWS = 5;
+      /** Short-line limits (§4.8): CJK count and mixed width ≤ 12 for zh, ≤ 16 characters for en. */
+      const DOCK_SHORT_MAX_ZH = 12;
+      const DOCK_SHORT_MAX_EN = 16;
+      const DOCK_ATTENTION_STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted']);
+      /** Short-line priority (§4.8 table). */
+      const DOCK_SHORT_ORDER = Object.freeze([...DOCK_ATTENTION_STATES, 'running']);
+      /** State priority (§2.7.1); lower is more important. */
+      const DOCK_RANK = Object.freeze({ error: 1, approval: 2, question: 3, failing: 4, interrupted: 5, running: 6, done: 7, idle: 8 });
+
+      const PREFIX_RE = /^Slate\s·\s/;
+      const CJK_RE = /[　-鿿＀-￯]/;
+
+      /** Strata's `cjk()` counter: characters in [　-鿿＀-￯]. */
+      function dockCjkCount(text) {
+        return [...String(text ?? '')].filter((ch) => CJK_RE.test(ch)).length;
+      }
+
+      /** Mixed width: a CJK character counts 1, anything else 0.5. */
+      function dockTextWidth(text) {
+        return [...String(text ?? '')].reduce((sum, ch) => sum + (CJK_RE.test(ch) ? 1 : 0.5), 0);
+      }
+
+      /** True when a short line obeys §4.8 for its locale (and never names the product). */
+      function dockShortFits(text, locale) {
+        const value = String(text ?? '');
+        if (/slate/i.test(value)) return false;
+        if (locale === 'en') return [...value].length <= DOCK_SHORT_MAX_EN;
+        return dockCjkCount(value) <= DOCK_SHORT_MAX_ZH && dockTextWidth(value) <= DOCK_SHORT_MAX_ZH;
+      }
+
+      /** Cut a session title to DOCK_TITLE_MAX characters (code points), adding an ellipsis. */
+      function dockTruncateTitle(title, max = DOCK_TITLE_MAX) {
+        const chars = [...String(title ?? '').replace(/\s+/g, ' ').trim()];
+        if (chars.length <= max) return chars.join('');
+        return `${chars.slice(0, max).join('').trimEnd()}…`;
+      }
+
+      /** `HH:mm` in local time. */
+      function dockClock(at) {
+        const date = new Date(at);
+        if (Number.isNaN(date.getTime())) return '--:--';
+        return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+      }
+
+      function toTime(value) {
+        const n = typeof value === 'number' ? value : Date.parse(value);
+        return Number.isFinite(n) ? n : 0;
+      }
+
+      /** When a session entered its current state (done uses `doneAt`). */
+      function dockStateTime(session) {
+        if (session?.state === 'done' && session.doneAt) return toTime(session.doneAt);
+        return toTime(session?.stateAt ?? session?.lastActivityAt);
+      }
+
+      /**
+       * Sessions the dock counts: every session except the one the dock sits in
+       * (§2.7.3 rule 6). Ids are counted once.
+       */
+      function dockOthers(snapshot, currentSessionId) {
+        const list = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
+        const seen = new Set();
+        const out = [];
+        for (const session of list) {
+          if (!session || typeof session.id !== 'string' || seen.has(session.id)) continue;
+          seen.add(session.id);
+          if (currentSessionId && session.id === currentSessionId) continue;
+          out.push(session);
+        }
+        return out;
+      }
+      function dockCounts(sessions) {
+        const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, running: 0, done: 0, idle: 0 };
+        for (const session of sessions || []) {
+          if (Object.prototype.hasOwnProperty.call(counts, session?.state)) counts[session.state] += 1;
+        }
+        return counts;
+      }
+      function dockAttentionTotal(counts) {
+        return DOCK_ATTENTION_STATES.reduce((sum, state) => sum + (counts?.[state] || 0), 0);
+      }
+
+      /**
+       * The short line: the highest-priority category only, number first (§4.8, §4.11).
+       * @returns {{ kind: string, text: string }}
+       */
+      function dockShort(t, { counts, unavailable = false } = {}) {
+        if (unavailable) return { kind: 'unavailable', text: t('dock.short.unavailable') };
+        for (const state of DOCK_SHORT_ORDER) {
+          const n = counts?.[state] || 0;
+          if (n > 0) {
+            const key = state === 'error' ? (n === 1 ? 'dock.short.error.one' : 'dock.short.error.other') : `dock.short.${state}`;
+            return { kind: state, text: t(key, { n }) };
+          }
+        }
+        return { kind: 'ready', text: t('dock.short.ready') };
+      }
+
+      /** One session's full sentence (`Slate · <title> …`). */
+      function dockSessionSentence(t, session) {
+        return t(`dock.full.${session.state}`, { title: dockTruncateTitle(session.title) });
+      }
+
+      /** Drop the `Slate · ` prefix (hover-card "recent" entries). */
+      function dockStripPrefix(text) {
+        return String(text ?? '').replace(PREFIX_RE, '');
+      }
+
+      /**
+       * The full description of the current short line (dockDetails on, or the hover
+       * card lead when nothing is on show).
+       */
+      function dockSummaryFull(t, { others, counts, unavailable = false }) {
+        if (unavailable) return t('dock.full.unavailable');
+        const attention = dockAttentionTotal(counts);
+        if (attention >= 2) return t('dock.full.multi', { n: attention });
+        if (attention === 1) {
+          const session = others.find((item) => DOCK_ATTENTION_STATES.includes(item.state));
+          if (session) return dockSessionSentence(t, session);
+        }
+        const running = counts?.running || 0;
+        if (running > 0) return t(running === 1 ? 'dock.full.running.one' : 'dock.full.running.other', { n: running });
+        return t('dock.full.ready');
+      }
+
+      /**
+       * Compare a snapshot with what the dock saw before (§4.8 triggers).
+       *
+       * - A dwell fires when an attention category's count goes up (which covers a
+       *   higher-priority category appearing) or a non-current session goes
+       *   `running → done`.
+       * - Counts going down or states clearing update the short line silently.
+       * - The first snapshot only records where we are. An event first seen more than
+       *   DOCK_FRESH_MS after it happened (reconnect / reload) is recorded silently.
+       * - The ice-blue flash needs a live `running → done` that is fresh.
+       *
+       * @returns {{ memo: object, notices: object[], trigger: object | null, flash: boolean }}
+       */
+      function dockObserve(memo, snapshot, { t, currentSessionId = null, now = Date.now() } = {}) {
+        const others = dockOthers(snapshot, currentSessionId);
+        const counts = dockCounts(others);
+        const states = new Map(others.map((session) => [session.id, session.state]));
+        const next = { states, counts };
+        if (!memo) return { memo: next, notices: [], trigger: null, flash: false };
+
+        const notices = [];
+        let flash = false;
+        for (const session of others) {
+          const before = memo.states.get(session.id);
+          if (before === session.state) continue;
+          const at = dockStateTime(session) || now;
+          const fresh = now - at <= DOCK_FRESH_MS;
+          if (!fresh) continue;
+          if (DOCK_ATTENTION_STATES.includes(session.state)) {
+            if ((counts[session.state] || 0) <= (memo.counts[session.state] || 0)) continue;
+          } else if (session.state === 'done') {
+            if (before !== 'running') continue;
+            if (session.live === true) flash = true;
+          } else {
+            continue;
+          }
+          const text = dockSessionSentence(t, session);
+          notices.push({ kind: session.state, rank: DOCK_RANK[session.state], at, sessionId: session.id, text, entry: dockStripPrefix(text) });
+        }
+        notices.sort((a, b) => a.rank - b.rank || b.at - a.at);
+        return { memo: next, notices, trigger: dockTrigger(t, notices), flash };
+      }
+
+      /**
+       * One dwell per observation: the top notice, or "{n} sessions need you" when
+       * several sessions newly need attention at once.
+       */
+      function dockTrigger(t, notices) {
+        if (!notices?.length) return null;
+        const attention = notices.filter((notice) => DOCK_ATTENTION_STATES.includes(notice.kind));
+        if (attention.length >= 2) {
+          const text = t('dock.full.multi', { n: attention.length });
+          return {
+            kind: 'multi',
+            rank: attention[0].rank,
+            at: Math.max(...attention.map((notice) => notice.at)),
+            sessionId: null,
+            members: attention.map((notice) => ({ sessionId: notice.sessionId, kind: notice.kind })),
+            text,
+            entry: dockStripPrefix(text),
+          };
+        }
+        const top = notices[0];
+        return { ...top, members: [{ sessionId: top.sessionId, kind: top.kind }] };
+      }
+
+      /** A trigger still describes the world while every member session keeps its state. */
+      function dockTriggerValid(trigger, others) {
+        if (!trigger) return false;
+        const byId = new Map((others || []).map((session) => [session.id, session.state]));
+        return (trigger.members || []).every((member) => byId.get(member.sessionId) === member.kind);
+      }
+
+      /** Newest first, at most DOCK_RECENT_MAX; a replaced notice stays in the list (Strata `pushRecent`). */
+      function dockPushRecent(list, trigger) {
+        if (!trigger) return list || [];
+        const entry = { at: trigger.at, text: `${dockClock(trigger.at)} ${trigger.entry}`, sessionId: trigger.sessionId ?? null, kind: trigger.kind };
+        return [entry, ...(list || [])].slice(0, DOCK_RECENT_MAX);
+      }
+
+      // ---- the 8 s notice on the dock (details off). Paused while hovered or focused (Strata semantics).
+      function dockStartDwell(notice, now, paused = false) {
+        return paused ? { notice, until: 0, left: DOCK_SHOW_MS } : { notice, until: now + DOCK_SHOW_MS, left: null };
+      }
+      function dockPauseDwell(dwell, now) {
+        if (!dwell || dwell.left != null) return dwell;
+        if (now >= dwell.until) return null;
+        return { ...dwell, left: dwell.until - now };
+      }
+      function dockResumeDwell(dwell, now) {
+        if (!dwell || dwell.left == null) return dwell;
+        return { ...dwell, until: now + dwell.left, left: null };
+      }
+      function dockDwellActive(dwell, now) {
+        return !!dwell && (dwell.left != null || now < dwell.until);
+      }
+
+      /**
+       * A new trigger while a notice is on show: keep the more important of the two
+       * (ties go to the new one) and start the 8 s again.
+       */
+      function dockNextDwell(current, trigger, now, paused = false) {
+        if (!trigger) return current;
+        const keep = dockDwellActive(current, now) && current.notice.rank < trigger.rank ? current.notice : trigger;
+        return dockStartDwell(keep, now, paused);
+      }
+
+      /**
+       * What the dock shows.
+       * @param {Function} t translator
+       * @param {{ snapshot: object | null, currentSessionId?: string | null, failures?: number, now?: number,
+       *           dwell?: object | null, lastTrigger?: object | null, flashUntil?: number }} input
+       */
+      function dockView(t, { snapshot, currentSessionId = null, failures = 0, now = Date.now(), dwell = null, lastTrigger = null, flashUntil = 0 } = {}) {
+        const settings = snapshot?.settings || {};
+        const hidden = settings.dockEnabled === false;
+        const details = settings.dockDetails === true;
+        const unavailable = failures >= DOCK_UNAVAILABLE_AFTER;
+        const others = dockOthers(snapshot, currentSessionId);
+        const counts = dockCounts(others);
+        const short = dockShort(t, { counts, unavailable });
+        const summary = dockSummaryFull(t, { others, counts, unavailable });
+        const liveDwell = !unavailable && dockDwellActive(dwell, now) && dockTriggerValid(dwell.notice, others) ? dwell : null;
+        const liveTrigger = !unavailable && dockTriggerValid(lastTrigger, others) ? lastTrigger : null;
+        const full = details ? liveTrigger?.text || summary : liveDwell?.notice.text || summary;
+        const label = details ? full : liveDwell ? liveDwell.notice.text : short.text;
+        const attention = others
+          .filter((session) => DOCK_ATTENTION_STATES.includes(session.state))
+          .sort((a, b) => DOCK_RANK[a.state] - DOCK_RANK[b.state] || dockStateTime(b) - dockStateTime(a));
+        const projects = new Map((Array.isArray(snapshot?.projects) ? snapshot.projects : []).map((project) => [project.projectId, project.name]));
+        return {
+          hidden,
+          details,
+          state: unavailable ? 'unavailable' : short.kind,
+          short: short.text,
+          label,
+          full,
+          dwelling: !details && Boolean(liveDwell),
+          success: !unavailable && now < flashUntil,
+          running: !unavailable && counts.running > 0,
+          counts,
+          attentionRows: attention.slice(0, DOCK_ATTENTION_ROWS).map((session) => ({
+            sessionId: session.id,
+            state: session.state,
+            text: [t(`dock.state.${session.state}`), projects.get(session.projectId) || '', String(session.title || '')].filter(Boolean).join(' · '),
+          })),
+          summaryLine: t('dock.card.summary', { running: counts.running, done: counts.done }),
+        };
+      }
+      /* Composer Dock UI (SPEC §4.8) and the S1 glyph (§4.10).
+       *
+       * Client-only script fragment. scripts/build.mjs places it, together with
+       * src/dock-model.js and src/settings-page.js, inside one closure after
+       * src/client.js, so `React`, `h` and `SLATE_I18N` come from the bundle scope and
+       * the dock-model functions are in scope. It is never imported by Node.
+       *
+       * Data: the module-level snapshot feed from client.js (one SSE per window),
+       * passed in as `feed`. The dock never opens its own stream.
+       */
+
+      const DOCK_TYPE_ID = 'dsh-slate';
+      const DOCK_PKG = '@lightcheng/dsh-slate';
+      const DOCK_SLOT_ID = 'dsh-slate-status';
+      const DOCK_LOCALE_NS = 'dsh-slate.dock';
+
+      /**
+       * Window-wide "recent" list for the hover card (§4.8): newest first, ≤ 5,
+       * Client memory only, so a reload or a DSH restart clears it.
+       */
+      const dockRecentMemory = { list: [], keys: new Set(), listeners: new Set() };
+
+      function dockRememberTrigger(trigger) {
+        const key = `${trigger.kind}|${trigger.sessionId || (trigger.members || []).map((m) => m.sessionId).join(',')}|${trigger.at}`;
+        // Two docks (two composers) seeing the same change write it once.
+        if (dockRecentMemory.keys.has(key)) return;
+        dockRecentMemory.keys.add(key);
+        if (dockRecentMemory.keys.size > 200) dockRecentMemory.keys = new Set([...dockRecentMemory.keys].slice(-50));
+        dockRecentMemory.list = dockPushRecent(dockRecentMemory.list, trigger);
+        for (const fn of [...dockRecentMemory.listeners]) {
+          try {
+            fn();
+          } catch {
+            // Isolate subscriber errors.
+          }
+        }
+      }
+
+      /** The 18px S1 glyph: three tracks and a pulse node, `fill="currentColor"`. */
+      function SlateGlyph({ className = 'slate-glyph', success = false, running = false, state } = {}) {
+        const cls = [className, success ? 'is-success' : '', running ? 'is-running' : '', state === 'unavailable' ? 'is-unavailable' : '']
+          .filter(Boolean)
+          .join(' ');
+        return h(
+          'svg',
+          { className: cls, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
+          h('rect', { x: 5, y: 7, width: 22, height: 3.2, rx: 1.6, opacity: 0.34 }),
+          h('rect', { x: 5, y: 14.4, width: 14, height: 3.2, rx: 1.6, opacity: 0.72 }),
+          h('circle', { className: 'slate-pulse', cx: 24.5, cy: 16, r: 2.4 }),
+          h('rect', { x: 5, y: 21.8, width: 18, height: 3.2, rx: 1.6 })
+        );
+      }
+
+      function useDockLocale(getLocale, subscribeLocale) {
+        const [locale, setLocale] = React.useState(() => (getLocale ? getLocale() : 'zh'));
+        React.useEffect(() => {
+          if (!getLocale || !subscribeLocale) return undefined;
+          setLocale(getLocale());
+          return subscribeLocale((next) => setLocale(next));
+        }, [getLocale, subscribeLocale]);
+        return locale;
+      }
+
+      function SlateDock({ ctx, feed, openSession, getLocale, subscribeLocale, sessionId }) {
+        const locale = useDockLocale(getLocale, subscribeLocale);
+        const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
+        const tRef = React.useRef(t);
+        tRef.current = t;
+        const [feedState, setFeedState] = React.useState(() => feed.getState());
+        const [dwell, setDwell] = React.useState(null);
+        const [lastTrigger, setLastTrigger] = React.useState(null);
+        const [flashUntil, setFlashUntil] = React.useState(0);
+        const [announce, setAnnounce] = React.useState('');
+        const [recent, setRecent] = React.useState(() => dockRecentMemory.list);
+        const [frozen, setFrozen] = React.useState(null);
+        const [, setTick] = React.useState(0);
+        const hovered = React.useRef(false);
+        const memo = React.useRef(null);
+        const seenSnapshot = React.useRef(null);
+
+        React.useEffect(() => {
+          const sync = () => setFeedState(feed.getState());
+          const unsubscribe = feed.subscribe(sync);
+          sync();
+          return unsubscribe;
+        }, [feed]);
+
+        React.useEffect(() => {
+          const sync = () => setRecent(dockRecentMemory.list);
+          dockRecentMemory.listeners.add(sync);
+          return () => {
+            dockRecentMemory.listeners.delete(sync);
+          };
+        }, []);
+
+        // Another session in this composer: start over silently.
+        React.useEffect(() => {
+          memo.current = null;
+          seenSnapshot.current = null;
+          setDwell(null);
+          setLastTrigger(null);
+          setFlashUntil(0);
+        }, [sessionId]);
+
+        // Observe each new snapshot once (§4.8 triggers; the first one only records).
+        React.useEffect(() => {
+          const snapshot = feedState.snapshot;
+          if (!snapshot || snapshot === seenSnapshot.current) return;
+          seenSnapshot.current = snapshot;
+          const now = Date.now();
+          const observed = dockObserve(memo.current, snapshot, { t: tRef.current, currentSessionId: sessionId || null, now });
+          memo.current = observed.memo;
+          if (observed.flash) setFlashUntil(now + DOCK_SHOW_MS);
+          const trigger = observed.trigger;
+          if (!trigger) return;
+          dockRememberTrigger(trigger);
+          setLastTrigger(trigger);
+          setAnnounce(trigger.text);
+          if (snapshot.settings?.dockDetails === true) setDwell(null);
+          else setDwell((current) => dockNextDwell(current, trigger, now, hovered.current));
+        }, [feedState.snapshot, sessionId]);
+
+        // Settle on time (end of the dwell or of the flash), not on the next snapshot.
+        React.useEffect(() => {
+          const now = Date.now();
+          const ends = [];
+          if (dwell && dwell.left == null && dwell.until > now) ends.push(dwell.until);
+          if (flashUntil > now) ends.push(flashUntil);
+          if (!ends.length) return undefined;
+          const timer = setTimeout(() => setTick((value) => value + 1), Math.min(...ends) - now + 20);
+          return () => clearTimeout(timer);
+        }, [dwell, flashUntil]);
+
+        const now = Date.now();
+        const view = dockView(t, { snapshot: feedState.snapshot, currentSessionId: sessionId || null, failures: feedState.failures, now, dwell, lastTrigger, flashUntil });
+        if (view.hidden) return null;
+        // The card holds still while it is open; it takes the latest data once the pointer leaves.
+        const card = frozen || { view, recent };
+
+        const openPanel = () => {
+          try {
+            if (sessionId) ctx.sidebarRight?.openTabIn?.(sessionId, DOCK_TYPE_ID);
+          } catch {
+            // Navigation is optional.
+          }
+        };
+        const openSettings = () => {
+          try {
+            ctx.get?.('pluginNavigation')?.openBundle?.(DOCK_PKG);
+          } catch {
+            // Navigation is optional.
+          }
+        };
+        const goTo = (targetId) => {
+          if (targetId) openSession(targetId);
+          else openPanel();
+        };
+        const pause = () => {
+          if (hovered.current) return;
+          hovered.current = true;
+          setDwell((current) => dockPauseDwell(current, Date.now()));
+          setFrozen({ view, recent });
+        };
+        const resume = () => {
+          if (!hovered.current) return;
+          hovered.current = false;
+          setDwell((current) => dockResumeDwell(current, Date.now()));
+          setFrozen(null);
+        };
+        const onBlur = (event) => {
+          if (event.currentTarget.contains?.(event.relatedTarget)) return;
+          resume();
+        };
+
+        const cardId = `slate-dock-card-${sessionId || 'none'}`;
+        const cardView = card.view;
+        return h(
+          'span',
+          { className: 'slate-dock-wrap', 'data-state': view.state, onMouseEnter: pause, onMouseLeave: resume, onFocus: pause, onBlur, lang: locale },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'slate-dock',
+              'aria-label': view.full,
+              'aria-describedby': cardId,
+              onClick: openPanel,
+              'data-state': view.state,
+              'data-dwell': view.dwelling ? 'true' : undefined,
+              'data-details': view.details ? 'true' : undefined,
+            },
+            h(SlateGlyph, { success: view.success, running: view.running, state: view.state }),
+            // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).
+            h('span', { key: view.label, className: 'slate-dock-text', 'aria-hidden': 'true' }, view.label)
+          ),
+          h('span', { className: 'slate-sr', role: 'status', 'aria-live': 'polite' }, announce),
+          h(
+            'span',
+            { id: cardId, className: 'slate-dock-card', 'data-frozen': frozen ? 'true' : undefined },
+            h('span', { className: 'slate-dock-card-title' }, t('dock.card.title')),
+            h('span', { className: 'slate-dock-card-lead' }, cardView.full),
+            cardView.state === 'unavailable' ? h('span', { className: 'slate-dock-card-line' }, t('dock.unavailableHint')) : null,
+            card.recent.length
+              ? h(
+                  'span',
+                  { className: 'slate-dock-card-recent', 'data-slate-recent': 'true' },
+                  card.recent.map((entry, index) =>
+                    h('button', { key: `${entry.at}-${index}`, type: 'button', className: 'slate-dock-card-item', onClick: () => goTo(entry.sessionId) }, entry.text)
+                  )
+                )
+              : null,
+            cardView.attentionRows.length
+              ? h(
+                  'span',
+                  { className: 'slate-dock-card-attention' },
+                  cardView.attentionRows.map((row) =>
+                    h('button', { key: row.sessionId, type: 'button', className: 'slate-dock-card-item', 'data-state': row.state, onClick: () => goTo(row.sessionId) }, row.text)
+                  )
+                )
+              : null,
+            cardView.state === 'unavailable' ? null : h('span', { className: 'slate-dock-card-line' }, cardView.summaryLine),
+            h(
+              'span',
+              { className: 'slate-dock-card-foot' },
+              h('button', { type: 'button', className: 'slate-dock-link', onClick: openPanel }, t('dock.card.openPanel')),
+              h('button', { type: 'button', className: 'slate-dock-link', onClick: openSettings }, t('dock.card.settings'))
+            )
+          )
+        );
+      }
+
+      function mountSlateStyles(ctx, tagId, cssText, label) {
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || !cssText) return undefined;
+          if (document.querySelector(`style[data-plugin-css=${JSON.stringify(tagId)}]`) !== null) return undefined;
+          const tag = document.createElement('style');
+          tag.dataset.plugin = DOCK_TYPE_ID;
+          tag.dataset.pluginCss = tagId;
+          tag.textContent = cssText;
+          document.head.appendChild(tag);
+          return () => tag.remove();
+        }, label);
+      }
+
+      function dictionariesWithPrefix(prefix) {
+        const pick = (dict) => Object.fromEntries(Object.entries(dict).filter(([key]) => key.startsWith(prefix)));
+        return { zh: pick(SLATE_I18N.zh), en: pick(SLATE_I18N.en) };
+      }
+
+      /** `conversation.composer.dock`, order 0: after Mem0 (-1) and Strata (-0.5). */
+      function mountSlateDock(ctx, { feed, openSession, getLocale, subscribeLocale }) {
+        mountSlateStyles(ctx, 'dsh-slate/dock.css', typeof DOCK_CSS === 'string' ? DOCK_CSS : '', 'dsh-slate: dock and settings styles');
+        try {
+          const localeService = ctx.get?.('locale');
+          if (typeof localeService?.register === 'function') {
+            ctx.effect(() => localeService.register(DOCK_LOCALE_NS, dictionariesWithPrefix('dock.')), 'dsh-slate: dock dictionaries');
+          }
+        } catch {
+          // The dock carries its own dictionaries; host registration is optional.
+        }
+        ctx.effect(
+          () =>
+            ctx.slots.inject('conversation.composer.dock', () =>
+              ctx.slots.register(
+                { name: 'conversation.composer.dock', id: DOCK_SLOT_ID, order: 0, locale: DOCK_LOCALE_NS },
+                (props) => h(SlateDock, { ctx, feed, openSession, getLocale, subscribeLocale, sessionId: props?.sessionId })
+              )
+            ),
+          'dsh-slate: composer dock'
+        );
+      }
+      /* Settings page (SPEC §4.9): `plugins.bundle.config`, entry id `dsh-slate`.
+       *
+       * Client-only script fragment, bundled after src/client.js together with
+       * src/settings.js (defaults, resolveSettings, save ops), src/dock-model.js and src/dock.js (see scripts/build.mjs). Layout and save
+       * semantics follow DSH-Strata's settings page: changes are written only on
+       * "Save", through `form.mutate(ops, snapshot.revision)`; a field equal to its
+       * default is sent as `unset`, anything else as `set`.
+       *
+       * Interop toggles are shown only for services the Host reports in the
+       * snapshot's `capabilities`; the Client never reads `configForms` for anything
+       * else (§4.9.3).
+       */
+
+      const SETTINGS_ENTRY_ID = 'dsh-slate';
+      const SETTINGS_LOCALE_NS = 'dsh-slate.settings';
+
+      const SETTINGS_REFRESH_CHOICES = REFRESH_SECONDS_CHOICES;
+      const SETTINGS_RECENT_CHOICES = RECENT_DONE_HOURS_CHOICES;
+      /**
+       * Hot reload (§4.9.3) was verified on a real Host in M4 (scripts/dock-ui-test.mjs):
+       * a saved value reaches the next snapshot without a restart. Flip to true only
+       * if that check fails, so the page says "takes effect after restarting DSH".
+       */
+      const SETTINGS_NEEDS_RESTART = false;
+
+      function SlateSegments({ label, value, choices, labelOf, onChange, disabled }) {
+        return h(
+          'div',
+          { className: 'slate-field' },
+          h('span', { className: 'slate-label' }, label),
+          h(
+            'div',
+            { className: 'slate-segments', role: 'radiogroup', 'aria-label': label, style: { '--slate-segments': choices.length } },
+            choices.map((choice) =>
+              h(
+                'button',
+                {
+                  key: String(choice),
+                  type: 'button',
+                  role: 'radio',
+                  'aria-checked': value === choice,
+                  className: 'slate-segment',
+                  'data-active': value === choice ? 'true' : 'false',
+                  disabled,
+                  onClick: () => onChange(choice),
+                },
+                labelOf(choice)
+              )
+            )
+          )
+        );
+      }
+
+      function SlateToggle({ label, hint, checked, onChange, disabled }) {
+        return h(
+          'div',
+          { className: 'slate-toggle-row' },
+          h('div', { className: 'slate-toggle-copy' }, h('span', { className: 'slate-toggle-label' }, label), hint ? h('span', { className: 'slate-hint' }, hint) : null),
+          h(
+            'button',
+            { type: 'button', className: 'slate-toggle', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'data-on': checked ? 'true' : 'false', disabled, onClick: () => onChange(!checked) },
+            h('span')
+          )
+        );
+      }
+
+      function SlateLegacyCard({ t, callRpc, locale }) {
+        const [rows, setRows] = React.useState([]);
+        const [status, setStatus] = React.useState({});
+        React.useEffect(() => {
+          let live = true;
+          callRpc('listLegacy', {})
+            .then((value) => {
+              if (live && Array.isArray(value)) setRows(value);
+            })
+            .catch(() => {});
+          return () => {
+            live = false;
+          };
+        }, [callRpc]);
+        if (!rows.length) return null;
+        const copy = async (key) => {
+          try {
+            const value = await callRpc('exportLegacy', { key, locale });
+            await navigator.clipboard.writeText(String(value?.markdown || ''));
+            setStatus((current) => ({ ...current, [key]: 'copied' }));
+          } catch {
+            setStatus((current) => ({ ...current, [key]: 'failed' }));
+          }
+        };
+        return h(
+          'section',
+          { className: 'slate-card', 'data-slate-legacy': 'true' },
+          h('h4', { className: 'slate-card-title' }, t('settings.card.legacy')),
+          rows.map((row) =>
+            h(
+              'div',
+              { key: row.key, className: 'slate-legacy-row' },
+              h('span', null, t('settings.legacyRow', { folder: row.folder, tasks: row.tasks, issues: row.issues })),
+              status[row.key] === 'copied'
+                ? h('span', { className: 'slate-ok' }, t('settings.legacyCopied'))
+                : status[row.key] === 'failed'
+                  ? h('span', { className: 'slate-error' }, t('settings.legacyFailed'))
+                  : null,
+              h('button', { type: 'button', className: 'slate-secondary', onClick: () => void copy(row.key) }, t('settings.legacyCopy'))
+            )
+          )
+        );
+      }
+
+      function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
+        const locale = useDockLocale(getLocale, subscribeLocale);
+        const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
+        const form = React.useMemo(() => {
+          try {
+            return ctx.configForms?.get?.(SETTINGS_ENTRY_ID) || null;
+          } catch {
+            return null;
+          }
+        }, [ctx]);
+        const [snapshot, setSnapshot] = React.useState(() => form?.getSnapshot?.() || { status: 'loading' });
+        const [draft, setDraft] = React.useState(null);
+        const [initial, setInitial] = React.useState(null);
+        const [state, setState] = React.useState({ phase: 'idle', message: '' });
+        const [confirmReset, setConfirmReset] = React.useState(false);
+        const [capabilities, setCapabilities] = React.useState(() => feed.getState().snapshot?.capabilities || null);
+
+        React.useEffect(() => (form?.subscribe ? form.subscribe(() => setSnapshot(form.getSnapshot())) : undefined), [form]);
+        React.useEffect(() => {
+          const sync = () => setCapabilities(feed.getState().snapshot?.capabilities || null);
+          const unsubscribe = feed.subscribe(sync);
+          sync();
+          return unsubscribe;
+        }, [feed]);
+        React.useEffect(() => {
+          if (snapshot?.status !== 'ready') return;
+          const next = resolveSettings(snapshot.value);
+          // Follow outside changes while nothing is being edited.
+          setInitial((current) => {
+            if (!current || !draft || JSON.stringify(draft) === JSON.stringify(current)) setDraft(next);
+            return next;
+          });
+        }, [snapshot]);
+
+        const header = h('div', null, h('h3', { className: 'slate-title' }, t('settings.title')), h('p', { className: 'slate-sub' }, t('settings.subtitle')));
+        if (!form || !draft || !initial) {
+          return h('div', { className: 'slate-page', 'data-slate-settings': 'true', lang: locale }, header, h('p', { className: 'slate-sub' }, t('settings.loading')));
+        }
+
+        const writable = snapshot.writable !== false;
+        const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+        const set = (key) => (value) => {
+          setDraft({ ...draft, [key]: value });
+          setState({ phase: 'idle', message: '' });
+        };
+
+        const save = async () => {
+          const ops = settingsSaveOps(draft, initial);
+          if (!ops.length) return;
+          setState({ phase: 'saving', message: '' });
+          try {
+            const accepted = await form.mutate(ops, snapshot.revision);
+            if (accepted) setInitial({ ...draft });
+            setState(accepted ? { phase: 'saved', message: t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
+          } catch {
+            setState({ phase: 'error', message: t('settings.saveFailed') });
+          }
+        };
+
+        const reset = async () => {
+          if (!confirmReset) {
+            setConfirmReset(true);
+            return;
+          }
+          setConfirmReset(false);
+          setState({ phase: 'saving', message: '' });
+          try {
+            const accepted = await form.mutate(settingsResetOps(), snapshot.revision);
+            if (accepted) {
+              setDraft({ ...DEFAULT_SETTINGS });
+              setInitial({ ...DEFAULT_SETTINGS });
+            }
+            setState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
+          } catch {
+            setState({ phase: 'error', message: t('settings.saveFailed') });
+          }
+        };
+
+        const caps = capabilities || {};
+        const known = Boolean(capabilities);
+        const interop = [];
+        if (known) {
+          if (caps.strata) {
+            interop.push(h(SlateToggle, { key: 'ctx', label: t('settings.showContextLevel'), checked: draft.showContextLevel, disabled: !writable, onChange: set('showContextLevel') }));
+          } else {
+            interop.push(h('p', { key: 'no-strata', className: 'slate-hint' }, t('settings.noStrata')));
+          }
+          if (caps.mem0Context) {
+            interop.push(h(SlateToggle, { key: 'bg', label: t('settings.showProjectBackground'), checked: draft.showProjectBackground, disabled: !writable, onChange: set('showProjectBackground') }));
+          } else {
+            interop.push(h('p', { key: 'no-mem0', className: 'slate-hint' }, t('settings.noMem0')));
+          }
+          if (caps.mem0Milestone) {
+            interop.push(h(SlateToggle, { key: 'mem', label: t('settings.offerSaveToMemory'), checked: draft.offerSaveToMemory, disabled: !writable, onChange: set('offerSaveToMemory') }));
+          }
+        }
+
+        return h(
+          'div',
+          { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
+          header,
+          h(
+            'section',
+            { className: 'slate-card' },
+            h('h4', { className: 'slate-card-title' }, t('settings.card.refresh')),
+            h(SlateSegments, {
+              label: t('settings.refreshSeconds'),
+              value: draft.refreshSeconds,
+              choices: SETTINGS_REFRESH_CHOICES,
+              labelOf: (choice) => t(`settings.refresh.${choice}`),
+              onChange: set('refreshSeconds'),
+              disabled: !writable,
+            }),
+            h('p', { className: 'slate-hint' }, t('settings.refreshHint')),
+            h(SlateSegments, {
+              label: t('settings.recentDoneHours'),
+              value: draft.recentDoneHours,
+              choices: SETTINGS_RECENT_CHOICES,
+              labelOf: (choice) => t(`settings.recent.${choice}`),
+              onChange: set('recentDoneHours'),
+              disabled: !writable,
+            })
+          ),
+          h(
+            'section',
+            { className: 'slate-card' },
+            h('h4', { className: 'slate-card-title' }, t('settings.card.dock')),
+            h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
+            h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
+          ),
+          known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), interop) : null,
+          h(SlateLegacyCard, { t, callRpc, locale }),
+          h(
+            'div',
+            { className: 'slate-actions' },
+            h(
+              'button',
+              { type: 'button', className: 'slate-primary', 'data-slate-save': 'true', disabled: !writable || !dirty || state.phase === 'saving', onClick: () => void save() },
+              state.phase === 'saving' ? t('settings.saving') : t('settings.save')
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'slate-secondary',
+                'data-slate-reset': 'true',
+                disabled: !writable || state.phase === 'saving',
+                onClick: () => void reset(),
+                onBlur: () => setConfirmReset(false),
+              },
+              confirmReset ? t('settings.resetConfirm') : t('settings.reset')
+            ),
+            state.phase === 'saved' ? h('span', { className: 'slate-ok', role: 'status' }, SETTINGS_NEEDS_RESTART ? `${state.message} · ${t('settings.restartHint')}` : state.message) : null,
+            state.phase === 'error' ? h('span', { className: 'slate-error', role: 'alert' }, state.message) : null
+          ),
+          !writable ? h('p', { className: 'slate-error' }, t('settings.readOnly')) : null
+        );
+      }
+
+      /** `plugins.bundle.config` for `@lightcheng/dsh-slate`, only where the Host offers config forms. */
+      function mountSlateSettings(ctx, { feed, callRpc, getLocale, subscribeLocale }) {
+        if (typeof ctx.inject !== 'function') return;
+        try {
+          const localeService = ctx.get?.('locale');
+          if (typeof localeService?.register === 'function') {
+            ctx.effect(() => localeService.register(SETTINGS_LOCALE_NS, dictionariesWithPrefix('settings.')), 'dsh-slate: settings dictionaries');
+          }
+        } catch {
+          // Optional.
+        }
+        ctx.inject(['configForms'], (child) => {
+          child.slots.inject('plugins.bundle.config', () =>
+            child.slots.register({ name: 'plugins.bundle.config', key: DOCK_PKG, locale: SETTINGS_LOCALE_NS }, () =>
+              h(SlateSettingsPage, { ctx: child, feed, callRpc, getLocale, subscribeLocale })
+            )
+          );
+        });
+      }
+      return { SlateGlyph, mountSlateDock, mountSlateSettings };
+    })();
     return module.exports;
   }
 });

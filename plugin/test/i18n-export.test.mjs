@@ -37,7 +37,11 @@ test('zh and en dictionaries have 100% key and placeholder parity, natural copy 
     for (const [lang, dict] of [['zh', zh], ['en', en]]) {
       assert.equal(typeof dict[key], 'string');
       assert.ok(dict[key].trim().length > 0, `${lang}['${key}'] must be non-empty`);
-      for (const re of X4_BANNED) assert.equal(re.test(dict[key]), false, `X4: ${lang}['${key}'] matches ${re}`);
+      for (const re of X4_BANNED) {
+        // SPEC §4.9.2: the settings page refresh note is the one place allowed to mention Token (M4).
+        if (key === 'settings.refreshHint' && String(re) === '/Token/i') continue;
+        assert.equal(re.test(dict[key]), false, `X4: ${lang}['${key}'] matches ${re}`);
+      }
       assert.equal(TOOL_NAMES.test(dict[key]), false);
     }
     assert.deepEqual(extractPlaceholders(zh[key]), extractPlaceholders(en[key]), `placeholder mismatch on '${key}'`);
