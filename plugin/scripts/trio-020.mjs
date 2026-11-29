@@ -472,22 +472,31 @@ try {
     };
     const rb = await runScript('trio-two', 't9b');
     const ra = await runScript('trio-all', 't9a');
-    const modelMade = (body, path) => {
-      // A path inside a message the model itself produced earlier in the conversation.
-      const m = path.match(/^\$\.messages\.(\d+)\./);
-      return Boolean(m && body?.messages?.[Number(m[1])]?.role === 'assistant');
+    // T9 (ruling 2026-11-29): mask the two fields the host writes into every request, then
+    // compare the first two agent requests byte for byte (system prompt + tools + messages,
+    // before the conversations can diverge on the model's own replies).
+    //  - host time stamps, e.g. `2026-11-29T10:12:27+08:00[Asia/Taipei]` → `<host-time>`
+    //  - the host's own web address port, e.g. `http://127.0.0.1:54930` → `http://127.0.0.1:<port>`
+    const HOST_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})(?:\[[^\]\\"]+\])?/g;
+    const HOST_PORT = /(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])):\d+/g;
+    const mask = (body) => {
+      let hits = 0;
+      const text = JSON.stringify(body)
+        .replace(HOST_TIME, () => ((hits += 1), '<host-time>'))
+        .replace(HOST_PORT, (_m, origin) => ((hits += 1), `${origin}:<port>`));
+      return { text, hits };
     };
+    const COMPARED = 2;
     const perRequest = [];
-    for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
-      const diff = ra[i].bodySha === rb[i].bodySha ? [] : jsonDiff(rb[i].body, ra[i].body);
-      const paths = diff.map((d) => d.split(/[ :]/)[0]);
-      perRequest.push({ i, same: diff.length === 0, bytes: [rb[i].bytes, ra[i].bytes], diff, onlyModelMade: paths.every((p) => modelMade(rb[i].body, p) && modelMade(ra[i].body, p)) });
+    for (let i = 0; i < Math.min(COMPARED, ra.length, rb.length); i++) {
+      const ma = mask(ra[i].body);
+      const mb = mask(rb[i].body);
+      const same = ma.text === mb.text;
+      perRequest.push({ i, same, maskedBytes: [Buffer.byteLength(mb.text), Buffer.byteLength(ma.text)], masks: [mb.hits, ma.hits], rawSame: ra[i].bodySha === rb[i].bodySha, diff: same ? [] : jsonDiff(JSON.parse(mb.text), JSON.parse(ma.text)) });
     }
-    const allSame = ra.length === rb.length && ra.length > 0 && perRequest.every((x) => x.same);
-    const firstSame = perRequest[0]?.same === true;
-    const ev = { requests: [rb.length, ra.length], port: 'same fixed port for both', perRequest };
-    const summary = perRequest.map((x) => `#${x.i + 1} ${x.same ? 'identical' : x.onlyModelMade ? 'differs only in earlier model replies' : 'differs'}`).join(', ');
-    record('T9', allSame ? 'PASS' : 'FAIL', `${rb.length} / ${ra.length} agent requests (without / with Slate), whole bodies: ${summary}${!firstSame ? '' : ''}`, ev);
+    const ok = ra.length >= COMPARED && rb.length >= COMPARED && perRequest.length === COMPARED && perRequest.every((x) => x.same);
+    const ev = { requests: [rb.length, ra.length], compared: COMPARED, masked: ['host time stamps (ISO date-time, optional [zone])', 'port of the host web URL (127.0.0.1 / localhost)'], port: 'same fixed port for both runs', perRequest };
+    record('T9', ok ? 'PASS' : 'FAIL', `first ${COMPARED} agent requests, host time stamps and web URL port masked: ${perRequest.map((x) => `#${x.i + 1} ${x.same ? 'identical' : 'differs'} (${x.maskedBytes[0]} B, ${x.masks[0]} masks)`).join(', ')}${ok ? '' : ` — ${perRequest.find((x) => !x.same)?.diff?.[0] || 'too few requests'}`}`, ev);
     server = await startAll();
     P = await openPage(browser, server, { locale: 'zh' });
   }

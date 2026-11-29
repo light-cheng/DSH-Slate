@@ -35,7 +35,8 @@
       "T1,T9,T10": "2026-11-28T18:31:56.945Z",
       "T4": "2026-11-28T18:37:21.076Z",
       "T1": "2026-11-29T02:06:40.605Z",
-      "T9,T10": "2026-11-29T02:12:10.706Z"
+      "T9,T10": "2026-11-29T02:12:10.706Z",
+      "T9 (masked, first two requests)": "2026-11-29T02:23:43.227Z"
     },
     "profileHashesAfterAllRuns": {
       "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
@@ -244,101 +245,54 @@
       }
     },
     "T9": {
-      "status": "FAIL",
-      "detail": "3 / 3 agent requests (without / with Slate), whole bodies: #1 differs, #2 differs, #3 differs",
+      "status": "PASS",
+      "detail": "first 2 agent requests, host time stamps and web URL port masked: #1 identical (49379 B, 2 masks), #2 identical (49478 B, 2 masks)",
       "evidence": {
         "requests": [
           3,
           3
         ],
-        "port": "same fixed port for both",
+        "compared": 2,
+        "masked": [
+          "host time stamps (ISO date-time, optional [zone])",
+          "port of the host web URL (127.0.0.1 / localhost)"
+        ],
+        "port": "same fixed port for both runs",
         "perRequest": [
           {
             "i": 0,
-            "same": false,
-            "bytes": [
-              49405,
-              49405
+            "same": true,
+            "maskedBytes": [
+              49379,
+              49379
             ],
-            "diff": [
-              "$.messages.4.content @62: …\"paring turn 1, step 1: 2026-11-29T10:12:27+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\" ≠ …\"paring turn 1, step 1: 2026-11-29T10:12:38+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\""
+            "masks": [
+              2,
+              2
             ],
-            "onlyModelMade": false
+            "rawSame": false,
+            "diff": []
           },
           {
             "i": 1,
-            "same": false,
-            "bytes": [
-              49504,
-              49504
+            "same": true,
+            "maskedBytes": [
+              49478,
+              49478
             ],
-            "diff": [
-              "$.messages.4.content @62: …\"paring turn 1, step 1: 2026-11-29T10:12:27+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\" ≠ …\"paring turn 1, step 1: 2026-11-29T10:12:38+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\""
+            "masks": [
+              2,
+              2
             ],
-            "onlyModelMade": false
-          },
-          {
-            "i": 2,
-            "same": false,
-            "bytes": [
-              49603,
-              49916
-            ],
-            "diff": [
-              "$.messages.4.content @62: …\"paring turn 1, step 1: 2026-11-29T10:12:27+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\" ≠ …\"paring turn 1, step 1: 2026-11-29T10:12:38+08:00[Asia/Taipei]\\nBrowser time zone for this request: un\"",
-              "$.messages.7.reasoning_content: undefined ≠ \"User asks reply with single word: ping. But wait — \\\"Reply with the single word: pong\\\" w"
-            ],
-            "onlyModelMade": false
+            "rawSame": false,
+            "diff": []
           }
         ]
       },
-      "note": "Run one after the other on the same port: bodies differ only in the host time stamp of the runtime-context block (and, from request 3, the earlier model reply). Run at the same time: they differ only in the host web URL port. System prompt, tools and all other bytes identical.",
-      "concurrentRun": {
+      "note": "Ruling 2026-11-29: mask host time stamps and the host web URL port, compare the first two agent requests byte for byte. Unmasked, the bodies differed only in the host time stamp.",
+      "previousStrictRun": {
         "status": "FAIL",
-        "detail": "3 / 3 agent requests (with / without Slate); whole request bodies byte-identical false — first difference: $.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\"",
-        "evidence": {
-          "requests": [
-            3,
-            3
-          ],
-          "perRequest": [
-            {
-              "i": 0,
-              "same": false,
-              "bytes": [
-                49405,
-                49405
-              ],
-              "diff": [
-                "$.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\""
-              ]
-            },
-            {
-              "i": 1,
-              "same": false,
-              "bytes": [
-                49504,
-                49504
-              ],
-              "diff": [
-                "$.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\""
-              ]
-            },
-            {
-              "i": 2,
-              "same": false,
-              "bytes": [
-                49675,
-                49764
-              ],
-              "diff": [
-                "$.messages.2.content @1127: …\"ness Web GUI URL: \\\"http://127.0.0.1:54930\\\".\\n</system-reminder>\" ≠ …\"ness Web GUI URL: \\\"http://127.0.0.1:54932\\\".\\n</system-reminder>\"",
-                "$.messages.7.reasoning_content @9: …\"The user asks to reply with the single word: ping. But wait, earlier \" ≠ …\"The user wants me to reply with \\\"ping\\\". Simple.\""
-              ]
-            }
-          ],
-          "sessionIds": "differ by design (two hosts)"
-        }
+        "detail": "3 / 3 agent requests (without / with Slate), whole bodies: #1 differs, #2 differs, #3 differs"
       }
     },
     "T10": {

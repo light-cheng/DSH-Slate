@@ -1,7 +1,7 @@
 # DSH-Slate · 实施交接
 
 更新时间：2026-11-29
-当前阶段：**0.2.0 重构 M5（集成联调与 Phase 1 验收）完成，主控裁决已落实；以叠加 PR 系列（light-cheng/DSH-Slate #1–#7）评审，待用户亲测与下令发布。** 线上最新发布版本仍是 `0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` + GitHub Release `v0.1.2`）。`plugin/package.json` 保持 `0.2.0`；分支以 `slate-020/07-integration` 推送供 PR 评审，未打 tag、未建 Release、未发 npm。
+当前阶段：**0.2.0 重构 M5（集成联调与 Phase 1 验收）完成，主控裁决已落实；以叠加 PR 系列（light-cheng/DSH-Slate #1–#7）评审，待用户亲测与下令发布。** 线上最新发布版本仍是 `0.1.2`（npm `@lightcheng/dsh-slate@0.1.2` + GitHub Release `v0.1.2`）。`plugin/package.json` 保持 `0.2.0`；分支由主控以 `slate-020/07-integration` 推送供 PR 评审；未打 tag、未建 Release、未发 npm。
 
 ## 从这里开始
 
@@ -53,14 +53,14 @@ Slate 改为纯宿主侧监控，不调用模型、不注册工具、不改提�
 1. AC-03 保留 §2.7.2 的 2 分钟规则，口径改为「≤ 2 分钟 + 一个对账周期」，e2e 留 15 s 容差。
 2. T10 改为宿主侧「提交 → 请求离开宿主」中位数差 ≤ 5 ms，加事件循环卡顿 p99 ≤ 10 ms。
 3. T1：水位显示最近一次采样；悬停提示为「上下文已用 {n}%（{时间}读取）」。
-4. T9 比较完整请求体。
+4. T9：屏蔽宿主时间戳与 Web 地址端口后，比较前两个请求逐字节相同。
 5. AC-16 截断由单测覆盖。
 6. AC-19 的 Desktop 部分由主控另开会话实测。
 7. `resolveProject` 写入 §5.1 / §5.2（受控例外）。
 8. 颜色变量用宿主实际名，`verify` 加门禁（`scripts/host-css-vars.json`）。
 9. 主目录软链问题交 Mem0 主控。
 
-仍待主控定：T9 逐字节口径做不到（宿主每次请求写入自己的时间戳与 Web URL），建议改为屏蔽这两项后比较；AC-19 Desktop 部分由主控另行实测。
+仍待：AC-19 Desktop 部分由主控另行实测。
 
 ## 下一步
 

@@ -1091,7 +1091,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8 }
 | T6 | 2 | OSS、分区开启、已有项目摘要 | 「项目背景 (N)」出现且文本已脱敏；关闭 `projectPartitions` 后下一份快照里隐藏 |
 | T7 | 2 | 对一个 `done` 会话点「存入记忆」 | 测试 user id 的项目分区里新增 1 条记忆，metadata 为 `source: dsh`、`via: dsh-slate`；再次点击不重复写；测试结束后删除 |
 | T8 | 1 | 三个 Dock 并排，右侧栏打开，composer 宽 560px | 顺序依次为 Mem0、Strata、Slate；不换行、不重叠；Slate 短句 ≤ 12 汉字宽 |
-| T9 | 1 | 同一脚本分别在只装 Mem0 + Strata、三者都装的环境下跑（Mem0 状态相同） | 两种环境发给模型的完整请求体（系统提示词 + tools + 全部 messages）逐字节相同 |
+| T9 | 1 | 同一脚本分别在只装 Mem0 + Strata、三者都装的环境下跑（Mem0 状态相同） | 两种环境发给模型的**前两个**请求（系统提示词 + tools + 全部 messages；此时模型的回复尚未让两边分叉）在屏蔽宿主自己写入的两类字段后逐字节相同：①宿主时间戳（runtime-context 中的 ISO 日期时间，含可选的 `[时区]`），②宿主 Web 地址的端口（`http://127.0.0.1:<port>`）。两种环境先后在同一固定端口上运行 |
 | T10 | 1 | 3 个会话并发运行，Slate 周期设为 10 秒 | 宿主侧「用户消息提交 → 请求离开宿主」的中位数，装与不装 Slate 相差 ≤ 5 ms；装 Slate 时宿主事件循环卡顿 p99 ≤ 10 ms。不比较首字延迟（上游网络噪声远大于 Slate 的影响） |
 
 ### 6.4 分阶段实施拆单
