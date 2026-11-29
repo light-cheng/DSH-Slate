@@ -6,7 +6,7 @@
  *   v3/state/remind/log/<projectId>.jsonl reminder log: append-only lines; a later line with
  *                                        the same `id` supersedes an earlier one; the file is
  *                                        rewritten when it passes 200 entries or 7 days
- *   v3/state/remind/lineage.json         parent → child of Slate take-overs (≤ 500)
+ *   v3/state/remind/lineage.json         parent → child of Slate dispatches (≤ 500; schema below)
  *
  * Every write runs on the in-process queue plus the cross-process `.lock` file and an
  * atomic rename (same helpers as `src/store.js`). Read-modify-write merges instead of
@@ -103,6 +103,51 @@ function parseLines(text) {
     }
   }
   return out;
+}
+
+/**
+ * `v3/state/remind/lineage.json` — the ONLY writer is this module (`addLineage`, alias
+ * `appendLineage`); every other module (M9's checklist dispatch included) calls it.
+ *
+ *   { "version": 1, "edges": Edge[] }        newest last, ≤ 500
+ *   Edge = {
+ *     child:  string,            // session Slate created (required)
+ *     parent: string | null,     // session it came from; null when there is none
+ *     kind:   'takeover' | 'checklist' | 'fix' | 'task',   // required
+ *     at:     number,            // ms epoch
+ *     causeId?:   string,        // takeover: the cause handed over
+ *     checklist?: { projectId, file, index, textHash, ordinal }   // checklist dispatch
+ *   }
+ *
+ * Reading also accepts the interim M9 shape `{ schemaVersion, entries }` so nothing written
+ * before the two writers were merged is lost; the next write converts the file.
+ */
+export const LINEAGE_VERSION = 1;
+export const LINEAGE_KINDS = Object.freeze(['takeover', 'checklist', 'fix', 'task']);
+
+export function normalizeLineageEdge(edge, at = Date.now()) {
+  if (!edge || typeof edge !== 'object') return null;
+  if (typeof edge.child !== 'string' || !edge.child || !LINEAGE_KINDS.includes(edge.kind)) return null;
+  const out = { child: edge.child, parent: typeof edge.parent === 'string' && edge.parent ? edge.parent : null, kind: edge.kind };
+  const t = typeof edge.at === 'number' ? edge.at : (typeof edge.at === 'string' ? Date.parse(edge.at) : NaN);
+  out.at = Number.isFinite(t) ? t : at;
+  if (typeof edge.causeId === 'string' && edge.causeId) out.causeId = edge.causeId;
+  const c = edge.checklist;
+  if (c && typeof c === 'object') {
+    out.checklist = {
+      projectId: typeof c.projectId === 'string' ? c.projectId : '',
+      file: typeof c.file === 'string' ? c.file : '',
+      index: Number.isInteger(c.index) ? c.index : -1,
+      textHash: typeof c.textHash === 'string' ? c.textHash : '',
+      ...(Number.isInteger(c.ordinal) ? { ordinal: c.ordinal } : {}),
+    };
+  }
+  return out;
+}
+
+export function parseLineage(raw) {
+  const list = Array.isArray(raw?.edges) ? raw.edges : (Array.isArray(raw?.entries) ? raw.entries : []);
+  return list.map((e) => normalizeLineageEdge(e, 0)).filter(Boolean);
 }
 
 /**
@@ -213,19 +258,26 @@ export function createRemindStore(options = {}) {
   }
 
   async function readLineage() {
-    const raw = await readJson(paths.lineage);
-    return Array.isArray(raw?.edges) ? raw.edges.filter((e) => e && typeof e.child === 'string' && typeof e.parent === 'string') : [];
+    return parseLineage(await readJson(paths.lineage));
   }
 
-  /** Add one parent → child edge `{ child, parent, kind, at, ... }`. */
+  /**
+   * Add one edge (see LINEAGE_SCHEMA). `at` defaults to now; an edge with the same
+   * `(child, parent, kind)` replaces the older one; the file keeps the newest 500.
+   * Returns the edges after the write.
+   */
   function addLineage(edge) {
+    const clean = normalizeLineageEdge(edge, now());
+    if (!clean) return Promise.reject(Object.assign(new Error('Lineage edge needs child and kind'), { code: 'slate/invalid-params' }));
     return locked('lineage', paths.lineageLock, async () => {
-      const edges = (await readLineage()).filter((e) => !(e.child === edge.child && e.parent === edge.parent && e.kind === edge.kind));
-      edges.push(edge);
-      await writeAtomicJson(paths.lineage, { version: 1, edges: edges.slice(-LINEAGE_MAX) });
-      return edges;
+      const edges = (await readLineage()).filter((e) => !(e.child === clean.child && e.parent === clean.parent && e.kind === clean.kind));
+      edges.push(clean);
+      const next = edges.slice(-LINEAGE_MAX);
+      await writeAtomicJson(paths.lineage, { version: LINEAGE_VERSION, edges: next });
+      return next;
     });
   }
 
-  return { paths, readPending, savePending, readLog, appendLog, listLogProjects, readLineage, addLineage };
+  // `appendLineage` is the same function under the name M9's store used (one writer, two names).
+  return { paths, readPending, savePending, readLog, appendLog, listLogProjects, readLineage, addLineage, appendLineage: addLineage };
 }

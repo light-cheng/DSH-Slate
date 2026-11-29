@@ -525,3 +525,116 @@ test('deliverer: a finishing turn (agent still running, inbox calls throw) is ha
   assert.equal(late, false, 'still busy after the wait: reported as failed, the entry goes back to queued');
 });
 
+
+// ---- AC-29 restart (P23) races found on the live host ----
+async function restartedEngine(h, { agentAlive = true } = {}) {
+  const timers = [];
+  const hooks = new Map();
+  const agents = new Map();
+  const ctx = {
+    get: (n) => (n === 'agents' ? { get: (sid) => agents.get(sid) } : undefined),
+    on: (name, fn) => {
+      hooks.set(name, fn);
+      return () => {};
+    },
+  };
+  const engine = createSlateEngine(ctx, { getSettings: () => DEFAULT_SETTINGS, dshHome: join(h.dir, 'dsh-home'), env: {}, setTimer: (fn) => timers.push(fn), defer: (fn) => fn() });
+  engine.mountHooks(ctx);
+  const agentFor = (sid) => {
+    const a = { id: sid, session: { id: sid }, status: 'idle', inbox: [], inject(n) { this.inbox.push(n); } };
+    if (agentAlive) agents.set(sid, a);
+    return a;
+  };
+  const drain = () => {
+    while (timers.length) timers.shift()();
+  };
+  return { engine, hooks, agentFor, drain, agents };
+}
+
+test('restart: a reminder delivered before the session\'s project is known still moves the log to delivered', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    const id = s.agent.inbox[0].id;
+    await h.reminders.flush();
+    const r = await restartedEngine(h);
+    await r.engine.reminders.load();
+    const agent = r.agentFor(s.id);
+    r.hooks.get('agent/created')({ agent });
+    assert.equal(agent.inbox[0].id, id);
+    // The tracker sees the session before identity resolves: no projectId yet.
+    const ev = (type, data) => r.engine.tracker.handleEvent(agent.session, { type, seq: 0, time: Date.now(), data });
+    ev('turn/start', { turn: 9 });
+    assert.equal(r.engine.index.get(s.id).projectId, '');
+    ev('user/message', agent.inbox[0]);
+    const entry = r.engine.reminders.projectLog(PROJECT, 10).find((e) => e.sessionId === s.id);
+    assert.equal(entry.delivery, 'delivered');
+    r.engine.dispose();
+    await r.engine.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('restart: a session restored before the queue was read gets its reminder once the read ends (once per step)', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    const id = s.agent.inbox[0].id;
+    await h.reminders.flush();
+    const r = await restartedEngine(h);
+    const agent = r.agentFor(s.id);
+    r.hooks.get('agent/created')({ agent });
+    assert.equal(agent.inbox.length, 0, 'restored before the read: nothing to hand over yet');
+    await r.engine.reminders.load();
+    r.drain();
+    assert.deepEqual(agent.inbox.map((n) => n.id), [id], 'handed over when the read ends');
+    r.hooks.get('agent/created')({ agent });
+    assert.equal(agent.inbox.length, 2, 'a second restore hands the same id over again');
+    const rec = r.engine.index.ensure(s.id);
+    Object.assign(rec, { projectId: PROJECT, live: true, turnOpen: true, cwd: h.repo });
+    const claimed = agent.inbox.splice(0);
+    const plan = r.engine.reminders.planStep(s.id, agent.session, claimed);
+    const out = plan.messages || claimed;
+    assert.equal(out.filter((m) => m.id === id).length, 1, 'the step carries it once');
+    assert.equal(plan.reinject.length, 0, 'the duplicate is dropped, not re-queued');
+    r.engine.dispose();
+    await r.engine.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('restart: a reconcile that does not list the session yet keeps its queue; archived or filtered sessions drop it', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    await h.reminders.flush();
+    const r = await restartedEngine(h, { agentAlive: false });
+    await r.engine.reminders.load();
+    assert.equal(r.engine.index.get(s.id), undefined, 'not in the index after the restart');
+    r.engine.reminders.sweep();
+    assert.equal(r.engine.reminders.pending.get(s.id)?.length, 1, 'kept');
+    const rec = r.engine.index.ensure(s.id);
+    rec.hidden = true;
+    r.engine.reminders.sweep();
+    assert.equal(r.engine.reminders.pending.has(s.id), false, 'filtered → dropped');
+    r.engine.dispose();
+    await r.engine.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('deliverer: a deferred hand-over without a done callback still runs', async () => {
+  const { createDeliverer } = await import('../src/remind/deliver.js');
+  const timers = [];
+  const agent = { status: 'idle', got: [], inject(n) { this.got.push(n); } };
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn) => timers.push(fn) });
+  d.queue('s', { id: 'n1' }, { whenIdle: true });
+  while (timers.length) timers.shift()();
+  assert.deepEqual(agent.got.map((n) => n.id), ['n1']);
+});

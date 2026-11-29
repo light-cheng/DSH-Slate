@@ -213,6 +213,7 @@ export function createReminderEngine(deps) {
         if (rec) rec.takenOverBy = edge.child;
         takeovers.set(edge.parent, edge.child);
       }
+      handOverLoaded();
     } catch {
       // A broken file only loses history.
     }
@@ -220,6 +221,23 @@ export function createReminderEngine(deps) {
   }
   const takeovers = new Map();
   const restoredEscalations = new Set();
+
+  /**
+   * After the queue is read: a session this process already holds (restored before the
+   * read finished, so its `agent/created` found nothing) gets its pending reminders now —
+   * the same hand-over `agent/created` does (P23). A copy that arrives twice is dropped at
+   * the step (same id).
+   */
+  function handOverLoaded() {
+    if (!remind().enabled || !deps.deliverer) return;
+    for (const [sid, list] of pending) {
+      if (!deps.deliverer.agentOf(sid)) continue;
+      for (const e of list) {
+        if ((e.state !== 'queued' && e.state !== 'injected') || !causeHolds(e)) continue;
+        if (deps.deliverer.queue(sid, noticeFor(e), { whenIdle: true })) setPendingState(sid, e.id, 'injected');
+      }
+    }
+  }
 
   /** The escalation flag as the board sees it: live flag, or restored from the log after a restart. */
   function escalated(rec) {
@@ -247,8 +265,20 @@ export function createReminderEngine(deps) {
     onChange();
   }
 
+  /**
+   * A log entry by id. `pid` is only a hint: right after a restart a session's record has
+   * no projectId until the async identity lookup ends, and its reminder may be delivered
+   * before that (live run, 2/10 restarts) — so fall back to every project's log.
+   */
   function entryById(pid, id) {
-    return (logs.get(pid) || []).find((e) => e.id === id) || null;
+    if (!id) return null;
+    const hit = pid ? (logs.get(pid) || []).find((e) => e.id === id) : null;
+    if (hit) return hit;
+    for (const list of logs.values()) {
+      const e = list.find((x) => x.id === id);
+      if (e) return e;
+    }
+    return null;
   }
 
   function updateEntry(pid, id, patch) {
@@ -605,9 +635,9 @@ export function createReminderEngine(deps) {
     const p = setPendingState(rec.id, id, 'delivered');
     if (!p) return;
     stats.delivered += 1;
-    const e = entryById(rec.projectId, id);
+    const e = entryById(p.projectId || rec.projectId, id);
     // Queued or sent, once the session's event stream shows it, it reads "delivered" (§2.11.4).
-    if (e && e.delivery !== 'expired') updateEntry(rec.projectId, id, { delivery: 'delivered', deliveredAt: now(), sentTo: e.delivery === 'sent' ? true : undefined });
+    if (e && e.delivery !== 'expired') updateEntry(e.projectId, id, { delivery: 'delivered', deliveredAt: now(), sentTo: e.delivery === 'sent' ? true : undefined });
     // Next queued one (each step at most one): restrained sessions get it injected now.
     if (rec.turnOpen && remind().level === 'restrained') pushQueued(rec);
   }
@@ -895,8 +925,18 @@ export function createReminderEngine(deps) {
       rm.step += 1;
       stepAnswers(rec);
       if (rec.turnOpen) judgeRelay(rec, session);
-      const list = Array.isArray(messages) ? messages : [];
-      let out = null;
+      const given = Array.isArray(messages) ? messages : [];
+      // The same reminder handed over twice (restore + queue read) shows once: later copies
+      // of a Slate notice id are dropped by position (the copies are the same object).
+      const seenIds = new Set();
+      const list = given.filter((m) => {
+        if (noticeOwner(m) !== 'slate' || typeof m.id !== 'string') return true;
+        if (seenIds.has(m.id)) return false;
+        seenIds.add(m.id);
+        return true;
+      });
+      const deduped = list.length !== given.length;
+      let out = deduped ? list : null;
       const reinject = [];
       const mine = [];
       let other = false;
@@ -906,10 +946,6 @@ export function createReminderEngine(deps) {
         else if (owner === 'other') other = true;
       }
       const entryOf = (m) => pendingOf(sid).find((e) => e.id === m.id) || null;
-      // The same reminder handed over twice (restore + late queue load) shows once.
-      const seen = new Set();
-      const dupes = mine.filter((m) => (seen.has(m.id) ? true : (seen.add(m.id), false)));
-      for (const m of dupes) mine.splice(mine.indexOf(m), 1);
       // rule 10: queued ones whose cause cleared before they were claimed are dropped.
       const stale = mine.filter((m) => {
         const e = entryOf(m);
@@ -930,8 +966,8 @@ export function createReminderEngine(deps) {
         reinject.push(...ranked.slice(1));
         keep = ranked.slice(0, 1);
       }
-      if (stale.length || reinject.length || dupes.length) {
-        const drop = new Set([...stale, ...reinject, ...dupes]);
+      if (stale.length || reinject.length) {
+        const drop = new Set([...stale, ...reinject]);
         out = list.filter((m) => !drop.has(m));
       }
       const r = remind();
@@ -1009,13 +1045,27 @@ export function createReminderEngine(deps) {
 
   /** Archived, deleted or filtered sessions: drop their queue and their escalation. */
   function sweep() {
+    // Archived, deleted (host says so) or filtered: the queue goes. A session merely not in
+    // the index yet (the first reconcile after a restart may run before the host lists its
+    // sessions) keeps its queue; only its finished or over-age entries are dropped.
+    const t = now();
     for (const sid of [...pending.keys()]) {
       const rec = deps.index.get(sid);
-      if (!rec || rec.hidden) {
+      const gone = rec?.hidden || (typeof deps.isArchived === 'function' && deps.isArchived(sid));
+      if (gone) {
         pending.delete(sid);
         removedSessions.add(sid);
         book.dropSession(sid);
         pendingDirty = true;
+        continue;
+      }
+      if (!rec) {
+        const keep = pendingOf(sid).filter((e) => (e.state === 'queued' || e.state === 'injected') && t - (e.createdAt || 0) <= PENDING_RESTORE_MAX_AGE_MS);
+        if (keep.length === 0) {
+          pending.delete(sid);
+          removedSessions.add(sid);
+          pendingDirty = true;
+        }
       }
     }
     for (const rec of deps.index.values()) {

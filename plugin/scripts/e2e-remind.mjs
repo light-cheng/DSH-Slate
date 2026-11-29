@@ -22,7 +22,8 @@ import * as H from './live-harness.mjs';
 const { createRun, removeRun, startModelProxy, profilePatch, makeProfile, packSlate, startWeb, stopProc, makeRepo, launchBrowser, openPage, hashRealProfiles, sleep, HELPER_DIR, freePort, MODEL, MAGPIE_UPSTREAM } = H;
 const OUT = process.argv[2] || join(process.cwd(), 'e2e-remind-report.json');
 const DECL = /\[Slate auto-reminder, not from the user\]|【Slate 自动提醒，不是用户发的】/;
-// E2E_ONLY=ac01,ac24,board,spawn,active runs a subset (default: all).
+// E2E_ONLY=ac01,ac24,restart,board,spawn,active runs a subset (default: all).
+// E2E_RESTART_REPEAT=N repeats the restart case N times.
 const ONLY = new Set((process.env.E2E_ONLY || '').split(',').filter(Boolean));
 const want = (id) => ONLY.size === 0 || ONLY.has(id);
 const results = { startedAt: new Date().toISOString(), model: MODEL, host: 'DSH 0.2.2-rc.5', profileHashesBefore: hashRealProfiles(), checks: {} };
@@ -196,25 +197,39 @@ try {
     record('AC-24', prefix && sameTools && notices === 1 && noticeIdx >= pm.length && delta > 0 && delta <= 140 && cacheCovers, `previous request is a byte-identical prefix of the next: ${prefix} (system + tools same: ${sameTools}); added ${added.length} messages (${added.map((m) => m.role).join(',')}), Slate notices: ${notices} at index ${noticeIdx} (user prompt at ${lastUserIdx}); notice costs ${delta} provider tokens (replay ${rWith.prompt} vs ${rWithout.prompt}); next request cache hit ${rAfter.hit}/${rAfter.prompt} (covers the notice: ${cacheCovers}); log delivery now ${after?.reminder?.delivery}`, { replay: { with: rWith, without: rWithout, after: rAfter } });
     await save();
 
-    // AC-29 restart: a queued reminder is re-injected when the session is restored (P23).
-    // A fresh session, so the first one's own history (rerun / escalation) does not matter.
-    const sidR = await env.api.newSession(env.wsId);
-    await say(env, sidR, PASS_TURN);
-    await say(env, sidR, EDIT_LINT_TURN.replace('src/extra.js', 'src/extra2.js').replace('extra = 1', 'extra2 = 2'));
-    const queued = (await snapSession(env, sidR))?.reminder;
-    await sleep(1500);
-    const pendingBefore = await pendingOf(sidR);
     await stop(env);
-    const pendingStopped = await pendingOf(sidR);
-    env = await start('slate', {});
-    const tR = Date.now();
-    await say(env, sidR, 'Reply with exactly: after-restart.');
-    const restartReq = agentReqs(tR)[0];
-    const restored = (restartReq?.body?.messages || []).some((m) => DECL.test(textOf(m)));
-    const afterRestart = await snapSession(env, sidR);
-    const pendingAfter = await pendingOf(sidR);
-    record('AC-29 restart re-inject', queued?.delivery === 'sent' && restored && afterRestart?.reminder?.delivery !== 'sent', `queued before the restart: ${queued?.kind}/${queued?.delivery} (attempt ${queued?.attempt}); first request after the restore carries it: ${restored}; log delivery after: ${afterRestart?.reminder?.delivery}; pending.json ${JSON.stringify(pendingBefore)} → stopped ${JSON.stringify(pendingStopped)} → after ${JSON.stringify(pendingAfter)}`, { queued, after: afterRestart?.reminder, pendingBefore, pendingStopped, pendingAfter, restartRequests: agentReqs(tR).length });
+  }
+  await save();
+
+  // ------------------------------------------------------------------ AC-29 restart (P23)
+  // A queued reminder is handed over again after a Host restart. E2E_RESTART_REPEAT runs the
+  // case N times, each with a fresh session and a fresh restart.
+  if (want('restart')) {
+    const repeat = Math.max(1, Number(process.env.E2E_RESTART_REPEAT) || 1);
+    const runs = [];
+    let env = await start('slate', {});
+    for (let i = 0; i < repeat; i += 1) {
+      const sidR = await env.api.newSession(env.wsId);
+      await say(env, sidR, PASS_TURN);
+      await say(env, sidR, EDIT_LINT_TURN.replace('src/extra.js', `src/extra-r${i}.js`).replace('extra = 1', `extraR${i} = ${i}`));
+      const queued = (await snapSession(env, sidR))?.reminder;
+      const pendingBefore = await pendingOf(sidR);
+      await stop(env);
+      const pendingStopped = await pendingOf(sidR);
+      env = await start('slate', {});
+      const tR = Date.now();
+      await say(env, sidR, 'Reply with exactly: after-restart.');
+      const restartReq = agentReqs(tR)[0];
+      const restored = (restartReq?.body?.messages || []).filter((m) => DECL.test(textOf(m))).length;
+      const afterRestart = await snapSession(env, sidR);
+      const pendingAfter = await pendingOf(sidR);
+      const ok = ['stale', 'gap'].includes(queued?.kind) && queued?.delivery === 'sent' && restored === 1 && afterRestart?.reminder?.delivery === 'delivered';
+      runs.push({ i, ok, queued: queued && `${queued.kind}/${queued.delivery}`, restored, after: afterRestart?.reminder?.delivery, pendingBefore, pendingStopped, pendingAfter });
+      console.log(`restart #${i + 1}: ${ok ? 'ok' : 'FAIL'} queued ${queued?.kind}/${queued?.delivery}; notices in the first request after restore: ${restored}; log after: ${afterRestart?.reminder?.delivery}; pending ${JSON.stringify(pendingBefore)} → ${JSON.stringify(pendingStopped)} → ${JSON.stringify(pendingAfter)}`);
+    }
     await stop(env);
+    const passed = runs.filter((r) => r.ok).length;
+    record('AC-29 restart re-inject', passed === runs.length, `${passed}/${runs.length} restarts: the queued reminder reached the first request after the restore exactly once and the log moved to delivered`, { runs });
   }
   await save();
 

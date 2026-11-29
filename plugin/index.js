@@ -14,6 +14,7 @@ import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
+import { archivedSessionIds } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 
 // The settings page's Config. Loaded apart so a schemastery failure leaves the
@@ -84,6 +85,7 @@ export function createSlateEngine(ctx, options) {
     relay: { read: (session) => readRelay(ctx, session) },
     dispatch,
     dispatchCtx: ctx,
+    isArchived: (sid) => archivedSessionIds(ctx).has(sid),
     now,
     defer: options.defer,
     onChange: () => hub?.markDirty(),

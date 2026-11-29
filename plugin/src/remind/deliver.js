@@ -71,14 +71,19 @@ export function createDeliverer(ctx, { setTimer = setTimeout } = {}) {
     let waited = 0;
     const tick = () => {
       const a = agentOf(sessionId);
-      if (!a) return done?.(false);
+      if (!a) {
+        done?.(false);
+        return;
+      }
       if (a.status !== undefined && a.status !== 'idle' && waited < IDLE_WAIT_MS) {
         waited += IDLE_POLL_MS;
         const t = setTimer(tick, IDLE_POLL_MS);
         t?.unref?.();
-        return undefined;
+        return;
       }
-      return done?.(attempt());
+      // Not `done?.(attempt())`: an optional call skips its arguments when `done` is absent.
+      const ok = attempt();
+      done?.(ok);
     };
     const t = setTimer(tick, IDLE_POLL_MS);
     t?.unref?.();
