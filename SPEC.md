@@ -1,8 +1,9 @@
 # DSH-Slate · 实施 SPEC
 
-状态：v0.1 生产实现与 AC-01–AC-08 验收完成  
-版本：v0.2  
-宿主基线：DeepSeek Harness `0.2.2-rc.5`（CLI：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`；升级时先复核 API）
+状态：v0.2.0 已完成实施与全量隔离验收（`FR-01`–`FR-17`、`AC-01`–`AC-16` 全绿；仅本地 Git 提交，待用户亲自验收后再决定远端推送、GitHub Release 与 npm 发布）  
+版本：v0.2.0  
+宿主基线：DeepSeek Harness `0.2.2-rc.5`（CLI：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`；向上兼容 `0.2.x`）  
+发布门禁：完成实施与全量隔离验证后仅做**本地 Git 提交**；在用户亲自验收确认前，禁止远端推送（`git push`）、创建 GitHub Release 或发布 npm。
 
 ## 1. 要解决的问题
 
@@ -72,11 +73,13 @@
 
 ### Project
 
+- `schemaVersion`: `1`（v0.1）兼容无损升级至 `2`（v0.2.0）。
 - `id`
 - `workspacePath`：经 `realpath` 规范化的工作区绝对路径，作为项目隔离边界。
 - `goal`
 - `acceptanceCriteria: string[]`
 - `manualOverrides`：至少覆盖 `goal` 与 `acceptanceCriteria`，记录用户手动编辑并支持恢复会话汇报。
+- `observedExecutions?: ObservedExecution[]`（v0.2.0 新增，默认 `[]`）：有界滑动窗口（每工作区最多 `10` 条未被汇报吸收的受关注命令执行摘要），不存完整 stdout；字段含 `id`, `sessionId`, `toolName`, `command`, `status`（`passed | failed`）, `exitCode`, `outputSummary`（`<= 360` 字符）, `outputRef?`, `finishedAt`, `dismissed?: boolean`。
 - `createdAt / updatedAt`
 - `revision`：单调递增版本号，用于并发控制与界面刷新。
 
@@ -89,7 +92,9 @@
 - `progressEstimate: number`：0–100，只用于单项任务。
 - `nextDeliverable`
 - `sessionIds: string[]`：支持一个任务关联多个会话，也支持同一会话先后处理多个任务。
-- `manualOverrides`：按字段记录覆盖状态，至少覆盖 `priority`、`progressEstimate`、`nextDeliverable`，并支持单字段或任务级“恢复会话汇报”。
+- `origin?: 'session' | 'manual'`（v0.2.0 新增，缺省 `'session'`）：手动创建的任务初始 `sessionIds: []`、`workStatus: 'planned'`，后续会话传入该 `taskId` 汇报后自动绑定真实 `sessionId`。
+- `archived?: boolean` / `archivedAt?: string | null`（v0.2.0 新增）：已验收任务归档收纳标记，不删除历史验收记录与问题溯源。
+- `manualOverrides`：按字段记录覆盖状态，至少覆盖 `priority`、`progressEstimate`、`nextDeliverable`（支持可选 `title`），并支持单字段或任务级“恢复会话汇报”。
 - `createdAt / updatedAt`
 
 工作状态与验收状态分开存储，不用一个自由文本字段同时承担两者。
@@ -177,9 +182,55 @@
 
 ### FR-09 主动汇报引导与轻量冷启动
 
-- **日常会话主动汇报**：在宿主支持 `systemPrompt` 时条件挂载轻量动态片段，仅当工具对当前会话可见时生效；向模型同步当前工作区 `taskId` 列表、项目级 `acceptanceCriteria`、锁定状态、待检查占位 `checkId` 与开放问题，指导模型仅在产生实质进度/测试结果/问题变化后主动调用 `project_progress_report`（纯只读或闲聊回合不触发汇报），且在子任务汇报时省略 `projectGoal` 与 `acceptanceCriteria` 以免覆盖整份项目级验收标准。
+- **日常会话主动汇报**：在宿主支持 `systemPrompt` 时条件挂载轻量规则，仅当工具对当前会话可见时生效（具体静态化与按需状态读取由 `FR-10` 升级替代）。
 - **目标紧凑约束**：`projectGoal` 引导一句话简短概括（建议 25 字以内），侧栏目标字号收敛至 `16px`，避免长段说明挤占任务轴。
 - **零 token 工作区线索与可控初始化**：空项目除保留真实空状态计数与隐藏优先/最近区块外，还提供只读工作区线索（根目录 Git 分支/标签/未提交数/最近提交，以及通过 `session/list` 读取 `projections.values.title` 并过滤空白草稿的历史会话真实标题与跳转入口），支持通过受控单步提示一键触发「快速初始化」或「手动填写目标」。
+
+### FR-10 KV-Cache 友好的静态引导与按需读取（`project_progress_get`）
+
+- **完全静态 `systemPrompt.section`**：`dsh-slate:project-progress` 仅输出固定不变的精简协作规范（约 150–250 字，不拼入任何动态任务/检查/问题/修订号/时间戳），确保同一工作区进度如何变化都不改动系统提示词前缀，保护模型 KV-Cache / Prompt Cache；保留工具可见性守卫。
+- **只读工具 `project_progress_get`**：参数可选 `{ includeArchived?: boolean }`（默认 `false`），禁止传入可伪造的 `sessionId`/`workspacePath`，由 Host 从 `exec.agent` 解析权威工作区，返回目标（含锁定状态）、项目级验收标准、未验收任务 `taskId`、未通过与待检检查 `checkId`、未解决 `issueId`。
+- **汇报返回值自带轻量索引**：`project_progress_report` 返回文本附带本次 `taskId` 与剩余未关闭失败检查/开放问题索引，减少同一会话内重复查询。
+
+### FR-11 受控完整测试输出查看（`outputRef` 闭环）
+
+- 新增 RPC `getCheckOutput`（入参 `{ sessionId?, workspacePath?, checkId?, observedId? }`）：Host 仅按当前权威工作区记录查表获得 `outputRef`，不接受客户端直接传入路径，且强制校验目标路径位于 `${DSH_HOME}/storages/dsh-slate/outputs/${workspaceKey}/` 内（阻断路径穿越），返回 `{ content, bytes, truncated, fileName }`。
+- 验收记录展开区在存在 `outputRef` 时提供「查看完整输出」按钮，按需拉取并在灰阶等宽限高滚动代码块内展示，支持「复制输出」与「收起」；文件缺失时优雅提示。
+- 删除任务或淘汰旧实测记录时，同步清理不再被引用的孤立输出文件。
+
+### FR-12 子路径部署兼容与低开销实时同步
+
+- Client 端 RPC 与 SSE 路径基于当前页面目录解析相对路径（兼容 `/` 与 `/dsh/` 等反向代理子路径部署），不再写死根绝对路径 `/api/dsh-slate/...`。
+- SSE 建连并收到状态后停止前端定时轮询；仅在 SSE 断线时启动退避降级轮询（`3000ms → 6000ms → 12000ms`），重连后停止轮询；`document.hidden` 或侧栏 Tab 不可见时暂停降级轮询，恢复可见时单次对齐 `getState`。
+- `store.watchWorkspace` 在原生 `fs.watch` 生效时将兜底 `stat` 轮询间隔放宽至 `5000ms`。
+
+### FR-13 轻量被动实测感知与实时运行态
+
+- **任务实时运行态**：复用 `useSessions` 活跃运行态标识，在关联活跃会话运行期间于任务行展示石墨单色指示点与 `运行中` / `Running` 文案。
+- **Host 轻量被动实测监听（0 Token，条件挂载）**：通过 `ctx.inject(['sessions'], ...)` 条件挂载；入口第一行过滤非 `tool/call` / `tool/result` 事件，严禁处理流式文本/思考 chunk 或克隆整会话；仅追踪 `SHELL_TOOL_NAMES`，命中测试/构建/检查特征或非纯探测的失败命令（过滤 `ls`/`grep`/`rg`/`mdfind`/`if`/`for`/版本探测/`node -e`/`python -c` 等只读环境查询噪声）时在命令结束落盘至 `observedExecutions`（最多 10 条滑动窗口，长输出落盘为 `outputRef`）；后续 `project_progress_report` 汇报匹配命令时自动吸收去重；宿主无事件接口时静默降级。
+- **侧栏「最近实测（未归档）」**：仅在存在未吸收且未忽略条目时展示，支持「关联到任务」（RPC `attachObservedCheck`，Host 直接写入 `verifiedBy: 'evidence'` 并压缩过长命令标题至 ≤72 字）、「查看输出」与「忽略」（RPC `dismissObservedCheck`）。
+
+### FR-14 侧栏行动闭环（修复会话 / 任务派发 / 手动建卡 / 单条清理 / 已验收折叠与归档）
+
+- **一键「新建会话修复」**：在未解决待修问题与失败验收记录详情中（`canQuickInit` 可用且处于在线宿主协议 `http:` / `https:` / `dsh-app:` 时）提供「新建会话修复」按钮，通过 RPC `dispatchFixSession` 复用 `typertGateway`（`session/create` + `session/prompt` + `browserPeer`）带入目标 `taskId`、`issueId`/`checkId`、失败命令与错误摘要，创建后跳转新会话并保持右侧栏展开。
+- **任务派发（新会话或已有会话）**：所有未验收且未归档的任务支持「派发任务」（RPC `dispatchTaskSession`），行内可选择派发至「新建会话」、当前会话或同工作区其他未归档活跃会话（Host 严格校验归属工作区并拒绝已归档或跨工作区会话）；派发后即时绑定会话 ID 并将 `planned` 转为 `in_progress`；新建任务表单同时提供「创建任务」与「创建并派发」。
+- **手动新建任务与单条清理**：任务轴头部提供灰阶行内表单（标题、优先级、下一交付物），通过 RPC `createTask` 创建 `origin: 'manual'` 任务；编辑任务支持修订标题；验收记录与待修问题均支持行内两步确认单条删除（RPC `deleteCheck` / `deleteIssue`，并同步清理孤立输出文件）。
+- **已验收折叠、筛选与归档**：未验收任务优先排序；已验收任务 `>= 3` 条时默认折叠进底部「已验收任务（N）」；任务总数 `> 5` 时显示轻量筛选（`待处理` / `全部` / `已验收`）；已验收任务支持行内「归档 / 取消归档」（RPC `archiveTask`）。
+
+### FR-15 完整中/英双语 UI 与工具引导（i18n）
+
+- 建立 `plugin/src/i18n/zh.js` 与 `plugin/src/i18n/en.js` 字典与格式化器；`scripts/verify.mjs` 校验双语键集 100% 一致。
+- 语言探测优先级：侧栏手动偏好（`localStorage`）→ 宿主客户端语言源 → `navigator.language`；侧栏头部提供极简灰阶语言切换按钮（`中 / EN`），切换即时生效。
+- Host 静态 Prompt 与工具 schema 使用清晰精炼的双语友好规范，引导模型跟随当前用户对话语言撰写任务与摘要。
+
+### FR-16 可信交付摘要一键导出（Markdown Copy）
+
+- 非空项目时在侧栏头部提供「复制交付摘要」按钮（剪贴板 + 只读文本框兜底 + 单色确认提示）。
+- 纯函数 `formatDeliveryMarkdown(view, locale)` 导出项目目标、验收标准、任务与验收证据表（区分 `实测通过 [command · exit 0]` / `人工确认` / `未通过` / `待验收`）、未解与已解问题；严格不含项目总完成度百分比、不含本机绝对用户目录路径。
+
+### FR-17 终端用户文档与核心价值演示升级
+
+- 升级根目录与 `plugin/` 下的 `README.md`、`README.zh-CN.md`、`docs/plugin-page.{en,zh-CN}.md`、`RELEASE.md`：补齐 `desktop` vs `web` profile 安装对照表、30 秒自检步骤、macOS/Windows `dsh` 路径、`/dsh/` 反向代理子路径与 KV-Cache 零击穿说明，以及新版实测截图；文档聚焦 DSH-Slate 自身定位，不绑定或提及第三方插件仓库。
 
 ## 7. 技术边界（基于 DSH `0.2.2-rc.5` 源码核实）
 
@@ -258,10 +309,51 @@
 
 测试只使用新建临时 `DSH_HOME`、Profile 和项目。结束后停止服务器，删除临时 Profile、会话、项目文件与测试环境变量。现有 `~/.dsh` 的 `desktop`、`web` 不得被安装、修改或重启。
 
-## 10. 实施顺序（v0.1 已完成）
+### AC-09 KV-Cache 静态 Prompt 与按需读取闭环
+
+同一工作区连续 3 次状态变更前后，`systemPrompt.section` 输出字节 SHA-256 100% 恒等；新开真实会话通过 `project_progress_get` 获取既有 `taskId`/`issueId` 并准确续接汇报，不产生重复任务。
+
+### AC-10 完整输出查看与越权防护
+
+>400 字符与 >64KiB 截断测试输出均可在侧栏点击「查看完整输出」展开与复制，`getState`/SSE 载荷不膨胀；越权 `../` 路径与跨工作区 `checkId` 请求均被拒绝。
+
+### AC-11 子路径反代与 SSE 节流
+
+在模拟 `/dsh/` 子路径反代前缀下 RPC 与 SSE 全部成功（0 次 404）；SSE 建连稳定 10 秒内前端额外 `getState` 轮询为 `0` 次；断线后降级轮询、重连后恢复 `0` 轮询。
+
+### AC-12 轻量被动实测感知与实时运行态
+
+真实会话运行测试但未调用汇报工具时，侧栏出现「最近实测（未归档）」及真实退出码，一键关联任务后生成 `verifiedBy: 'evidence'` 验收记录；流式回复期间不触发写放大；活跃任务显示 `运行中` 并在结束后消退。
+
+### AC-13 侧栏行动闭环
+
+手动新建任务可被真实会话通过 `project_progress_get` 认领推进；点击失败检查或 P0 问题的「新建会话修复」实际创建新会话并带入上下文，修复实测通过后原失败项与问题正确收敛；≥3 条已验收任务默认折叠，支持筛选与归档。
+
+### AC-14 双语完整性与单色合规
+
+`verify.mjs` 校验 `en`/`zh` 词典键 100% 对齐；中/英双语浅深色实测截图无硬编码混杂文案、无蓝/绿违规、正文 `>= 14px`、浏览器错误 `0`。
+
+### AC-15 Markdown 交付摘要导出
+
+导出内容准确区分实测退出码通过与人工确认、列出未解/已解问题；不含项目总完成度百分比、不含本机绝对用户目录路径。
+
+### AC-16 打包、文档与本地提交门禁
+
+`npm run verify` 与 `npm pack --dry-run` 全绿；`HANDOFF.md` / `TESTING.md` / `SPEC.md` / `RELEASE.md` 同步更新至 `0.2.0`；**仅做本地 `git commit`，未执行任何远端推送、Release 或 npm 发布**。
+
+## 10. 实施顺序
+
+### v0.1（已完成）
 
 1. 已确认开启 FR-05 自动证据核对策略，在 `plugin/` 建立正式工程结构（含构建与 `scripts/verify.mjs`）。
-2. 已实现工作区隔离存储、跨进程文件锁与领域模型，通过并发、隔离、手动覆盖与证据核对单元测试（8/8）。
+2. 已实现工作区隔离存储、跨进程文件锁与领域模型，通过并发、隔离、手动覆盖与证据核对单元测试。
 3. 已接入 `ctx.connection.fetch` 认证通道（`/api/dsh-slate/rpc` 与 SSE `/api/dsh-slate/events`）、权威会话身份汇报工具与变更通知。
 4. 已按单色视觉规范重写 Client，合并样式并实现跨会话侧栏保持、保留拖动宽度与键盘可访问性。
 5. 已按 `AC-01` 至 `AC-08` 在隔离 DSH 环境中执行完整真实验收，保存新执行证据与截图并清理临时环境。
+
+### v0.2.0（拆票执行，见 `.scratch/v0.2.0/README.md`）
+
+1. `T01`：宿主接口探针 + `schemaVersion: 2` 领域模型与存储基座。
+2. `T02` / `T03` / `T04`（并行）：静态 Prompt + `project_progress_get`、被动实测观察器 + 修复会话派发 + RPC 扩展、双语字典 + Markdown 交付导出 + 构建/验证门禁。
+3. `T05` → `T06`：Client 传输/日志查看器/i18n/导出底座 → Client 被动实测与行动闭环。
+4. `T07` → `T08`：隔离 DSH Profile（Magpie DeepSeek Key）全量 `AC-01`–`AC-16` 真实验收与截图 → 升 `0.2.0` 文档打包与**仅本地 `git commit`**。

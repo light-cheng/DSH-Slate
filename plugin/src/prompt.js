@@ -1,118 +1,35 @@
-import { basename } from 'node:path';
-import { buildProjectView } from './domain.js';
-
 export const PROMPT_SECTION_NAME = 'dsh-slate:project-progress';
 
-const WORK_STATUS_RANK = {
-  blocked: 0,
-  in_progress: 1,
-  planned: 2,
-  done: 3,
-};
+export const STATIC_PROMPT_SECTION = [
+  '# Project Progress Panel (DSH-Slate)',
+  '',
+  'This workspace has the shared Project Progress sidebar enabled, backed by `project_progress_get` and `project_progress_report`.',
+  '',
+  '## Rules',
+  '- **Auto-initialize on project kickoff or review**: Whenever a turn inspects workspace files, specs, or design docs, discusses architecture/planning, edits code/docs, or runs tests, call `project_progress_get` first. If the workspace has no `projectGoal` yet, automatically initialize it via `project_progress_report` before replying (concise `projectGoal`, 2-5 `acceptanceCriteria`, initial planned/active task, and key risks/issues found).',
+  '- **Skip only trivial turns**: Do NOT call `project_progress_get` or `project_progress_report` for casual chat or general Q&A unrelated to this workspace.',
+  '- **Report progress and pivots**: After code/doc edits, test/build runs, concrete issues, or project direction changes, call `project_progress_report` once before replying.',
+  '- **Reuse existing IDs**: Pass existing `taskId`, `checkId`, and `issueId` when continuing work, updating checks, or resolving issues so entries never duplicate.',
+  '- **Keep scope current**: Omit `projectGoal` and `acceptanceCriteria` on routine subtask updates once set, and update them whenever project direction changes.',
+  '- **Evidence-based verification**: Mark a check `passed` ONLY when this session ran the command and exited `0`; mark unexecuted checks `todo`.',
+  '- **Match user language**: Write titles, deliverables, summaries, checks, and issues in the user\'s current conversation language.',
+].join('\n');
 
 /**
- * Render a compact Markdown section instructing the agent when and how to proactively
- * update DSH-Slate via `project_progress_report`, along with current workspace task IDs.
- * @param {object | null | undefined} project
+ * Return the completely static, KV-Cache-friendly system prompt section for DSH-Slate.
+ * Accepts an optional argument for backward signature compatibility and intentionally
+ * ignores any dynamic project state so the prompt prefix stays byte-for-byte identical.
+ *
+ * @param {unknown} [_project]
+ * @returns {string}
  */
-export function formatSlatePromptSection(project) {
-  const view = project ? buildProjectView(project) : null;
-  const wsName = view?.workspacePath ? basename(view.workspacePath) : '';
-
-  const lines = [
-    '# 项目进度面板（DSH-Slate）',
-    '',
-    '本工作区已启用「项目进度」侧栏（工具 `project_progress_report`），用于跨会话持久跟踪当前工作区的真实进展。',
-    '',
-    '## 主动汇报规则',
-    '- 在当前工作区完成**实质性进展**（完成代码/文档改动、运行测试或构建得到结果、拆分或推进任务与交付物、发现明确阻塞或待修问题）后，在最终回复用户前**主动**调用一次 `project_progress_report` 同步进度，无需等待用户提醒。',
-    '- 纯只读问答、闲聊或未产生实质项目变更时，**不要**调用 `project_progress_report`。',
-    '- 继续推进、修复、由红转绿或重命名已有任务时，**务必**传入下方对应的 `taskId`（不要省略 `taskId` 另建新任务，否则原任务的未通过状态会残留）。',
-    '- 若下方已存在「当前目标」和「当前验收标准」，做单个子任务汇报时**省略** `projectGoal` 与 `acceptanceCriteria`（不要用单个子任务的标准覆盖整份项目级验收标准）；仅在首次初始化或整个项目范围变化时传入。',
-    '- 任务阶段从「红灯/阻塞/筹备」推进到「实现完成/已验收」时，同步将 `task` 标题更新为准确的简洁名称（避免保留过时阶段后缀）。',
-    '- `projectGoal` 保持**一句话简短概括（建议 25 字以内）**，只写项目核心目的，不要堆砌功能清单；`acceptanceCriteria` 控制在 2–5 条简短可验证标准。',
-    '- 仅当**本会话**真实运行过对应测试/检查命令且退出码为 `0` 时，才可将检查项标为 `passed`；未在本会话执行的检查请如实标为 `todo`。',
-    '',
-    wsName ? `## 当前工作区状态（${wsName}）` : '## 当前工作区状态',
-  ];
-
-  const hasContent = Boolean(
-    view &&
-      (view.goal ||
-        (view.acceptanceCriteria && view.acceptanceCriteria.length > 0) ||
-        view.tasks.length > 0 ||
-        view.checks.length > 0 ||
-        view.issues.length > 0)
-  );
-
-  if (!hasContent) {
-    lines.push('- 当前工作区尚无项目进度记录；如本轮完成实质进展，请在调用 `project_progress_report` 时顺带写入简短 `projectGoal`、`acceptanceCriteria` 与当前任务。');
-    return lines.join('\n');
-  }
-
-  if (view.goal) {
-    const lockNote = view.hasGoalOverride ? '（用户已手动锁定，汇报时无需重写目标）' : '';
-    lines.push(`- 当前目标：${view.goal}${lockNote}`);
-  }
-
-  if (Array.isArray(view.acceptanceCriteria) && view.acceptanceCriteria.length > 0) {
-    lines.push('- 当前验收标准（项目级，子任务汇报请省略 `acceptanceCriteria`）：');
-    for (const criterion of view.acceptanceCriteria.slice(0, 6)) {
-      lines.push(`  - ${criterion}`);
-    }
-  }
-
-  if (view.tasks.length > 0) {
-    const ordered = [...view.tasks].sort((a, b) => {
-      if (Boolean(a.verified) !== Boolean(b.verified)) {
-        return a.verified ? 1 : -1;
-      }
-      return (WORK_STATUS_RANK[a.workStatus] ?? 4) - (WORK_STATUS_RANK[b.workStatus] ?? 4);
-    });
-    lines.push('- 已有任务：');
-    for (const task of ordered.slice(0, 8)) {
-      const statusNote = task.verified
-        ? ' · 已验收'
-        : (task.hasFailedCheck ? ' · 验收未通过' : '');
-      lines.push(`  - [taskId: ${task.id}] ${task.title}（${task.priority} · ${task.workStatus}${statusNote} · ${task.progressEstimate}%）`);
-    }
-  }
-
-  const verifiedTaskIds = new Set(view.tasks.filter((task) => task.verified).map((task) => task.id));
-  const failedChecks = Array.isArray(view.checks)
-    ? view.checks.filter((check) => check.state === 'failed' && !verifiedTaskIds.has(check.taskId))
-    : [];
-  if (failedChecks.length > 0) {
-    lines.push('- 未通过检查（修复并实测通过后，务必沿用对应 `taskId` 汇报以替换旧失败记录）：');
-    for (const check of failedChecks.slice(0, 5)) {
-      lines.push(`  - [taskId: ${check.taskId}] [checkId: ${check.id}] ${check.title}`);
-    }
-  }
-
-  const todoChecks = Array.isArray(view.checks)
-    ? view.checks.filter((check) => check.state === 'todo')
-    : [];
-  if (todoChecks.length > 0) {
-    lines.push('- 待检查项（后续会话实测通过后会自动替换同名任务下的未检查占位）：');
-    for (const check of todoChecks.slice(0, 5)) {
-      lines.push(`  - [checkId: ${check.id}] ${check.title}`);
-    }
-  }
-
-  const openIssues = view.issues.filter((issue) => issue.status === 'open');
-  if (openIssues.length > 0) {
-    lines.push('- 待修问题：');
-    for (const issue of openIssues.slice(0, 5)) {
-      lines.push(`  - [issueId: ${issue.id}] ${issue.title}（${issue.severity}）`);
-    }
-    lines.push('  - 若本轮已解决上述问题，请在 `issues` 中传入对应 `id` 并标为 `resolved`。');
-  }
-
-  return lines.join('\n');
+export function formatSlatePromptSection(_project) {
+  return STATIC_PROMPT_SECTION;
 }
 
 /**
  * Resolve the workspace cwd for the active agent turn inside `systemPrompt.section`.
+ * Retained as a pure helper for callers that inspect prompt context.
  * @param {object} ctx
  * @param {object | undefined} context
  * @returns {string}
@@ -151,12 +68,14 @@ export function resolvePromptWorkspace(ctx, context) {
 }
 
 /**
- * Conditionally register DSH's dynamic `systemPrompt.section` without blocking plugin
+ * Conditionally register DSH's static `systemPrompt.section` without blocking plugin
  * startup in minimal/Headless hosts that omit `systemPrompt`.
+ * Never reads dynamic project state inside `text()` to preserve model KV-Cache.
+ *
  * @param {object} ctx
- * @param {ReturnType<import('./store.js').createProjectStore>} store
+ * @param {unknown} [_store]
  */
-export function registerPromptGuidance(ctx, store) {
+export function registerPromptGuidance(ctx, _store) {
   if (typeof ctx?.inject !== 'function') return;
 
   ctx.inject(['systemPrompt'], (promptCtx) => {
@@ -191,12 +110,10 @@ export function registerPromptGuidance(ctx, store) {
                 // Fail-open when a partial host/test context cannot evaluate tool filters.
               }
             }
-            const cwd = resolvePromptWorkspace(promptCtx, context);
-            const project = cwd ? store.readSync(cwd) : null;
-            return formatSlatePromptSection(project);
+            return STATIC_PROMPT_SECTION;
           },
         }),
-      'dsh-slate: systemPrompt auto-report guidance'
+      'dsh-slate: systemPrompt static progress guidance'
     );
   });
 }

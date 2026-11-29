@@ -1,13 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, watch } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { createEmptyProject } from './domain.js';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createEmptyProject, normalizeProject } from './domain.js';
 
 const LOCK_TIMEOUT_MS = 15000;
 const STALE_LOCK_MS = 15000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
+export const OUTPUT_TRUNCATION_MARKER = '...[truncated at 64KiB]';
+export const WATCH_FALLBACK_POLL_MS = 5000;
+export const NO_WATCH_POLL_MS = 1500;
+
+function createStoreError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
 
 /**
  * Canonicalize a workspace path via ancestor `realpath` so symlink aliases
@@ -195,7 +204,7 @@ export function createProjectStore(options = {}) {
       const text = await readFile(filePath, 'utf8');
       const parsed = JSON.parse(text);
       if (parsed && typeof parsed === 'object' && parsed.workspacePath) {
-        return parsed;
+        return normalizeProject(parsed, { upgradeSchema: false });
       }
     } catch (error) {
       if (error?.code !== 'ENOENT') {
@@ -223,6 +232,7 @@ export function createProjectStore(options = {}) {
 
     /**
      * Read the latest persisted project state for a workspace.
+     * Seamlessly normalizes v1 records without mutating their stored schemaVersion.
      * @param {string} rawWorkspacePath
      */
     async read(rawWorkspacePath) {
@@ -241,7 +251,7 @@ export function createProjectStore(options = {}) {
         const text = readFileSync(filePath, 'utf8');
         const parsed = JSON.parse(text);
         if (parsed && typeof parsed === 'object' && parsed.workspacePath) {
-          return parsed;
+          return normalizeProject(parsed, { upgradeSchema: false });
         }
       } catch {
         // Return empty project snapshot when state file is missing or unreadable.
@@ -263,7 +273,7 @@ export function createProjectStore(options = {}) {
       const target = join(outputsDir, safeName);
       let body = String(text || '');
       if (Buffer.byteLength(body, 'utf8') > MAX_OUTPUT_BYTES) {
-        body = `${Buffer.from(body, 'utf8').subarray(0, MAX_OUTPUT_BYTES).toString('utf8')}\n...[truncated at 64KiB]\n`;
+        body = `${Buffer.from(body, 'utf8').subarray(0, MAX_OUTPUT_BYTES).toString('utf8')}\n${OUTPUT_TRUNCATION_MARKER}\n`;
       }
       const tmp = join(outputsDir, `.${safeName}.${process.pid}.${randomUUID()}.tmp`);
       try {
@@ -283,9 +293,141 @@ export function createProjectStore(options = {}) {
     },
 
     /**
+     * Read a workspace-scoped output artifact strictly confined to `outputs/${workspaceKey}/`.
+     * Blocks traversal (`..`), absolute paths, cross-workspace refs, and symlink escapes.
+     * @param {string} rawWorkspacePath
+     * @param {string} outputRef
+     * @returns {Promise<{ content: string, bytes: number, truncated: boolean, fileName: string }>}
+     */
+    async readOutputArtifact(rawWorkspacePath, outputRef) {
+      const { key, root, outputsDir } = pathsFor(rawWorkspacePath);
+      const ref = typeof outputRef === 'string' ? outputRef.trim() : '';
+      if (!ref || ref.includes('\0') || ref.includes('\\') || ref.includes('..') || isAbsolute(ref)) {
+        throw createStoreError('slate/invalid-output-ref', 'Invalid output artifact reference');
+      }
+
+      const expectedPrefix = `outputs/${key}/`;
+      if (!ref.startsWith(expectedPrefix)) {
+        throw createStoreError('slate/invalid-output-ref', 'Output artifact does not belong to the active workspace');
+      }
+
+      const fileName = ref.slice(expectedPrefix.length);
+      if (!/^[A-Za-z0-9_-]+\.txt$/.test(fileName)) {
+        throw createStoreError('slate/invalid-output-ref', 'Invalid output artifact filename');
+      }
+
+      const resolvedOutputsDir = resolve(outputsDir);
+      const resolvedTarget = resolve(root, ref);
+      const logicalRel = relative(resolvedOutputsDir, resolvedTarget);
+      if (!logicalRel || logicalRel.startsWith('..') || isAbsolute(logicalRel) || logicalRel !== fileName) {
+        throw createStoreError('slate/invalid-output-ref', 'Output artifact path escapes workspace output directory');
+      }
+
+      let realOutputsDir;
+      let realTarget;
+      try {
+        realOutputsDir = realpathSync(resolvedOutputsDir);
+        realTarget = realpathSync(resolvedTarget);
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          throw createStoreError('slate/output-not-found', `Output artifact not found: ${fileName}`);
+        }
+        throw error;
+      }
+
+      const realRel = relative(realOutputsDir, realTarget);
+      if (!realRel || realRel.startsWith('..') || isAbsolute(realRel)) {
+        throw createStoreError('slate/invalid-output-ref', 'Output artifact symlink escapes workspace output directory');
+      }
+
+      let info;
+      try {
+        info = await stat(realTarget);
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          throw createStoreError('slate/output-not-found', `Output artifact not found: ${fileName}`);
+        }
+        throw error;
+      }
+      if (!info.isFile()) {
+        throw createStoreError('slate/invalid-output-ref', 'Output artifact is not a regular file');
+      }
+
+      let content;
+      try {
+        content = await readFile(realTarget, 'utf8');
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          throw createStoreError('slate/output-not-found', `Output artifact not found: ${fileName}`);
+        }
+        throw error;
+      }
+
+      return {
+        content,
+        bytes: Buffer.byteLength(content, 'utf8'),
+        truncated: content.trimEnd().endsWith(OUTPUT_TRUNCATION_MARKER),
+        fileName,
+      };
+    },
+
+    /**
+     * Delete orphaned `.txt` output artifacts in `outputs/${workspaceKey}/` no longer
+     * referenced by `project.checks` or `project.observedExecutions`.
+     * @param {string} rawWorkspacePath
+     * @param {object} project
+     * @returns {Promise<{ removed: Array<string> }>}
+     */
+    async pruneUnusedOutputs(rawWorkspacePath, project) {
+      const { key, outputsDir } = pathsFor(rawWorkspacePath);
+      const referenced = new Set();
+      for (const check of (project?.checks || [])) {
+        if (typeof check?.outputRef === 'string' && check.outputRef) {
+          referenced.add(check.outputRef);
+        }
+      }
+      for (const obs of (project?.observedExecutions || [])) {
+        if (typeof obs?.outputRef === 'string' && obs.outputRef) {
+          referenced.add(obs.outputRef);
+        }
+      }
+
+      let entries;
+      try {
+        entries = await readdir(outputsDir);
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          return { removed: [] };
+        }
+        throw error;
+      }
+
+      const removed = [];
+      for (const name of entries) {
+        if (!name.endsWith('.txt') || name.startsWith('.')) continue;
+        const ref = `outputs/${key}/${name}`;
+        if (referenced.has(ref)) continue;
+        try {
+          await rm(join(outputsDir, name), { force: true });
+          removed.push(ref);
+        } catch (error) {
+          if (error?.code !== 'ENOENT') {
+            // Best-effort cleanup: ignore transient concurrent deletion races.
+          }
+        }
+      }
+      return { removed };
+    },
+
+    /**
      * Perform an atomic, cross-process serialized read-modify-write on one workspace project.
      * @param {string} rawWorkspacePath
-     * @param {(project: object, helpers: { workspacePath: string, now: string, writeOutput: (checkId: string, text: string) => Promise<string> }) => Promise<{ project: object, result?: unknown } | object>} updater
+     * @param {(project: object, helpers: {
+     *   workspacePath: string,
+     *   now: string,
+     *   writeOutput: (checkId: string, text: string) => Promise<string>,
+     *   pruneUnusedOutputs: (project: object) => Promise<{ removed: Array<string> }>
+     * }) => Promise<{ project: object, result?: unknown, skipWrite?: boolean } | object>} updater
      */
     async mutate(rawWorkspacePath, updater) {
       const { canonical, key, filePath, lockPath } = pathsFor(rawWorkspacePath);
@@ -298,6 +440,7 @@ export function createProjectStore(options = {}) {
             workspacePath: canonical,
             now,
             writeOutput: (checkId, text) => this.writeOutputArtifact(canonical, checkId, text),
+            pruneUnusedOutputs: (proj) => this.pruneUnusedOutputs(canonical, proj),
           });
           const nextProject = outcome && typeof outcome === 'object' && 'project' in outcome
             ? outcome.project
@@ -305,7 +448,10 @@ export function createProjectStore(options = {}) {
           const result = outcome && typeof outcome === 'object' && 'result' in outcome
             ? outcome.result
             : undefined;
-          await writeAtomicJson(filePath, nextProject);
+          const skipWrite = Boolean(outcome && typeof outcome === 'object' && outcome.skipWrite === true);
+          if (!skipWrite) {
+            await writeAtomicJson(filePath, nextProject);
+          }
           return { project: nextProject, result };
         } finally {
           await release();
@@ -315,11 +461,14 @@ export function createProjectStore(options = {}) {
 
     /**
      * Watch one workspace's project file for cross-process changes (e.g. Headless writes).
+     * Relaxes fallback stat polling to 5000ms when native `fs.watch` attaches,
+     * falling back to 1500ms if `fs.watch` fails or errors.
      * @param {string} rawWorkspacePath
      * @param {(project: object) => void} listener
+     * @param {{ watchFn?: typeof watch, setIntervalFn?: typeof setInterval, clearIntervalFn?: typeof clearInterval }} [watchOptions]
      * @returns {() => void}
      */
-    watchWorkspace(rawWorkspacePath, listener) {
+    watchWorkspace(rawWorkspacePath, listener, watchOptions = {}) {
       const { canonical, key, projectsDir, filePath } = pathsFor(rawWorkspacePath);
       mkdirSync(projectsDir, { recursive: true });
       const targetName = `${key}.json`;
@@ -327,6 +476,15 @@ export function createProjectStore(options = {}) {
       let lastRevision = -1;
       let lastMtimeMs = -1;
       let timer = null;
+      let pollTimer = null;
+
+      const watchImpl = typeof watchOptions?.watchFn === 'function' ? watchOptions.watchFn : watch;
+      const setIntervalImpl = typeof watchOptions?.setIntervalFn === 'function'
+        ? watchOptions.setIntervalFn
+        : setInterval;
+      const clearIntervalImpl = typeof watchOptions?.clearIntervalFn === 'function'
+        ? watchOptions.clearIntervalFn
+        : clearInterval;
 
       const checkChange = async () => {
         if (closed) return;
@@ -353,26 +511,41 @@ export function createProjectStore(options = {}) {
         }, 60);
       };
 
+      const startPolling = (intervalMs) => {
+        if (closed) return;
+        if (pollTimer !== null) {
+          clearIntervalImpl(pollTimer);
+        }
+        pollTimer = setIntervalImpl(checkChange, intervalMs);
+        if (pollTimer && typeof pollTimer.unref === 'function') pollTimer.unref();
+      };
+
       let watcher = null;
+      let watcherActive = false;
       try {
-        watcher = watch(projectsDir, (_eventType, filename) => {
+        watcher = watchImpl(projectsDir, (_eventType, filename) => {
           if (!filename || String(filename) === targetName) {
             scheduleCheck();
           }
         });
-        watcher.on('error', () => {});
+        watcherActive = Boolean(watcher);
+        watcher?.on?.('error', () => {
+          if (!closed && watcherActive) {
+            watcherActive = false;
+            startPolling(NO_WATCH_POLL_MS);
+          }
+        });
       } catch {
-        // Fallback polling below keeps updates reliable even without native fs.watch.
+        watcherActive = false;
       }
 
-      const pollTimer = setInterval(checkChange, 1200);
-      if (typeof pollTimer.unref === 'function') pollTimer.unref();
+      startPolling(watcherActive ? WATCH_FALLBACK_POLL_MS : NO_WATCH_POLL_MS);
 
       return () => {
         closed = true;
         if (timer) clearTimeout(timer);
-        clearInterval(pollTimer);
-        watcher?.close();
+        if (pollTimer !== null) clearIntervalImpl(pollTimer);
+        watcher?.close?.();
       };
     },
   };

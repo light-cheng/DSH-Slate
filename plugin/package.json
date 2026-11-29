@@ -1,6 +1,6 @@
 {
   "name": "@lightcheng/dsh-slate",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": false,
   "description": "DSH-Slate: workspace-isolated, evidence-backed project progress tracker in the DeepSeek Harness right sidebar.",
   "type": "module",
@@ -35,6 +35,7 @@
     "verify": "node scripts/verify.mjs",
     "check": "node scripts/verify.mjs",
     "test": "node scripts/verify.mjs",
+    "test:ui-stress": "node scripts/ui-stress-test.mjs",
     "prepack": "node scripts/build.mjs"
   },
   "keywords": [
