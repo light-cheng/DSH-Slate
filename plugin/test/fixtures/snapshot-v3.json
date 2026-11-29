@@ -1,5 +1,5 @@
 {
-  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths.",
+  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project.",
   "v": 3,
   "revision": 1287,
   "reconciledAt": "2026-11-28T05:59:15.000Z",
@@ -33,6 +33,7 @@
           "AC-01 系统提示词 SHA-256 不变"
         ]
       },
+      "revision": 3,
       "background": null,
       "counts": {
         "attention": 3,
@@ -45,6 +46,7 @@
       "name": "Notes-Archive",
       "kind": "root",
       "goal": null,
+      "revision": 1,
       "background": null,
       "counts": {
         "attention": 2,
@@ -54,9 +56,10 @@
     },
     {
       "projectId": "unassigned",
-      "name": "未归属项目",
+      "name": "",
       "kind": "unassigned",
       "goal": null,
+      "revision": 0,
       "background": null,
       "counts": {
         "attention": 0,
@@ -210,7 +213,7 @@
       "lastActivityAt": "2026-11-28T03:00:00.000Z",
       "line2": {
         "kind": "milestone",
-        "text": "阶段：存储迁移方案"
+        "text": "存储迁移方案"
       }
     },
     {
@@ -236,7 +239,7 @@
       "milestoneSaved": false,
       "id": "ses_fx11idle",
       "projectId": "p3f9a1c0d2e4b6a8c",
-      "title": "会话 fx11idle",
+      "title": "",
       "state": "idle",
       "stateAt": "2026-11-26T04:00:00.000Z",
       "lastActivityAt": "2026-11-26T04:00:00.000Z",

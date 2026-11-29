@@ -1129,3 +1129,105 @@ export function registerPassiveObserver(ctx, sink = {}) {
     // Gracefully degrade when Host cannot mount sessions observer.
   }
 }
+
+/** `true` for the aborted-call result shape (`isError: true`, `Error: tool call aborted`). */
+export function isAbortedToolResult(text, isError) {
+  return Boolean(isError) && /^\s*Error:\s*tool call aborted\b/i.test(String(text || ''));
+}
+
+/**
+ * Decide whether a finished shell pair becomes evidence (SPEC §2.7.3 / §2.8).
+ * Returns null when it does not, else `{ interesting }` (only interesting commands may
+ * produce `failing`). Masked and still-running results and aborted calls never count;
+ * pure inspection commands (`ls`, `cat`, …) never count when they fail.
+ * @param {string} command
+ * @param {{ status: string }} parsed
+ * @param {{ aborted?: boolean }} [extra]
+ */
+export function classifyExecution(command, parsed, extra = {}) {
+  if (extra.aborted) return null;
+  if (!parsed || parsed.status === 'running' || parsed.status === 'masked') return null;
+  const interesting = isInterestingShellCommand(command);
+  if (parsed.status === 'passed') return interesting ? { interesting: true } : null;
+  if (parsed.status === 'failed') {
+    if (interesting) return { interesting: true };
+    if (isPureInspectionCommand(command)) return null;
+    return { interesting: false };
+  }
+  return null;
+}
+
+/** The shell command carried by a `tool/call` payload, or '' when it is not a shell call. */
+export function shellCommandOf(data) {
+  if (!data || !SHELL_TOOL_NAMES.has(data.name)) return '';
+  const args = parseArgs(data.arguments);
+  const rawCommand = typeof args.command === 'string' ? args.command.trim() : '';
+  const rawScriptPath = typeof args.script_path === 'string' ? args.script_path.trim() : '';
+  return rawCommand || (rawScriptPath ? `bash ${rawScriptPath}` : '');
+}
+
+/** The call id a `tool/result` answers. */
+export function resultCallIdOf(data) {
+  const msg = data?.message;
+  return (
+    (typeof msg?.toolCallId === 'string' && msg.toolCallId) ||
+    (typeof msg?.source?.callId === 'string' && msg.source.callId) ||
+    (typeof msg?.callId === 'string' && msg.callId) ||
+    ''
+  );
+}
+
+/**
+ * Synchronous shell call/result pairer for the live track (SPEC §2.4.1): the retained
+ * observer rules (`pendingCalls` LRU of 200, `session/disposed` cleanup) without the
+ * async sink. `onResult` returns the finished execution, or null.
+ * @param {{ max?: number }} [options]
+ */
+export function createShellPairer(options = {}) {
+  const max = options.max ?? MAX_PENDING_CALLS;
+  const pending = new Map();
+
+  function onCall(sessionId, data) {
+    const command = shellCommandOf(data);
+    const callId = typeof data?.callId === 'string' ? data.callId : '';
+    if (!command || !callId || !sessionId) return false;
+    const key = `${sessionId}::${callId}`;
+    pending.delete(key);
+    pending.set(key, { callId, toolName: data.name, command });
+    while (pending.size > max) pending.delete(pending.keys().next().value);
+    return true;
+  }
+
+  function onResult(sessionId, data) {
+    const callId = resultCallIdOf(data);
+    if (!callId) return null;
+    const key = `${sessionId}::${callId}`;
+    const call = pending.get(key);
+    if (!call) return null;
+    pending.delete(key);
+    const msg = data?.message;
+    const rawText = extractResultText(msg?.content);
+    const isError = Boolean(msg?.isError || data?.error);
+    const outputText = rawText || (data?.error ? formatErrorFallback(data.error) : '');
+    const parsed = parseShellOutputStatus(outputText, isError, call.command);
+    const verdict = classifyExecution(call.command, parsed, { aborted: isAbortedToolResult(outputText, isError) });
+    return {
+      callId,
+      toolName: call.toolName,
+      command: call.command,
+      status: parsed.status,
+      exitCode: parsed.exitCode,
+      outputText,
+      outputSummary: summarizeOutput(outputText),
+      evidence: verdict !== null,
+      interesting: Boolean(verdict?.interesting),
+    };
+  }
+
+  function dropSession(sessionId) {
+    const prefix = `${sessionId}::`;
+    for (const key of pending.keys()) if (key.startsWith(prefix)) pending.delete(key);
+  }
+
+  return { onCall, onResult, dropSession, size: () => pending.size };
+}
