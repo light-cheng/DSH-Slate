@@ -18,13 +18,21 @@ async function withTwoRepos(fn) {
   await mkdir(repoA, { recursive: true });
   await mkdir(repoB, { recursive: true });
   const a = { id: 'session-a', header: { cwd: repoA } };
+  // Live in this process: a blank draft, a subagent, a machine-maintained session, an archived one.
+  const draft = { id: 'session-draft', header: { cwd: repoB } };
+  const sub = { id: 'session-sub', header: { cwd: repoB, parentSessionId: 'session-a' } };
+  const machine = { id: 'session-machine', header: { cwd: repoB } };
+  const gone = { id: 'session-gone', header: { cwd: repoB } };
   const host = fakeHost({
-    live: [a],
+    live: [a, draft, sub, machine, gone],
     workspaces: [{ id: 'w', path: repoA, sessionIds: ['session-a'] }],
     list: [
       { sessionId: 'session-a', updatedAt: Date.now(), cwd: repoA, projections: { values: { title: 'alpha work' } } },
-      // A blank draft in another repo: filtered from the snapshot (§2.5.3).
       { sessionId: 'session-draft', updatedAt: Date.now(), cwd: repoB, blank: true, projections: { values: {} } },
+      { sessionId: 'session-sub', updatedAt: Date.now(), cwd: repoB, origin: 'subagent', parentSessionId: 'session-a', projections: { values: { title: 'helper' } } },
+      { sessionId: 'session-machine', updatedAt: Date.now(), cwd: repoB, projections: { values: { title: '[dsh-mem0:delegated review] tidy' } } },
+      // Listed but not live in this process (another process, or a cold session).
+      { sessionId: 'session-cold', updatedAt: Date.now(), cwd: repoB, blank: true, projections: { values: {} } },
     ],
     archived: ['session-gone'],
   });
@@ -37,47 +45,63 @@ async function withTwoRepos(fn) {
   try {
     await engine.reconciler.run();
     const rpc = createRpcDispatcher({ store: engine.store, getSnapshot: () => engine.hub.current(), extraEndpoints: engine.endpoints });
-    return await fn({ engine, host, rpc });
+    return await fn({ engine, host, rpc, home });
   } finally {
     engine.dispose();
     await rm(home, { recursive: true, force: true });
   }
 }
 
-test('resolveProject: a blank draft resolves to its project, which stays listed with 0 sessions and accepts setGoal', async () => {
-  await withTwoRepos(async ({ engine, rpc }) => {
+test('resolveProject: a live blank draft resolves to its project, which stays listed with 0 sessions and accepts setGoal', async () => {
+  await withTwoRepos(async ({ engine, rpc, home }) => {
     const snap0 = engine.hub.current();
     assert.equal(snap0.sessions.some((s) => s.id === 'session-draft'), false, 'draft is filtered');
     const alpha = snap0.sessions.find((s) => s.id === 'session-a').projectId;
 
     const own = await rpc('resolveProject', { sessionId: 'session-a' });
-    assert.deepEqual(own.value, { projectId: alpha }, 'indexed session: its own project');
+    assert.deepEqual(own.value, { projectId: alpha, name: 'alpha', kind: own.value.kind }, 'indexed live session: its own project');
 
     const draft = await rpc('resolveProject', { sessionId: 'session-draft' });
     assert.equal(draft.ok, true, JSON.stringify(draft));
+    assert.deepEqual(Object.keys(draft.value).sort(), ['kind', 'name', 'projectId'], 'only id, name and kind');
+    assert.equal(JSON.stringify(draft.value).includes(home), false, 'no path');
     const beta = draft.value.projectId;
     assert.match(beta, /^p[0-9a-f]{16}$/);
     assert.notEqual(beta, alpha);
+    assert.equal(draft.value.name, 'beta');
     const listed = engine.hub.current().projects.find((p) => p.projectId === beta);
     assert.ok(listed, 'mounted project is in the snapshot');
     assert.deepEqual(listed.counts, { attention: 0, running: 0, done: 0 });
-    assert.equal(listed.name, 'beta');
     assert.equal(JSON.stringify(engine.hub.current()).includes('/repos/'), false, 'no paths');
 
     const set = await rpc('setGoal', { projectId: beta, text: 'Start beta', revision: listed.revision });
     assert.equal(set.ok, true, JSON.stringify(set));
     assert.deepEqual(engine.hub.current().projects.find((p) => p.projectId === beta).goal, { text: 'Start beta', criteria: [] });
 
-    assert.equal((await rpc('resolveProject', { sessionId: 'session-gone' })).error.code, 'slate/session-not-found', 'archived');
-    assert.equal((await rpc('resolveProject', { sessionId: 'session-none' })).error.code, 'slate/session-not-found', 'unknown');
-    assert.equal((await rpc('resolveProject', { sessionId: '../x' })).error.code, 'slate/invalid-params');
-    assert.equal((await rpc('resolveProject', {})).error.code, 'slate/invalid-params');
-
     // The Client view falls back to the resolved project.
     const view = sbCurrentView(engine.hub.current(), 'session-draft', beta);
     assert.equal(view.projectId, beta);
     assert.equal(view.project.goal.text, 'Start beta');
     assert.equal(sbCurrentView(engine.hub.current(), 'session-a', beta).projectId, alpha, 'a listed session wins over the fallback');
+  });
+});
+
+test('resolveProject refuses ids outside its controlled exception (§5.1): not live, subagent, machine, archived, unknown, malformed', async () => {
+  await withTwoRepos(async ({ rpc }) => {
+    for (const [id, why] of [
+      ['session-cold', 'listed but not live in this process'],
+      ['session-sub', 'subagent'],
+      ['session-machine', 'machine-maintained'],
+      ['session-gone', 'archived'],
+      ['session-none', 'unknown'],
+    ]) {
+      const r = await rpc('resolveProject', { sessionId: id });
+      assert.equal(r.ok, false, why);
+      assert.equal(r.error.code, 'slate/session-not-found', why);
+    }
+    for (const bad of [{}, { sessionId: '../x' }, { sessionId: '/etc/passwd' }, { sessionId: 'x'.repeat(201) }, { sessionId: 42 }]) {
+      assert.equal((await rpc('resolveProject', bad)).error.code, 'slate/invalid-params', JSON.stringify(bad).slice(0, 40));
+    }
   });
 });
 

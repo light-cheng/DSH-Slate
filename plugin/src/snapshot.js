@@ -97,6 +97,8 @@ export function buildSnapshotBody(input) {
     const ratio = rec.ratio?.ratio;
     if (capabilities.strata && settings.showContextLevel && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
       entry.ratio = Math.round(ratio * 100) / 100;
+      // When the ratio was sampled (turn end or reconcile): the client shows it as "read {time}".
+      if (rec.ratio.at) entry.ratioAt = iso(rec.ratio.at);
     }
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };

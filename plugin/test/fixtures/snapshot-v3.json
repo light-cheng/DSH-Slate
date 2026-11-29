@@ -72,7 +72,7 @@
     {
       "branch": "fix/token-refresh",
       "live": true,
-      "ratio": 0.81,
+      "ratio": 0.81, "ratioAt": "2026-11-28T09:58:00.000Z",
       "doneAt": null,
       "milestoneSaved": false,
       "id": "ses_fx01error",
@@ -89,7 +89,7 @@
     {
       "branch": "release/0.2.0",
       "live": true,
-      "ratio": 0.68,
+      "ratio": 0.68, "ratioAt": "2026-11-28T09:58:00.000Z",
       "doneAt": null,
       "milestoneSaved": false,
       "id": "ses_fx02approval",
@@ -154,7 +154,7 @@
     {
       "branch": "feat/sidebar",
       "live": true,
-      "ratio": 0.66,
+      "ratio": 0.66, "ratioAt": "2026-11-28T09:58:00.000Z",
       "doneAt": null,
       "milestoneSaved": false,
       "id": "ses_fx06running",

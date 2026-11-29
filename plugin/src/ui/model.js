@@ -145,7 +145,8 @@ export function sbRatio(session, { currentSessionId, settings, capabilities } = 
   if (capabilities && capabilities.strata === false) return null;
   const r = session.ratio;
   if (typeof r !== 'number' || !Number.isFinite(r) || r < 0.65) return null;
-  return { pct: Math.round(r * 100), tone: r >= 0.75 ? 'error' : 'warning' };
+  const at = typeof session.ratioAt === 'string' && session.ratioAt ? session.ratioAt : null;
+  return { pct: Math.round(r * 100), tone: r >= 0.75 ? 'error' : 'warning', at };
 }
 
 /** Branch label: hidden for main / master / detached / empty (§4.3). */
@@ -331,4 +332,15 @@ export function sbSessionTitle(t, session) {
   if (title) return title;
   const short = String(session?.id || '').replace(/^session-/, '').slice(0, 8);
   return t('session.untitled', { id: short });
+}
+
+/**
+ * Hover and aria text of the context level (§4.6): `上下文已用 68%（3 分钟前读取）` /
+ * `Context 68% (read 3 min ago)`. The time follows §4.2; without a sample time the
+ * label omits it.
+ */
+export function sbRatioLabel(t, ratio, now = Date.now()) {
+  if (!ratio) return '';
+  const time = ratio.at ? sbFormatTime(t, ratio.at, now) : '';
+  return time ? t('sidebar.ratio.title', { n: ratio.pct, time }) : t('sidebar.ratio.titleNoTime', { n: ratio.pct });
 }

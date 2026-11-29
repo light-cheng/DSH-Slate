@@ -20,6 +20,7 @@ import {
   sbNormalizeGoalInput,
   sbPlural,
   sbRatio,
+  sbRatioLabel,
   sbSnapshotUpdatedAt,
 } from '../src/ui/model.js';
 
@@ -55,9 +56,9 @@ test('all view: three groups, idle excluded', () => {
 test('ratio: hidden < 0.65, warning >= 0.65, error >= 0.75, never on the current row, off without Strata', () => {
   const opts = { currentSessionId: 'ses_cur', settings: { showContextLevel: true }, capabilities: { strata: true } };
   assert.equal(sbRatio({ id: 'a', ratio: 0.6 }, opts), null);
-  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.68 }, opts), { pct: 68, tone: 'warning' });
-  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.8 }, opts), { pct: 80, tone: 'error' });
-  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.749 }, opts), { pct: 75, tone: 'warning' }, 'threshold uses ratio, not the rounded number');
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.68 }, opts), { pct: 68, tone: 'warning', at: null });
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.8 }, opts), { pct: 80, tone: 'error', at: null });
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.749 }, opts), { pct: 75, tone: 'warning', at: null }, 'threshold uses ratio, not the rounded number');
   assert.equal(sbRatio({ id: 'ses_cur', ratio: 0.9 }, opts), null);
   assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, capabilities: { strata: false } }), null);
   assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, settings: { showContextLevel: false } }), null);
@@ -149,4 +150,16 @@ test('sidebar.* keys: same set and placeholders in zh and en, no implementation 
     assert.equal(banned.test(zhDict[k]), false, `zh ${k}: ${zhDict[k]}`);
     assert.equal(banned.test(enDict[k]), false, `en ${k}: ${enDict[k]}`);
   }
+});
+
+test('ratio label: “上下文已用 {n}%（{time}读取）” / “Context {n}% (read {time})” with the §4.2 time format', () => {
+  const now = Date.parse('2026-11-29T10:30:00');
+  const opts = { currentSessionId: 'x', settings: {}, capabilities: { strata: true } };
+  const r = sbRatio({ id: 'a', ratio: 0.81, ratioAt: new Date(now - 3 * 60_000).toISOString() }, opts);
+  assert.equal(r.at !== null, true);
+  assert.equal(sbRatioLabel(zh, r, now), '上下文已用 81%（3 分钟前读取）');
+  assert.equal(sbRatioLabel(en, r, now), 'Context 81% (read 3 min ago)');
+  assert.equal(sbRatioLabel(en, { ...r, at: new Date(now - 10_000).toISOString() }, now), 'Context 81% (read just now)');
+  assert.equal(sbRatioLabel(en, { ...r, at: null }, now), 'Context 81%');
+  assert.equal(sbRatioLabel(en, null, now), '');
 });

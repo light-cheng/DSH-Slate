@@ -226,6 +226,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     add(mk(currentId, p0, 'idle', 20_000, { title: 'Only idle sessions here' }));
   }
   if (!strata) for (const s of sessions) delete s.ratio;
+  for (const s of sessions) if (typeof s.ratio === 'number') s.ratioAt = iso(3 * 60_000);
   for (const s of sessions) {
     const p = projects.find((x) => x.projectId === s.projectId);
     if (['error', 'approval', 'question', 'failing', 'interrupted'].includes(s.state)) p.counts.attention++;
@@ -398,6 +399,8 @@ async function auditView(page, label, { view, currentId }) {
         l2Font: l2 ? parseFloat(getComputedStyle(l2).fontSize) : 0,
         ratio: wrap.querySelector('.sl-ratio')?.textContent || '',
         ratioTone: wrap.querySelector('.sl-ratio')?.getAttribute('data-tone') || '',
+        ratioTitle: wrap.querySelector('.sl-ratio')?.getAttribute('title') || '',
+        ratioAria: wrap.querySelector('.sl-ratio')?.getAttribute('aria-label') || '',
         ratioColor: wrap.querySelector('.sl-ratio') ? getComputedStyle(wrap.querySelector('.sl-ratio')).color : '',
         bar: getComputedStyle(wrap).borderLeftColor,
         attention: wrap.getAttribute('data-attention') || '',
@@ -409,10 +412,10 @@ async function auditView(page, label, { view, currentId }) {
       collapsed: sec.querySelector('.sl-sec-head')?.getAttribute('aria-expanded') === 'false',
     }));
     const probe = document.createElement('span');
-    probe.style.color = 'var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error))';
+    probe.style.color = 'var(--dsw-alias-state-error-primary)';
     root.appendChild(probe);
     const errorColor = getComputedStyle(probe).color;
-    probe.style.color = 'var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning))';
+    probe.style.color = 'var(--dsw-alias-state-warn-primary)';
     const warnColor = getComputedStyle(probe).color;
     probe.remove();
     return {
@@ -463,6 +466,9 @@ async function auditView(page, label, { view, currentId }) {
     if (row.ratio) {
       assert.match(row.ratio, /^\d{2,3}%$/, `[${label}] level must be a bare number`);
       assert.equal(row.ratioColor, row.ratioTone === 'error' ? r.errorColor : r.warnColor, `[${label}] level colour`);
+      // §4.6 / AC-13: hover and aria text name the number and when it was read.
+      assert.match(row.ratioTitle, /^(?:上下文已用 \d{2,3}%（.+读取）|Context \d{2,3}% \(read .+\))$/, `[${label}] level title ${row.ratioTitle}`);
+      assert.equal(row.ratioAria, row.ratioTitle, `[${label}] level aria-label`);
     }
     if (row.attention) assert.equal(row.bar, row.attention === 'error' ? r.errorColor : r.warnColor, `[${label}] 2px bar colour for ${row.id}`);
   }

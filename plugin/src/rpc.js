@@ -13,7 +13,8 @@
 
 import { exportLegacy, listLegacy } from './legacy.js';
 import { DEFAULT_SETTINGS } from './settings.js';
-import { archivedSessionIds, getLiveSession, listHostSessions, registrySessions } from './discovery.js';
+import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
+import { isMachineSession } from './state-machine.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -403,29 +404,31 @@ export function createEngineEndpoints(engine) {
       if (typeof sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,200}$/.test(sessionId)) {
         throw rpcError('slate/invalid-params', 'sessionId is required');
       }
-      const rec = engine.index.get(sessionId);
-      if (rec && !rec.hidden && rec.projectId) return { projectId: rec.projectId };
-      if (rec?.hidden || archivedSessionIds(engine.ctx).has(sessionId)) throw rpcError('slate/session-not-found', 'Unknown session');
-      if (!engine.identity) throw rpcError('slate/session-not-found', 'Unknown session');
-      let cwd = '';
+      // Controlled exception to "ids must be in the index" (§5.1): only a session that is
+      // live in this process may be resolved, so a blank draft gets its project while a
+      // guessed or foreign id cannot. Subagent, machine-maintained, archived and unknown
+      // sessions are refused. Only { projectId, name, kind } is returned.
+      const notFound = () => rpcError('slate/session-not-found', 'Unknown session');
       const live = getLiveSession(engine.ctx, sessionId);
-      if (live) {
-        try {
-          cwd = sessionWorkingDirectory(live, engine.ctx.get?.('workingDirectory')) || '';
-        } catch {
-          cwd = '';
-        }
+      if (!live || !engine.identity) throw notFound();
+      if (archivedSessionIds(engine.ctx).has(sessionId)) throw notFound();
+      const rec = engine.index.get(sessionId);
+      if (rec?.hidden) throw notFound();
+      const item = (await listHostSessions(engine.ctx, { timeoutMs: 4000 })).get(sessionId);
+      const header = live.header && typeof live.header === 'object' ? live.header : {};
+      if (item?.origin === 'subagent' || header.origin === 'subagent' || item?.parentSessionId || header.parentSessionId) throw notFound();
+      const title = item?.projections?.values?.title || rec?.listTitle || rec?.eventTitle || '';
+      if (isMachineSession({ title: typeof title === 'string' ? title : '', firstUserText: rec?.firstUserText || null })) throw notFound();
+      let cwd = '';
+      try {
+        cwd = sessionWorkingDirectory(live, engine.ctx.get?.('workingDirectory')) || '';
+      } catch {
+        cwd = '';
       }
-      if (!cwd) {
-        const item = (await listHostSessions(engine.ctx, { timeoutMs: 4000 })).get(sessionId);
-        if (item?.origin === 'subagent') throw rpcError('slate/session-not-found', 'Unknown session');
-        const fromList = item?.projections?.values?.workingDirectory;
-        cwd = (typeof item?.cwd === 'string' && item.cwd) || (typeof fromList === 'string' ? fromList : '');
-      }
-      if (!cwd) cwd = registrySessions(engine.ctx).get(sessionId)?.workspacePath || '';
-      if (!cwd) throw rpcError('slate/session-not-found', 'Unknown session');
+      if (!cwd && typeof item?.cwd === 'string') cwd = item.cwd;
+      if (!cwd) throw notFound();
       const id = await engine.identity.resolveCwd(cwd);
-      if (!id?.projectId) throw rpcError('slate/session-not-found', 'Unknown session');
+      if (!id?.projectId) throw notFound();
       const projectId = id.projectId;
       if (!engine.projects.has(projectId) && /^p[0-9a-f]{16}$/.test(projectId)) {
         let state = null;
@@ -443,7 +446,9 @@ export function createEngineEndpoints(engine) {
       }
       engine.hub.markDirty();
       engine.hub.flushNow?.();
-      return { projectId };
+      const unassigned = projectId === 'unassigned';
+      const meta = engine.projects.get(projectId) || {};
+      return { projectId, name: unassigned ? '' : String(meta.name || id.name || ''), kind: unassigned ? 'unassigned' : String(meta.kind || id.kind || 'cwd') };
     },
 
     async refresh(payload) {

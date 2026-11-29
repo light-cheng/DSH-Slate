@@ -1,10 +1,10 @@
 /* DSH-Slate 0.2.0 — right sidebar "Projects" tab (SPEC §4.1–§4.7). M3-owned.
-   Host 0.2.2-rc.5 names the state colours --dsw-alias-state-error-primary and
-   --dsw-alias-state-warn-primary; the SPEC names (-state-error / -state-warning) stay as
-   fallbacks.
+   Host variable names as DSH 0.2.2-rc.5 defines them (same as DSH-Strata / DSH-Mem0):
+   --dsw-alias-state-error-primary, --dsw-alias-state-warn-primary, --dsw-alias-label-dimmed.
+   verify.mjs rejects any --dsw-* name the host does not define.
    Graphite only: DSH host tokens with grey fallbacks. No green, no blue (gate X5),
    no forced mid-word breaks (X6), no progress bars (X7). Red / yellow only through
-   --dsw-alias-state-error / --dsw-alias-state-warning. */
+   --dsw-alias-state-error-primary / --dsw-alias-state-warn-primary. */
 
 .slate-root {
   box-sizing: border-box;
@@ -100,7 +100,7 @@
 }
 
 .sl-updated[data-error="true"] {
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));
+  color: var(--dsw-alias-state-error-primary, #d23c3c);
 }
 
 .sl-refresh-btn {
@@ -271,7 +271,7 @@
 .sl-inline-error {
   margin-top: 4px;
   font-size: 12px;
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));
+  color: var(--dsw-alias-state-error-primary, #d23c3c);
 }
 
 /* ---------------------------------------------------------------- buttons */
@@ -398,11 +398,11 @@
 }
 
 .sl-row-wrap[data-attention="error"] {
-  border-left-color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));
+  border-left-color: var(--dsw-alias-state-error-primary, #d23c3c);
 }
 
 .sl-row-wrap[data-attention="warning"] {
-  border-left-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));
+  border-left-color: var(--dsw-alias-state-warn-primary, #c98a1b);
 }
 
 .sl-row {
@@ -441,13 +441,13 @@
 
 .sl-glyph[data-s="error"],
 .sl-glyph[data-s="failing"] {
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));
+  color: var(--dsw-alias-state-error-primary, #d23c3c);
 }
 
 .sl-glyph[data-s="approval"],
 .sl-glyph[data-s="question"],
 .sl-glyph[data-s="interrupted"] {
-  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));
+  color: var(--dsw-alias-state-warn-primary, #c98a1b);
 }
 
 .sl-glyph[data-s="done"] {
@@ -455,7 +455,7 @@
 }
 
 .sl-glyph[data-s="idle"] {
-  color: var(--dsw-alias-label-quaternary, var(--dsw-alias-label-dimmed, #b5b5b5));
+  color: var(--dsw-alias-label-dimmed, #b5b5b5);
 }
 
 .sl-proj-prefix {
@@ -498,11 +498,11 @@
 }
 
 .sl-ratio[data-tone="warning"] {
-  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));
+  color: var(--dsw-alias-state-warn-primary, #c98a1b);
 }
 
 .sl-ratio[data-tone="error"] {
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));
+  color: var(--dsw-alias-state-error-primary, #d23c3c);
 }
 
 .sl-time {
@@ -598,7 +598,7 @@
 .sl-row-notice {
   padding: 0 12px 7px 30px;
   font-size: 12px;
-  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning, #c98a1b));
+  color: var(--dsw-alias-state-warn-primary, #c98a1b);
 }
 
 /* ---------------------------------------------------------------- expanded detail (≤320px) */
@@ -658,7 +658,7 @@
 }
 
 .sl-ev-text[data-s="failed"] {
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-state-error, #d23c3c));
+  color: var(--dsw-alias-state-error-primary, #d23c3c);
 }
 
 .sl-ev-text[data-s="passed"] .sl-ev-mark {

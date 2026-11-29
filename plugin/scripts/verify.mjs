@@ -264,6 +264,22 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
   assert.deepEqual(m4Failures, [], `M4 gates failed:\n${m4Failures.join('\n')}`);
 }
 
+// ---- M5: every host colour / token variable a style refers to must exist on the host.
+// scripts/host-css-vars.json lists the `--dsw-*` names DSH 0.2.2-rc.5 defines (same names
+// DSH-Strata and DSH-Mem0 use). A name the host lacks resolves to nothing and, without a
+// fallback, silently drops the colour (it happened with the SPEC's draft names).
+{
+  const hostVars = new Set(JSON.parse(await readFile(join(root, 'scripts', 'host-css-vars.json'), 'utf8')).names);
+  const varFailures = [];
+  for (const [rel, text] of gateSources) {
+    if (!/\.(?:css|m?js)$/.test(rel)) continue;
+    for (const m of text.matchAll(/var\(\s*(--dsw-[a-z0-9-]+)/gi)) {
+      if (!hostVars.has(m[1])) varFailures.push(`${rel}: ${m[1]} is not a DSH host variable`);
+    }
+  }
+  assert.deepEqual([...new Set(varFailures)], [], `Host CSS variable gate failed:\n${[...new Set(varFailures)].join('\n')}`);
+}
+
 // 3. Dynamically discover and execute all unit & multi-process integration tests
 const testFiles = (await readdir(join(root, 'test')))
   .filter((file) => file.endsWith('.test.mjs'))
@@ -279,4 +295,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M4 X10/X11-static over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M4 X10/X11-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

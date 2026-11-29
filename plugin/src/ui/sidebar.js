@@ -649,8 +649,8 @@ function SbRow({ t, session, project, showProject, ctx }) {
               {
                 className: 'sl-ratio',
                 'data-tone': ratio.tone,
-                title: t('sidebar.ratio.title', { n: ratio.pct }),
-                'aria-label': t('sidebar.ratio.title', { n: ratio.pct }),
+                title: sbRatioLabel(t, ratio, rowNow),
+                'aria-label': sbRatioLabel(t, ratio, rowNow),
               },
               `${ratio.pct}%`
             )
