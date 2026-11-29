@@ -1,9 +1,9 @@
 // VENDORED FILE — DO NOT EDIT BY HAND.
-// Source:  DSH-Mem0 lib/project-scope.js (lightcheng/dsh-mem0, branch main)
-// Commit:  6b9d5bfa6a5d28e049f30e6069c4e74bdad9b343 (HEAD at copy time; file last changed in a4ae6a93e1d56d4db0ab54bacbd2f9654763c7fc)
-// sha256:  27eb743a895d1893b709b7271083c83d634ae20bf71288ab8eb25d4c5cf9d529 (of the source file; everything below the
+// Source:  DSH-Mem0 lib/project-scope.js (light-cheng/DSH-Mem0, branch main)
+// Commit:  154f61398a4b84c2cb3cead9a018e605896343f5 (HEAD at copy time, merge of PR #56; file last changed in 07cb51178afc32a84268b487a44a98b0e95f4520)
+// sha256:  1b0b3e19f59e3d6cc5e09a70b5293df765d2788fa80f060679c3b5bd3e242780 (of the source file; everything below the
 //          `// ---- end vendor header ----` line is a byte-for-byte copy of it)
-// Copied:  2026-11-28 for DSH-Slate 0.2.0 (SPEC §2.6.2). When Mem0 changes this file, re-copy it and update this header.
+// Copied:  2026-11-29 for DSH-Slate 0.2.0 (SPEC §2.6.2). When Mem0 changes this file, re-copy it and update this header.
 // ---- end vendor header ----
 /**
  * Memory partitions (scopes) and project identification.
@@ -226,6 +226,29 @@ export async function realPath(value) {
   } catch {
     return value
   }
+}
+
+/**
+ * The home folder as given and as its real path (a symlinked home, or
+ * macOS `/var` -> `/private/var`), given first, each once. Working
+ * directories arrive as real paths, so the home must be compared in both
+ * forms. Cached per home string (a test injects its own home); a home that
+ * cannot be resolved keeps its given form only.
+ */
+const homeForms = new Map()
+export function homeVariants(homeDir) {
+  const given = String(homeDir ?? '')
+  if (!given) return []
+  let forms = homeForms.get(given)
+  if (!forms) {
+    let real = given
+    try {
+      real = fs.realpathSync.native(given)
+    } catch {}
+    forms = real === given ? [given] : [given, real]
+    homeForms.set(given, forms)
+  }
+  return forms
 }
 
 /**
@@ -474,7 +497,8 @@ export class ProjectResolver {
 
   #isHome(dir) {
     if (!this.homeDir) return false
-    return this.#key(dir) === this.#key(this.homeDir)
+    const key = this.#key(dir)
+    return homeVariants(this.homeDir).some((home) => this.#key(home) === key)
   }
 
   /** A repository or folder id that a recorded git project lists as an alias: that project. */
@@ -607,10 +631,13 @@ export function displayPath(value, { homeDir = os.homedir(), platform = process.
   if (!text || !homeDir) return text
   const sep = platform === 'win32' ? /[\\/]/ : /\//
   const fold = (part) => (platform === 'win32' ? part.toLowerCase().replace(/\\/g, '/') : part)
-  const home = fold(String(homeDir).replace(/[\\/]+$/, ''))
   const folded = fold(text)
-  if (folded === home) return '~'
-  if (folded.startsWith(`${home}/`) && sep.test(text.charAt(home.length))) return `~${text.slice(home.length).replace(/\\/g, '/')}`
+  for (const form of homeVariants(homeDir)) {
+    const home = fold(form.replace(/[\\/]+$/, ''))
+    if (!home) continue
+    if (folded === home) return '~'
+    if (folded.startsWith(`${home}/`) && sep.test(text.charAt(home.length))) return `~${text.slice(home.length).replace(/\\/g, '/')}`
+  }
   return text
 }
 
