@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { createPresence, createScheduler } from '../src/reconcile.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
@@ -26,10 +26,12 @@ async function withHome(fn) {
 /** Fake git: every directory under `repoRoot/<name>` is a repo named <name> with an origin. */
 function fakeGit(repoRoot) {
   return async (cwd, args) => {
-    if (!cwd.startsWith(`${repoRoot}/`)) return { stdout: '', error: 'failed' };
-    const name = cwd.slice(repoRoot.length + 1).split('/')[0];
+    // path.relative / join keep this working with Windows separators.
+    const rel = relative(repoRoot, cwd);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return { stdout: '', error: 'failed' };
+    const name = rel.split(/[\\/]/)[0];
     const top = join(repoRoot, name);
-    if (args[0] === 'rev-parse') return { stdout: `${top}\n${top}/.git`, error: null };
+    if (args[0] === 'rev-parse') return { stdout: `${top}\n${join(top, '.git')}`, error: null };
     if (args[0] === 'config') return { stdout: `git@github.com:acme/${name}.git`, error: null };
     return { stdout: '', error: 'failed' };
   };
