@@ -198,8 +198,48 @@ export async function writeAtomicJson(filePath, value, options = {}) {
 }
 
 /**
+ * Read the lock file currently at `lockPath` through one handle, so its content and
+ * its identity always describe the same file (one "incarnation" of the lock).
+ * `identity` changes whenever the file is replaced (new inode, mtime or content; the
+ * holder's random token makes content unique per incarnation). `released` is true
+ * when the file was unlinked after we opened it.
+ * @param {string} lockPath
+ * @param {typeof open} doOpen
+ * @returns {Promise<{ info: any, mtimeMs: number, identity: string, released: boolean }>}
+ */
+async function inspectLock(lockPath, doOpen) {
+  const handle = await doOpen(lockPath, 'r');
+  try {
+    const st = await handle.stat({ bigint: true });
+    const raw = await handle.readFile('utf8');
+    let info = null;
+    try {
+      info = raw ? JSON.parse(raw) : null;
+    } catch {
+      info = null;
+    }
+    return {
+      info: info && typeof info === 'object' ? info : null,
+      mtimeMs: Number(st.mtimeNs / 1000000n),
+      identity: `${st.dev}:${st.ino}:${st.mtimeNs}:${raw}`,
+      released: st.nlink === 0n,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Cross-process `.lock` file: 15 s timeout; a holder whose pid is gone or whose
  * lock is older than 15 s is evicted.
+ *
+ * Eviction is compare-and-delete: the waiter judges one incarnation of the lock
+ * stale, then, holding the `<lock>.evict` guard (so two waiters never evict at
+ * once), deletes the lock only if the file at the path is still that same
+ * incarnation. A lock file that was released and replaced after the waiter read it
+ * (for example, its holder released and exited, so its pid now looks dead) belongs
+ * to a live holder and is left alone. Release likewise deletes only the holder's
+ * own incarnation.
  *
  * On Windows a lock file another process just deleted stays "delete pending" until
  * every handle to it closes; creating, reading or stat'ing it meanwhile fails with
@@ -214,7 +254,8 @@ export async function acquireFileLock(lockPath, options = {}) {
   const doOpen = options.fs?.open ?? open;
   const doRm = options.fs?.rm ?? rm;
   const isWinBusy = (error) => platform === 'win32' && RENAME_RETRY_CODES.has(error?.code);
-  const removeLock = () => withWindowsRetry(() => doRm(lockPath, { force: true }), { platform }).catch(() => {});
+  const removePath = (path) => withWindowsRetry(() => doRm(path, { force: true }), { platform }).catch(() => {});
+  const guardPath = `${lockPath}.evict`;
   await mkdir(dirname(lockPath), { recursive: true });
   const started = Date.now();
   const waitOrTimeout = async () => {
@@ -223,6 +264,43 @@ export async function acquireFileLock(lockPath, options = {}) {
     }
     await sleep(8 + Math.floor(Math.random() * 24));
   };
+
+  /**
+   * Delete the lock only if it is still the incarnation judged stale.
+   * @returns {Promise<boolean>} false when another waiter holds the guard (wait, then retry)
+   */
+  const evictIfUnchanged = async (staleIdentity) => {
+    let guard;
+    try {
+      guard = await doOpen(guardPath, 'wx', 0o600);
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        // Another waiter is evicting. A guard is held only for one inspect + unlink,
+        // so one older than the stale window was left by a crash: clear it.
+        const guardStat = await stat(guardPath).catch(() => null);
+        if (guardStat && Date.now() - guardStat.mtimeMs > STALE_LOCK_MS) await removePath(guardPath);
+        return false;
+      }
+      if (isWinBusy(error)) return false;
+      throw error;
+    }
+    try {
+      await guard.close();
+      let current = null;
+      try {
+        current = await inspectLock(lockPath, doOpen);
+      } catch (error) {
+        if (error?.code !== 'ENOENT' && !isWinBusy(error)) throw error;
+      }
+      if (current && !current.released && current.identity === staleIdentity) {
+        await removePath(lockPath);
+      }
+    } finally {
+      await removePath(guardPath);
+    }
+    return true;
+  };
+
   while (true) {
     let handle;
     try {
@@ -236,66 +314,58 @@ export async function acquireFileLock(lockPath, options = {}) {
 
       // A lock that vanished between EEXIST and this check was released: retry at once.
       // Never evict on ENOENT, or a waiter can delete the lock another process just took.
-      let shouldEvict = false;
-      let raw;
+      let lock;
       try {
-        raw = await readFile(lockPath, 'utf8');
+        lock = await inspectLock(lockPath, doOpen);
       } catch (readError) {
         if (readError?.code === 'ENOENT') continue;
-        if (isWinBusy(readError)) {
-          await waitOrTimeout();
-          continue;
-        }
-        raw = null;
-      }
-      let info = null;
-      try {
-        info = raw ? JSON.parse(raw) : null;
-      } catch {
-        info = null;
-      }
-      if (info && typeof info === 'object') {
-        const age = Date.now() - Number(info.ts || 0);
-        if (age > STALE_LOCK_MS || !isProcessAlive(Number(info.pid))) {
-          shouldEvict = true;
-        }
-      } else {
-        // Empty or partial content: the holder may still be writing it. Only a lock file
-        // that has stayed unreadable for the whole stale window is evicted.
-        let lockStat = null;
-        try {
-          lockStat = await stat(lockPath);
-        } catch (statError) {
-          if (isWinBusy(statError)) {
-            await waitOrTimeout();
-            continue;
-          }
-        }
-        if (!lockStat) continue;
-        if (Date.now() - lockStat.mtimeMs > STALE_LOCK_MS) {
-          shouldEvict = true;
-        }
-      }
-
-      if (shouldEvict) {
-        await removeLock();
+        // Windows busy (delete pending) or otherwise unreadable: treat as held; the
+        // timeout bounds the wait.
+        await waitOrTimeout();
         continue;
       }
+      if (lock.released) continue;
+
+      let shouldEvict = false;
+      if (lock.info) {
+        const age = Date.now() - Number(lock.info.ts || 0);
+        if (age > STALE_LOCK_MS || !isProcessAlive(Number(lock.info.pid))) {
+          shouldEvict = true;
+        }
+      } else if (Date.now() - lock.mtimeMs > STALE_LOCK_MS) {
+        // Empty or partial content: the holder may still be writing it. Only a lock file
+        // that has stayed unreadable for the whole stale window is evicted.
+        shouldEvict = true;
+      }
+
+      if (shouldEvict && await evictIfUnchanged(lock.identity)) continue;
 
       await waitOrTimeout();
       continue;
     }
+    const token = randomUUID();
     try {
       try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, ts: Date.now() }), 'utf8');
+        await handle.writeFile(JSON.stringify({ pid: process.pid, ts: Date.now(), token }), 'utf8');
       } finally {
         await handle.close();
       }
     } catch (error) {
-      await removeLock();
+      await removePath(lockPath);
       throw error;
     }
-    return removeLock;
+    return async () => {
+      // Remove only our own incarnation. If ours was evicted as stale and another
+      // holder took the path, its lock must survive our late release.
+      try {
+        const current = await inspectLock(lockPath, doOpen);
+        if (current.released || current.info?.token !== token) return;
+      } catch (error) {
+        if (error?.code === 'ENOENT') return;
+        // Unreadable (e.g. Windows busy): fall through and remove, as before.
+      }
+      await removePath(lockPath);
+    };
   }
 }
 

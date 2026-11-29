@@ -227,6 +227,52 @@ test('lock: stale lock of a dead pid is evicted; updater errors reject cleanly a
   });
 });
 
+test('lock: a waiter that read a released lock of an exited holder never evicts the live lock that replaced it', async () => {
+  await withTemp('dsh-slate-v3-evict-race-', async (root) => {
+    const lockPath = join(root, 'k.lock');
+    // L1: the lock of a holder that has released it and exited (its pid is dead now).
+    await writeFile(lockPath, JSON.stringify({ pid: 999999, ts: Date.now() }));
+    let liveRelease = null;
+    let swapped = false;
+    const fs = {
+      open: async (path, flags, mode) => {
+        const handle = await open(path, flags, mode);
+        if (!swapped && path === lockPath && flags === 'r') {
+          // The waiter now holds a handle to L1. Before it reads, L1 is released and a
+          // live holder takes the path (L2), exactly the interleaving seen on CI.
+          swapped = true;
+          await rm(lockPath);
+          liveRelease = await acquireFileLock(lockPath);
+        }
+        return handle;
+      },
+    };
+    let acquired = false;
+    const waiter = acquireFileLock(lockPath, { fs }).then((release) => { acquired = true; return release; });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(swapped, true);
+    assert.equal(acquired, false, 'the waiter must keep waiting for the live holder');
+    assert.equal(JSON.parse(await readFile(lockPath, 'utf8')).pid, process.pid, 'live lock L2 still in place');
+    await liveRelease();
+    await (await waiter)();
+    assert.deepEqual(await readdir(root), [], 'no lock or eviction guard left behind');
+  });
+});
+
+test('lock: a late release never deletes a lock another holder took after it', async () => {
+  await withTemp('dsh-slate-v3-late-release-', async (root) => {
+    const lockPath = join(root, 'k.lock');
+    const release = await acquireFileLock(lockPath);
+    // Our lock was evicted as stale and another holder now owns the path.
+    await rm(lockPath);
+    const other = await acquireFileLock(lockPath);
+    await release();
+    assert.equal(JSON.parse(await readFile(lockPath, 'utf8')).pid, process.pid, 'the other holder keeps its lock');
+    await other();
+    assert.deepEqual(await readdir(root), []);
+  });
+});
+
 test('sessions cache: unlocked atomic write, cacheVersion mismatch / corrupt / oversized are discarded', async () => {
   await withTemp('dsh-slate-v3-cache-', async (root) => {
     const store = createSlateStore({ dshHome: root });
