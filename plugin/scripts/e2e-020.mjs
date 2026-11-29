@@ -781,7 +781,10 @@ if (want('ac10')) {
     await sleep(3000);
     const snap = await U.snapshot();
     const proj = snap.projects.find((p) => p.name === 'legacy-repo');
-    ev.snapshotGoal = proj?.goal || null;
+    // §2.9.6 (M9): the board no longer carries the goal; setGoal is gone; the goal is
+    // listed read-only in 旧版记录 and exports as goal + criteria.
+    ev.snapshotHasGoal = proj ? Object.prototype.hasOwnProperty.call(proj, 'goal') : null;
+    ev.setGoalCode = proj ? (await U.slate('setGoal', { projectId: proj.projectId, text: 'x' })).error?.code || 'ok' : null;
     const v3Dir = join(up.dshHome, 'storages', 'dsh-slate', 'v3', 'state', 'projects');
     const v3Files = existsSync(v3Dir) ? readdirSync(v3Dir).filter((f) => f.endsWith('.json')) : [];
     const v3 = v3Files.map((f) => JSON.parse(readFileSync(join(v3Dir, f), 'utf8'))).find((s) => s.goal);
@@ -799,7 +802,8 @@ if (want('ac10')) {
     await U.page.getByText(/^Slate( Projects)?$/).first().click();
     const sp = U.page.locator('[data-slate-settings]');
     await sp.waitFor({ timeout: 15_000 });
-    const legacyRow = sp.locator('.slate-legacy-row', { hasText: 'legacy-repo' });
+    // The task row (`legacy-repo · 1 task · 0 issues`), not the goal row (`legacy-repo · Goal`).
+    const legacyRow = sp.locator('.slate-legacy-row', { hasText: /legacy-repo · \d/ });
     await legacyRow.waitFor({ timeout: 10_000 }).catch(() => {});
     ev.settingsShowsLegacy = (await legacyRow.count()) === 1;
     if (ev.settingsShowsLegacy) {
@@ -809,8 +813,11 @@ if (want('ac10')) {
       ev.uiCopy = { chars: clip.length, hasGoal: clip.includes('Ship the 0.2 upgrade safely'), noAbsolutePath: !clip.includes(up.dir) && !/\/Users\/|\/home\//.test(clip) };
     }
     ev.v2Readable = legacy.ok && legacy.value.some((x) => x.folder === 'local-v2-folder');
+    const goalRow = legacy.ok ? legacy.value.find((x) => x.kind === 'goal') : null;
+    const goalMd = goalRow ? (await U.slate('exportLegacy', { key: goalRow.key, locale: 'en' }))?.value?.markdown || '' : '';
+    ev.goalExport = { listed: Boolean(goalRow), hasGoal: goalMd.includes('Ship the 0.2 upgrade safely'), criteria: (goalMd.match(/^- /gm) || []).length, noAbsolutePath: !goalMd.includes(up.dir) && !/\/Users\/|\/home\//.test(goalMd) };
     ev.slateErrors = U.errors.filter((e) => /slate/i.test(e));
-    const ok = !ev.activationWarnings && ev.v1.schemaVersion === 1 && ev.v3Goal?.text === 'Ship the 0.2 upgrade safely' && ev.v3Goal?.source === 'legacy' && (ev.v3Goal?.criteria || []).length === 2 && ev.v1Unchanged && ev.export.hasGoal && ev.export.noAbsolutePath && ev.settingsShowsLegacy && ev.uiCopy?.hasGoal && ev.uiCopy?.noAbsolutePath && ev.v2Readable;
+    const ok = !ev.activationWarnings && ev.v1.schemaVersion === 1 && ev.v3Goal?.text === 'Ship the 0.2 upgrade safely' && ev.v3Goal?.source === 'legacy' && (ev.v3Goal?.criteria || []).length === 2 && ev.v1Unchanged && ev.export.hasGoal && ev.export.noAbsolutePath && ev.settingsShowsLegacy && ev.uiCopy?.hasGoal && ev.uiCopy?.noAbsolutePath && ev.v2Readable && ev.snapshotHasGoal === false && ev.setGoalCode === 'slate/unknown-endpoint' && ev.goalExport.listed && ev.goalExport.hasGoal && ev.goalExport.criteria === 2 && ev.goalExport.noAbsolutePath;
     record('AC-10', ok ? 'PASS' : 'FAIL', `0.1.2 tarball → v1 (schema ${ev.v1.schemaVersion}, ${ev.v1.tasks} task); in-place 0.2.0: goal source ${ev.v3Goal?.source}, criteria ${(ev.v3Goal?.criteria || []).length}; v1 bytes unchanged ${ev.v1Unchanged}; export ${ev.export.chars} chars, no paths ${ev.export.noAbsolutePath}; v2 readable ${ev.v2Readable}`, ev);
   } catch (error) {
     record('AC-10', 'FAIL', `exception: ${up.scrub(String(error?.stack || error)).split('\n').slice(0, 4).join(' | ')}`);

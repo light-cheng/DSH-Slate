@@ -874,11 +874,22 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
 .sl-pc-meta {
   flex: 1 1 0;
   min-width: 0;
+  display: flex;
   font-size: 12px;
   color: var(--dsw-alias-label-tertiary, #8a8a8a);
+  white-space: nowrap;
+}
+
+.sl-pc-branch {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.sl-pc-sep,
+.sl-pc-count {
+  flex: none;
 }
 
 .sl-ck-prog {
@@ -1330,18 +1341,31 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
 }
 
 .sl-rl-l2 {
-  display: block;
+  display: flex;
   padding-left: 42px;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary, #8a8a8a);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.sl-rl-who,
+.sl-rl-sum {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sl-rl-who {
+  flex: 0 1 auto;
+  max-width: 60%;
   color: var(--dsw-alias-label-secondary, #5c5c5c);
+}
+
+.sl-rl-sum {
+  flex: 1 1 0;
 }
 
 .sl-rl-off {

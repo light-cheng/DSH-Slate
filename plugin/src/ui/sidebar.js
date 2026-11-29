@@ -517,17 +517,30 @@ function SbProjectCard({ t, view, ctx, onWrite }) {
   const name = view.unassigned ? t('sidebar.project.unassigned') : project.name || '';
   const branch = sbBranch(view.mine && view.mine.branch ? view.mine : project);
   const count = Number.isFinite(project.sessionCount) ? project.sessionCount : 0;
-  const meta = [branch, count > 0 ? sbPlural(t, 'project.sessions', count) : ''].filter(Boolean).join(' · ');
+  const countText = count > 0 ? sbPlural(t, 'project.sessions', count) : '';
   const mode = sbChecklistMode(project, view.unassigned);
   const ck = project.checklist;
   const background = sbBackground(project, { settings: ctx.settings, capabilities: ctx.capabilities });
   return h(
     'section',
     { className: 'sl-pcard', 'data-section': 'project', 'aria-label': name || t('sidebar.view.current') },
-    h('div', { className: 'sl-pc-top' }, name ? h('span', { className: 'sl-pc-name', title: name }, name) : null, meta ? h('span', { className: 'sl-pc-meta' }, meta) : null),
+    h(
+      'div',
+      { className: 'sl-pc-top' },
+      name ? h('span', { className: 'sl-pc-name', title: name }, name) : null,
+      branch || countText
+        ? h(
+            'span',
+            { className: 'sl-pc-meta' },
+            branch ? h('span', { className: 'sl-pc-branch', title: branch }, branch) : null,
+            branch && countText ? h('span', { className: 'sl-pc-sep', 'aria-hidden': 'true' }, ' · ') : null,
+            countText ? h('span', { className: 'sl-pc-count' }, countText) : null
+          )
+        : null
+    ),
     mode === 'list' ? h(SbChecklist, { key: `${project.projectId}|${ck.file}|${ck.section || ''}`, t, project, ck, ctx, onWrite }) : null,
     mode && mode !== 'list' ? h(SbChecklistHint, { key: `${project.projectId}|${mode}`, t, project, ck, mode, ctx, onWrite, setNote: setNoteState }) : null,
-    note ? h('div', { className: 'sl-ck-note', role: 'status' }, note) : null,
+    note ? h('div', { className: 'sl-ck-note sl-ck-asknote', role: 'status' }, note) : null,
     background ? h(SbBackgroundLine, { t, background }) : null
   );
 }
@@ -610,7 +623,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
               h('span', { className: 'sl-rl-arrow', 'aria-hidden': 'true' }, '→'),
               h('span', { className: 'sl-rl-resp', 'data-tone': resp.tone }, resp.tone === 'escalated' ? '↑ ' : resp.tone === 'none' ? '○ ' : '', resp.text)
             ),
-            h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-who' }, title), e.summary ? ` · ${e.summary}` : '')
+            h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-who' }, title), e.summary ? h('span', { className: 'sl-rl-sum' }, ` · ${e.summary}`) : null)
           )
         );
       }
