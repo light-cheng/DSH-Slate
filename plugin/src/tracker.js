@@ -20,6 +20,11 @@ import { createShellPairer } from './observer.js';
 import { samplePressure, normalizeFoldLanded } from './interop.js';
 import { redactBlock, redactLine } from './redact.js';
 
+/** POSIX `/…`, Windows `C:\\…` / `C:/…`, UNC `\\\\host\\…`, or a home-relative `~` path. */
+function isAbsoluteAnyPlatform(p) {
+  return p.startsWith('/') || p.startsWith('\\') || p.startsWith('~') || /^[A-Za-z]:[\\/]/.test(p);
+}
+
 export const SESSION_INDEX_MAX = 2000;
 export const OUTPUT_RING_SIZE = 20;
 export const OUTPUT_MAX_BYTES = 64 * 1024;
@@ -170,10 +175,14 @@ export function createTracker(ctx, deps) {
           total: Number(summary.total) || files.length,
           added: Number(summary.added) || 0,
           deleted: Number(summary.deleted) || 0,
+          // Drop absolute paths before redaction: redactLine turns a path under the
+          // home dir into `~/…` / `~\…`, which would no longer look absolute.
           top: files
             .slice(0, MAX_CHANGE_PATHS)
-            .map((f) => redactLine(typeof f?.path === 'string' ? f.path : '', 200))
-            .filter((p) => p && !p.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(p)),
+            .map((f) => (typeof f?.path === 'string' ? f.path : ''))
+            .filter((p) => p && !isAbsoluteAnyPlatform(p))
+            .map((p) => redactLine(p, 200))
+            .filter(Boolean),
         };
         onChange(rec, { type: 'workspace/changes', at: now() });
       } catch {
