@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { createPresence, createScheduler } from '../src/reconcile.js';
@@ -180,7 +180,7 @@ test('live track: event → pushed snapshot within the 250 ms coalescing window 
         workspaceChanges: {
           summary: (sid, seq) => {
             summaryCalls += 1;
-            return { turn: 1, cwd: repo, files: [{ path: 'src/a.js', added: 3, deleted: 1 }, { path: `${repo}/abs.txt` }], total: 2, added: 3, deleted: 1 };
+            return { turn: 1, cwd: repo, files: [{ path: 'src/a.js', added: 3, deleted: 1 }, { path: `${repo}/abs.txt` }, { path: join(homedir(), 'in-home.txt') }, { path: 'C:\\Users\\x\\win.txt' }], total: 2, added: 3, deleted: 1 };
           },
         },
       },

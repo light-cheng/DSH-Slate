@@ -40,7 +40,8 @@ export function encodeLog(header, events, perFrame = 3) {
 }
 
 export function escapedDir(cwd) {
-  return `--${String(cwd).replace(/[/.]/g, '-')}--`;
+  // `\` and `:` too, so a Windows cwd (C:\Users\…) yields a single valid dir name.
+  return `--${String(cwd).replace(/[/\\.:]/g, '-')}--`;
 }
 
 export async function writeSessionLog(dshHome, cwd, id, events, { perFrame = 3, createdAt = 1795852668274 } = {}) {
