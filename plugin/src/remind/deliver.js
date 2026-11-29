@@ -24,7 +24,10 @@ function sessionIdOf(agentLike) {
  * Host inbox access for the engine. `ctx.agents` is looked up at use time (late service).
  * @param {object} ctx
  */
-export function createDeliverer(ctx) {
+export const IDLE_POLL_MS = 100;
+export const IDLE_WAIT_MS = 10000;
+
+export function createDeliverer(ctx, { setTimer = setTimeout } = {}) {
   const stats = { inject: 0, followup: 0, failed: 0 };
   const agents = () => {
     try {
@@ -41,35 +44,54 @@ export function createDeliverer(ctx) {
       return null;
     }
   }
+  /**
+   * Run an inbox call now, or — for a session whose turn is just ending — once the agent
+   * reports `idle`. Live run (0.2.2-rc.5): an inject made while the `turn/end` event is being
+   * dispatched never reaches the next turn, so calls for a finishing turn wait for `idle`
+   * (polled every 100 ms, at most 10 s). `done(ok)` reports the outcome.
+   */
+  function call(sessionId, method, notice, { whenIdle = false, done } = {}) {
+    const attempt = () => {
+      const a = agentOf(sessionId);
+      if (!a || typeof a[method] !== 'function') return false;
+      try {
+        a[method](notice);
+        stats[method] += 1;
+        return true;
+      } catch {
+        stats.failed += 1;
+        return false;
+      }
+    };
+    if (!whenIdle) {
+      const ok = attempt();
+      done?.(ok);
+      return ok;
+    }
+    let waited = 0;
+    const tick = () => {
+      const a = agentOf(sessionId);
+      if (!a) return done?.(false);
+      if (a.status !== undefined && a.status !== 'idle' && waited < IDLE_WAIT_MS) {
+        waited += IDLE_POLL_MS;
+        const t = setTimer(tick, IDLE_POLL_MS);
+        t?.unref?.();
+        return undefined;
+      }
+      return done?.(attempt());
+    };
+    const t = setTimer(tick, IDLE_POLL_MS);
+    t?.unref?.();
+    return true;
+  }
+
   return {
     stats,
     agentOf,
     /** Queue for the session's next step; never wakes an idle session (P22). */
-    queue(sessionId, notice) {
-      const a = agentOf(sessionId);
-      if (!a || typeof a.inject !== 'function') return false;
-      try {
-        a.inject(notice);
-        stats.inject += 1;
-        return true;
-      } catch {
-        stats.failed += 1;
-        return false;
-      }
-    },
+    queue: (sessionId, notice, opts) => call(sessionId, 'inject', notice, opts),
     /** Wake an idle session with the reminder (active level only, budgeted by the engine). */
-    wake(sessionId, notice) {
-      const a = agentOf(sessionId);
-      if (!a || typeof a.followup !== 'function') return false;
-      try {
-        a.followup(notice);
-        stats.followup += 1;
-        return true;
-      } catch {
-        stats.failed += 1;
-        return false;
-      }
-    },
+    wake: (sessionId, notice, opts) => call(sessionId, 'followup', notice, opts),
     get countTokens() {
       let count = null;
       try {

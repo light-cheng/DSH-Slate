@@ -128,14 +128,35 @@ export function createReminderEngine(deps) {
 
   // ------------------------------------------------------------------ persistence (next tick)
 
-  function schedulePersist() {
-    if (!deps.store) return;
-    defer(() => {
-      flushPersist().catch(() => {});
-    });
+  const inflight = new Set();
+  let scheduled = false;
+
+  function track(promise) {
+    inflight.add(promise);
+    promise.finally(() => inflight.delete(promise)).catch(() => {});
+    return promise;
   }
 
+  function schedulePersist() {
+    if (!deps.store || scheduled) return;
+    scheduled = true;
+    const job = new Promise((done) => {
+      defer(() => {
+        scheduled = false;
+        writeDirty().catch(() => {}).finally(done);
+      });
+    });
+    track(job);
+  }
+
+  /** Write what is dirty now and wait for every write already on its way. */
   async function flushPersist() {
+    if (!deps.store) return;
+    await track(writeDirty());
+    while (inflight.size) await Promise.allSettled([...inflight]);
+  }
+
+  async function writeDirty() {
     if (!deps.store) return;
     const jobs = [];
     if (pendingDirty || removedSessions.size) {
@@ -315,13 +336,19 @@ export function createReminderEngine(deps) {
     const top = queued[0];
     if (!top) return null;
     const notice = noticeFor(top);
+    // A session that is not mid-turn may still be finishing it: hand over once it is idle.
+    const whenIdle = !rec.turnOpen;
+    const done = (ok) => {
+      if (!ok && pendingOf(sid).find((e) => e.id === top.id)?.state === 'injected') setPendingState(sid, top.id, 'queued');
+    };
     let used = null;
-    if (allowWake && canWake(sid) && deps.deliverer.wake(sid, notice)) {
-      noteWake(sid);
-      used = 'followup';
-    } else if (deps.deliverer.queue(sid, notice)) {
-      used = 'inject';
+    if (allowWake && canWake(sid)) {
+      if (deps.deliverer.wake(sid, notice, { whenIdle, done })) {
+        noteWake(sid);
+        used = 'followup';
+      }
     }
+    if (!used && deps.deliverer.queue(sid, notice, { whenIdle, done })) used = 'inject';
     if (used) setPendingState(sid, top.id, 'injected');
     return used;
   }
@@ -579,7 +606,8 @@ export function createReminderEngine(deps) {
     if (!p) return;
     stats.delivered += 1;
     const e = entryById(rec.projectId, id);
-    if (e && e.delivery !== 'expired') updateEntry(rec.projectId, id, { delivery: e.delivery === 'sent' ? 'sent' : 'delivered', deliveredAt: now() });
+    // Queued or sent, once the session's event stream shows it, it reads "delivered" (§2.11.4).
+    if (e && e.delivery !== 'expired') updateEntry(rec.projectId, id, { delivery: 'delivered', deliveredAt: now(), sentTo: e.delivery === 'sent' ? true : undefined });
     // Next queued one (each step at most one): restrained sessions get it injected now.
     if (rec.turnOpen && remind().level === 'restrained') pushQueued(rec);
   }
@@ -878,6 +906,10 @@ export function createReminderEngine(deps) {
         else if (owner === 'other') other = true;
       }
       const entryOf = (m) => pendingOf(sid).find((e) => e.id === m.id) || null;
+      // The same reminder handed over twice (restore + late queue load) shows once.
+      const seen = new Set();
+      const dupes = mine.filter((m) => (seen.has(m.id) ? true : (seen.add(m.id), false)));
+      for (const m of dupes) mine.splice(mine.indexOf(m), 1);
       // rule 10: queued ones whose cause cleared before they were claimed are dropped.
       const stale = mine.filter((m) => {
         const e = entryOf(m);
@@ -898,8 +930,8 @@ export function createReminderEngine(deps) {
         reinject.push(...ranked.slice(1));
         keep = ranked.slice(0, 1);
       }
-      if (stale.length || reinject.length) {
-        const drop = new Set([...stale, ...reinject]);
+      if (stale.length || reinject.length || dupes.length) {
+        const drop = new Set([...stale, ...reinject, ...dupes]);
         out = list.filter((m) => !drop.has(m));
       }
       const r = remind();

@@ -22,6 +22,9 @@ import * as H from './live-harness.mjs';
 const { createRun, removeRun, startModelProxy, profilePatch, makeProfile, packSlate, startWeb, stopProc, makeRepo, launchBrowser, openPage, hashRealProfiles, sleep, HELPER_DIR, freePort, MODEL, MAGPIE_UPSTREAM } = H;
 const OUT = process.argv[2] || join(process.cwd(), 'e2e-remind-report.json');
 const DECL = /\[Slate auto-reminder, not from the user\]|【Slate 自动提醒，不是用户发的】/;
+// E2E_ONLY=ac01,ac24,board,spawn,active runs a subset (default: all).
+const ONLY = new Set((process.env.E2E_ONLY || '').split(',').filter(Boolean));
+const want = (id) => ONLY.size === 0 || ONLY.has(id);
 const results = { startedAt: new Date().toISOString(), model: MODEL, host: 'DSH 0.2.2-rc.5', profileHashesBefore: hashRealProfiles(), checks: {} };
 const save = () => writeFile(OUT, `${JSON.stringify(results, null, 2)}\n`);
 const record = (id, ok, detail, evidence = {}) => {
@@ -110,7 +113,7 @@ try {
 
   // ------------------------------------------------------------------ AC-01
   const firstReq = {};
-  for (const profile of ['bare', 'slate']) {
+  if (want('ac01')) for (const profile of ['bare', 'slate']) {
     const env = await start(profile);
     const sid = await env.api.newSession(env.wsId);
     const t0 = Date.now();
@@ -119,7 +122,7 @@ try {
     firstReq[profile] = { first: reqs[0], all: reqs, log: profile === 'slate' ? (await env.api.snapshot()).projects.flatMap((p) => p.reminderLog || []) : [] };
     await stop(env);
   }
-  {
+  if (want('ac01')) {
     const a = firstReq.bare.first;
     const b = firstReq.slate.first;
     const same = a && b && mask(a.body) === mask(b.body);
@@ -130,7 +133,7 @@ try {
   await save();
 
   // AC-01 second half: level off + a triggering script.
-  {
+  if (want('ac01')) {
     const env = await start('slate', { remindLevel: 'off' });
     const sid = await env.api.newSession(env.wsId);
     const t0 = Date.now();
@@ -147,7 +150,9 @@ try {
   await save();
 
   // ------------------------------------------------------------------ AC-24 + AC-29 send / restart
-  {
+  const pendingFile = join(run.dshHome, 'storages', 'dsh-slate', 'v3', 'state', 'remind', 'pending.json');
+  const pendingOf = async (sid) => (JSON.parse(await readFile(pendingFile, 'utf8').catch(() => '{}')).sessions || {})[sid]?.map((e) => ({ kind: e.kind, state: e.state, attempt: e.attempt })) || [];
+  if (want('ac24')) {
     let env = await start('slate', {});
     const sid = await env.api.newSession(env.wsId);
     await say(env, sid, PASS_TURN);
@@ -162,7 +167,8 @@ try {
     const idleReqs = proxy.since(tIdle).length;
     const list = await env.api.invoke('session', 'list', { _request: {} });
     const running = (list.items || []).find((i) => i.sessionId === sid)?.running;
-    record('AC-29 send (idle)', reminder?.kind === 'stale' && reminder.delivery === 'sent' && idleReqs === 0 && running === false, `stale reminder ${reminder ? `${reminder.kind}/${reminder.delivery}` : 'missing'}; model requests in the 5 s after: ${idleReqs}; session running: ${running}`, { reminder });
+    // stale when the model ran the lint as told, gap when it skipped it: either way a reminder
+    record('AC-29 send (idle)', ['stale', 'gap'].includes(reminder?.kind) && reminder.delivery === 'sent' && idleReqs === 0 && running === false, `stale reminder ${reminder ? `${reminder.kind}/${reminder.delivery}` : 'missing'}; model requests in the 5 s after: ${idleReqs}; session running: ${running}`, { reminder });
     const t3 = Date.now();
     await say(env, sid, 'Reply with exactly: ok-3.');
     const turn3 = agentReqs(t3);
@@ -196,20 +202,24 @@ try {
     await say(env, sidR, PASS_TURN);
     await say(env, sidR, EDIT_LINT_TURN.replace('src/extra.js', 'src/extra2.js').replace('extra = 1', 'extra2 = 2'));
     const queued = (await snapSession(env, sidR))?.reminder;
+    await sleep(1500);
+    const pendingBefore = await pendingOf(sidR);
     await stop(env);
+    const pendingStopped = await pendingOf(sidR);
     env = await start('slate', {});
     const tR = Date.now();
     await say(env, sidR, 'Reply with exactly: after-restart.');
     const restartReq = agentReqs(tR)[0];
     const restored = (restartReq?.body?.messages || []).some((m) => DECL.test(textOf(m)));
     const afterRestart = await snapSession(env, sidR);
-    record('AC-29 restart re-inject', queued?.delivery === 'sent' && restored && afterRestart?.reminder?.delivery !== 'sent', `queued before the restart: ${queued?.kind}/${queued?.delivery} (attempt ${queued?.attempt}); first request after the restore carries it: ${restored}; log delivery after: ${afterRestart?.reminder?.delivery}`, { queued, after: afterRestart?.reminder });
+    const pendingAfter = await pendingOf(sidR);
+    record('AC-29 restart re-inject', queued?.delivery === 'sent' && restored && afterRestart?.reminder?.delivery !== 'sent', `queued before the restart: ${queued?.kind}/${queued?.delivery} (attempt ${queued?.attempt}); first request after the restore carries it: ${restored}; log delivery after: ${afterRestart?.reminder?.delivery}; pending.json ${JSON.stringify(pendingBefore)} → stopped ${JSON.stringify(pendingStopped)} → after ${JSON.stringify(pendingAfter)}`, { queued, after: afterRestart?.reminder, pendingBefore, pendingStopped, pendingAfter, restartRequests: agentReqs(tR).length });
     await stop(env);
   }
   await save();
 
   // ------------------------------------------------------------------ AC-29 board
-  {
+  if (want('board')) {
     const env = await start('slate', { otherSessionAction: 'board' });
     const sid = await env.api.newSession(env.wsId);
     await say(env, sid, PASS_TURN);
@@ -224,7 +234,7 @@ try {
   await save();
 
   // ------------------------------------------------------------------ AC-29 spawn (take-over)
-  {
+  if (want('spawn')) {
     const env = await start('slate', { otherSessionAction: 'spawn' });
     const sid = await env.api.newSession(env.wsId);
     await say(env, sid, PASS_TURN);
@@ -250,22 +260,36 @@ try {
   await save();
 
   // ------------------------------------------------------------------ AC-29 active: wake within budget, then queue
-  {
+  // A woken turn starts from the reminder itself: in its requests the last user message
+  // (runtime-context snapshots aside) is a Slate notice. Prompted turns end in the prompt.
+  if (want('active')) {
     const env = await start('slate', { remindLevel: 'active' });
     const sid = await env.api.newSession(env.wsId);
+    const isCtx = (m) => /^<system-reminder>/.test(textOf(m).trimStart());
+    const wokenTurns = (reqs) => {
+      const starts = new Set();
+      for (const q of reqs) {
+        const msgs = q.body?.messages || [];
+        let i = msgs.length - 1;
+        while (i >= 0 && !(msgs[i].role === 'user' && !isCtx(msgs[i]))) i -= 1;
+        if (i >= 0 && DECL.test(textOf(msgs[i]))) starts.add(i);
+      }
+      return starts.size;
+    };
     await say(env, sid, PASS_TURN);
+    const tA = Date.now();
     await say(env, sid, EDIT_LINT_TURN);
-    const tWake = Date.now();
-    await sleep(6000);
-    const woke = proxy.since(tWake).filter((q) => q.tools?.length > 0);
-    const wokeWithNotice = woke.some((q) => (q.body?.messages || []).some((m) => DECL.test(textOf(m))));
+    await sleep(8000);
     await waitTurnEnd(env.api, sid);
+    const woke = wokenTurns(agentReqs(tA));
+    const first = (await snapSession(env, sid))?.reminder;
+    const tB = Date.now();
     await say(env, sid, EDIT_LINT_TURN.replace('src/extra.js', 'src/extra3.js').replace('extra = 1', 'extra3 = 3'));
-    const tQ = Date.now();
     await sleep(6000);
-    const second = proxy.since(tQ).filter((q) => q.tools?.length > 0).length;
+    await waitTurnEnd(env.api, sid);
+    const again = wokenTurns(agentReqs(tB));
     const r = (await snapSession(env, sid))?.reminder;
-    record('AC-29 active wake + budget', woke.length > 0 && wokeWithNotice && second === 0, `after the first stale check the idle session started by itself: ${woke.length} requests (with the reminder: ${wokeWithNotice}); second problem within 6 h: ${second} requests (queued instead, delivery ${r?.delivery})`);
+    record('AC-29 active wake + budget', woke === 1 && again === 0, `first stale check: ${woke} turn(s) started by the reminder itself (entry ${first?.kind}/${first?.delivery}); a second problem within 6 h: ${again} woken turn(s) (latest entry ${r?.kind}/${r?.delivery}, attempt ${r?.attempt})`, { first, latest: r });
     await stop(env);
   }
   await save();

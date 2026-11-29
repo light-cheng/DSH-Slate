@@ -492,3 +492,36 @@ test('after a restart the board keeps the escalation (from the log) and the take
     await h.close();
   }
 });
+
+test('deliverer: a finishing turn (agent still running, inbox calls throw) is handed over once the agent is idle', async () => {
+  const { createDeliverer, IDLE_WAIT_MS, IDLE_POLL_MS } = await import('../src/remind/deliver.js');
+  const timers = [];
+  const agent = {
+    status: 'running',
+    got: [],
+    inject(n) {
+      if (this.status !== 'idle') throw new Error('agent is busy');
+      this.got.push(n);
+    },
+  };
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn) => timers.push(fn) });
+  let outcome = null;
+  assert.equal(d.queue('s', { id: 'n1' }, { whenIdle: true, done: (ok) => (outcome = ok) }), true, 'scheduled');
+  assert.equal(agent.got.length, 0);
+  timers.shift()();
+  assert.equal(agent.got.length, 0, 'still running: wait');
+  agent.status = 'idle';
+  timers.shift()();
+  assert.deepEqual(agent.got.map((n) => n.id), ['n1']);
+  assert.equal(outcome, true);
+  // a synchronous call while running fails cleanly (reported, not thrown)
+  agent.status = 'running';
+  assert.equal(d.queue('s', { id: 'n2' }), false);
+  assert.equal(d.stats.failed, 1);
+  // gives up after IDLE_WAIT_MS and tries once
+  let late = null;
+  d.queue('s', { id: 'n3' }, { whenIdle: true, done: (ok) => (late = ok) });
+  for (let i = 0; i <= IDLE_WAIT_MS / IDLE_POLL_MS + 1 && timers.length; i += 1) timers.shift()();
+  assert.equal(late, false, 'still busy after the wait: reported as failed, the entry goes back to queued');
+});
+

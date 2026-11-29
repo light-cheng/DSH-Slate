@@ -33,7 +33,7 @@ export const inject = [];
  * ready seconds after the plugin starts (§2.3).
  *
  * @param {object} ctx
- * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, remindStore?: ReturnType<typeof createRemindStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function, env?: object, defer?: Function }} options
+ * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, remindStore?: ReturnType<typeof createRemindStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function, env?: object, defer?: Function, setTimer?: Function }} options
  */
 export function createSlateEngine(ctx, options) {
   const now = options.now || Date.now;
@@ -64,7 +64,7 @@ export function createSlateEngine(ctx, options) {
 
   // Reminder engine (§2.11). Hooks mount with the engine (`mountHooks`); until they do, or
   // when they cannot, reminders read as "off" (P21 fallback).
-  const deliverer = createDeliverer(ctx);
+  const deliverer = createDeliverer(ctx, options.setTimer ? { setTimer: options.setTimer } : {});
   const remindStore = options.remindStore || createRemindStore({ dshHome: options.dshHome, now });
   let hooksMounted = false;
   const getRemind = () => {

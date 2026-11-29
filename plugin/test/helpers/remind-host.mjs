@@ -49,7 +49,13 @@ export async function remindHost(opts = {}) {
     },
   };
   let settings = { ...DEFAULT_SETTINGS, ...(opts.settings || {}) };
-  const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home'), now, env: opts.env || {} });
+  // Inbox hand-overs for a finishing turn wait on a timer (deliver.js); here they run when the
+  // fake host settles (after turn/end, and before each step), like the real host going idle.
+  const timers = [];
+  const runTimers = () => {
+    for (let i = 0; i < 200 && timers.length; i += 1) timers.shift()();
+  };
+  const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home'), now, env: opts.env || {}, setTimer: (fn) => { timers.push(fn); return null; } });
   if (opts.mount !== false) engine.mountHooks(ctx);
   const reminders = engine.reminders;
 
@@ -97,6 +103,7 @@ export async function remindHost(opts = {}) {
       turnEnd(kind = 'completed') {
         emit({ type: 'turn/end', data: { turn, reason: { kind } } });
         agent.status = 'idle';
+        runTimers();
       },
       user(text) {
         emit({ type: 'user/message', data: { id: `u-${Math.random()}`, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } } });
@@ -129,6 +136,7 @@ export async function remindHost(opts = {}) {
        * events. Returns `{ decision, inner, slate }`.
        */
       async step({ strata = false, inner = [] } = {}) {
+        runTimers();
         const claimed = agent.inbox.splice(0);
         const innerMsgs = [...claimed, ...inner, ...(strata ? [strataNotice()] : [])];
         const innerDecision = { kind: 'enter', messages: innerMsgs };
@@ -167,6 +175,7 @@ export async function remindHost(opts = {}) {
     agents,
     services,
     session,
+    runTimers,
     advance(ms) {
       t += ms;
     },
@@ -188,7 +197,7 @@ export async function remindHost(opts = {}) {
       await reminders.flush().catch(() => {});
       await new Promise((r) => setTimeout(r, 20));
       await reminders.flush().catch(() => {});
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
     },
   };
 }
