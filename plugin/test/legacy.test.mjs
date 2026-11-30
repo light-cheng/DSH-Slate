@@ -262,27 +262,31 @@ test('migration without legacy files creates an empty state; corrupt legacy file
   }
 });
 
-test('AC-10: listLegacy shows folder names and open counts; exportLegacy Markdown carries no absolute paths', async () => {
+test('AC-10: listLegacy groups by project (same folder name, any case, without an identity); exports carry no absolute paths', async () => {
   const { root, store, writeLegacy, cleanup } = await setup('dsh-slate-legacy-export-');
   try {
     const ws = join(root, 'Users-like', 'bookstore');
     const { key, file } = await writeLegacy(ws, v1Project(ws));
     const hash = await sha256(file);
-    const homeLike = '/Users/someone/projects/bookstore';
+    const homeLike = '/Users/someone/projects/BookStore';
     const { key: key2 } = await writeLegacy(join(root, 'second'), v2Project(homeLike));
     await writeFile(join(store.paths.legacyProjectsDir, `${'e'.repeat(24)}.json`), '[]');
 
     const list = await listLegacy(store);
-    const byKey = Object.fromEntries(list.map((row) => [row.key, row]));
-    assert.deepEqual(byKey[key], { key, folder: 'bookstore', tasks: 1, issues: 1 });
-    assert.equal(byKey[key2].folder, 'bookstore');
-    assert.equal(byKey['e'.repeat(24)], undefined);
+    assert.equal(list.length, 1, 'two files of one folder name are one row');
+    assert.match(list[0].key, /^group:[0-9a-f]{16}$/);
+    assert.match(list[0].name, /^bookstore$/i);
+    assert.deepEqual({ ...list[0], key: '', name: '' }, { key: '', name: '', tasks: 4, issues: 4, goal: true });
     assert.ok(!JSON.stringify(list).includes(root));
+    assert.ok(!JSON.stringify(list).includes('/Users/'));
+    const group = await exportLegacy(store, list[0].key, 'zh');
+    assert.equal(group.markdown.split(/# 项目交付摘要 · bookstore/i).length - 1, 2, 'one delivery summary per file');
+    assert.ok(!group.markdown.includes(root) && !/\/Users\/[^/\s]+/.test(group.markdown), 'group export has no paths');
 
     for (const locale of ['zh', 'en']) {
       for (const k of [key, key2]) {
         const { markdown } = await exportLegacy(store, k, locale);
-        assert.ok(markdown.includes('bookstore'));
+        assert.ok(/bookstore/i.test(markdown));
         assert.ok(!markdown.includes(root), `${locale}: no temp absolute path`);
         assert.ok(!markdown.includes(canonicalizeWorkspacePath(ws)), `${locale}: no canonical workspace path`);
         assert.ok(!/\/Users\/[^/\s]+/.test(markdown), `${locale}: no /Users/<name>`);
@@ -298,6 +302,68 @@ test('AC-10: listLegacy shows folder names and open counts; exportLegacy Markdow
     await assert.rejects(() => exportLegacy(store, '../../etc/passwd'), { code: 'slate/invalid-params' });
     await assert.rejects(() => exportLegacy(store, 'e'.repeat(24)), { code: 'slate/legacy-not-found' });
     assert.equal(await sha256(file), hash, 'listing and export never modify the legacy file');
+  } finally {
+    await cleanup();
+  }
+});
+
+/* ------------------------------------------------------------------ settings card rework (2026-11-30) */
+
+const pidOf = (prefix, text) => `p${createHash('sha256').update(`${prefix}:${text}`).digest('hex').slice(0, 16)}`;
+
+test('listLegacy (2026-11-30): one row per v3 project — identity first, then migratedFrom; empty projects and empty cards hidden', async () => {
+  const { root, store, writeLegacy, cleanup } = await setup('dsh-slate-legacy-groups-');
+  try {
+    assert.deepEqual(await listLegacy(store), [], 'nothing at all: no rows, the card hides');
+
+    // A git project at <root>/Agent/Mem-Repo (known-projects lists the folder's cwd hash as an alias),
+    // and an old cwd project from before the folder moved, whose goal was migrated from the same file.
+    const ws = join(root, 'Agent', 'Mem-Repo');
+    const { key, file } = await writeLegacy(ws, v1Project(ws, { goal: '记忆插件', acceptanceCriteria: ['npm test 通过'] }));
+    const hash = await sha256(file);
+    const canonical = canonicalizeWorkspacePath(ws);
+    const gitPid = pidOf('git', 'github.com/someone/mem-repo');
+    const movedPid = pidOf('cwd', join(root, 'Configurations', 'Mem-Repo'));
+    await store.mutateKnownProjects((current) => ({
+      ...(current || {}),
+      projects: { [gitPid]: { name: 'mem-repo', kind: 'git', aliases: [pidOf('cwd', canonical)] }, [movedPid]: { name: 'Mem-Repo', kind: 'cwd', aliases: [] } },
+    }));
+    const migrated = [{ legacyKey: key, schemaVersion: 1, at: '2026-11-29T00:00:00.000Z' }];
+    await store.mutateProject(gitPid, () => ({ name: 'mem-repo', kind: 'git', goal: { text: '记忆插件', criteria: ['npm test 通过'], source: 'legacy', updatedAt: null }, migratedFrom: migrated }));
+    await store.mutateProject(movedPid, () => ({ name: 'Mem-Repo', kind: 'cwd', goal: { text: '记忆插件', criteria: ['npm test 通过'], source: 'legacy', updatedAt: null }, migratedFrom: migrated }));
+    // A goal the user typed in 0.2.0 on a project with no legacy file.
+    const userPid = pidOf('git', 'github.com/someone/solo');
+    await store.mutateProject(userPid, () => ({ name: 'solo', kind: 'git', goal: { text: 'Ship from /Users/someone/solo', criteria: ['see /Users/someone/solo/x'], source: 'user', updatedAt: null } }));
+    // An empty file: no task, no issue, no goal → not listed.
+    await writeLegacy(join(root, 'empty-one'), { schemaVersion: 1, workspacePath: join(root, 'empty-one'), tasks: [], issues: [] });
+    // A v3 project without a goal is not a row either.
+    await store.mutateProject(pidOf('git', 'github.com/someone/nogoal'), () => ({ name: 'nogoal', kind: 'git' }));
+
+    const rows = await listLegacy(store);
+    assert.deepEqual(rows.map((r) => r.name), ['Mem-Repo', 'solo'], 'file + git project + moved cwd project are one row; the empty file is skipped');
+    assert.deepEqual({ ...rows[0], key: '' }, { key: '', name: 'Mem-Repo', tasks: 2, issues: 2, goal: true });
+    assert.deepEqual({ ...rows[1], key: '' }, { key: '', name: 'solo', tasks: 0, issues: 0, goal: true });
+    assert.deepEqual(await listLegacy(store), rows, 'keys are stable');
+
+    for (const locale of ['zh', 'en']) {
+      const md = (await exportLegacy(store, rows[0].key, locale)).markdown;
+      assert.equal((md.match(/记忆插件/g) || []).length, 1, `${locale}: a goal carried by the file is not repeated`);
+      assert.ok(md.includes('npm test 通过'));
+      assert.ok(!md.includes(root) && !/\/Users\/[^/\s]+/.test(md), `${locale}: no absolute paths`);
+      const solo = (await exportLegacy(store, rows[1].key, locale)).markdown;
+      assert.match(solo, locale === 'zh' ? /^# 项目目标 · solo/ : /^# Project goal · solo/);
+      assert.ok(!/\/Users\/[^/\s]+/.test(solo), `${locale}: user goal export has no paths`);
+    }
+
+    // A different goal on the same project is exported before the delivery summary.
+    await store.mutateProject(gitPid, (cur) => ({ ...cur, goal: { text: '新目标', criteria: ['覆盖率 80%'], source: 'user', updatedAt: null } }));
+    const both = (await exportLegacy(store, (await listLegacy(store))[0].key, 'zh')).markdown;
+    assert.ok(both.indexOf('新目标') >= 0 && both.indexOf('新目标') < both.indexOf('# 项目交付摘要'), 'goal first, then the delivery summary');
+    assert.match(both, /\n---\n/);
+
+    await assert.rejects(() => exportLegacy(store, 'group:0000000000000000'), { code: 'slate/legacy-not-found' });
+    await assert.rejects(() => exportLegacy(store, 'group:../../x'), { code: 'slate/invalid-params' });
+    assert.equal(await sha256(file), hash, 'legacy files are never modified');
   } finally {
     await cleanup();
   }

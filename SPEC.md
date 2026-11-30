@@ -132,7 +132,7 @@
 | `src/domain.js` | **拆分** | `normalizeProject`（v1/v2 读取）、`normalizeAcceptanceCriteria`、`shortHash`、`sessionLabel`、`compactCommandTitle` 迁入 `src/legacy.js`；其余删除 |
 | `src/bootstrap.js` | **拆分** | `collectGitSnapshot`（只取分支）、`resolveBrowserPeer`、`resolveWorkspaceId`、`formatOutputExcerpt`、`triggerFixSession`、`triggerTaskSession` 迁入 `src/dispatch.js`。两个提示词构造函数重写，不得提及任何 Slate 工具。`collectWorkspaceSessions` 中的 `session/list` 调用与 `blank` / `origin === 'subagent'` / 已归档过滤迁入 `src/discovery.js` |
 | `src/rpc.js` | **保留骨架** | 保留 `ctx.connection.fetch.register` 的 RPC（`POST`）与 SSE（`GET`）注册、`rpcSuccess` / `rpcFailure`、20s keepalive、`abort` 清理。分发表按 §5.2 重写；SSE 改为全局快照流 |
-| `src/export.js` | **保留（限 legacy）** | `formatDeliveryMarkdown`、`sanitizeLocalPaths` 只用于设置页「旧版记录 → 复制为 Markdown」 |
+| `src/export.js` | **保留（限 legacy）** | `formatDeliveryMarkdown`、`formatGoalMarkdown`、`sanitizeLocalPaths` 只用于设置页「旧版记录 → 复制为 Markdown」（按项目一次导出，§2.9.4） |
 | `src/client.js` | **重写** | 保留：`isLiveHostOrigin`（`http:` / `https:` / `dsh-app:`）、相对路径 `resolveApiUrl`、SSE + `3s → 6s → 12s` 退避轮询与隐藏时暂停、locale 探测链、`openSession` 与 `openTabIn` 跨会话保持、首次 `requestWidth(420)`（不覆盖用户拖动）、`TabTitle`。其余全部重写 |
 | `src/styles.css` | **重写** | 保留「禁止 `word-break: break-all`」门禁 |
 | `src/i18n/{index,zh,en}.js` | **保留基建，重写词典** | 键集一致性校验继续生效 |
@@ -505,7 +505,16 @@ ${DSH_HOME}/storages/dsh-slate/
 
 #### 2.9.4 旧记录只读导出
 
-设置页「旧版记录」卡片（§4.9）列出全部 v1/v2 旧文件：只显示工作区文件夹名（`basename`）与未验收任务数、未解决问题数。每行提供「复制为 Markdown」，调用 `formatDeliveryMarkdown`，导出内容已去掉本机路径。没有旧文件时整张卡片隐藏。
+**已确认（用户 2026-11-30）**：设置页「旧版记录」卡片（§4.9）**按项目**列出旧记录，默认折叠。
+
+1. **合并单位**：每个 v1/v2 旧文件，以及每个仍有 `goal` 的 v3 项目（§2.9.6），按下面的顺序归到同一个项目：
+   - 先按 v3 项目身份：旧文件所在文件夹的 `cwd` / `root` 项目 id（不调 git，按 §2.6 的哈希规则算）等于某个已记录项目的 id，或在它的 `aliases` 里，就归到这个项目；v3 项目的 `migratedFrom` 指向的旧文件，也归到这个项目；
+   - 找不到身份的旧文件，按工作区文件夹名（`basename`）**不区分大小写**归并。
+   - 同一个旧目标被迁进两个 v3 项目时（例如文件夹搬家前后各有一个项目），两者通过 `migratedFrom` 归到同一行。
+2. **行内容**：`<名称> · {n} 项旧任务 · {m} 个问题 · 有目标|无目标`。名称取最新旧文件的文件夹名；没有旧文件时取 v3 项目名。任务数和问题数是这一项目全部旧文件里的总数（含已验收、已解决）。按名称排序（不区分大小写）。
+3. **空的不列**：没有任务、没有问题、也没有目标的项目不列。一行都没有时整张卡片隐藏。
+4. **复制为 Markdown**：一次导出这个项目的全部内容。先是旧文件里没有的目标和验收标准（`formatGoalMarkdown`，与旧文件目标逐字相同的不重复），再是每个旧文件的交付摘要（`formatDeliveryMarkdown`，新的在前），各段之间用 `---` 分隔。导出内容不含本机路径。
+5. 旧文件只读：列出和导出都不改、不删、不移动。
 
 #### 2.9.5 旧工具残留
 
@@ -518,7 +527,7 @@ ${DSH_HOME}/storages/dsh-slate/
 1. 0.1.2 → v3 的迁移流程（§2.9.3）照常执行，AC-10 不变：旧目标与验收标准仍写进 v3 的 `goal`，`source: legacy`。
 2. M3 起用户在 0.2.0 里手填的 `goal`（`source: user`）原样保留在 v3 文件里。
 3. 界面不再显示、不再编辑目标。RPC `setGoal` / `clearGoal` 删除，调用时返回 `slate/unknown-endpoint`。
-4. 设置页「旧版记录」卡片（§4.9.2）增加「项目目标」一组：每个有 `goal` 的项目一行 `<项目名> · 目标`，提供「复制为 Markdown」（目标一行 + 验收标准列表，不含路径）。没有任何旧文件也没有任何 `goal` 时整张卡片隐藏。
+4. 设置页「旧版记录」卡片（§4.9.2）里，有 `goal` 的项目与它的旧文件合成一行（§2.9.4，**已确认（用户 2026-11-30）**），行内标「有目标」；「复制为 Markdown」先导出目标与验收标准（不含路径），再导出旧文件的交付摘要。没有任何旧文件也没有任何 `goal` 时整张卡片隐藏。
 5. 目标不参与清单、提醒或回来摘要的任何判断。
 
 ### 2.10 宿主接口探针清单（M0 已完成，原样样本见 `.scratch/v0.2.0-refactor/probes.md`）
@@ -1252,7 +1261,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 联动 | 开关（检测到 `mem0Context` 才显示） | 显示项目背景（DSH-Mem0） | `showProjectBackground` | bool | `true` |
 | 联动 | 开关（`accepts().milestone` 为真才显示） | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
 | 联动 | 灰字（对应服务都不存在时） | `未检测到 DSH-Strata` / `未检测到 DSH-Mem0 的项目背景服务` | — | — | — |
-| 旧版记录（有 v1/v2 旧文件或任一项目有旧目标才显示） | 列表 + 按钮 | `<文件夹名> · {n} 项任务 · {m} 个问题` + `复制为 Markdown`；另一组 `<项目名> · 目标` + `复制为 Markdown`（§2.9.6） | — | — | — |
+| 旧版记录（至少有一个非空项目才显示；**已确认（用户 2026-11-30）**） | 折叠行 + 文字按钮 | 默认折叠成一行：`旧版记录（0.1.x，只读）：{n} 个项目` + `展开`（en `Earlier records (0.1.x, read-only): {n} projects` + `Show`；展开后为 `收起` / `Hide`） | — | — | 折叠 |
+| 旧版记录 | 列表 + 按钮（展开后） | 每个项目一行（§2.9.4）：`<名称> · {n} 项旧任务 · {m} 个问题 · 有目标`（或 `无目标`）+ `复制为 Markdown`；en `<name> · {n} old tasks · {m} issues · has a goal`（或 `no goal`） | — | — | — |
 
 卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动 → 旧版记录。「刷新」卡说明里的 `Token` 是全插件界面唯一一处提及（X4 白名单键 `settings.refreshHint`）。
 
@@ -1435,8 +1445,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | `dispatchFix` | `{ sessionId, evidenceId? }` | `{ sessionId }` | 在同一工作区新建会话（优先传 `workspaceId`，没有再传 `cwd`，两者互斥），投递修复提示词 |
 | `dispatchSession` | `{ projectId, brief, targetSessionId?, checklistItem?, resume? }` | `{ sessionId, reused }` | 投递到新会话，或投递到同项目内未归档的 `idle` / `done` / `interrupted` 会话。`brief` ≤ 2000 字。新方向：`checklistItem: { file, index, textHash }` 用于「从清单派发」（标题设为条目文字，记录到 `lineage.json`）；`resume: true` 用于「中断续跑」（只接受 `interrupted` 会话，文本用固定要求，忽略 `brief`） |
 | `saveMilestone` | `{ sessionId }` | `{ emitted }` | Phase 2；对 `(sessionId, doneAt)` 幂等 |
-| `listLegacy` | `{}` | `[{ key, folder, tasks, issues }]` | 设置页「旧版记录」 |
-| `exportLegacy` | `{ key }` | `{ markdown }` | `key` 必须是 `listLegacy` 返回过的值。新方向：`listLegacy` 同时返回有旧目标的项目 `{ key: 'goal:<projectId>', project }`，导出为目标 + 验收标准 |
+| `listLegacy` | `{}` | `[{ key: 'group:<16 hex>', name, tasks, issues, goal }]` | 设置页「旧版记录」，每个项目一行，空项目不返回（§2.9.4，已确认 2026-11-30）。不返回任何路径 |
+| `exportLegacy` | `{ key, locale? }` | `{ markdown }` | `key` 必须是 `listLegacy` 返回过的值，导出这个项目的目标、验收标准和全部旧文件的交付摘要（§2.9.4）。早期构建的单文件键（24 位十六进制）与 `goal:<projectId>` 仍可导出 |
 
 就地审批 / 回答走 Client 的 `uiSession`（§4.2.4），**没有**对应的 RPC。
 
@@ -1584,7 +1594,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | AC-07 | 项目身份 | 同一仓库的两个 worktree 合并为一个项目；带 origin 的仓库显示名为小写 `dsh-slate`，并与 Mem0 chip 文本逐字相等；home 目录与 `default-workspace` 的会话进入「未归属项目」；vendor 文件 sha256 与 Mem0 源文件一致 | FR-05 |
 | AC-08 | 防误报 | `llm/retry` 3 次后成功的会话不进入 `error`；用户中止进入 `idle`；`npm test \|\| true` 不产生 `failing`；`ls` 失败不产生证据；先失败后同一 runner 通过时为 `done` | FR-06, FR-08 |
 | AC-09 | 清单来源与并发 | 两个窗口同时 `setChecklistSource`：只有一个成功，另一个返回 `slate/conflict` 且界面提示；重启后设置仍在；`..`、绝对路径、软链接逃逸、非 `.md`、不存在的文件都被拒绝；文件锁与原子写的并发单元测试 ≥ 50 次全部无丢失；任何操作后项目里的文件 SHA-256 不变（Slate 只读） | FR-09 |
-| AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移进 v3（`source: legacy`）；项目板不显示目标；设置页「旧版记录」能把目标与旧任务分别导出为 Markdown 且不含绝对路径；v1 文件 SHA-256 不变；本地 v2 文件可读、不崩溃；`setGoal` 返回 `slate/unknown-endpoint` | FR-10, FR-09 |
+| AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移进 v3（`source: legacy`）；项目板不显示目标；设置页「旧版记录」默认折叠成一行，展开后同一项目的旧文件与旧目标只占一行，「复制为 Markdown」一次导出目标、验收标准与旧任务且不含绝对路径（§2.9.4，已确认 2026-11-30）；v1 文件 SHA-256 不变；本地 v2 文件可读、不崩溃；`setGoal` 返回 `slate/unknown-endpoint` | FR-10, FR-09 |
 | AC-11 | 侧栏 UI（P4） | 浅色与深色、中文与英文、360 / 420 / 600px 宽度下：`当前项目` 从上到下依次为回来摘要、项目卡（清单窗口 + 背景）、需要确认标签行、运行中、Slate 提醒记录、近期完成一行，空段隐藏；需要确认只显示标签，点开才出现完整行与报错原因 / 待审批命令，同一时刻只展开一个；被升级的标签带 `↑`；会话行为 2 行 54±1px 或带提醒行 74±1px，提醒行只显示最新一条；`全部` 的三态分组符合 §4.2.2；同一会话不会同时出现在需要确认和运行中 | FR-11, FR-27 |
 | AC-12 | 悬停冻结 | 悬停期间连续推送 5 份快照：列表 DOM 序列化不变；离开后 150ms 内应用最新一份；Dock 在此期间照常更新 | FR-11, FR-15 |
 | AC-13 | 水位 | 其他会话 ratio 为 0.60 / 0.68 / 0.80 时：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
@@ -1735,5 +1745,6 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 14. **已确认（用户 2026-11-29）** · **「中断续跑」与「让模型新建 PROGRESS.md」的固定措辞**：采用正文里的文本（§4.4、§2.12.5）。
 15. **已确认（用户 2026-11-29）** · **旧目标的去处**：不在项目板显示，只在设置页「旧版记录」导出（§2.9.6）。
 16. **已确认（用户 2026-11-29）** · **强度档的英文名**：`Off / Light / Standard / Active`（§4.9.4）。
+17. **已确认（用户 2026-11-30）** · **「旧版记录」卡片**：默认折叠成一行；按项目合并（先按 v3 项目身份与 `migratedFrom`，查不到身份时按文件夹名不区分大小写）；没有任务、问题和目标的项目不列，全为空时隐藏整张卡片；「复制为 Markdown」一次导出整个项目（§2.9.4、§2.9.6、§4.9.2）。
 
 另有需要兄弟插件回答的事项（不由用户定，仍在等待），编号与退路见 §3.6.1：Strata S1–S3（v2 `lines()` 与交接线、`strata/notice` 标记稳定、Slate notice 在 Strata 里怎么算），Mem0 M1–M3（自动记忆不收录 notice、原有三项、是否在步内追加 notice）。

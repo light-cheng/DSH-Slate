@@ -58,7 +58,7 @@ test('retired local-0.2 endpoints and unknown names return slate/unknown-endpoin
   });
 });
 
-test('listLegacy / exportLegacy over RPC: folder names only, key must come from the list, errors are slate/* codes', async () => {
+test('listLegacy / exportLegacy over RPC: one row per project, folder names only, key must come from the list, errors are slate/* codes', async () => {
   await withStore(async (store, root) => {
     const ws = join(root, 'ws', 'bookstore');
     await mkdir(ws, { recursive: true });
@@ -68,8 +68,12 @@ test('listLegacy / exportLegacy over RPC: folder names only, key must come from 
     const rpc = createRpcDispatcher({ store });
 
     const list = await rpc('listLegacy', {});
-    assert.deepEqual(list, { ok: true, value: [{ key, folder: 'bookstore', tasks: 0, issues: 0 }] });
-    const exported = await rpc('exportLegacy', { key, locale: 'en' });
+    assert.equal(list.ok, true);
+    assert.equal(list.value.length, 1);
+    assert.match(list.value[0].key, /^group:[0-9a-f]{16}$/);
+    assert.deepEqual({ ...list.value[0], key: '' }, { key: '', name: 'bookstore', tasks: 0, issues: 0, goal: true });
+    const exported = await rpc('exportLegacy', { key: list.value[0].key, locale: 'en' });
+    assert.equal((await rpc('exportLegacy', { key, locale: 'en' })).ok, true, 'a single-file key of earlier builds still exports');
     assert.equal(exported.ok, true);
     assert.ok(exported.value.markdown.includes('bookstore'));
     assert.equal(exported.value.markdown.includes(root), false);

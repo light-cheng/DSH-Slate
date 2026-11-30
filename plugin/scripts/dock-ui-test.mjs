@@ -22,6 +22,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPlaywright } from './playwright-entry.mjs';
+import { LEGACY_ROWS, seedLegacy } from './legacy-fixture.mjs';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
@@ -715,6 +716,58 @@ async function main() {
       await page.context().close();
     }
     note('three docks side by side', 'Mem0, Strata, Slate in one row at 360 / 560 px, light / dark; dark flash #7dd3fc');
+
+    // ================================================================ 旧版记录 (§2.9.4, confirmed 2026-11-30)
+    // One row per project, folded to one line by default; empty projects are not listed.
+    // LEGACY_SHOTS_DIR (optional) keeps the folded and expanded card, zh light and en dark.
+    {
+      const unseed = await seedLegacy(DSH_HOME, join(RUN_DIR, 'legacy-work'));
+      try {
+        const dir = process.env.LEGACY_SHOTS_DIR || SHOTS_DIR;
+        await mkdir(dir, { recursive: true });
+        for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'dark']]) {
+          const zh = locale === 'zh';
+          const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
+          await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+          const sp = await openSettings(page);
+          const card = sp.locator('[data-slate-legacy]');
+          await card.waitFor({ timeout: 10_000 });
+          assert.deepEqual((await sp.locator('.slate-card-title').allInnerTexts()).at(-1), zh ? '旧版记录（0.1.x，只读）：6 个项目' : 'Earlier records (0.1.x, read-only): 6 projects', 'last card, one summary line');
+          assert.equal(await card.locator('.slate-legacy-row').count(), 0, 'folded by default');
+          const toggle = card.locator('[data-slate-legacy-toggle]');
+          assert.equal((await toggle.innerText()).trim(), zh ? '展开' : 'Show');
+          assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+          await shootSettings(page, sp, join(dir, `legacy-folded-${locale}-${colorScheme}.png`), '[data-slate-legacy]');
+          await toggle.click();
+          await card.locator('.slate-legacy-row').first().waitFor({ timeout: 5000 });
+          assert.equal((await toggle.innerText()).trim(), zh ? '收起' : 'Hide');
+          const rows = await card.locator('.slate-legacy-row > span:first-child').allInnerTexts();
+          if (zh) assert.deepEqual(rows[1], 'DSH-Mem0 · 1 项旧任务 · 0 个问题 · 有目标');
+          else assert.deepEqual(rows, LEGACY_ROWS, 'one row per project; the empty folder and the goal-less project are not listed');
+          const noWrap = await card.locator('.slate-legacy-row').evaluateAll((els) => els.every((el) => el.getBoundingClientRect().height <= 36));
+          assert.equal(noWrap, true, 'rows stay on one line');
+          await shootSettings(page, sp, join(dir, `legacy-open-${locale}-${colorScheme}.png`), '[data-slate-legacy]');
+          if (!zh) {
+            const row = card.locator('.slate-legacy-row', { hasText: /^DSH-Mem0 / });
+            await row.getByRole('button', { name: 'Copy as Markdown' }).click();
+            await row.locator('.slate-ok').waitFor({ timeout: 5000 });
+            const clip = await page.evaluate(() => navigator.clipboard.readText());
+            assert.match(clip, /^# Project Delivery Summary · DSH-Mem0/);
+            assert.equal((clip.match(/Long-term memory plugin for DeepSeek Harness/g) || []).length, 1, 'the goal shared by the file and both v3 projects is exported once');
+            assert.ok(clip.includes('- npm test passes'), 'criteria exported');
+            assert.equal(clip.includes(RUN_DIR) || /\/Users\/|\/home\//.test(clip), false, 'no local paths in the copy');
+          }
+          await page.context().close();
+        }
+      } finally {
+        await unseed();
+      }
+      const page = await newPage({ height: 2400 });
+      const sp = await openSettings(page);
+      assert.equal(await sp.locator('[data-slate-legacy]').count(), 0, 'nothing left: the card hides');
+      await page.context().close();
+      note('旧版记录 (2026-11-30): folded to one line, 6 project rows from 7 files + 8 v3 projects, copy exports one project without paths, empty → hidden', process.env.LEGACY_SHOTS_DIR || SHOTS_DIR);
+    }
 
     assert.deepEqual(consoleErrors.filter((m) => /slate/i.test(m)), [], `Slate console errors:\n${consoleErrors.join('\n')}`);
     note('browser console: no Slate errors', `${consoleErrors.length} host errors total (dummy model retries)`);

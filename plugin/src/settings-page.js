@@ -382,6 +382,7 @@ function SlateSwitch({ label, checked, onChange, disabled }) {
 
 function SlateLegacyCard({ t, callRpc, locale }) {
   const [rows, setRows] = React.useState([]);
+  const [open, setOpen] = React.useState(false);
   const [status, setStatus] = React.useState({});
   React.useEffect(() => {
     let live = true;
@@ -394,6 +395,8 @@ function SlateLegacyCard({ t, callRpc, locale }) {
       live = false;
     };
   }, [callRpc]);
+  // §2.9.4 (confirmed 2026-11-30): one row per project, folded by default; the Host leaves
+  // out projects with nothing in them, and the card hides when no row is left.
   if (!rows.length) return null;
   const copy = async (key) => {
     try {
@@ -404,24 +407,45 @@ function SlateLegacyCard({ t, callRpc, locale }) {
       setStatus((current) => ({ ...current, [key]: 'failed' }));
     }
   };
+  const plural = (base, n) => t(n === 1 ? `${base}.one` : `${base}.other`, { n });
   return h(
     'section',
-    { className: 'slate-card', 'data-slate-legacy': 'true' },
-    h('h4', { className: 'slate-card-title' }, t('settings.card.legacy')),
-    rows.map((row) =>
+    { className: 'slate-card', 'data-slate-legacy': 'true', 'data-open': open ? 'true' : 'false' },
+    h(
+      'div',
+      { className: 'slate-card-head' },
+      h('h4', { className: 'slate-card-title', 'data-slate-legacy-summary': 'true' }, plural('settings.legacySummary', rows.length)),
       h(
-        'div',
-        { key: row.key, className: 'slate-legacy-row' },
-        // M9 (§2.9.6): retired project goals are listed as "<project> · goal".
-        h('span', null, row.kind === 'goal' ? t('settings.legacyGoalRow', { project: row.project }) : t('settings.legacyRow', { folder: row.folder, tasks: row.tasks, issues: row.issues })),
-        status[row.key] === 'copied'
-          ? h('span', { className: 'slate-ok' }, t('settings.legacyCopied'))
-          : status[row.key] === 'failed'
-            ? h('span', { className: 'slate-error' }, t('settings.legacyFailed'))
-            : null,
-        h('button', { type: 'button', className: 'slate-secondary', onClick: () => void copy(row.key) }, t('settings.legacyCopy'))
+        'button',
+        { type: 'button', className: 'slate-disclosure', 'aria-expanded': open, 'data-slate-legacy-toggle': 'true', onClick: () => setOpen(!open) },
+        h('span', { className: 'slate-disclosure-mark', 'aria-hidden': 'true' }),
+        t(open ? 'settings.legacyCollapse' : 'settings.legacyExpand')
       )
-    )
+    ),
+    open
+      ? rows.map((row) =>
+          h(
+            'div',
+            { key: row.key, className: 'slate-legacy-row' },
+            h(
+              'span',
+              null,
+              t('settings.legacyRow', {
+                name: row.name,
+                tasks: plural('settings.legacyTasks', row.tasks),
+                issues: plural('settings.legacyIssues', row.issues),
+                goal: t(row.goal ? 'settings.legacyGoalYes' : 'settings.legacyGoalNo'),
+              })
+            ),
+            status[row.key] === 'copied'
+              ? h('span', { className: 'slate-ok' }, t('settings.legacyCopied'))
+              : status[row.key] === 'failed'
+                ? h('span', { className: 'slate-error' }, t('settings.legacyFailed'))
+                : null,
+            h('button', { type: 'button', className: 'slate-secondary', onClick: () => void copy(row.key) }, t('settings.legacyCopy'))
+          )
+        )
+      : null
   );
 }
 

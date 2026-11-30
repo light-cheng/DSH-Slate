@@ -323,14 +323,16 @@ test('store: hints shown / off per kind, reset; M1 files without the new fields 
 
 /* ------------------------------------------------------------------ retired goal (AC-10 unit part) */
 
-test('retired goal (§2.9.6): listed as "<project> · goal" and exported without paths; setGoal is gone', async () => {
+test('retired goal (§2.9.6): listed in its project row and exported without paths; setGoal is gone', async () => {
   const home = await tmp();
   try {
     const s = createSlateStore({ dshHome: home });
     await s.mutateProject(PID, () => ({ name: 'demo', kind: 'git', goal: { text: 'Ship it from /Users/someone/repo', criteria: ['tests green', 'see /Users/someone/x'], source: 'legacy', updatedAt: null } }));
     await s.setChecklistSource('pfedcba9876543210', { file: 'PROGRESS.md' }, { name: 'nogoal' });
     const rows = await listLegacy(s);
-    assert.deepEqual(rows, [{ key: `goal:${PID}`, kind: 'goal', project: 'demo' }]);
+    assert.equal(rows.length, 1, 'one row per project; a project without a goal or old records is not listed');
+    assert.deepEqual({ ...rows[0], key: '' }, { key: '', name: 'demo', tasks: 0, issues: 0, goal: true });
+    assert.match((await exportLegacy(s, rows[0].key, 'en')).markdown, /^# Project goal · demo/);
     const md = (await exportLegacy(s, `goal:${PID}`, 'en')).markdown;
     assert.match(md, /^# Project goal · demo/);
     assert.match(md, /- tests green/);
