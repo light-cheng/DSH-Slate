@@ -369,22 +369,59 @@ async function main() {
       assert.equal(/dockDetails: true|refreshSeconds: (?!60\b)/.test(patch), false, `restore defaults unsets every key:\n${patch}`);
       note('restore defaults: confirm step, all keys unset, Host back to defaults');
 
-      // M10 keys: the page sends them through the same form; whether the Host keeps them depends
-      // on M8's schema (lib/config.js). Record what happens instead of asserting it before M8 lands.
+      // M10 × M8: the new cards write M8's keys; the Host merges them into the effective
+      // `settings.remind` (src/settings.js effectiveRemind) and the next snapshot carries it.
+      // Each save must reach the Host within 1 s, without a restart (AC-18).
       {
+        const saveAndWait = async (label, predicate) => {
+          const t0 = Date.now();
+          await sp.locator('[data-slate-save]').click();
+          const ms = await waitSettings(predicate);
+          const total = ms === null ? null : Date.now() - t0;
+          assert.notEqual(ms, null, `${label}: never reached the Host snapshot (${JSON.stringify((await rpc(page, 'getSnapshot')).value.settings)})`);
+          assert.ok(total <= 1000, `${label}: took ${total} ms (> 1 s)`);
+          await sp.locator('.slate-ok').waitFor();
+          return total;
+        };
+        const hot = {};
         await sp.locator('.slate-step[data-level=standard]').click();
         await sp.getByRole('radio', { name: 'Board only' }).click();
         await sp.getByRole('switch', { name: 'Show a summary when you come back' }).click();
-        await sp.locator('[data-slate-save]').click();
-        await page.waitForFunction(() => document.querySelector('[data-slate-settings] .slate-ok, [data-slate-settings] .slate-error'), null, { timeout: 5000 });
-        const outcome = await sp.locator('.slate-ok, .slate-error').first().innerText();
-        const saved = await readFile(patchPath, 'utf8');
-        const kept = ['remindLevel: standard', 'otherSessionAction: board', 'awaySummary: false'].filter((line) => saved.includes(line));
-        note('M10 keys saved through the config form (before M8)', `page says "${outcome}"; profile row keeps: ${kept.length ? kept.join(', ') : 'none (no schema yet)'}`);
+        hot.level = await saveAndWait('level standard', (s) => s.remind?.level === 'standard' && s.remind.types.regress === true && s.remind.types.relay === false && s.remind.custom === false && s.otherSessionAction === 'board' && s.awaySummary === false);
+        let patch = await readFile(patchPath, 'utf8');
+        assert.match(patch, /remindLevel: standard/);
+        assert.match(patch, /otherSessionAction: board/);
+        assert.match(patch, /awaySummary: false/);
+
+        // Custom: one kind off and the loop threshold changed → remindTypes.gap and remindLoopThreshold.
+        await sp.locator('[data-slate-custom-toggle]').click();
+        await sp.getByRole('switch', { name: 'Missing checks' }).click();
+        await sp.locator('[data-slate-custom] .slate-segment', { hasText: '4 times' }).click();
+        hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'standard');
+        patch = await readFile(patchPath, 'utf8');
+        assert.match(patch, /remindTypes:\s*\n\s+gap: false/, `remindTypes.gap written:\n${patch}`);
+        assert.match(patch, /remindLoopThreshold: 4/);
+
+        // Back to the preset: the overrides are unset, the Host is back on the plain level.
+        await sp.locator('[data-slate-back-to-preset]').click();
+        hot.preset = await saveAndWait('back to preset', (s) => s.remind?.custom === false && s.remind.types.gap === true && s.remind.loopThreshold === 3 && s.remind.level === 'standard');
+        patch = await readFile(patchPath, 'utf8');
+        assert.equal(/gap: false|remindLoopThreshold: 4/.test(patch), false, `overrides unset:\n${patch}`);
+        await sp.locator('[data-slate-custom-toggle]').click();
+
+        // Master switch off: reminders off on the Host, the chosen level kept.
+        await sp.getByRole('switch', { name: 'Remind the model' }).click();
+        hot.off = await saveAndWait('switch off', (s) => s.remind?.enabled === false && s.remind.level === 'off' && Object.values(s.remind.types).every((on) => on === false));
+        assert.match(await readFile(patchPath, 'utf8'), /remindEnabled: false/);
+        assert.match(await readFile(patchPath, 'utf8'), /remindLevel: standard/, 'the chosen level is kept');
+
         const reset2 = sp.locator('[data-slate-reset]');
         await reset2.click();
         await reset2.click();
-        await page.waitForTimeout(500);
+        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'restrained' && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
+        patch = await readFile(patchPath, 'utf8');
+        assert.equal(/remindEnabled: false|remindLevel: standard|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
+        note('M10 × M8 hot settings: level, custom, back to preset, switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.off} ms after Save`);
       }
 
       // Screenshots of the settings page (en light here; zh light / dark below).
@@ -530,7 +567,7 @@ async function main() {
       // dockDetails on: always the full sentence.
       await emit(snapshotWith((s) => s, { dockDetails: true }));
       await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.details === 'true');
-      assert.equal(await page.locator('.slate-dock-text').innerText(), 'Slate · 5 sessions need you');
+      assert.equal(await page.locator('.slate-dock-text').innerText(), 'Slate · 6 sessions need you', 'five attention states + the escalated session (M8 fixture)');
       note('AC-17 dockDetails on: the full sentence stays');
 
       // dockEnabled off: nothing rendered.
