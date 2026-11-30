@@ -418,6 +418,30 @@ test('RPC: hints → setChecklistSource / clear / setChecklistHint; project file
   });
 });
 
+test('settings page (M10) contract: manual list fields, clear with revision, "restore all hints" over every snapshot project', async () => {
+  await withProject(async ({ rpc, repo, pid, project, engine }) => {
+    await writeFile(join(repo, 'plan.md'), '# Plan\n## Next\n- [ ] a\n');
+    await rpc('setChecklistSource', { projectId: pid, file: 'plan.md', section: 'Next', revision: project().revision });
+    await rpc('setChecklistHint', { projectId: pid, kind: 'nofile', action: 'off' });
+    // M10 SlateBoardCard: projects.filter(p => p.checklist.manual && p.checklist.file), row uses file / section.
+    const manual = engine.hub.current().projects.filter((p) => p?.checklist?.manual === true && p.checklist.file);
+    assert.deepEqual(manual.map((p) => [p.projectId, p.checklist.file, p.checklist.section, Number.isInteger(p.revision)]), [[pid, 'plan.md', 'Next', true]]);
+    // Its restore loop: setChecklistHint { kind: null, action: 'resetAll' } for every snapshot project.
+    // The snapshot lists the unassigned project whenever a session has no project.
+    const ids = [...new Set([...engine.hub.current().projects.map((p) => p.projectId), 'unassigned'])];
+    for (const id of ids) {
+      const r = await rpc('setChecklistHint', { projectId: id, kind: null, action: 'resetAll' });
+      assert.equal(r.ok, true, `${id}: ${JSON.stringify(r)}`);
+    }
+    assert.equal((await rpc('setChecklistHint', { projectId: 'unassigned', kind: 'nofile', action: 'off' })).error.code, 'slate/invalid-project', 'only resetAll is a no-op');
+    assert.deepEqual((await engine.store.readProject(pid)).hintsOff, []);
+    // Its clear button: clearChecklistSource { projectId, revision }.
+    const p0 = engine.hub.current().projects.find((p) => p.projectId === pid);
+    assert.equal((await rpc('clearChecklistSource', { projectId: pid, revision: p0.revision })).ok, true);
+    assert.equal(engine.hub.current().projects.find((p) => p.projectId === pid).checklist.manual, false);
+  });
+});
+
 test('RPC askChecklist: fixed text (zh / en by session language), idle → prompt, busy → board / send / spawn', async () => {
   for (const action of ['board', 'send', 'spawn']) {
     await withProject(async ({ rpc, repo, pid, engine, host, a, b }) => {

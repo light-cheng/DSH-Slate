@@ -184,6 +184,9 @@ export function createChecklistEndpoints(engine, base = {}) {
     },
 
     async setChecklistHint(payload) {
+      // The settings page's "恢复所有清单提示" (M10) resets every listed project, the
+      // unassigned one included. It has no checklist and no state: nothing to reset.
+      if (payload.action === 'resetAll' && payload.projectId === 'unassigned') return { revision: engine.hub.current()?.revision ?? 0, project: null };
       const meta = requireProject(payload.projectId);
       if (!['shown', 'off', 'resetAll'].includes(payload.action)) throw rpcError('slate/invalid-params', 'Unknown hint action');
       return write(payload.projectId, () => engine.store.setChecklistHint(
