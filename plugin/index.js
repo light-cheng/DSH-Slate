@@ -4,6 +4,7 @@ import { createSlateStore } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
 import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
 import { interopCapabilities, readRelay, strataLines } from './src/interop.js';
+import { hostVersion } from './src/host-version.js';
 import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
 import { redactBlock, redactSecrets } from './src/redact.js';
 import { buildSnapshotBody, createSnapshotHub, titleOf } from './src/snapshot.js';
@@ -267,6 +268,8 @@ export function createSlateEngine(ctx, options) {
           coldHistory: coldlog.available,
           dispatch: typeof gateway?.invoke === 'function',
           remind: hooksMounted,
+          // M11: pins the in-place approval adapter (src/inbox.js) to verified host versions.
+          hostVersion: options.hostVersion !== undefined ? options.hostVersion : hostVersion(),
         },
         reminders,
         remind: getRemind(),

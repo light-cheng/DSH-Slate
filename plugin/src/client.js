@@ -329,6 +329,116 @@ function createSnapshotFeed({ callRpc, isLiveHttp }) {
   };
 }
 
+/**
+ * M11 (§4.2.4): the Client's `uiSession`, when the host provides it. Optional: it is not in
+ * `inject`, so the plugin still loads without it; the inbox then offers "Open session" only.
+ */
+function createUiSessionHolder() {
+  let current = null;
+  const listeners = new Set();
+  const notify = () => {
+    for (const fn of [...listeners]) {
+      try {
+        fn();
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  };
+  return {
+    get: () => current,
+    set(next) {
+      current = next || null;
+      notify();
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
+/**
+ * M11 (§2.13): tracks this window's visibility in `localStorage('dsh-slate:away')` (helpers in
+ * src/away.js) and publishes the last absence. One per window; the sidebar reads it.
+ */
+function createAwayTracker({ clientId, getSnapshot }) {
+  const listeners = new Set();
+  let started = false;
+  let heartbeat = null;
+  const read = () => {
+    try {
+      return awayParse(typeof localStorage !== 'undefined' ? localStorage.getItem(AWAY_STORAGE_KEY) : null);
+    } catch {
+      return awayParse(null);
+    }
+  };
+  let state = read();
+  const notify = () => {
+    for (const fn of [...listeners]) {
+      try {
+        fn();
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  };
+  const write = (next) => {
+    const before = JSON.stringify(state.last);
+    state = next;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(AWAY_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Storage may be unavailable; the summary simply does not show.
+    }
+    if (JSON.stringify(next.last) !== before) notify();
+  };
+  const hidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
+  const onHidden = () => write(awayOnHidden(read(), { clientId, now: Date.now(), checklist: awayChecklistCounts(getSnapshot()) }));
+  const onVisible = () => write(awayOnVisible(read(), { clientId, now: Date.now() }).state);
+  const onVisibility = () => (hidden() ? onHidden() : onVisible());
+  const onStorage = (e) => {
+    if (e && e.key !== AWAY_STORAGE_KEY) return;
+    const before = JSON.stringify(state.last);
+    state = read();
+    if (JSON.stringify(state.last) !== before) notify();
+  };
+  const start = () => {
+    if (started || typeof document === 'undefined') return;
+    started = true;
+    document.addEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', onHidden);
+      window.addEventListener('storage', onStorage);
+    }
+    heartbeat = setInterval(() => {
+      if (!hidden()) write(awayHeartbeat(read(), { clientId, now: Date.now() }));
+    }, AWAY_HEARTBEAT_MS);
+    onVisibility();
+  };
+  const stop = () => {
+    if (!started) return;
+    started = false;
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', onHidden);
+      window.removeEventListener('storage', onStorage);
+    }
+    if (heartbeat !== null) clearInterval(heartbeat);
+    heartbeat = null;
+  };
+  return {
+    start,
+    stop,
+    getLast: () => state.last,
+    dismiss: () => write(awayDismiss(read())),
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
 function useFeedState(feed) {
   const [state, setState] = useState(() => feed.getState());
   useEffect(() => {
@@ -382,6 +492,8 @@ function App(props) {
     sessionId: props.sessionId,
     useSessions: props.useSessions,
     useWorkspaces: props.useWorkspaces,
+    uiSessionHolder: props.uiSessionHolder,
+    away: props.away,
   });
 }
 
@@ -595,6 +707,26 @@ function apply(ctx) {
 
   const feed = createSnapshotFeed({ callRpc, isLiveHttp });
 
+  // M11: optional `uiSession` for in-place approval / answer (§4.2.4, src/inbox.js).
+  const uiSessionHolder = createUiSessionHolder();
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['uiSession'], (c) => {
+        uiSessionHolder.set(c.uiSession);
+        if (typeof c.effect === 'function') c.effect(() => () => uiSessionHolder.set(null), 'dsh-slate: uiSession for the inbox');
+      });
+    } catch {
+      // No uiSession on this host: the inbox jumps to the session instead.
+    }
+  }
+
+  // M11: come-back summary (§2.13).
+  const away = createAwayTracker({ clientId: feed.clientId, getSnapshot: () => feed.getState().snapshot });
+  ctx.effect(() => {
+    away.start();
+    return () => away.stop();
+  }, 'dsh-slate: away tracking');
+
   ctx.effect(
     () =>
       ctx.sidebarRightTabs.register({
@@ -629,6 +761,8 @@ function apply(ctx) {
               isLiveHttp,
               getLocale,
               subscribeLocale,
+              uiSessionHolder,
+              away,
             }),
           },
           App

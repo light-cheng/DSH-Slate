@@ -205,7 +205,7 @@ function settingsSpawnGrain(container, frac, dir) {
 }
 
 /** "Remind the model" card (§4.9.2, first card). */
-function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLevel }) {
+function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLevel, notLoaded }) {
   const [open, setOpen] = React.useState(false);
   const locked = !writable || Boolean(envLevel);
   const off = !rdraft.remindEnabled;
@@ -237,7 +237,10 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
         t('settings.levelDesc.sep'),
         line.body
       ),
-      envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('remind.envOverride')) : null
+      envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('remind.envOverride')) : null,
+      // The Host did not mount the reminder hooks (`capabilities.remind === false`): the card stays
+      // editable; the change applies after DSH restarts.
+      notLoaded ? h('p', { className: 'slate-hint', 'data-slate-remind-unloaded': 'true' }, t('settings.remindNotLoaded')) : null
     ),
     h('p', { className: 'slate-hint' }, t('settings.remindHint')),
     h(
@@ -549,7 +552,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
     // Card order (§4.9.2): remind → board → refresh → status bar → works with → earlier records.
-    h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings) }),
+    h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
       'section',

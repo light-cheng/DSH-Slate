@@ -28,6 +28,8 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPlaywright } from './playwright-entry.mjs';
+import { awaySummary } from '../src/away.js';
+import { createTranslator } from '../src/i18n/index.js';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
@@ -302,7 +304,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
       otherSessionAction: 'send',
       awaySummary: true,
     },
-    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true },
+    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects,
     sessions,
   };
@@ -679,7 +681,8 @@ async function main() {
           else if (endpoint === 'askChecklist') value = rpc.askReply || { delivery: 'prompted', sessionId: payload.sessionId };
           else if (endpoint === 'resolveProject') value = { projectId: rpc.resolveProjectId || '' };
           else if (endpoint === 'dispatchFix') value = { sessionId: rpc.currentId };
-          else if (endpoint === 'dispatchSession') value = { sessionId: rpc.currentId, reused: true };
+          else if (endpoint === 'dispatchSession') value = { sessionId: payload.targetSessionId || rpc.currentId, reused: true };
+          else if (endpoint === 'spawnTakeover') value = { sessionId: rpc.currentId };
           else return route.fulfill({ json: { ok: false, error: { code: 'slate/unknown-endpoint', message: endpoint } } });
           return route.fulfill({ json: { ok: true, value } });
         });
@@ -1158,6 +1161,124 @@ async function main() {
         await root.locator('.sl-sec[data-section="running"] .sl-sec-head').click();
         assert.equal(await page.evaluate(() => localStorage.getItem('dsh-slate:view')), 'all');
         pass(`${combo}: group collapse and view stored in localStorage`);
+
+        // ---- M11: come-back summary (§2.13, AC-34 UI half) and the inbox action area (§4.2.4)
+        await settle();
+        await setView('current');
+        const awayNow = Date.now();
+        const tl = createTranslator(locale);
+        const awayLast = { since: awayNow - 2 * 3_600_000 - 60_000, until: awayNow - 60_000, checklist: {}, dismissed: false };
+        const awaySnap = base();
+        const p0 = awaySnap.projects[0].projectId;
+        awayLast.checklist[p0] = 9;
+        const seedAway = async (last) => {
+          await page.evaluate((st) => {
+            localStorage.setItem('dsh-slate:away', JSON.stringify(st));
+            window.dispatchEvent(new StorageEvent('storage', { key: 'dsh-slate:away' }));
+          }, { v: 1, windows: {}, last });
+          await page.waitForTimeout(150);
+        };
+        await push(awaySnap);
+        await seedAway(awayLast);
+        const banner = root.locator('.sl-away');
+        await banner.waitFor({ state: 'visible', timeout: 3000 });
+        const expect = awaySummary(tl, awaySnap, awayLast, { projectId: p0 });
+        assert.equal(await banner.locator('.sl-away-title').textContent(), t(`你离开了 ${expect.durationText}`, `You were away ${expect.durationText}`));
+        const sum = await banner.locator('.sl-away-sum').textContent();
+        assert.ok(expect.done > 0 && sum.includes(t(`完成 ${expect.done}`, `${expect.done} done`)), `done count in "${sum}"`);
+        assert.ok(sum.includes(t(`✕ ${expect.failing} 未通过`, `✕ ${expect.failing} failing`)), `failing count in "${sum}"`);
+        assert.ok(sum.includes(`9 → 12`), `checklist a → b in "${sum}"`);
+        assert.equal(sum.includes(t('报错', 'errors')), expect.errors > 0, 'zero parts are left out');
+        const errColor = await page.evaluate(() => {
+          const el = document.createElement('span');
+          el.style.color = 'var(--dsw-alias-state-error-primary)';
+          document.querySelector('.slate-root').appendChild(el);
+          const c = getComputedStyle(el).color;
+          el.remove();
+          return c;
+        });
+        const redParts = await banner.locator('.sl-away-err').evaluateAll((els) => els.map((el) => [el.textContent, getComputedStyle(el).color]));
+        assert.ok(redParts.length >= 1 && redParts.every(([, c]) => c === errColor), 'failing / errors are red');
+        assert.equal(await banner.locator('.sl-away-sum > span:not(.sl-away-err):not(.sl-away-sep)').evaluateAll((els, ec) => els.some((el) => getComputedStyle(el).color === ec), errColor), false, 'only those two are red');
+        const divs = await root.locator('[data-section="remind-log"] .sl-rl-div').allTextContents();
+        assert.deepEqual(divs, [t(`你离开后（${expect.durationText}）`, `Since you left (${expect.durationText})`), t('更早', 'Earlier')], 'log split while the banner shows');
+        let ra = await auditView(page, `${combo}-away`, { view: 'current', currentId });
+        assert.equal(ra.blocks[0], 'away', 'banner first');
+        await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });
+        await panel.screenshot({ path: join(shotsDir, `m11-${combo}-away.png`) });
+        // All projects: banner without the checklist part.
+        await setView('all');
+        const allSum = await root.locator('.sl-away .sl-away-sum').textContent();
+        assert.equal(allSum.includes('→'), false, 'All: no checklist');
+        await auditView(page, `${combo}-away-all`, { view: 'all', currentId });
+        await setView('current');
+        // ✕ closes it until the next absence; the log is no longer split.
+        await banner.locator('.sl-away-x').click();
+        await settle();
+        assert.equal(await root.locator('.sl-away').count(), 0);
+        assert.equal(await root.locator('.sl-rl-div').count(), 0, 'no split after closing');
+        assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.dismissed, true);
+        // awaySummary = false: no banner, no split, even with a fresh absence.
+        await seedAway(awayLast);
+        await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
+        const offSnap = base();
+        offSnap.settings.awaySummary = false;
+        await push(offSnap);
+        await page.waitForTimeout(200);
+        assert.equal(await root.locator('.sl-away').count(), 0, 'awaySummary off: no banner');
+        assert.equal(await root.locator('.sl-rl-div').count(), 0, 'awaySummary off: no split');
+        await seedAway({ ...awayLast, dismissed: true });
+        pass(`${combo}: come-back summary — numbers, red only for failing / errors, log split, ✕, All view, awaySummary off`);
+
+        // Inbox: approval without a pending interaction this Client can answer → "Open session" only;
+        // interrupted → Resume (fixed request through dispatchSession resume: true); escalated with the
+        // "start a new session" setting → take over button, used only on click.
+        await settle();
+        const ibSnap = base();
+        ibSnap.settings.otherSessionAction = 'spawn';
+        ibSnap.sessions.push({ ...ibSnap.sessions.find((x) => x.id === 'ses_appr0'), id: 'ses_int0', title: t('重构提醒引擎（强杀后）', 'Refactor reminder engine (killed)'), state: 'interrupted', live: false, line2: { kind: 'interrupted', text: '' }, reminder: null });
+        ibSnap.sessions.find((x) => x.id === 'ses_fail0').live = true;
+        await push(ibSnap);
+        await page.waitForTimeout(200);
+        await chip('ses_appr0').click();
+        const apInbox = root.locator('.sl-inbox[data-inbox-for="ses_appr0"]');
+        await apInbox.waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await apInbox.getAttribute('data-inbox-mode'), 'jump', 'nothing answerable in this Client: jump only');
+        assert.deepEqual(await apInbox.locator('.sl-ib-actions button').allTextContents(), [t('打开会话', 'Open session')]);
+        await chip('ses_int0').click();
+        const intInbox = root.locator('.sl-inbox[data-inbox-for="ses_int0"]');
+        await intInbox.waitFor({ state: 'visible', timeout: 3000 });
+        assert.deepEqual(await intInbox.locator('.sl-ib-actions button').allTextContents(), [t('续跑', 'Resume'), t('打开会话', 'Open session')]);
+        rpc.calls.length = 0;
+        await intInbox.locator('[data-action="resume"]').click();
+        await intInbox.locator('.sl-ib-note').waitFor({ state: 'visible', timeout: 3000 });
+        const resumeCall = rpc.calls.find((c) => c.endpoint === 'dispatchSession');
+        assert.deepEqual({ ...resumeCall.payload }, { projectId: p0, targetSessionId: 'ses_int0', resume: true, brief: '', locale });
+        await auditView(page, `${combo}-inbox-interrupted`, { view: 'current', currentId });
+        await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });
+        await panel.screenshot({ path: join(shotsDir, `m11-${combo}-inbox-interrupted.png`) });
+        await chip('ses_fail0').click();
+        const failInbox = root.locator('.sl-inbox[data-inbox-for="ses_fail0"]');
+        await failInbox.waitFor({ state: 'visible', timeout: 3000 });
+        assert.deepEqual(await failInbox.locator('.sl-ib-actions button').allTextContents(), [t('新建会话修复', 'Fix in new session'), t('打开会话', 'Open session'), t('开新会话接手', 'Start a new session to take over')]);
+        assert.match(await failInbox.locator('[data-inbox="escalated"]').textContent(), t(/提醒 2 次$/, /reminded 2 times$/));
+        assert.equal(rpc.calls.some((c) => c.endpoint === 'spawnTakeover'), false, 'nothing opens by itself');
+        await auditView(page, `${combo}-inbox-escalated`, { view: 'current', currentId });
+        await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });
+        await panel.screenshot({ path: join(shotsDir, `m11-${combo}-inbox-escalated.png`) });
+        await failInbox.locator('[data-action="takeover"]').click();
+        await page.waitForTimeout(300);
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'spawnTakeover').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: ibSnap.sessions.find((x) => x.id === 'ses_fail0').reminder.causeId }]);
+        // Setting "send": no take-over button.
+        const sendSnap = { ...ibSnap, revision: ++revision, settings: { ...ibSnap.settings, otherSessionAction: 'send' } };
+        await push(sendSnap);
+        await settle();
+        // The clicked button went disabled while busy (no blur in Chrome): the 500 ms watchdog releases the freeze.
+        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
+        if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
+        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0);
+        await chip('ses_fail0').click();
+        pass(`${combo}: inbox — jump-only approval, Resume on interrupted, take over only with the spawn setting and only on click`);
 
         // ---- X12 degraded: no Strata (with and without stray ratios), no Mem0, empty All
         await settle();

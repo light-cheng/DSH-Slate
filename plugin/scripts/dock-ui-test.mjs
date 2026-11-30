@@ -456,6 +456,29 @@ async function main() {
       note('AC-18 env override: bar read-only at the forced level, note shown');
     }
 
+    // ================================================================ M11: reminder hooks not loaded (capabilities.remind false)
+    // The card stays editable; one grey line under the level bar says the change applies after a restart.
+    {
+      const page = await newPage({ fakeSse: true, height: 2400 });
+      const sp = await openSettings(page);
+      assert.equal(await sp.locator('[data-slate-remind-unloaded]').count(), 0, 'hooks loaded: no note');
+      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({ ...s, capabilities: { ...s.capabilities, remind: false } })));
+      const line = sp.locator('[data-slate-remind] [data-slate-remind-unloaded]');
+      await line.waitFor({ timeout: 5000 });
+      assert.equal(await line.innerText(), 'Reminders are not loaded; changes take effect after DSH restarts.');
+      const below = await page.evaluate(() => {
+        const bar = document.querySelector('[data-slate-remind] .slate-steps').getBoundingClientRect();
+        const note = document.querySelector('[data-slate-remind-unloaded]').getBoundingClientRect();
+        return note.top >= bar.bottom;
+      });
+      assert.equal(below, true, 'the note sits under the level bar');
+      assert.notEqual(await sp.locator('.slate-steps').getAttribute('aria-disabled'), 'true', 'the bar stays editable');
+      assert.ok((await sp.locator('.slate-step:not([disabled])').count()) > 0, 'stops stay clickable');
+      await shootSettings(page, sp, join(SHOTS_DIR, 'settings-remind-unloaded-en-light.png'), '[data-slate-remind]');
+      await page.context().close();
+      note('M11: capabilities.remind false → editable card with the "not loaded" note');
+    }
+
     // ================================================================ Dock (fixture-driven)
     {
       // One real session so a composer (and its dock) exists. Dummy model: no tokens.

@@ -288,6 +288,7 @@ export function createChecklistEndpoints(engine, base = {}) {
       if (item === undefined || item === null) return base.dispatchSession(payload);
       requireProject(payload.projectId);
       if (payload.targetSessionId) throw rpcError('slate/invalid-params', 'A checklist item goes to a new session');
+      if (payload.resume === true) throw rpcError('slate/invalid-params', 'A checklist item cannot be resumed');
       if (typeof item !== 'object' || typeof item.file !== 'string' || !Number.isInteger(item.index) || typeof item.textHash !== 'string') {
         throw rpcError('slate/invalid-params', 'checklistItem is invalid');
       }

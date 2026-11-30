@@ -40,7 +40,7 @@ export function createEmptySnapshot(options = {}) {
     reconciledAt: null,
     eventAt: null,
     settings: snapshotSettings({ ...DEFAULT_SETTINGS, ...(options.settings || {}) }),
-    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: false, dispatch: false, remind: false },
+    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: false, dispatch: false, remind: false, hostVersion: null },
     projects: [],
     sessions: [],
   };
@@ -469,6 +469,18 @@ export function createEngineEndpoints(engine) {
       const meta = requireProject(payload.projectId);
       const d = engine.dispatch;
       if (!d) throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+      // §4.4 "Resume" (M11): only an interrupted session, the fixed request, `brief` ignored.
+      if (payload.resume === true) {
+        const target = requireSession(payload.targetSessionId);
+        if (target.projectId !== payload.projectId) throw rpcError('slate/session-workspace-mismatch', 'Target session belongs to another project');
+        if (engine.effectiveState(target) !== 'interrupted') throw rpcError('slate/session-busy', 'Only an interrupted session can be resumed');
+        if (target.runningElsewhere === true && !target.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
+        const workspacePath = target.workspacePath || target.cwd;
+        if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
+        if (typeof d.triggerResumeSession !== 'function') throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+        const result = await d.triggerResumeSession(engine.ctx, { workspacePath, targetSessionId: target.id, locale: payload.locale === 'en' ? 'en' : 'zh' });
+        return { sessionId: result.sessionId, reused: true };
+      }
       const brief = typeof payload.brief === 'string' ? payload.brief.trim() : '';
       if (!brief) throw rpcError('slate/invalid-params', 'brief is required');
       if (Array.from(brief).length > BRIEF_MAX_CHARS) throw rpcError('slate/invalid-params', 'brief is too long');
