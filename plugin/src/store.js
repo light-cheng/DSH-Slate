@@ -795,21 +795,6 @@ export function createSlateStore(options = {}) {
     return { written: true, bytes };
   }
 
-  /** Legacy `projects/<key>.json` files (v1/v2), oldest-format first-class read-only. */
-  async function listLegacyKeys() {
-    let entries;
-    try {
-      entries = await readdir(paths.legacyProjectsDir);
-    } catch (error) {
-      if (error?.code === 'ENOENT') return [];
-      throw error;
-    }
-    return entries
-      .filter((name) => name.endsWith('.json') && isLegacyKey(name.slice(0, -5)))
-      .map((name) => name.slice(0, -5))
-      .sort();
-  }
-
   /**
    * Read one legacy file's parsed JSON (never written). null when missing;
    * throws `slate/legacy-corrupt` when the file exists but is not a JSON object.
@@ -847,7 +832,6 @@ export function createSlateStore(options = {}) {
     mutateKnownProjects,
     readSessionsCache,
     writeSessionsCache,
-    listLegacyKeys,
     readLegacyRaw,
   };
 }

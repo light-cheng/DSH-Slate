@@ -72,8 +72,8 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter:
 .slate-toggle[data-on="true"] span { left: 16px; background: var(--dsw-alias-bg-layer-1); }
 .slate-toggle:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .slate-toggle span { transition: none; } }
-.slate-legacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.slate-legacy-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slate-list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.slate-list-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .slate-primary, .slate-secondary { border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }
 .slate-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); }
@@ -95,7 +95,6 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter:
 .slate-disclosure { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; font: inherit; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .slate-disclosure:hover { color: var(--dsw-alias-label-primary); }
 .slate-disclosure:focus-visible { outline: 2px solid var(--dsw-alias-border-l3); outline-offset: 2px; border-radius: 4px; }
-[data-slate-legacy] .slate-disclosure { align-self: center; flex: none; }
 .slate-disclosure-mark { width: 0; height: 0; border-style: solid; border-width: 4px 0 4px 5px; border-color: transparent transparent transparent currentColor; transition: transform .15s ease; }
 .slate-disclosure[aria-expanded="true"] .slate-disclosure-mark { transform: rotate(90deg); }
 .slate-custom-body { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); padding: 12px 14px; }

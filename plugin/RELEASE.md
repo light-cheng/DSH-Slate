@@ -14,9 +14,9 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 - **Reminders:** seven kinds judged from observed facts only, each one message of about 120 tokens at most appended to the end of the session and marked as not from the user; one per cause, at most 2 (3 on Active), then escalated to *Needs you*; at most one plugin reminder per step. Levels Off / Light (default) / Standard / Active plus Custom; `DSH_SLATE_REMINDERS=off` turns them off. The hand-off reminder needs DSH-Strata's `strataBudget` v2 `lines()` and is hidden without it.
 - **Projects tab:** *This project* is a board (come-back summary, project card with the read-only progress checklist, *Needs you* tags with in-place approval and answers on DSH 0.2.2-rc.5, Running, Slate reminders log, Recently done); *All* lists every project.
 - **Status bar:** colors (foreground, red, ice blue; never yellow) and motion "D"; `{n} unanswered`.
-- **Settings page:** *Remind the model* with the four-step level bar, *Board*, *Refresh*, *Status bar*, *Works with*, *Earlier records*; hot-applied.
+- **Settings page:** *Remind the model* with the four-step level bar, *Board*, *Refresh*, *Status bar*, *Works with*; hot-applied.
 - **Updates:** host events within a second for this process; every session on the machine reconciled every 60 s by default while a window is visible.
-- **Upgrade from 0.1.2:** goals and acceptance criteria are kept read-only; old files stay unchanged and can be copied as Markdown from the settings page.
+- **Upgrade from 0.1.2:** old files stay unchanged. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
 
 ## v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 

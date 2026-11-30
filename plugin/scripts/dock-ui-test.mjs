@@ -17,12 +17,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPlaywright } from './playwright-entry.mjs';
-import { LEGACY_ROWS, seedLegacy } from './legacy-fixture.mjs';
+import { seedLegacy } from './legacy-fixture.mjs';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
@@ -725,56 +725,36 @@ async function main() {
     }
     note('three docks side by side', 'Mem0, Strata, Slate in one row at 360 / 560 px, light / dark; dark flash #7dd3fc');
 
-    // ================================================================ 旧版记录 (§2.9.4, confirmed 2026-11-30)
-    // One row per project, folded to one line by default; empty projects are not listed.
-    // LEGACY_SHOTS_DIR (optional) keeps the folded and expanded card, zh light and en dark.
+    // ================================================================ 旧版记录 removed (§2.9.4, user 2026-11-30)
+    // Old 0.1.x records on disk (fixture shaped like a real upgrade) no longer put anything on
+    // the settings page, and the files are left as they are. LEGACY_SHOTS_DIR (optional) keeps
+    // the page bottom, zh light and en dark.
     {
       const unseed = await seedLegacy(DSH_HOME, join(RUN_DIR, 'legacy-work'));
       try {
+        const legacyDir = join(DSH_HOME, 'storages', 'dsh-slate', 'projects');
+        const hashes = async () => Promise.all((await readdir(legacyDir)).sort().map(async (f) => [f, createHash('sha256').update(await readFile(join(legacyDir, f))).digest('hex')]));
+        const before = await hashes();
+        assert.equal(before.length, 7, 'seven old files on disk');
         const dir = process.env.LEGACY_SHOTS_DIR || SHOTS_DIR;
         await mkdir(dir, { recursive: true });
         for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'dark']]) {
           const zh = locale === 'zh';
           const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
-          await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
           const sp = await openSettings(page);
-          const card = sp.locator('[data-slate-legacy]');
-          await card.waitFor({ timeout: 10_000 });
-          assert.deepEqual((await sp.locator('.slate-card-title').allInnerTexts()).at(-1), zh ? '旧版记录（0.1.x，只读）：6 个项目' : 'Earlier records (0.1.x, read-only): 6 projects', 'last card, one summary line');
-          assert.equal(await card.locator('.slate-legacy-row').count(), 0, 'folded by default');
-          const toggle = card.locator('[data-slate-legacy-toggle]');
-          assert.equal((await toggle.innerText()).trim(), zh ? '展开' : 'Show');
-          assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-          await shootSettings(page, sp, join(dir, `legacy-folded-${locale}-${colorScheme}.png`), '[data-slate-legacy]');
-          await toggle.click();
-          await card.locator('.slate-legacy-row').first().waitFor({ timeout: 5000 });
-          assert.equal((await toggle.innerText()).trim(), zh ? '收起' : 'Hide');
-          const rows = await card.locator('.slate-legacy-row > span:first-child').allInnerTexts();
-          if (zh) assert.deepEqual(rows[1], 'DSH-Mem0 · 1 项旧任务 · 0 个问题 · 有目标');
-          else assert.deepEqual(rows, LEGACY_ROWS, 'one row per project; the empty folder and the goal-less project are not listed');
-          const noWrap = await card.locator('.slate-legacy-row').evaluateAll((els) => els.every((el) => el.getBoundingClientRect().height <= 36));
-          assert.equal(noWrap, true, 'rows stay on one line');
-          await shootSettings(page, sp, join(dir, `legacy-open-${locale}-${colorScheme}.png`), '[data-slate-legacy]');
-          if (!zh) {
-            const row = card.locator('.slate-legacy-row', { hasText: /^DSH-Mem0 / });
-            await row.getByRole('button', { name: 'Copy as Markdown' }).click();
-            await row.locator('.slate-ok').waitFor({ timeout: 5000 });
-            const clip = await page.evaluate(() => navigator.clipboard.readText());
-            assert.match(clip, /^# Project Delivery Summary · DSH-Mem0/);
-            assert.equal((clip.match(/Long-term memory plugin for DeepSeek Harness/g) || []).length, 1, 'the goal shared by the file and both v3 projects is exported once');
-            assert.ok(clip.includes('- npm test passes'), 'criteria exported');
-            assert.equal(clip.includes(RUN_DIR) || /\/Users\/|\/home\//.test(clip), false, 'no local paths in the copy');
-          }
+          await page.waitForTimeout(800);
+          assert.deepEqual((await sp.locator('.slate-card-title').allInnerTexts()).at(-1), zh ? '联动' : 'Works with', 'last card is Works with');
+          assert.equal(await sp.locator('[data-slate-legacy]').count(), 0, 'no 旧版记录 card');
+          assert.equal(/旧版记录|Earlier records|复制为 Markdown|Copy as Markdown/.test(await sp.innerText()), false, 'no legacy text anywhere');
+          for (const endpoint of ['listLegacy', 'exportLegacy']) assert.equal((await rpc(page, endpoint, {})).error?.code, 'slate/unknown-endpoint', endpoint);
+          await shootSettings(page, sp, join(dir, `settings-no-legacy-${locale}-${colorScheme}.png`));
           await page.context().close();
         }
+        assert.deepEqual(await hashes(), before, 'old files untouched');
       } finally {
         await unseed();
       }
-      const page = await newPage({ height: 2400 });
-      const sp = await openSettings(page);
-      assert.equal(await sp.locator('[data-slate-legacy]').count(), 0, 'nothing left: the card hides');
-      await page.context().close();
-      note('旧版记录 (2026-11-30): folded to one line, 6 project rows from 7 files + 8 v3 projects, copy exports one project without paths, empty → hidden', process.env.LEGACY_SHOTS_DIR || SHOTS_DIR);
+      note('旧版记录 removed (2026-11-30): with 7 old files on disk the settings page shows no card, legacy endpoints are unknown, files unchanged', process.env.LEGACY_SHOTS_DIR || SHOTS_DIR);
     }
 
     assert.deepEqual(consoleErrors.filter((m) => /slate/i.test(m)), [], `Slate console errors:\n${consoleErrors.join('\n')}`);

@@ -346,7 +346,7 @@ function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
           manual.map((project) =>
             h(
               'div',
-              { key: project.projectId, className: 'slate-legacy-row' },
+              { key: project.projectId, className: 'slate-list-row' },
               h(
                 'span',
                 null,
@@ -377,75 +377,6 @@ function SlateSwitch({ label, checked, onChange, disabled }) {
     'button',
     { type: 'button', className: 'slate-toggle', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'data-on': checked ? 'true' : 'false', disabled, onClick: () => onChange(!checked) },
     h('span')
-  );
-}
-
-function SlateLegacyCard({ t, callRpc, locale }) {
-  const [rows, setRows] = React.useState([]);
-  const [open, setOpen] = React.useState(false);
-  const [status, setStatus] = React.useState({});
-  React.useEffect(() => {
-    let live = true;
-    callRpc('listLegacy', {})
-      .then((value) => {
-        if (live && Array.isArray(value)) setRows(value);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [callRpc]);
-  // §2.9.4 (confirmed 2026-11-30): one row per project, folded by default; the Host leaves
-  // out projects with nothing in them, and the card hides when no row is left.
-  if (!rows.length) return null;
-  const copy = async (key) => {
-    try {
-      const value = await callRpc('exportLegacy', { key, locale });
-      await navigator.clipboard.writeText(String(value?.markdown || ''));
-      setStatus((current) => ({ ...current, [key]: 'copied' }));
-    } catch {
-      setStatus((current) => ({ ...current, [key]: 'failed' }));
-    }
-  };
-  const plural = (base, n) => t(n === 1 ? `${base}.one` : `${base}.other`, { n });
-  return h(
-    'section',
-    { className: 'slate-card', 'data-slate-legacy': 'true', 'data-open': open ? 'true' : 'false' },
-    h(
-      'div',
-      { className: 'slate-card-head' },
-      h('h4', { className: 'slate-card-title', 'data-slate-legacy-summary': 'true' }, plural('settings.legacySummary', rows.length)),
-      h(
-        'button',
-        { type: 'button', className: 'slate-disclosure', 'aria-expanded': open, 'data-slate-legacy-toggle': 'true', onClick: () => setOpen(!open) },
-        h('span', { className: 'slate-disclosure-mark', 'aria-hidden': 'true' }),
-        t(open ? 'settings.legacyCollapse' : 'settings.legacyExpand')
-      )
-    ),
-    open
-      ? rows.map((row) =>
-          h(
-            'div',
-            { key: row.key, className: 'slate-legacy-row' },
-            h(
-              'span',
-              null,
-              t('settings.legacyRow', {
-                name: row.name,
-                tasks: plural('settings.legacyTasks', row.tasks),
-                issues: plural('settings.legacyIssues', row.issues),
-                goal: t(row.goal ? 'settings.legacyGoalYes' : 'settings.legacyGoalNo'),
-              })
-            ),
-            status[row.key] === 'copied'
-              ? h('span', { className: 'slate-ok' }, t('settings.legacyCopied'))
-              : status[row.key] === 'failed'
-                ? h('span', { className: 'slate-error' }, t('settings.legacyFailed'))
-                : null,
-            h('button', { type: 'button', className: 'slate-secondary', onClick: () => void copy(row.key) }, t('settings.legacyCopy'))
-          )
-        )
-      : null
   );
 }
 
@@ -608,7 +539,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
     ),
     known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), interop) : null,
-    h(SlateLegacyCard, { t, callRpc, locale }),
     h(
       'div',
       { className: 'slate-actions' },

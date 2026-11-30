@@ -5,13 +5,13 @@
  * Both are registered through `ctx.connection.fetch.register`, so they sit behind the
  * Host's `/api` BrowserAuth, Host / Origin fence and `owner` peer check (401 otherwise).
  *
- * M1 skeleton: `getSnapshot` (placeholder empty snapshot until M2 supplies one),
- * `listLegacy`, `exportLegacy`. M2 adds the remaining §5.2 endpoints through
+ * M1 skeleton: `getSnapshot` (placeholder empty snapshot until M2 supplies one). The
+ * read-only legacy endpoints `listLegacy` / `exportLegacy` were removed with the
+ * 「旧版记录」 card (SPEC §2.9.4, user 2026-11-30). M2 adds the remaining §5.2 endpoints through
  * `extraEndpoints`. Every other endpoint, including all local-0.2 ones
  * (`getState`, `updateGoal`, `createTask`, …), returns `slate/unknown-endpoint`.
  */
 
-import { exportLegacy, listLegacy } from './legacy.js';
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
 import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
@@ -63,12 +63,6 @@ export function createRpcDispatcher(deps) {
   const getSnapshot = typeof deps?.getSnapshot === 'function' ? deps.getSnapshot : () => createEmptySnapshot();
   const builtins = {
     getSnapshot: () => getSnapshot(),
-    listLegacy: () => listLegacy(deps.store),
-    exportLegacy: (payload) => exportLegacy(
-      deps.store,
-      typeof payload?.key === 'string' ? payload.key : '',
-      typeof payload?.locale === 'string' ? payload.locale : 'zh'
-    ),
   };
   const table = { ...builtins, ...(deps?.extraEndpoints || {}) };
 

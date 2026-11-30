@@ -58,29 +58,14 @@ test('retired local-0.2 endpoints and unknown names return slate/unknown-endpoin
   });
 });
 
-test('listLegacy / exportLegacy over RPC: one row per project, folder names only, key must come from the list, errors are slate/* codes', async () => {
-  await withStore(async (store, root) => {
-    const ws = join(root, 'ws', 'bookstore');
-    await mkdir(ws, { recursive: true });
-    const key = workspaceKey(canonicalizeWorkspacePath(ws));
-    await mkdir(store.paths.legacyProjectsDir, { recursive: true });
-    await writeFile(join(store.paths.legacyProjectsDir, `${key}.json`), JSON.stringify({ schemaVersion: 1, workspacePath: ws, goal: `目标 ${ws}` }));
+test('listLegacy / exportLegacy are gone with the 旧版记录 card (SPEC §2.9.4, user 2026-11-30)', async () => {
+  await withStore(async (store) => {
     const rpc = createRpcDispatcher({ store });
-
-    const list = await rpc('listLegacy', {});
-    assert.equal(list.ok, true);
-    assert.equal(list.value.length, 1);
-    assert.match(list.value[0].key, /^group:[0-9a-f]{16}$/);
-    assert.deepEqual({ ...list.value[0], key: '' }, { key: '', name: 'bookstore', tasks: 0, issues: 0, goal: true });
-    const exported = await rpc('exportLegacy', { key: list.value[0].key, locale: 'en' });
-    assert.equal((await rpc('exportLegacy', { key, locale: 'en' })).ok, true, 'a single-file key of earlier builds still exports');
-    assert.equal(exported.ok, true);
-    assert.ok(exported.value.markdown.includes('bookstore'));
-    assert.equal(exported.value.markdown.includes(root), false);
-
-    assert.equal((await rpc('exportLegacy', { key: '../../x' })).error.code, 'slate/invalid-params');
-    assert.equal((await rpc('exportLegacy', { key: 'c'.repeat(24) })).error.code, 'slate/legacy-not-found');
-    assert.equal((await rpc('exportLegacy', null)).error.code, 'slate/invalid-params');
+    for (const endpoint of ['listLegacy', 'exportLegacy']) {
+      const res = await rpc(endpoint, { key: 'a'.repeat(24) });
+      assert.equal(res.ok, false, endpoint);
+      assert.equal(res.error.code, 'slate/unknown-endpoint', endpoint);
+    }
   });
 });
 

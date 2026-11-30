@@ -23,11 +23,11 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 - **Resume and take over:** **Resume** on an interrupted session sends a fixed request to pick up where it stopped; **Fix in new session** on a failing one; **Send to this session…** on an idle or finished one.
 - **Come-back summary:** after every window has been hidden for 30 minutes, a banner with time away, sessions done (and verified), failing / errors in red, waiting for you, checklist progress and reminders; the reminder log splits into "Since you left" and "Earlier". Can be switched off.
 - **Status bar:** short statuses including `{n} unanswered`, an 8-second full sentence, a hover card with a recent list. Icon colors: foreground at rest, red on errors and failing checks, ice blue for 8 seconds when a session finishes, never yellow. Motion "D": a running sweep, a nudge on a new error, a lift and hollow node while something waits for you, a stretch on done; color only with *reduce motion*, 0 frames when idle.
-- **Settings page** (Plugins → Slate): *Remind the model* (switch, the four-step level bar, Custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore hints), *Refresh*, *Status bar*, *Works with*, *Earlier records*. Saved changes apply within a second, without a restart.
+- **Settings page** (Plugins → Slate): *Remind the model* (switch, the four-step level bar, Custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore hints), *Refresh*, *Status bar*, *Works with*. Saved changes apply within a second, without a restart.
 - **Live and periodic updates:** sessions in this process update within a second from host events; every session on the machine, including other processes and `dsh headless`, is reconciled every 60 s by default from the session list, projcache and multi-frame zstd session logs, only while a window is visible. States: running, needs approval, needs an answer, error, failing check, interrupted, done, idle, with guards against false alarms.
 - **Projects:** grouped with the same rules as DSH-Mem0; worktrees merge; home and the default workspace go under *No project*.
 - **DSH-Strata and DSH-Mem0:** optional. With Strata, other sessions' context use from 65% and fold topics; project names match the Mem0 chip. Missing plugins leave no placeholders.
-- **Upgrade from 0.1.2:** goals and acceptance criteria are kept once per project as a read-only record (no longer shown on the board); the old files stay byte-for-byte unchanged, and *Earlier records* copies old goals and task records as Markdown.
+- **Upgrade from 0.1.2:** goals and acceptance criteria are migrated once per project and no longer shown; the old files stay byte-for-byte unchanged. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
 - **Communication:** authenticated RPC and SSE under `api/dsh-slate/*`, one stream per window, relative paths that work under a `/dsh/` sub-path, secrets masked, no absolute paths in snapshots or reminders.
 
 ### v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
@@ -75,11 +75,11 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 - **续跑与接手：**中断的会话可「续跑」（发一段固定要求，接着做完）；未通过的会话可「新建会话修复」；空闲或已完成的会话可「派发到此会话…」。
 - **回来摘要：**所有窗口不可见 30 分钟后再回来，顶部横幅显示离开时长、完成数（含已验证）、红色的未通过 / 报错、等你处理、清单进度和提醒数；提醒记录分成「你离开后」和「更早」两段。可在设置里关闭。
 - **底部栏：**短句新增 `{n} 未回应`，新情况显示 8 秒完整句，悬停浮窗带「最近」列表。图标配色：平时前景色，报错或未通过时红色，会话完成后 8 秒冰蓝，从不用黄色。动效 D：运行时扫光、新报错时撞一下、等你处理时节点升起并变空心、完成时轨道延伸；减少动态效果时只变色，空闲时 0 帧。
-- **设置页**（插件 → Slate）：「提醒模型」（开关、4 档强度条、自定义、其他会话出问题时）、「项目板」（回来摘要、手动指定的清单文件、恢复清单提示）、「刷新」「底部栏」「联动」「旧版记录」。保存后 1 秒内生效，不用重启。
+- **设置页**（插件 → Slate）：「提醒模型」（开关、4 档强度条、自定义、其他会话出问题时）、「项目板」（回来摘要、手动指定的清单文件、恢复清单提示）、「刷新」「底部栏」「联动」。保存后 1 秒内生效，不用重启。
 - **实时与定时更新：**本进程内的会话由宿主事件在 1 秒内更新；本机全部会话（包括其他进程和 `dsh headless`）默认每 60 秒依据会话列表、projcache 和多帧 zstd 会话日志核对一次，且只在有窗口可见时进行。状态：运行中、待审批、待回答、报错、测试未通过、中断、已完成、空闲，并防误报。
 - **项目：**与 DSH-Mem0 同一规则归并；worktree 合并；主目录和默认工作区归入「未归属项目」。
 - **DSH-Strata 与 DSH-Mem0：**均为可选。有 Strata 时显示其他会话 65% 以上的上下文用量和折叠主题；项目名与 Mem0 chip 一致。缺插件时不留占位。
-- **从 0.1.2 升级：**目标和验收标准按项目保留一份只读记录（不再在项目板显示）；旧文件逐字节不变，「旧版记录」可把旧目标和旧任务复制为 Markdown。
+- **从 0.1.2 升级：**目标和验收标准按项目迁移一次，不再显示；旧文件逐字节不变。0.1.x 的旧记录保存在 `~/.dsh/storages/dsh-slate/projects/`（JSON 文件），0.2.0 不再显示。
 - **通信：**`api/dsh-slate/*` 下的已鉴权 RPC 与 SSE，每个窗口一条连接，相对路径兼容 `/dsh/` 子路径，密钥已遮盖，快照与提醒里不含绝对路径。
 
 ### v0.1.2 — 兼容 `ops_bash` 证据核验与 Windows 命令匹配

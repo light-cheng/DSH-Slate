@@ -13,8 +13,6 @@ import {
   normalizeLocale,
   zh,
 } from '../src/i18n/index.js';
-import { formatDeliveryMarkdown, sanitizeLocalPaths } from '../src/export.js';
-import { normalizeProject } from '../src/legacy.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -106,89 +104,12 @@ test('createTranslator interpolates variables (including 0) and falls back safel
   const tEn = createTranslator('en-US');
   assert.equal(tZh('app.title'), '项目');
   assert.equal(tEn('app.title'), 'Projects');
-  assert.equal(tEn('export.evidence.verifiedWithCmd', { command: 'npm test', exitCode: 0 }), 'Verified [npm test · exit 0]');
+  assert.equal(tEn('dock.short.error.other', { n: 0 }), '0 errors');
   assert.equal(tZh('error.requestFailedHttp', { endpoint: 'getSnapshot', status: 401 }), '请求失败 (getSnapshot): HTTP 401');
   assert.equal(tEn('error.requestFailedHttp', { endpoint: 'x' }), 'Request failed (x): HTTP {status}');
   assert.equal(tEn('nonexistent.key'), 'nonexistent.key');
   assert.equal(tZh('toString'), 'toString');
   assert.equal(tEn('constructor'), 'constructor');
-});
-
-function legacyRecord(workspacePath) {
-  return normalizeProject({
-    schemaVersion: 1,
-    workspacePath,
-    goal: 'Deliver bookstore checkout & pickup flow',
-    acceptanceCriteria: ['Orders deduct inventory accurately', 'Mobile cart drawer fits 375px viewport'],
-    tasks: [
-      { id: 't1', title: 'Order & inventory | API', priority: 'P0', workStatus: 'done' },
-      { id: 't2', title: 'Store pickup receipt copy', priority: 'P1', workStatus: 'done', userVerified: true },
-      { id: 't3', title: 'Mobile cart viewport check', priority: 'P0', workStatus: 'done' },
-      { id: 't4', title: 'Invoice PDF export', priority: 'P2', workStatus: 'done' },
-      { id: 't5', title: 'Bootstrap database schema', priority: 'P1', workStatus: 'done', archived: true },
-    ],
-    checks: [
-      { id: 'c1', taskId: 't1', state: 'passed', verifiedBy: 'evidence', command: `node --test ${workspacePath}/tests/order.test.mjs`, exitCode: 0 },
-      { id: 'c3', taskId: 't3', state: 'failed', command: 'npm run test:mobile', exitCode: 1 },
-      { id: 'c5', taskId: 't5', state: 'passed', verifiedBy: 'evidence', command: 'npm run test:schema', exitCode: 0 },
-    ],
-    issues: [
-      { id: 'i1', severity: 'P0', title: 'Cart drawer overflows on 375px screens', detail: `See ${workspacePath}/src/cart.css line 42`, status: 'open' },
-      { id: 'i2', severity: 'P2', title: 'Button spacing tweak', detail: 'Fixed in header stylesheet', status: 'resolved' },
-    ],
-    updatedAt: '2026-11-27T10:45:00.000Z',
-  });
-}
-
-test('legacy formatDeliveryMarkdown (zh) keeps exit-code vs manual vs failed vs awaiting and leaks no paths', () => {
-  const md = formatDeliveryMarkdown(legacyRecord('/Users/alice/projects/bookstore'), 'zh');
-  assert.ok(md.includes('# 项目交付摘要 · bookstore'));
-  assert.ok(md.includes('- **工作区**: bookstore'));
-  assert.ok(md.includes('- **更新时间**: 2026-11-27 10:45 UTC'));
-  assert.ok(md.includes('| 任务 | 优先级 | 状态 | 验证记录 |'));
-  assert.ok(md.includes('Order & inventory \\| API'));
-  assert.ok(md.includes('实测通过 [node --test ~/projects/bookstore/tests/order.test.mjs · exit 0]'));
-  assert.ok(md.includes('| Store pickup receipt copy | P1 | 已验收 | 人工确认 |'));
-  assert.ok(md.includes('| Mobile cart viewport check | P0 | 验收未通过 | 未通过 [npm run test:mobile · exit 1] |'));
-  assert.ok(md.includes('| Invoice PDF export | P2 | 待验收 | 待验收 |'));
-  assert.ok(md.includes('| Bootstrap database schema (已归档) | P1 | 已验收 | 实测通过 [npm run test:schema · exit 0] |'));
-  assert.ok(md.includes('### 未解决 (1)'));
-  assert.ok(md.includes('- [P0] Cart drawer overflows on 375px screens — See ~/projects/bookstore/src/cart.css line 42'));
-  assert.ok(md.includes('### 已解决 (1)'));
-  assert.equal(/\/Users\/|\/home\/|[A-Za-z]:\\Users\\/i.test(md), false);
-  assert.equal(md.includes('alice'), false);
-  assert.equal(/%|总完成度|完成率/.test(md), false);
-});
-
-test('legacy formatDeliveryMarkdown (en) scrubs non-home absolute workspace paths, file:// and Windows paths', () => {
-  const md = formatDeliveryMarkdown(legacyRecord('/private/var/tmp/work/bookstore'), 'en-US');
-  assert.ok(md.includes('# Project Delivery Summary · bookstore'));
-  assert.ok(md.includes('| Task | Priority | Status | Checks |'));
-  assert.ok(md.includes('Verified [node --test bookstore/tests/order.test.mjs · exit 0]'));
-  assert.equal(md.includes('/private/var/tmp'), false, 'workspace path replaced by its folder name');
-  assert.equal(/%|overall progress|completion rate/i.test(md), false);
-
-  const urlMd = formatDeliveryMarkdown({
-    workspacePath: '/home/devuser/repos/demo',
-    goal: 'Check file:///Users/devuser/repos/demo/spec.md and C:\\Users\\devuser\\repos\\demo',
-    updatedAt: '2026-11-27T11:00:00.000Z',
-  }, 'en');
-  assert.ok(urlMd.includes('# Project Delivery Summary · demo'));
-  assert.equal(urlMd.includes('devuser'), false);
-
-  const extra = formatDeliveryMarkdown({ workspacePath: '/tmp/a', goal: 'see /private/tmp/a/x' }, 'en', { extraPaths: ['/private/tmp/a'] });
-  assert.equal(extra.includes('/private/tmp/a'), false);
-  assert.equal(sanitizeLocalPaths('/Users/bob/x and C:\\Users\\bob\\y'), '~/x and ~\\y');
-});
-
-test('formatDeliveryMarkdown handles an empty record and a bare home-directory workspacePath', () => {
-  const view = normalizeProject({ schemaVersion: 1, workspacePath: '/Users/secretuser' });
-  for (const locale of ['zh', 'en']) {
-    const md = formatDeliveryMarkdown(view, locale);
-    assert.equal(md.includes('secretuser'), false);
-  }
-  assert.ok(formatDeliveryMarkdown(view, 'zh').includes('暂无任务记录'));
-  assert.ok(formatDeliveryMarkdown(view, 'en').includes('No issues recorded.'));
 });
 
 test('built lib/client.js loads the shell, keeps dsh-app:/https subpath routing and one shared snapshot feed', async () => {

@@ -1,9 +1,9 @@
-// Settings-card fixture for 「旧版记录」 (SPEC §2.9.4, confirmed 2026-11-30), used by dock-ui.
+// Old 0.1.x records for dock-ui (SPEC §2.9.4: since 2026-11-30 0.2.0 does not show them).
 //
 // Mirrors the shape of a real 0.1.x upgrade under a temporary DSH_HOME (no real paths):
 // seven legacy files (one empty), git projects whose names are lower-cased remotes,
 // two cwd projects left behind by a folder that moved (each holding the same migrated
-// goal as its git twin), and a v3 project with no goal. Expected card: 6 rows.
+// goal as its git twin), and a v3 project with no goal. The settings page must show none of it.
 
 import { createHash } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -14,15 +14,6 @@ const pid = (prefix, text) => `p${createHash('sha256').update(`${prefix}:${text}
 
 const task = (i, extra = {}) => ({ id: `task-${i}`, title: `Task ${i}`, priority: 'P1', workStatus: 'done', sessionIds: [], createdAt: '2026-11-20T01:00:00.000Z', ...extra });
 const issue = (i) => ({ id: `iss-${i}`, severity: 'P2', title: `Issue ${i}`, status: i % 2 ? 'open' : 'resolved' });
-
-export const LEGACY_ROWS = [
-  'anydrag-win · 1 old task · 0 issues · has a goal',
-  'DSH-Mem0 · 1 old task · 0 issues · has a goal',
-  'EasyRight · 1 old task · 3 issues · has a goal',
-  'pocket-ledger · 5 old tasks · 1 issue · has a goal',
-  'skills-3rdParty · 1 old task · 0 issues · has a goal',
-  'slate-playground · 2 old tasks · 4 issues · has a goal',
-];
 
 /**
  * Write the fixture into `<dshHome>/storages/dsh-slate`; returns a cleanup function.

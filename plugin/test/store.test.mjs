@@ -390,13 +390,12 @@ test('canonicalizeWorkspacePath + workspaceKey keep legacy keys stable across sy
     assert.match(workspaceKey(canonicalizeWorkspacePath(ws)), /^[0-9a-f]{24}$/);
 
     const store = createSlateStore({ dshHome: root });
-    assert.deepEqual(await store.listLegacyKeys(), []);
+    assert.equal(await store.readLegacyRaw(workspaceKey(canonicalizeWorkspacePath(ws))), null);
     const key = workspaceKey(canonicalizeWorkspacePath(ws));
     await mkdir(store.paths.legacyProjectsDir, { recursive: true });
     await writeFile(join(store.paths.legacyProjectsDir, `${key}.json`), JSON.stringify({ schemaVersion: 1, workspacePath: ws }));
     await writeFile(join(store.paths.legacyProjectsDir, 'not-a-key.json'), '{}');
     await writeFile(join(store.paths.legacyProjectsDir, `${'a'.repeat(24)}.json`), '{broken');
-    assert.deepEqual(await store.listLegacyKeys(), [key, 'a'.repeat(24)].sort());
     assert.equal((await store.readLegacyRaw(key)).workspacePath, ws);
     await assert.rejects(() => store.readLegacyRaw('a'.repeat(24)), { code: 'slate/legacy-corrupt' });
     assert.equal(await store.readLegacyRaw('b'.repeat(24)), null);
