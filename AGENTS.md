@@ -2,7 +2,8 @@
 
 ## 先读什么
 
-- 继续实施：先读 [HANDOFF.md](HANDOFF.md) 获取当前进度、已验证的宿主接口和实施顺序。
+- 接续当前任务：**若仓库根目录存在本机 `PROGRESS.md`（不提交，已加入 `.git/info/exclude`），优先读它接手当前实时状态、已定决策和下一步**；再配合 [HANDOFF.md](HANDOFF.md) 获取历史基线与已验证的宿主接口。
+  - worktree 里没有 `PROGRESS.md`（它被 git 排除）。在 worktree 中工作时，直接读写主仓库根目录下的 `PROGRESS.md`；不要在 worktree 里另建一份，也不要提交它。
 - 修改行为、数据或验收：读 [SPEC.md](SPEC.md)，保持需求编号（`FR-*` / `AC-*`）可追踪。
 - 修改视觉：读 [direction-approved.md](direction-approved.md)；最新方向是原生 DSH 的石墨单色版。
 - 运行测试：读 [TESTING.md](TESTING.md)，区分历史原型基线与正式实现的新执行证据。
@@ -51,6 +52,6 @@
 2. 涉及真实项目行为时，实际创建真实 DSH 会话并独立重跑对应项目测试；保存真实输出。
 3. 涉及界面时，保存本轮浅色/深色或相关状态截图，注明数据来自新执行还是历史基线。
 4. 停止临时服务器，删除临时 `DSH_HOME`、Profile、会话、项目和运行时。
-5. 更新 [HANDOFF.md](HANDOFF.md) 的当前状态、已验证项、新发现的问题和下一步；行为变化同步 [SPEC.md](SPEC.md)。
+5. 每个阶段结束时更新本机 `PROGRESS.md`（分支、head、做到哪一步、测试结果、待决定项和下一步；worker 只改自己那一小节），保证接续会话只读它即可接手；正式里程碑同步更新 [HANDOFF.md](HANDOFF.md) 与 [SPEC.md](SPEC.md)。
 
 不要以“页面能打开”代替完整验收。
