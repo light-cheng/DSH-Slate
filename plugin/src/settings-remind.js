@@ -2,37 +2,29 @@
  * Settings page, new cards (SPEC §4.9.2 / §4.9.4, M10): the reminder level, the
  * per-kind "custom" overrides, "when another session has a problem" and the
  * board card's switch. Pure functions, no React; shared by the Client bundle
- * (scripts/build.mjs strips the ESM syntax) and `test/settings-remind.test.mjs`.
+ * (scripts/build.mjs strips the ESM syntax; src/settings.js comes first in the
+ * same scope) and `test/settings-remind.test.mjs`.
  *
- * Key names and presets follow SPEC §4.9.2 / §4.9.3 / §2.11.3. The Host side of
- * these keys (lib/config.js, cordis.patch.yml, the effective `settings.remind`
- * in the snapshot) belongs to M8; this file only reads and writes the config
- * form row, so it keeps its own copy of the defaults until M8 lands.
+ * Levels, kinds, presets, choices and defaults are M8's (src/settings.js), the
+ * same definitions the Host merges into `settings.remind`; this file only adds
+ * the page's display order and the draft / save logic.
  */
 
-export const REMIND_LEVELS = Object.freeze(['off', 'restrained', 'standard', 'active']);
-/** The seven reminder kinds, in the order the "custom" list shows them (§4.9.4). */
-export const REMIND_KINDS = Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
-export const REMIND_LOOP_CHOICES = Object.freeze([2, 3, 4]);
-export const REMIND_MAX_CHOICES = Object.freeze([1, 2, 3]);
-export const OTHER_SESSION_ACTIONS = Object.freeze(['board', 'send', 'spawn']);
+import {
+  DEFAULT_SETTINGS,
+  OTHER_SESSION_ACTIONS,
+  REMIND_LEVELS,
+  REMIND_LOOP_THRESHOLD_CHOICES,
+  REMIND_MAX_REPEATS_CHOICES,
+  REMIND_PRESETS,
+} from './settings.js';
 
-/** §2.11.3: kinds, loop threshold and max reminders per level. */
-export const REMIND_PRESETS = Object.freeze({
-  off: Object.freeze({ kinds: Object.freeze([]), loopThreshold: 3, maxRepeats: 2 }),
-  restrained: Object.freeze({ kinds: Object.freeze(['stale', 'gap', 'loop', 'conflict']), loopThreshold: 3, maxRepeats: 2 }),
-  standard: Object.freeze({ kinds: Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay']), loopThreshold: 3, maxRepeats: 2 }),
-  active: Object.freeze({ kinds: Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']), loopThreshold: 2, maxRepeats: 3 }),
-});
+/** The seven kinds in the order the "custom" list shows them (§4.9.4); REMIND_KINDS is the priority order. */
+export const REMIND_DISPLAY_KINDS = Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
 
-/** Defaults of the plain keys this module edits (same values as SPEC §4.9.3). */
-export const REMIND_DEFAULTS = Object.freeze({
-  remindEnabled: true,
-  remindLevel: 'restrained',
-  otherSessionAction: 'send',
-  awaySummary: true,
-});
-export const REMIND_PLAIN_KEYS = Object.freeze(Object.keys(REMIND_DEFAULTS));
+/** Plain keys of the remind and board cards, with M8's defaults (§4.9.3). */
+export const REMIND_PLAIN_KEYS = Object.freeze(['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary']);
+export const REMIND_DEFAULTS = Object.freeze(Object.fromEntries(REMIND_PLAIN_KEYS.map((key) => [key, DEFAULT_SETTINGS[key]])));
 
 function unwrap(raw) {
   let value = raw;
@@ -48,7 +40,7 @@ function unwrap(raw) {
 export function remindPreset(level) {
   const preset = REMIND_PRESETS[level] || REMIND_PRESETS[REMIND_DEFAULTS.remindLevel];
   return {
-    types: Object.fromEntries(REMIND_KINDS.map((kind) => [kind, preset.kinds.includes(kind)])),
+    types: Object.fromEntries(REMIND_DISPLAY_KINDS.map((kind) => [kind, preset.types[kind] === true])),
     loopThreshold: preset.loopThreshold,
     maxRepeats: preset.maxRepeats,
   };
@@ -71,9 +63,9 @@ export function resolveRemindDraft(raw) {
     overrides: { types: {} },
   };
   const types = input.remindTypes && typeof input.remindTypes === 'object' && !Array.isArray(input.remindTypes) ? input.remindTypes : {};
-  for (const kind of REMIND_KINDS) if (typeof types[kind] === 'boolean') draft.overrides.types[kind] = types[kind];
-  if (REMIND_LOOP_CHOICES.includes(input.remindLoopThreshold)) draft.overrides.loopThreshold = input.remindLoopThreshold;
-  if (REMIND_MAX_CHOICES.includes(input.remindMaxRepeats)) draft.overrides.maxRepeats = input.remindMaxRepeats;
+  for (const kind of REMIND_DISPLAY_KINDS) if (typeof types[kind] === 'boolean') draft.overrides.types[kind] = types[kind];
+  if (REMIND_LOOP_THRESHOLD_CHOICES.includes(input.remindLoopThreshold)) draft.overrides.loopThreshold = input.remindLoopThreshold;
+  if (REMIND_MAX_REPEATS_CHOICES.includes(input.remindMaxRepeats)) draft.overrides.maxRepeats = input.remindMaxRepeats;
   return normalizeRemindDraft(draft);
 }
 
@@ -81,7 +73,7 @@ export function resolveRemindDraft(raw) {
 export function normalizeRemindDraft(draft) {
   const preset = remindPreset(draft.remindLevel);
   const types = {};
-  for (const kind of REMIND_KINDS) {
+  for (const kind of REMIND_DISPLAY_KINDS) {
     const value = draft.overrides?.types?.[kind];
     if (typeof value === 'boolean' && value !== preset.types[kind]) types[kind] = value;
   }
@@ -102,7 +94,7 @@ export function remindEffective(draft) {
   const preset = remindPreset(draft.remindLevel);
   const o = draft.overrides || {};
   return {
-    types: Object.fromEntries(REMIND_KINDS.map((kind) => [kind, typeof o.types?.[kind] === 'boolean' ? o.types[kind] : preset.types[kind]])),
+    types: Object.fromEntries(REMIND_DISPLAY_KINDS.map((kind) => [kind, typeof o.types?.[kind] === 'boolean' ? o.types[kind] : preset.types[kind]])),
     loopThreshold: o.loopThreshold ?? preset.loopThreshold,
     maxRepeats: o.maxRepeats ?? preset.maxRepeats,
   };
@@ -125,7 +117,7 @@ export function remindSetLevel(draft, level) {
 
 /** Kinds to list (relay only with Strata's v2 fold lines, §2.11.3). */
 export function remindVisibleKinds(hasRelay) {
-  return REMIND_KINDS.filter((kind) => kind !== 'relay' || hasRelay);
+  return REMIND_DISPLAY_KINDS.filter((kind) => kind !== 'relay' || hasRelay);
 }
 
 /**
@@ -162,7 +154,7 @@ export function remindSaveOps(draft, initial) {
   }
   const a = normalizeRemindDraft(draft).overrides;
   const b = initial.overrides || { types: {} };
-  for (const kind of REMIND_KINDS) {
+  for (const kind of REMIND_DISPLAY_KINDS) {
     const next = a.types[kind];
     const before = b.types?.[kind];
     if (next === before) continue;
@@ -186,9 +178,10 @@ export function remindDefaultDraft() {
 
 /**
  * The level the Host actually uses when `DSH_SLATE_REMINDERS` overrides it
- * (`settings.remind.envOverride` in the snapshot, §2.11.3), or null.
+ * (`settings.remind.envOverride` in the snapshot, §2.11.3), or null. (M8's
+ * `remindEnvOverride(env)` in src/settings.js reads the variable on the Host.)
  */
-export function remindEnvOverride(snapshotSettings) {
+export function remindSnapshotEnvLevel(snapshotSettings) {
   const value = snapshotSettings?.remind?.envOverride;
   return REMIND_LEVELS.includes(value) ? value : null;
 }

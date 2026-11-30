@@ -237,7 +237,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
         t('settings.levelDesc.sep'),
         line.body
       ),
-      envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('settings.envOverride')) : null
+      envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('remind.envOverride')) : null
     ),
     h('p', { className: 'slate-hint' }, t('settings.remindHint')),
     h(
@@ -270,7 +270,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
                     key: 'loop',
                     label: t('settings.loopThreshold'),
                     value: eff.loopThreshold,
-                    choices: REMIND_LOOP_CHOICES,
+                    choices: REMIND_LOOP_THRESHOLD_CHOICES,
                     labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
                     onChange: (n) => setR(remindSetNumber(rdraft, 'loopThreshold', n)),
                     disabled: bodyDisabled,
@@ -279,7 +279,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
                     key: 'max',
                     label: t('settings.maxRepeats'),
                     value: eff.maxRepeats,
-                    choices: REMIND_MAX_CHOICES,
+                    choices: REMIND_MAX_REPEATS_CHOICES,
                     labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
                     onChange: (n) => setR(remindSetNumber(rdraft, 'maxRepeats', n)),
                     disabled: bodyDisabled,
@@ -548,7 +548,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
     // Card order (§4.9.2): remind → board → refresh → status bar → works with → earlier records.
-    h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindEnvOverride(hostSettings) }),
+    h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings) }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
       'section',

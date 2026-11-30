@@ -6,19 +6,21 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createTranslator } from '../src/i18n/index.js';
 import * as R from '../src/settings-remind.js';
+import { REMIND_LEVELS, REMIND_KINDS, OTHER_SESSION_ACTIONS } from '../src/settings.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const tz = createTranslator('zh');
 const te = createTranslator('en');
 
 test('presets follow §2.11.3', () => {
-  assert.deepEqual(R.REMIND_LEVELS, ['off', 'restrained', 'standard', 'active']);
-  assert.deepEqual(R.REMIND_KINDS, ['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
-  const on = (level) => R.REMIND_KINDS.filter((kind) => R.remindPreset(level).types[kind]);
+  assert.deepEqual(REMIND_LEVELS, ['off', 'restrained', 'standard', 'active']);
+  assert.deepEqual(R.REMIND_DISPLAY_KINDS, ['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
+  assert.deepEqual([...R.REMIND_DISPLAY_KINDS].sort(), [...REMIND_KINDS].sort(), 'same seven kinds as M8');
+  const on = (level) => R.REMIND_DISPLAY_KINDS.filter((kind) => R.remindPreset(level).types[kind]);
   assert.deepEqual(on('off'), []);
   assert.deepEqual(on('restrained'), ['stale', 'gap', 'loop', 'conflict']);
   assert.deepEqual(on('standard'), ['stale', 'gap', 'loop', 'conflict', 'regress', 'relay']);
-  assert.deepEqual(on('active'), R.REMIND_KINDS);
+  assert.deepEqual(on('active'), R.REMIND_DISPLAY_KINDS);
   assert.deepEqual([R.remindPreset('restrained').loopThreshold, R.remindPreset('restrained').maxRepeats], [3, 2]);
   assert.deepEqual([R.remindPreset('standard').loopThreshold, R.remindPreset('standard').maxRepeats], [3, 2]);
   assert.deepEqual([R.remindPreset('active').loopThreshold, R.remindPreset('active').maxRepeats], [2, 3]);
@@ -91,18 +93,18 @@ test('level line copy (§4.9.4), relay hidden without Strata v2, custom line', (
   assert.equal(line(custom), '自定义（基于克制）：验证过期、验证缺口、原地打转、冲突预警、回归哨兵 · 原地打转 4 次 · 最多 2 次。');
   assert.equal(line(custom, te), 'Custom (from Light): stale checks, missing checks, going in circles, conflicts, regressions · circles after 4 · at most 2.');
   assert.deepEqual(R.remindVisibleKinds(false), ['stale', 'gap', 'loop', 'conflict', 'regress', 'recon']);
-  assert.deepEqual(R.remindVisibleKinds(true), R.REMIND_KINDS);
-  assert.equal(R.remindEnvOverride({ remind: { envOverride: 'off' } }), 'off');
-  assert.equal(R.remindEnvOverride({ remind: { envOverride: null } }), null);
-  assert.equal(R.remindEnvOverride(undefined), null);
+  assert.deepEqual(R.remindVisibleKinds(true), R.REMIND_DISPLAY_KINDS);
+  assert.equal(R.remindSnapshotEnvLevel({ remind: { envOverride: 'off' } }), 'off');
+  assert.equal(R.remindSnapshotEnvLevel({ remind: { envOverride: null } }), null);
+  assert.equal(R.remindSnapshotEnvLevel(undefined), null);
 });
 
 test('labels: English level names Off / Light / Standard / Active; "默认" under 克制; default suffix on "send"', () => {
-  assert.deepEqual(R.REMIND_LEVELS.map((l) => te(`settings.level.${l}`)), ['Off', 'Light', 'Standard', 'Active']);
-  assert.deepEqual(R.REMIND_LEVELS.map((l) => tz(`settings.level.${l}`)), ['关闭', '克制', '标准', '积极']);
-  assert.deepEqual(R.OTHER_SESSION_ACTIONS.map((a) => tz(`settings.other.${a}`)), ['只标在项目板', '发给那个会话', '开新会话接手']);
-  assert.deepEqual(R.OTHER_SESSION_ACTIONS.map((a) => te(`settings.other.${a}`)), ['Board only', 'Send to that session', 'Start a new session']);
-  assert.equal(tz('settings.envOverride'), '已被环境变量 DSH_SLATE_REMINDERS 覆盖');
+  assert.deepEqual(REMIND_LEVELS.map((l) => te(`settings.level.${l}`)), ['Off', 'Light', 'Standard', 'Active']);
+  assert.deepEqual(REMIND_LEVELS.map((l) => tz(`settings.level.${l}`)), ['关闭', '克制', '标准', '积极']);
+  assert.deepEqual(OTHER_SESSION_ACTIONS.map((a) => tz(`settings.other.${a}`)), ['只标在项目板', '发给那个会话', '开新会话接手']);
+  assert.deepEqual(OTHER_SESSION_ACTIONS.map((a) => te(`settings.other.${a}`)), ['Board only', 'Send to that session', 'Start a new session']);
+  assert.equal(tz('remind.envOverride'), '已被环境变量 DSH_SLATE_REMINDERS 覆盖');
 });
 
 test('settings page: card order, bar semantics, no bar width / svg / progress role', async () => {

@@ -143,7 +143,6 @@ export const en = {
   'settings.levelDesc.customNone': "no reminders",
   'settings.typesJoin': ", ",
   'settings.remindHint': "When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem is still unanswered after the limit, it moves to \"Needs you\" on the board. Nothing is added when there is no problem.",
-  'settings.envOverride': "Overridden by the DSH_SLATE_REMINDERS environment variable",
   'settings.custom': "Custom",
   'settings.customOffHint': "Off sends no reminders; pick a level to adjust each kind.",
   'settings.kind.stale': "Stale checks",

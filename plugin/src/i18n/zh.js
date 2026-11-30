@@ -143,7 +143,6 @@ export const zh = {
   'settings.levelDesc.customNone': "不提醒模型",
   'settings.typesJoin': "、",
   'settings.remindHint': "Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍未回应，就转到项目板「需要确认」。没有问题时什么都不加。",
-  'settings.envOverride': "已被环境变量 DSH_SLATE_REMINDERS 覆盖",
   'settings.custom': "自定义",
   'settings.customOffHint': "「关闭」档不提醒模型；选一个档后才能逐项调整。",
   'settings.kind.stale': "验证过期",
