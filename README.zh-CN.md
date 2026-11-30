@@ -60,13 +60,13 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ## 「项目」Tab
 
-![「项目」Tab 当前项目监控台（中文浅色）：回来摘要、带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/01-board-zh-light.png)
+![「项目」Tab 当前项目监控台（中文浅色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/01-board-zh-light.png)
 
-![「项目」Tab 当前项目监控台（中文深色）：回来摘要、带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/02-board-zh-dark.png)
+![「项目」Tab 当前项目监控台（中文深色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/02-board-zh-dark.png)
 
-![Projects tab, This project board in English light mode: come-back summary, project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/03-board-en-light.png)
+![Projects tab, This project board in English light mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/03-board-en-light.png)
 
-![Projects tab, This project board in English dark mode: come-back summary, project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/04-board-en-dark.png)
+![Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/04-board-en-dark.png)
 
 **当前项目**从上到下：
 
@@ -131,9 +131,9 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ## 底部栏
 
-![Status bar next to the composer in light mode: the Slate glyph when ready, running, with an error, waiting for you and just after a session finished](plugin/assets/screenshots/08-dock-states-light.png)
+![Status bar next to the composer in light mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/08-dock-states-light.png)
 
-![Status bar next to the composer in dark mode: the Slate glyph when ready, running, with an error, waiting for you and just after a session finished](plugin/assets/screenshots/09-dock-states-dark.png)
+![Status bar next to the composer in dark mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/09-dock-states-dark.png)
 
 输入框旁，Slate 用一句短状态说明你的其他会话：`1 报错`、`1 待审批`、`1 待回答`、`1 未通过`、`1 中断`、`1 未回应`、`2 运行` 或 `待命`。有新情况时显示完整句 8 秒（`Slate · 修复登录 测试未通过`、`Slate · 修复登录 提醒未回应`），然后收进悬停浮窗。悬停浮窗列出最近的提示、需要你的会话、运行中 / 近期完成的数量，以及 **打开面板** 和 **设置**。
 

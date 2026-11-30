@@ -2,7 +2,7 @@
   "screenshots": [
     {
       "path": "plugin/assets/screenshots/01-board-zh-light.png",
-      "alt": "「项目」Tab 当前项目监控台（中文浅色）：回来摘要、带进度清单的项目卡、需要确认标签、运行中、Slate 提醒记录和近期完成"
+      "alt": "「项目」Tab 当前项目监控台（中文浅色）：带进度清单的项目卡、需要确认标签、运行中、Slate 提醒记录和近期完成"
     },
     {
       "path": "plugin/assets/screenshots/04-board-en-dark.png",
@@ -18,7 +18,7 @@
     },
     {
       "path": "plugin/assets/screenshots/08-dock-states-light.png",
-      "alt": "Status bar icon states next to the composer, light: ready, running, new error, waiting for you, done in ice blue, cleared and unavailable"
+      "alt": "Status bar icon states next to the composer, light: ready, running, new error, waiting for you, unanswered reminder, done in ice blue and unavailable"
     },
     {
       "path": "plugin/assets/screenshots/10-settings-strength-zh-light.png",

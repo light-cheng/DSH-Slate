@@ -458,6 +458,18 @@ async function main() {
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
+    // README_SHOTS_DIR (optional): the reminder card with the level bar, zh light and en dark.
+    if (process.env.README_SHOTS_DIR) {
+      const dir = process.env.README_SHOTS_DIR;
+      await mkdir(dir, { recursive: true });
+      for (const [locale, colorScheme, name] of [['zh', 'light', '10-settings-strength-zh-light.png'], ['en', 'dark', '11-settings-strength-en-dark.png']]) {
+        const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
+        const sp = await openSettings(page);
+        await shootSettings(page, sp, join(dir, name), '[data-slate-remind]');
+        await page.context().close();
+      }
+      note('README settings shots', dir);
+    }
 
     // ================================================================ AC-18: DSH_SLATE_REMINDERS override (UI half)
     // The Host half (reading the variable into settings.remind.envOverride) is M8's; here the page
@@ -727,6 +739,9 @@ const M10_INIT = `(() => {
 })();`;
 
 let synthRevision = 90_000;
+/** Plain titles: the state crops double as README screenshots. */
+const M10_TITLES = { a: 'Fix login', b: 'Refactor cart', c: 'Update docs', d: 'Add search', e: 'Clean up tests' };
+
 /** A snapshot of synthetic sessions (all "other" sessions for the composer under test). */
 function synth(list, settings = {}) {
   const base = JSON.parse(JSON.stringify(fixture));
@@ -739,7 +754,7 @@ function synth(list, settings = {}) {
     sessions: list.map(([id, state, extra = {}]) => {
       const at = extra.fresh ? new Date().toISOString() : old;
       const { fresh, ...rest } = extra;
-      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: `M10 ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
+      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: M10_TITLES[id] || `Session ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
     }),
   };
 }
@@ -898,7 +913,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   await emit(synth([['a', 'approval', { fresh: true }], ['b', 'running']]));
   await text('1 to approve');
   // The error notice from before no longer holds (a moved on): the approval gets its 8 s.
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a needs approval', null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login needs approval', null, { timeout: 2000 });
   if (!reduce) {
     await page.waitForFunction(() => document.querySelector('.slate-dock .slate-glyph')?.dataset.motion === 'raise');
     await page.waitForTimeout(600);
@@ -926,7 +941,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   // Unanswered reminder (escalation mark): short line, raise, hollow node.
   await emit(synth([['a', 'running', { escalated: true }], ['b', 'running']]));
   await text('1 unanswered');
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a ignored a reminder', null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login ignored a reminder', null, { timeout: 2000 });
   await expectMotion('raise', 1500);
   l = await look();
   assert.equal(l.color, ref.fg);
@@ -940,7 +955,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   // Done: extend 620 ms, ice blue with the glow until flashUntil (8 s).
   const tDone = Date.now();
   await emit(synth([['a', 'done', { fresh: true }], ['b', 'running']]));
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a is done', null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login is done', null, { timeout: 2000 });
   timings.extend = await expectMotion('extend', 620);
   l = await look();
   assert.equal(l.color, ice, `${tag}: done is ice blue`);
