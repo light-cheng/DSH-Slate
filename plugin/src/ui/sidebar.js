@@ -582,19 +582,256 @@ function SbNeedChips({ t, sessions, projects, ctx }) {
         );
       })
     ),
-    open ? h('div', { className: 'sl-chip-open' }, h(SbRow, { t, session: open, project: projects.get(open.projectId) || null, showProject: false, ctx, chipOpen: true })) : null
+    open
+      ? h(
+          'div',
+          { className: 'sl-chip-open' },
+          h(SbRow, { t, session: open, project: projects.get(open.projectId) || null, showProject: false, ctx, chipOpen: true }),
+          h(SbInbox, { key: open.id, t, session: open, project: projects.get(open.projectId) || null, ctx })
+        )
+      : null
+  );
+}
+
+/* ------------------------------------------------- inbox: in-place actions (§4.2.4, M11) */
+
+/** Re-render when the Client's session status changes (or `uiSession` arrives / leaves). */
+function sbUseUiStatus(holder) {
+  const [, setTick] = sbUseState(0);
+  sbUseEffect(() => {
+    if (!holder || typeof holder.subscribe !== 'function') return undefined;
+    let offStatus = () => {};
+    const bind = () => {
+      offStatus();
+      offStatus = inboxSubscribe(holder.get(), () => setTick((n) => n + 1));
+      setTick((n) => n + 1);
+    };
+    bind();
+    const offHolder = holder.subscribe(bind);
+    return () => {
+      offHolder();
+      offStatus();
+    };
+  }, [holder]);
+  return holder && typeof holder.get === 'function' ? holder.get() : null;
+}
+
+/** "Resume" (§4.4): the fixed request to an interrupted session. */
+function SbResumeButton({ t, session, project, ctx, setNote, setError }) {
+  const [busy, setBusy] = sbUseState(false);
+  if (session.state !== 'interrupted' || !ctx.canDispatchNew) return null;
+  const elsewhere = session.elsewhere === true;
+  const go = async () => {
+    if (busy || elsewhere) return;
+    setBusy(true);
+    setError('');
+    try {
+      await ctx.callRpc('dispatchSession', { projectId: session.projectId || project?.projectId, targetSessionId: session.id, resume: true, brief: '', locale: ctx.locale });
+      setNote(t('inbox.resumed'));
+    } catch (err) {
+      setError(err?.code === 'slate/session-elsewhere' ? t('inbox.resumeElsewhere') : t('sidebar.action.failed', { message: sbErrorMessage(t, err) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return h(
+    'button',
+    { type: 'button', className: 'sl-btn-sm is-primary', 'data-action': 'resume', disabled: busy || elsewhere, title: elsewhere ? t('inbox.resumeElsewhere') : undefined, onClick: () => void go() },
+    busy ? t('inbox.working') : t('inbox.resume')
+  );
+}
+
+/** One question of an in-place answer: single choice = button group, multi = check boxes. */
+function SbInboxQuestion({ q, picked, disabled, onPick }) {
+  const set = new Set(picked || []);
+  return h(
+    'fieldset',
+    { className: 'sl-ib-q', 'data-question-id': q.id, disabled },
+    h('legend', { className: 'sl-ib-qt' }, q.header ? h('span', { className: 'sl-ib-qh' }, `${q.header} · `) : null, q.question),
+    h(
+      'div',
+      { className: 'sl-ib-opts', role: q.multiSelect ? 'group' : 'radiogroup' },
+      q.options.map((o) =>
+        q.multiSelect
+          ? h(
+              'label',
+              { key: o.label, className: 'sl-ib-check', title: o.description || undefined },
+              h('input', { type: 'checkbox', checked: set.has(o.label), onChange: (e) => onPick(o.label, e.target.checked) }),
+              h('span', null, o.label)
+            )
+          : h(
+              'button',
+              { key: o.label, type: 'button', role: 'radio', className: 'sl-ib-opt', 'aria-checked': set.has(o.label) ? 'true' : 'false', title: o.description || undefined, onClick: () => onPick(o.label, true) },
+              o.label
+            )
+      )
+    )
+  );
+}
+
+/**
+ * Action area under the open "Needs you" row (§4.2.4). Approvals and questions are answered
+ * in place only through src/inbox.js; anything it cannot read (no `uiSession`, unverified
+ * host version, wrong shape, a session in another process) leaves "Open session" only.
+ */
+function SbInbox({ t, session, project, ctx }) {
+  const uiSession = sbUseUiStatus(ctx.uiSessionHolder);
+  const [pending, setPending] = sbUseState(null);
+  const [note, setNote] = sbUseState('');
+  const [error, setError] = sbUseState('');
+  const [selections, setSelections] = sbUseState({});
+  const [moreReason, setMoreReason] = sbUseState(false);
+  const [busy, setBusy] = sbUseState(false);
+  const asks = session.state === 'approval' || session.state === 'question';
+  const read = asks ? inboxRead(uiSession, session.id, ctx.capabilities?.hostVersion) : null;
+  const readKey = read ? read.key : '';
+
+  // After a click: done when the request is gone or replaced; no change in 3 s → say so.
+  sbUseEffect(() => {
+    if (!pending) return undefined;
+    if (readKey !== pending.key) {
+      setPending(null);
+      return undefined;
+    }
+    const id = setTimeout(() => {
+      setPending(null);
+      setError(t('inbox.noEffect'));
+    }, Math.max(0, pending.at + INBOX_SETTLE_MS - Date.now()));
+    return () => clearTimeout(id);
+  }, [pending, readKey]);
+  sbUseEffect(() => setSelections({}), [readKey]);
+
+  const act = async (fn) => {
+    if (!read || pending) return;
+    setError('');
+    setPending({ key: read.key, at: Date.now() });
+    try {
+      await fn();
+    } catch {
+      setPending(null);
+      setError(t('inbox.noEffect'));
+    }
+  };
+  const call = async (endpoint, payload) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await ctx.callRpc(endpoint, payload);
+      if (res && typeof res.sessionId === 'string' && res.sessionId) ctx.navigate(res.sessionId, { force: true });
+    } catch (err) {
+      setError(t('sidebar.action.failed', { message: sbErrorMessage(t, err) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const working = Boolean(pending);
+  const openBtn = (label = t('sidebar.action.open')) => h('button', { key: 'open', type: 'button', className: 'sl-btn-sm', 'data-action': 'open', onClick: () => ctx.navigate(session.id) }, label);
+  const blocks = [];
+  const buttons = [];
+
+  if (session.state === 'approval') {
+    if (read) {
+      const long = read.reason.split('\n').length > 3 || read.reason.length > 160;
+      blocks.push(
+        h(
+          'div',
+          { key: 'ap', className: 'sl-ib-block', 'data-inbox': 'approval' },
+          h('div', { className: 'sl-ib-label' }, t('inbox.approval', { tool: read.toolName })),
+          read.reason ? h('pre', { className: `sl-ib-reason${moreReason ? ' is-open' : ''}` }, read.reason) : null,
+          read.reason && long ? h('button', { type: 'button', className: 'sl-text-btn', onClick: () => setMoreReason(!moreReason) }, moreReason ? t('sidebar.detail.collapse') : t('inbox.more')) : null
+        )
+      );
+      buttons.push(
+        h('button', { key: 'allow', type: 'button', className: 'sl-btn-sm is-primary', 'data-action': 'allow-once', disabled: working, onClick: () => void act(() => inboxAnswerApproval(read, 'allowed-once')) }, working ? t('inbox.working') : t('inbox.allowOnce')),
+        h('button', { key: 'reject', type: 'button', className: 'sl-btn-sm', 'data-action': 'reject', disabled: working, onClick: () => void act(() => inboxAnswerApproval(read, 'rejected')) }, t('inbox.reject'))
+      );
+    }
+    buttons.push(openBtn());
+  } else if (session.state === 'question') {
+    if (read && read.inline) {
+      const batch = inboxBuildAnswers(read.questions, selections);
+      blocks.push(
+        h(
+          'div',
+          { key: 'q', className: 'sl-ib-block', 'data-inbox': read.kind },
+          read.questions.map((q) =>
+            h(SbInboxQuestion, {
+              key: q.id,
+              q,
+              picked: selections[q.id],
+              disabled: working,
+              onPick: (label, on) =>
+                setSelections((cur) => {
+                  const prev = Array.isArray(cur[q.id]) ? cur[q.id] : [];
+                  const next = q.multiSelect ? (on ? [...new Set([...prev, label])] : prev.filter((l) => l !== label)) : [label];
+                  return { ...cur, [q.id]: next };
+                }),
+            })
+          )
+        )
+      );
+      buttons.push(
+        h('button', { key: 'submit', type: 'button', className: 'sl-btn-sm is-primary', 'data-action': 'submit', disabled: working || !batch, onClick: () => void act(() => inboxAnswerQuestion(read, batch)) }, working ? t('inbox.working') : t('inbox.submit'))
+      );
+      if (read.canSkip) buttons.push(h('button', { key: 'skip', type: 'button', className: 'sl-btn-sm', 'data-action': 'skip', disabled: working, onClick: () => void act(() => inboxSkip(read)) }, t('inbox.skip')));
+      buttons.push(openBtn());
+    } else buttons.push(openBtn(read ? t('inbox.openToAnswer') : t('sidebar.action.open')));
+  } else if (session.state === 'error' || session.state === 'failing') {
+    const line2 = sbLine2(t, session);
+    if (!line2.empty) blocks.push(h('div', { key: 'err', className: 'sl-ib-block sl-ib-text', 'data-inbox': session.state }, line2.text));
+    if (ctx.canFix(session)) {
+      buttons.push(h('button', { key: 'fix', type: 'button', className: 'sl-btn-sm is-primary', 'data-action': 'fix', disabled: busy, onClick: () => void call('dispatchFix', { sessionId: session.id }) }, busy ? t('inbox.working') : t('sidebar.action.fix')));
+    }
+    buttons.push(openBtn());
+  } else if (session.state === 'interrupted') {
+    blocks.push(h('div', { key: 'int', className: 'sl-ib-block sl-ib-text', 'data-inbox': 'interrupted' }, t('sidebar.line2.interrupted')));
+    buttons.push(h(SbResumeButton, { key: 'resume', t, session, project, ctx, setNote, setError }), openBtn());
+  } else {
+    buttons.push(openBtn());
+  }
+
+  // Escalation mark (§4.2.4 last row): the latest reminder and its count; with the setting
+  // "start a new session", the take-over button. Slate never opens one by itself.
+  if (sbIsEscalated(session) && session.reminder) {
+    const r = session.reminder;
+    const n = Number.isInteger(r.attempt) && r.attempt > 0 ? r.attempt : 1;
+    blocks.push(
+      h(
+        'div',
+        { key: 'esc', className: 'sl-ib-block sl-ib-text', 'data-inbox': 'escalated' },
+        h('span', { className: 'sl-ib-kind' }, sbReminderKind(t, r.kind)),
+        r.summary ? ` · ${r.summary}` : '',
+        h('span', { className: 'sl-ib-count' }, ` · ${sbPlural(t, 'inbox.reminded', n)}`)
+      )
+    );
+    if (session.takenOverBy) {
+      blocks.push(h('div', { key: 'took', className: 'sl-ib-note' }, t('remind.takenOverBy', { title: ctx.titleOf(session.takenOverBy) || session.takenOverBy })));
+    } else if (ctx.settings?.otherSessionAction === 'spawn' && session.live === true && typeof r.causeId === 'string' && r.causeId && ctx.canDispatchNew) {
+      buttons.push(h('button', { key: 'takeover', type: 'button', className: 'sl-btn-sm', 'data-action': 'takeover', disabled: busy, onClick: () => void call('spawnTakeover', { sessionId: session.id, causeId: r.causeId }) }, busy ? t('inbox.working') : t('inbox.takeover')));
+    }
+  }
+
+  return h(
+    'div',
+    { className: 'sl-inbox', 'data-inbox-for': session.id, 'data-inbox-mode': read ? (read.kind === 'approval' || read.inline ? 'inline' : 'open') : 'jump' },
+    blocks,
+    h('div', { className: 'sl-ib-actions' }, buttons),
+    note ? h('div', { className: 'sl-ib-note', role: 'status' }, note) : null,
+    error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
   );
 }
 
 /* ----------------------------------------------------------- reminder log (§4.2.1 ⑤) */
 
-function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollapsed }) {
+function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollapsed, away: awayProp }) {
   const on = sbRemindOn(ctx.settings);
   const log = sbReminderLog(project);
   if (on && !log.entries.length) return null;
   const isCollapsed = collapsed.remindLog === true;
   const right = on ? t('board.remindLog.sub', { u: log.unanswered, e: log.escalated }) : '';
-  const away = ctx.away && ctx.away.sinceMs ? ctx.away : null;
+  // Split into "since you left" / "earlier" only while the come-back banner shows (§2.13).
+  const away = awayProp && awayProp.sinceMs ? awayProp : null;
   const rows = [];
   if (!isCollapsed) {
     if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
@@ -866,6 +1103,7 @@ function SbDetail({ t, session, project, ctx }) {
 
   const fixable = canFix(session);
   const dispatchable = canDispatch(session);
+  const [resumeNote, setResumeNote] = sbUseState('');
   return h(
     'div',
     { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
@@ -887,8 +1125,11 @@ function SbDetail({ t, session, project, ctx }) {
             { type: 'button', className: 'sl-btn-sm', 'data-action': 'dispatch', onClick: () => setDispatchOpen(true) },
             t('sidebar.action.dispatch')
           )
-        : null
+        : null,
+      // §4.4 "Resume" (M11): interrupted sessions only.
+      h(SbResumeButton, { t, session, project, ctx, setNote: setResumeNote, setError: setActionError })
     ),
+    resumeNote ? h('div', { className: 'sl-ib-note', role: 'status' }, resumeNote) : null,
     dispatchable && dispatchOpen
       ? h(
           'div',
@@ -1113,17 +1354,18 @@ function SbCurrentView({ t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, 
   }
   const project = v.project || { projectId: v.projectId, name: '', kind: '' };
   const nothing = !v.need.length && !v.running.length && !v.done.length;
+  const away = ctx.awayOn ? awaySummary(t, snapshot, ctx.awayLast, { projectId: v.projectId }) : null;
 
   return h(
     'div',
     { className: 'sl-view', 'data-view': 'current', 'data-project-id': v.projectId },
-    h(SbAwayBanner, { t, away: ctx.away, onClose: ctx.closeAway }),
+    h(SbAwayBanner, { t, away, onClose: ctx.closeAway }),
     h(SbProjectCard, { t, view: v, ctx, onWrite }),
     v.need.length ? h(SbNeedChips, { t, sessions: v.need, projects, ctx }) : null,
     v.running.length
       ? h(SbSection, { id: 'running', title: t('sidebar.section.running', { n: v.running.length }) }, h(SbRows, { t, sessions: v.running, projects, showProject: false, ctx }))
       : null,
-    h(SbReminderLog, { t, project, sessionsById, ctx, collapsed, toggleCollapsed }),
+    h(SbReminderLog, { t, project, sessionsById, ctx, collapsed, toggleCollapsed, away }),
     v.done.length ? h(SbDoneLine, { t, sessions: v.done, projects, ctx }) : null,
     nothing ? h('div', { className: 'sl-empty' }, t('sidebar.empty.current')) : null
   );
@@ -1137,10 +1379,14 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
     ['running', 'sidebar.section.running', v.running],
     ['done', 'sidebar.section.recentDone', v.done],
   ].filter(([, , list]) => list.length > 0);
-  if (!groups.length) return h('div', { className: 'sl-view', 'data-view': 'all' }, h('div', { className: 'sl-empty' }, t('sidebar.empty.all')));
+  // §4.2.2: the come-back banner counts every project and leaves the checklist out.
+  const away = ctx.awayOn ? awaySummary(t, snapshot, ctx.awayLast, { projectId: null }) : null;
+  const banner = h(SbAwayBanner, { t, away, onClose: ctx.closeAway });
+  if (!groups.length) return h('div', { className: 'sl-view', 'data-view': 'all' }, banner, h('div', { className: 'sl-empty' }, t('sidebar.empty.all')));
   return h(
     'div',
     { className: 'sl-view', 'data-view': 'all' },
+    banner,
     groups.map(([id, key, list]) =>
       h(
         SbSection,
@@ -1166,7 +1412,7 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
  * hovered or focused (§4.5) and catches up 150 ms after both end.
  */
 function SlateSidebar(props) {
-  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces } = props;
+  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker } = props;
   const currentSessionId = typeof sessionId === 'string' ? sessionId : '';
 
   const hostById = typeof useSessions === 'function' ? useSessions((s) => s?.byId) : null;
@@ -1184,6 +1430,13 @@ function SlateSidebar(props) {
   const [refreshing, setRefreshing] = sbUseState(false);
   const [refreshFailed, setRefreshFailed] = sbUseState(false);
   const [projectOverride, setProjectOverride] = sbUseState(null);
+  // M11 (§2.13): the last absence this Client saw, shared by its windows.
+  const [awayLast, setAwayLast] = sbUseState(() => (awayTracker && typeof awayTracker.getLast === 'function' ? awayTracker.getLast() : null));
+  sbUseEffect(() => {
+    if (!awayTracker || typeof awayTracker.subscribe !== 'function') return undefined;
+    setAwayLast(awayTracker.getLast());
+    return awayTracker.subscribe(() => setAwayLast(awayTracker.getLast()));
+  }, [awayTracker]);
 
   const latestRef = sbUseRef(feedState.snapshot);
   const frozenRef = sbUseRef(false);
@@ -1397,9 +1650,13 @@ function SlateSidebar(props) {
       const s = Array.isArray(snapshot?.sessions) ? snapshot.sessions.find((x) => x && x.id === id) : null;
       return s ? sbSessionTitle(t, s) : '';
     },
-    // M11 fills the away summary (§2.13); until then the banner and log split stay hidden.
-    away: null,
-    closeAway: () => {},
+    // M11: come-back summary (§2.13) and in-place inbox (§4.2.4).
+    awayLast,
+    awayOn: snapshot?.settings?.awaySummary !== false,
+    closeAway: () => {
+      if (awayTracker && typeof awayTracker.dismiss === 'function') awayTracker.dismiss();
+    },
+    uiSessionHolder: uiSessionHolder || null,
   };
 
   // Checklist writes (§2.12.5): the reply carries the project as the Host now sees it.

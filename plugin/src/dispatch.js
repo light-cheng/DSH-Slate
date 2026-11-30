@@ -319,6 +319,32 @@ export async function triggerTaskSession(ctx, { workspacePath, sessionId = '', p
   return { sessionId: resolved, reused: reuse };
 }
 
+// ---- M11: "Resume" an interrupted session (SPEC §4.4, open question 14) ----
+
+/** The fixed request "Resume" sends; the Chinese text is the SPEC wording, English follows it. */
+export const RESUME_PROMPTS = Object.freeze({
+  zh: '上次运行在中途断了。请先看看做到哪一步（工作区改动和最后的输出），再把没做完的做完，做完跑相关验证。',
+  en: 'The last run stopped partway. First check how far it got (workspace changes and the last output), then finish what is left, and run the relevant checks when done.',
+});
+
+/**
+ * Queue the fixed resume request to an existing session (`session/prompt`, `mode: 'queue'`).
+ * A session that is not in memory is restored by the gateway (P23).
+ * @param {object} ctx
+ * @param {{ workspacePath: string, targetSessionId: string, locale?: string }} input
+ * @returns {Promise<{ sessionId: string, reused: true }>}
+ */
+export async function triggerResumeSession(ctx, { workspacePath, targetSessionId, locale = 'zh' } = {}) {
+  const gateway = requireGateway(ctx);
+  const canonical = canonicalizeWorkspacePath(workspacePath);
+  if (!canonical) throw dispatchError('slate/invalid-workspace', 'Unknown workspace');
+  const target = typeof targetSessionId === 'string' ? targetSessionId.trim() : '';
+  if (!target) throw dispatchError('slate/invalid-params', 'targetSessionId is required');
+  await assertExistingSessionBelongsToWorkspace(ctx, canonical, target, target);
+  await queuePrompt(ctx, gateway, target, locale === 'en' ? RESUME_PROMPTS.en : RESUME_PROMPTS.zh, 'slate-resume');
+  return { sessionId: target, reused: true };
+}
+
 // ---- M9: title for a session dispatched from a checklist item (SPEC §2.12.4) ----
 
 /**

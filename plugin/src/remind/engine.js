@@ -203,7 +203,7 @@ export function createReminderEngine(deps) {
         const latest = new Map();
         for (const e of list) latest.set(e.sessionId, e);
         for (const e of latest.values()) {
-          if (e.response === 'escalated' && t2 - (e.escalatedAt || e.at) <= RESTORED_ESCALATION_MS) restoredEscalations.add(e.sessionId);
+          if (e.response === 'escalated' && t2 - (e.escalatedAt || e.at) <= RESTORED_ESCALATION_MS) restoredEscalations.set(e.sessionId, e.escalatedAt || e.at);
         }
       }
       const edges = await deps.store.readLineage();
@@ -220,7 +220,8 @@ export function createReminderEngine(deps) {
     onChange();
   }
   const takeovers = new Map();
-  const restoredEscalations = new Set();
+  /** Session id → when it escalated (ms), for escalations read back from the log after a restart. */
+  const restoredEscalations = new Map();
 
   /**
    * After the queue is read: a session this process already holds (restored before the
@@ -242,6 +243,14 @@ export function createReminderEngine(deps) {
   /** The escalation flag as the board sees it: live flag, or restored from the log after a restart. */
   function escalated(rec) {
     return Boolean(rec?.escalated) || (restoredEscalations.has(rec?.id) && !rec?.hidden);
+  }
+
+  /** When the escalation the board shows began (ms), or 0 when there is none or no time is known. */
+  function escalatedAt(rec) {
+    if (!escalated(rec)) return 0;
+    if (rec.escalated && rec.escalatedAt > 0) return rec.escalatedAt;
+    const t = restoredEscalations.get(rec.id);
+    return typeof t === 'number' && t > 0 ? t : 0;
   }
 
   // ------------------------------------------------------------------ log
@@ -1216,6 +1225,7 @@ export function createReminderEngine(deps) {
     spawnTakeover,
     takenOverBy: (sid) => takeovers.get(sid) || null,
     escalated,
+    escalatedAt,
     book,
     pending,
     logs,

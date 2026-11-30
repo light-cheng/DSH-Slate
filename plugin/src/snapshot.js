@@ -74,7 +74,7 @@ export function line2Of(rec, state) {
  *   now: number,
  *   reconciledAt: number,
  *   eventAt: number,
- *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, takenOverBy: (id: string) => string | null },
+ *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, escalatedAt?: (rec: object) => number, takenOverBy: (id: string) => string | null },
  * }} input
  */
 export function buildSnapshotBody(input) {
@@ -100,10 +100,18 @@ export function buildSnapshotBody(input) {
       milestoneSaved: false,
       // Reminders (§2.11, §5.3): the escalation flag, "done and verified", take-over, latest reminder.
       escalated: reminders ? reminders.escalated(rec) : Boolean(rec.escalated),
+      // M11 (additive): when the escalation began, so a reconnecting Dock does not replay an old one (§4.8.1).
+      escalatedAt: null,
       verified: reminders ? Boolean(reminders.verified(rec, state)) : false,
       takenOverBy: (typeof rec.takenOverBy === 'string' && rec.takenOverBy) || reminders?.takenOverBy?.(rec.id) || null,
       reminder: reminders ? reminders.sessionReminder(rec) : null,
     };
+    if (entry.escalated) {
+      const at = reminders?.escalatedAt ? reminders.escalatedAt(rec) : rec.escalatedAt;
+      entry.escalatedAt = iso(at);
+    }
+    // §4.4 "Resume": a session our records call interrupted may still run in another DSH process.
+    if (rec.runningElsewhere === true && !rec.live) entry.elsewhere = true;
     const ratio = rec.ratio?.ratio;
     if (capabilities.strata && settings.showContextLevel && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
       entry.ratio = Math.round(ratio * 100) / 100;

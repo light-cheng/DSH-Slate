@@ -14,6 +14,8 @@ const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const CLIENT_SOURCES = [
   { path: 'src/client.js' },
   { path: 'src/ui/model.js', esm: true },
+  { path: 'src/inbox.js', esm: true },
+  { path: 'src/away.js', esm: true },
   { path: 'src/ui/sidebar.js' },
 ];
 const CSS_SOURCES = ['src/styles.css'];
@@ -34,7 +36,7 @@ function stripEsmModuleSyntax(source) {
     .replace(/^\s*import\s+[^;]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*export\s+\{[^}]*\};?\s*$/gm, '')
     .replace(/^\s*export\s+default\s+/gm, '')
-    .replace(/^\s*export\s+(?=(?:const|let|var|function)\b)/gm, '')
+    .replace(/^\s*export\s+(?=(?:const|let|var|function|async\s+function|class)\b)/gm, '')
     .trim();
 }
 

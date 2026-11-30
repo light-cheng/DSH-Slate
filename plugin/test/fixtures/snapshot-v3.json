@@ -1,5 +1,5 @@
 {
-  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project. M8 (reminders, SPEC §2.11 / §5.3): settings carries the effective `remind` (level, master switch, custom toggles and the DSH_SLATE_REMINDERS override merged; relay stays false without Strata strataBudget v2) plus otherSessionAction and awaySummary; the raw remind* keys stay on the Host. capabilities.strataLines = Strata v2 lines() present; capabilities.remind = reminder hooks mounted. Each session has escalated (reminded to the limit without a response: counts as attention, sorts after interrupted when its state is not an attention state), verified (done, last check passed, no code change after it), takenOverBy (session id of a take-over or null) and reminder (its latest log entry or null). projects[].reminderLog = last 50 entries, newest first. Entry fields: at, sessionId, kind (stale/gap/loop/conflict/regress/relay/recon), causeId (pass it to spawnTakeover), summary (facts, in the reminded session language), attempt, delivery (queued/delivered/board/sent/spawned/expired), response (pending/ok/none/escalated), responseText (in the session language, empty while pending) and, beyond §5.3, responseCode (rerun-pass, rerun-fail, check-pass, check-fail, fixed, stopped, handoff, ticked, lapsed, none, escalated; map it to the UI language with remind.response.<code>) and spawnedSessionId when delivery is spawned.",
+  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project. M8 (reminders, SPEC §2.11 / §5.3): settings carries the effective `remind` (level, master switch, custom toggles and the DSH_SLATE_REMINDERS override merged; relay stays false without Strata strataBudget v2) plus otherSessionAction and awaySummary; the raw remind* keys stay on the Host. capabilities.strataLines = Strata v2 lines() present; capabilities.remind = reminder hooks mounted. Each session has escalated (reminded to the limit without a response: counts as attention, sorts after interrupted when its state is not an attention state), verified (done, last check passed, no code change after it), takenOverBy (session id of a take-over or null) and reminder (its latest log entry or null). projects[].reminderLog = last 50 entries, newest first. Entry fields: at, sessionId, kind (stale/gap/loop/conflict/regress/relay/recon), causeId (pass it to spawnTakeover), summary (facts, in the reminded session language), attempt, delivery (queued/delivered/board/sent/spawned/expired), response (pending/ok/none/escalated), responseText (in the session language, empty while pending) and, beyond §5.3, responseCode (rerun-pass, rerun-fail, check-pass, check-fail, fixed, stopped, handoff, ticked, lapsed, none, escalated; map it to the UI language with remind.response.<code>) and spawnedSessionId when delivery is spawned. M11 (additive): sessions carry `escalatedAt` (ISO time the escalation began, null when not escalated or unknown) and an optional `elsewhere: true` when the session is running in another DSH process; capabilities carry `hostVersion` (the DSH version the Host read from its own package, or null), which pins the in-place approval adapter (src/inbox.js).",
   "v": 3,
   "revision": 1287,
   "reconciledAt": "2026-11-28T05:59:15.000Z",
@@ -40,7 +40,8 @@
     "mem0Milestone": false,
     "coldHistory": true,
     "dispatch": true,
-    "remind": true
+    "remind": true,
+    "hostVersion": "0.2.2-rc.5"
   },
   "projects": [
     {
@@ -250,6 +251,7 @@
         "text": "Rate limit exceeded (429) after 3 retries"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": {
@@ -283,6 +285,7 @@
         "text": "npm publish --access public"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": null
@@ -303,6 +306,7 @@
         "text": "Which backend should be the default?"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": null
@@ -323,6 +327,7 @@
         "text": "exit 1 · npm test"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": {
@@ -353,6 +358,7 @@
         "text": ""
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": null
@@ -375,6 +381,7 @@
         "text": "todo 3/5 · 会话行两行布局"
       },
       "escalated": true,
+      "escalatedAt": "2026-11-28T05:59:54.000Z",
       "verified": false,
       "takenOverBy": "ses_fx08done",
       "reminder": {
@@ -406,6 +413,7 @@
         "text": "正在比较 zsh 与 bash 的 glob 行为。"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": {
@@ -418,7 +426,8 @@
         "delivery": "queued",
         "response": "pending",
         "responseText": ""
-      }
+      },
+      "elsewhere": true
     },
     {
       "branch": "main",
@@ -436,6 +445,7 @@
         "text": "55/55 PASS · npm test"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": true,
       "takenOverBy": null,
       "reminder": {
@@ -467,6 +477,7 @@
         "text": "存储迁移方案"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": {
@@ -498,6 +509,7 @@
         "text": "exit 0 · git status"
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": null
@@ -518,6 +530,7 @@
         "text": ""
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": null
@@ -538,6 +551,7 @@
         "text": "Stopped by the user before the second step."
       },
       "escalated": false,
+      "escalatedAt": null,
       "verified": false,
       "takenOverBy": null,
       "reminder": null

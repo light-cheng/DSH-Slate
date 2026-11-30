@@ -317,6 +317,35 @@ test('dispatchFix / dispatchSession: validated targets, redacted prompts, sessio
   });
 });
 
+test('dispatchSession resume (§4.4, M11): interrupted only, fixed request queued to that session, brief ignored, refused while running elsewhere', async () => {
+  await withEngine(async ({ engine, host, rpc }) => {
+    const pid = engine.hub.current().sessions.find((s) => s.id === 'session-a').projectId;
+    const busy = await rpc('dispatchSession', { projectId: pid, targetSessionId: 'session-a', resume: true, brief: '' });
+    assert.equal(busy.error.code, 'slate/session-busy', 'not interrupted');
+    assert.equal((await rpc('dispatchSession', { projectId: pid, resume: true })).error.code, 'slate/invalid-params', 'needs a target');
+    const rec = engine.index.get('session-a');
+    rec.state = 'interrupted';
+    rec.stateAt = Date.now();
+    rec.turnOpen = false;
+    const before = host.state.invokes.length;
+    const ok = await rpc('dispatchSession', { projectId: pid, targetSessionId: 'session-a', resume: true, brief: 'ignored text', locale: 'zh' });
+    assert.deepEqual(ok.value, { sessionId: 'session-a', reused: true });
+    const calls = host.state.invokes.slice(before);
+    assert.equal(calls.some((r) => r.method === 'create'), false, 'no new session');
+    const prompt = calls.find((r) => r.method === 'prompt').args.request;
+    assert.equal(prompt.sessionId, 'session-a');
+    assert.equal(prompt.mode, 'queue');
+    assert.match(prompt.requestId, /^slate-resume-/);
+    assert.equal(prompt.content[0].text, '上次运行在中途断了。请先看看做到哪一步（工作区改动和最后的输出），再把没做完的做完，做完跑相关验证。');
+    const en = await rpc('dispatchSession', { projectId: pid, targetSessionId: 'session-a', resume: true, locale: 'en' });
+    assert.equal(en.ok, true);
+    assert.match(host.state.invokes.at(-1).args.request.content[0].text, /^The last run stopped partway/);
+    rec.runningElsewhere = true;
+    rec.live = false;
+    assert.equal((await rpc('dispatchSession', { projectId: pid, targetSessionId: 'session-a', resume: true })).error.code, 'slate/session-elsewhere');
+  });
+});
+
 test('SSE: one global snapshot stream per window; an open stream counts as a visible client until it closes', async () => {
   await withEngine(async ({ engine }) => {
     const ctx = mockConnCtx();
