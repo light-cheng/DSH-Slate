@@ -9,40 +9,163 @@
   </picture>
 </p>
 
-Session status for DeepSeek Harness (DSH), grouped by project: which sessions need you, which are running, and which just finished. It lives in the right sidebar's **Projects** tab and as one gray line next to the composer.
+A project board for DeepSeek Harness (DSH). Slate follows every session on this machine, groups them by project, and shows which ones need you, which are running and which just finished. When a working session goes wrong in a way Slate can see (code changed after the tests passed, nothing tested before finishing, the same check failing again and again, two sessions editing one file), it adds one short reminder to that session.
+
+It lives in the right sidebar's **Projects** tab, as one gray line next to the composer, and on its settings page.
 
 Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh-slate`](https://www.npmjs.com/package/@lightcheng/dsh-slate)
 
-Slate makes no model calls. It registers no tools and adds nothing to the system prompt or the conversation, so the prompt cache is untouched. It reads host events and the session logs already on this machine.
+## Tokens: nothing unless something is wrong
 
-## What it shows
+- **No problem, 0 tokens.** Slate makes no model calls of its own. It registers no tools, adds nothing to the system prompt and puts nothing in the conversation. With nothing to report, what DSH sends to the model is exactly the same with or without Slate.
+- **A problem, one short reminder.** Slate appends one note to the end of that session, at most about 120 tokens. Its first line is always `[Slate auto-reminder, not from the user]`. It states what Slate saw (which command, when, which file, which session) and makes one suggestion. Earlier messages are left as they were, so the prompt cache still holds.
+- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and passes it to you: the session moves to **Needs you** on the board with `↑`.
+- **Slate never acts on its own.** It does not edit files, run tools, approve anything, roll back or tick the checklist. Buttons you click (Fix in new session, New session from the checklist, Resume, Start a new session to take over) run in the session they target and use that session's tokens.
 
-- **This project:** the goal and acceptance criteria you set (kept per project, editable in place), the sessions that need you, then the project's other sessions (running, recently done, idle).
-- **All:** every project's sessions in three groups: *Needs you*, *Running*, *Recently done*.
-- **Two lines per session:** the title, then what matters now: a command waiting for approval, a question, an error, a failing check (`exit 1 · npm test`), the current to-do, a context fold, or the last progress line.
-- **Details:** recent checks with their full output (copyable, at most 64 KiB, secrets masked), changed files, to-dos, and folds. **Fix in new session** on a failing session; **Send to this session…** on an idle or finished one. Clicking a session opens it and keeps the Projects tab open.
-- **Status bar:** a short status such as `1 to approve` or `2 running`. A new notice stays for 8 seconds, then moves into the hover card's recent list. A session that finishes while you watch makes the icon flash ice blue once.
+## Reminder levels
 
-Sessions from every workspace are included, as well as other DSH processes and `dsh headless` runs. Worktrees of one repository count as one project, named the same way as the DSH-Mem0 project chip. Sessions in your home folder or the DSH default workspace go under *No project*. Machine-maintained sessions (such as `[dsh-mem0:delegated review]`), subagents, blank drafts and archived sessions are left out.
+Pick a level on the bar at the top of the settings page. The level names are the ones on the bar.
 
-![This project, English, light](plugin/assets/screenshots/01-project-en-light.png)
+| Level | Reminders | How they arrive |
+|---|---|---|
+| **Off** | None. Problems only show on the board. | — |
+| **Light** (default) | Stale checks, missing checks, going in circles, conflicts | Queued and delivered with the session's next step or turn; never wakes an idle session. At most 2 reminders per problem. |
+| **Standard** | Everything in Light, plus regressions and hand-offs | Running sessions are reminded right away. At most 2 per problem. |
+| **Active** | Everything in Standard, plus checklist ticks | Also holds a turn open when a finish is reported without a check; going in circles is flagged after 2 failures instead of 3; at most 3 per problem; may wake an idle session within a budget (once per session every 6 hours, at most 3 an hour overall). |
+| **Custom** | Turn each kind on or off, and set "Going in circles: failures before it counts" (2 / 3 / 4) and "Reminders per problem, at most" (1 / 2 / 3) | Follows the level it started from. Matching a level exactly returns to that level. |
 
-![All, with a failing session's details, English, dark](plugin/assets/screenshots/02-all-en-dark.png)
+The seven kinds:
 
-![当前项目，中文，浅色](plugin/assets/screenshots/03-project-zh-light.png)
+| Reminder | When |
+|---|---|
+| Stale checks | Code changed after a check passed, and the old result is still being relied on |
+| Missing checks | Code changed and the turn is ending without a check |
+| Going in circles | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
+| Conflicts | Another session in the project changed the same file in the last 30 minutes |
+| Regressions | A check that passed in another session in the last 24 hours fails here |
+| Hand-offs | Context is near DSH-Strata's fold line; ask for a hand-off note |
+| Checklist ticks | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
 
-![全部，中文，深色](plugin/assets/screenshots/04-all-zh-dark.png)
+**Hand-offs need DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, Hand-offs are hidden everywhere: not offered in Custom, not listed in the Standard and Active descriptions, and never sent. The other six kinds work without Strata.
 
-![Status bar hover card](plugin/assets/screenshots/05-dock-card-en-light.png)
+A reminder is written in the language of the session's last user message. Only sessions open in this DSH window can be reminded. **When another session has a problem** (one that is not running at that moment) you choose what happens: **Board only**, **Send to that session** (default; queued for its next turn) or **Start a new session** (Slate offers a button under Needs you and only opens the new session when you click it).
 
-![设置页，中文，浅色](plugin/assets/screenshots/06-settings-zh-light.png)
+### Turning reminders off
 
-## How it stays current
+Any one of these works. The board keeps showing session status and checks either way.
 
-- Approvals, questions, errors and turn ends of sessions in this DSH process update within a second.
-- All sessions are checked every 60 seconds by default (10 s / 30 s / 60 s / 5 min / manual), only while a DSH window is in the foreground. The refresh button checks now.
-- A failing check means a real test or build command exited non-zero. A command that hides its exit code (`npm test || true`) or a failed `ls` does not count.
-- Nothing is sent to a model; there is no setting to turn this on.
+1. Pick **Off** on the reminder level bar.
+2. Turn off the **Remind the model** switch on that card. This acts like Off but keeps your chosen level and custom settings for when you turn it back on.
+3. Start DSH with the environment variable `DSH_SLATE_REMINDERS=off`. The variable also accepts `restrained` (Light), `standard` and `active`, and overrides the settings page; the page then shows "Overridden by the DSH_SLATE_REMINDERS environment variable" and the bar is read-only.
+
+## The Projects tab
+
+![「项目」Tab 当前项目监控台（中文浅色）：回来摘要、带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/01-board-zh-light.png)
+
+![「项目」Tab 当前项目监控台（中文深色）：回来摘要、带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/02-board-zh-dark.png)
+
+![Projects tab, This project board in English light mode: come-back summary, project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/03-board-en-light.png)
+
+![Projects tab, This project board in English dark mode: come-back summary, project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/04-board-en-dark.png)
+
+**This project**, from top to bottom:
+
+1. **Come-back summary** (after you have been away, below).
+2. **Project card:** project name, branch and session count, then the progress checklist (below). With DSH-Mem0's project background service, one line of project background follows.
+3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or an unanswered reminder marked `↑`). Click a chip to open that session's full row and act on it right there (Inbox, below).
+4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Conflicts → Sent to "Fix login"`.
+5. **Slate reminders (N):** the reminder log, with `{u} unanswered · {e} escalated` beside the title.
+6. **Recently done N:** one line of titles; click to show the rows.
+
+**All** groups every project's sessions into **Needs attention**, **Running** and **Recently done**, each row prefixed with its project name.
+
+Each session row has two lines: the title (with branch, context use and time), then what matters now: a command waiting for approval, an error, a failing check (`exit 1 · npm test`), `Last run did not finish`, the latest check (`55/55 PASS · npm test`), the current to-do, or the last progress line. A third line shows the latest Slate reminder when there is one. Click a row for its details: **Checks** with full output (copyable, at most 64 KiB, secrets masked), changed files, to-dos, phases and the session's last 5 reminders, plus **Open session**, **Fix in new session** (error or failing), **Send to this session…** (idle or done) and **Resume** (interrupted). The list holds still while the pointer is over it.
+
+Sessions from every workspace are included, as well as other DSH processes and `dsh headless` runs. Worktrees of one repository count as one project, named the same way as the DSH-Mem0 project chip. Sessions in your home folder or the DSH default workspace go under **No project**. Machine-maintained sessions, subagents, blank drafts and archived sessions are left out. Idle sessions are not shown.
+
+### Progress checklist
+
+The project card reads the project's checklist: lines written as `- [ ]` (open) or `- [x]` (done). Nothing else counts. Slate looks in the project root and `docs/`, in this order: a file you chose → `MAINTENANCE.md` → `PROGRESS.md` → `SPEC.md`, and you can narrow it to one section. Slate only reads the file; it never writes it.
+
+The card shows a window of 5 items: the 2 most recently done before the **Next** item, then the next 3 open ones, with `First 10 items done` / `15 more to do` around them and **Show all** to expand. Beside the file name is the count, such as `12/30`, with a thin bar. That bar counts checkboxes only; Slate shows no overall project percentage anywhere. Hover an open item for **New session**: it opens a box with an editable first message ("Finish item {n} in {file}: …") and **Dispatch** starts a new session on it.
+
+When there is no usable checklist, the card shows one faint line instead, once per project per kind:
+
+![进度清单的三种提示（中文浅色）：没有找到进度清单、文件里没有复选框、指定的小节里没有复选框](plugin/assets/screenshots/05-checklist-hints-zh-light.png)
+
+| Hint | Buttons |
+|---|---|
+| No checklist found (looked for MAINTENANCE.md, PROGRESS.md and SPEC.md in the project root and docs/) | **Ask the model to create PROGRESS.md** · **Choose file** · **Don't show again** |
+| {file} has no checkboxes (only `- [ ]` / `- [x]` count) | **Ask the model to make a checklist** · **Choose file** · **Don't show again** |
+| {file} › "{section}" has no checkboxes | **Choose again** · **Don't show again** |
+
+"Ask the model…" sends a fixed request to the session the sidebar is in (it keeps the file's existing text and only adds a checklist section at the top). If that session is busy, the "When another session has a problem" setting decides whether it is queued, left for you, or given to a new session. **Restore all checklist hints** on the settings page brings dismissed hints back.
+
+### Slate reminders log
+
+![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/06-reminder-log-en-light.png)
+
+Each entry shows the time, the kind and what happened next: `Rerun, passed ✓`, `Checked, passed ✓`, `Fixed, passed ✓`, `Stopped`, `Hand-off written ✓`, `Ticked ✓`, `No longer applies`, `No response`, or `No response (2×) → passed to you`. The second line is the session title and the fact Slate saw. Click an entry to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
+
+### Inbox: approve and answer in place
+
+Open a chip under **Needs you** to act on it without switching sessions:
+
+| Session | Shown | Buttons |
+|---|---|---|
+| Needs approval | `Waiting for approval: <tool>` and the command | **Allow once** · **Reject** · **Open session** |
+| Needs answer | The questions and their options | **Submit** · **Skip** · **Open session** (free-text answers or more than 3 questions: **Open session to answer**) |
+| Error / failing | The error or the failing command | **Fix in new session** · **Open session** |
+| Last run did not finish | — | **Resume** · **Open session** |
+| Reminder unanswered | The latest reminder and how many times it was sent | **Open session** · **Start a new session to take over** (when that option is chosen) |
+
+Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the version it was tested on. On any other DSH version, and for sessions in another DSH process or `dsh headless`, the chip offers **Open session** instead. You always click; Slate never approves or answers by itself. If nothing changes within 3 seconds, the row says "That did not take effect. Open the session to handle it."
+
+**Resume** sends the interrupted session a fixed request: check how far it got, finish the rest and run the relevant checks.
+
+### Come-back summary
+
+![回来摘要（中文浅色）：你离开了多久，以及完成、未通过、等你处理、清单变化和提醒条数](plugin/assets/screenshots/07-away-summary-zh-light.png)
+
+When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. **Got it** (`✕`) closes it until the next time you come back. You can turn it off with **Show a summary when you come back**.
+
+## Status bar
+
+![Status bar next to the composer in light mode: the Slate glyph when ready, running, with an error, waiting for you and just after a session finished](plugin/assets/screenshots/08-dock-states-light.png)
+
+![Status bar next to the composer in dark mode: the Slate glyph when ready, running, with an error, waiting for you and just after a session finished](plugin/assets/screenshots/09-dock-states-dark.png)
+
+Next to the composer, Slate shows one short status about your other sessions: `1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 unanswered`, `2 running` or `Ready`. Something new shows as a full sentence for 8 seconds (`Slate · Fix login is failing`, `Slate · Fix login ignored a reminder`) and then moves into the hover card. The hover card lists recent notices, the sessions that need you, a running / recently done count, **Open panel** and **Settings**.
+
+The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and DSH-Strata:
+
+- **Colours:** the foreground colour when ready, running or waiting for you; red while any other session has an error or failing check; ice blue for 8 seconds after a session finishes. No yellow.
+- **Motion:** while sessions run, a light sweeps along the middle track. A new error makes the node knock left twice. A new approval, question, interruption or unanswered reminder makes the node lift and stay hollow until it is handled. A finished session stretches the middle track out to the node. When a problem clears, the tracks ripple once. Motion stops when your system asks for reduced motion; the colours and the hollow node stay.
+
+## Settings
+
+![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/10-settings-strength-zh-light.png)
+
+![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/11-settings-strength-en-dark.png)
+
+In DSH, **Plugins → Slate**:
+
+| Card | Setting | Values | Default |
+|---|---|---|---|
+| Remind the model | Remind the model (switch) | on / off | on |
+| | Reminder level | Off / Light / Standard / Active, plus Custom | Light |
+| | When another session has a problem | Board only / Send to that session / Start a new session | Send to that session |
+| Board | Show a summary when you come back | on / off | on |
+| | Checklist | files you chose per project, with **Clear**; **Restore all checklist hints** | — |
+| Refresh | Refresh | 10 s / 30 s / 60 s / 5 min / Manual | 60 s |
+| | Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
+| Status bar | Show in status bar | on / off | on |
+| | Show details in the status bar | on / off | off |
+| Works with | Show context usage (DSH-Strata) | on / off, shown only with Strata | on |
+| | Show project background (DSH-Mem0) / Offer to save finished sessions to memory | on / off, shown only when Mem0 offers them | on |
+| Earlier records | Copy as Markdown | shown only when 0.1.x records exist | — |
+
+Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
 
 ## Works with DSH-Strata and DSH-Mem0
 
@@ -50,8 +173,8 @@ Both are optional; Slate on its own is fully usable.
 
 | Installed | What changes in Slate |
 |---|---|
-| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another live session's row shows its context use from 65% (amber) and 75% (red). Context folds appear in its details (topic only, never the summary text). |
-| [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project identity uses the same rules (vendored `project-scope.js`), so names match the Mem0 project chip. Project background and *Save to memory* come in a later release. |
+| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Hand-offs** need Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
+| [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project names follow the same rules as the Mem0 project chip. Project background on the project card and **Save to memory** on finished sessions appear only when Mem0 offers its project-background service. |
 | Neither | Those parts do not appear; there are no empty placeholders. |
 
 ## Install
@@ -71,53 +194,37 @@ dsh plugin --profile web add ./lightcheng-dsh-slate-0.2.0.tgz
 
 A `link:` install cannot load the settings page's schema (the optional `@deepseek-ai/schemastery` peer is not resolved from a linked folder), so settings fall back to the defaults. Use the tarball or the npm package.
 
-If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"`, Windows `"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"`. Requires DSH `0.2.2-rc.5` or later. Restart DSH after installing. Behind a reverse proxy under a sub-path such as `/dsh/`, start `dsh web` with `--trusted-host <proxy-host:port>`.
+If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"`, Windows `"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"`. Built and tested on DSH `0.2.2-rc.5`. Restart DSH after installing. Behind a reverse proxy under a sub-path such as `/dsh/`, start `dsh web` with `--trusted-host <proxy-host:port>`.
 
-**Tab not showing?** Check that you installed into the profile you run (`desktop` for the app, `web` for `dsh web`), that `~/.dsh/profiles/<profile>/package.json` lists `@lightcheng/dsh-slate`, then restart DSH and open the right sidebar.
-
-## Settings
-
-In DSH, **Plugins → Slate**:
-
-| Setting | Values | Default |
-|---|---|---|
-| Refresh | 10 s / 30 s / 60 s / 5 min / Manual | 60 s |
-| Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
-| Show in status bar | on / off | on |
-| Show details in the status bar | on / off | off |
-| Show context usage (DSH-Strata) | on / off, shown only with Strata | on |
-
-Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
+**Tab not showing?** Check that you installed into the profile you run (`desktop` for the app, `web` for `dsh web`), that the profile's `package.json` lists `@lightcheng/dsh-slate`, then restart DSH and open the right sidebar.
 
 ## Upgrading from 0.1.x
 
-0.2.0 removes the `project_progress_*` tools, the system-prompt section and the task board. The first time Slate sees a project, it copies the goal and acceptance criteria you typed in 0.1.x into its new state (marked as coming from the old version). The old files under `$DSH_HOME/storages/dsh-slate/projects/` are never changed, and **Plugins → Slate → Legacy records** copies any of them as Markdown, without local paths.
+0.1.x asked the model to report progress. 0.2.0 no longer does: Slate watches sessions from DSH's side, and the progress checklist from your own project file takes the place of the goal on the board. The goal and acceptance criteria you typed are kept, read-only, and **Plugins → Slate → Earlier records** copies them, and any old task records, as Markdown without local paths. The old files are never changed.
 
 ## How it works
 
 ```text
-DSH host (this process)                     Other processes / earlier sessions
-  session/event (approvals, turns, tools)     session list · projcache · session logs (zstd)
-            │ live, < 1 s                                   │ checked every 60 s (visible windows only)
-            └──────────────┬────────────────────────────────┘
+This DSH process                               Other processes / earlier sessions
+  session events (approvals, turns, checks)      session list · session cache · session logs
+            │ live, < 1 s                                    │ checked every 60 s (visible windows only)
+            └──────────────┬─────────────────────────────────┘
                            ▼
-              Session index → state machine → project identity (same rules as Mem0)
-                           │
-                           ▼
-              Snapshot (≤ 64 KiB, no paths) ── SSE api/dsh-slate/events ─┐
-              RPC api/dsh-slate/rpc (goal, details, output, fix, send) ──┤
-                                                                         ▼
-                                    Projects tab · status bar · settings page (one stream per window)
+          Sessions → states → projects (same rules as Mem0) → checklist (read-only)
+                           │                                  │
+                           ▼                                  ▼
+          Board, status bar, settings page          Reminder checks → one short note
+          (one stream per window, no paths)         appended to the session, or shown on the board
 ```
 
-State lives in `$DSH_HOME/storages/dsh-slate/v3/` (per-project goals, a project-name index and a session cache). RPC and SSE go through DSH's authenticated `/api` routes; unauthenticated requests get 401.
+State lives under `$DSH_HOME/storages/dsh-slate/v3/` (per-project checklist choices, the reminder log and queue, a project-name index and a session cache). The board and status bar talk to DSH through its signed-in `/api` routes.
 
 ## Development
 
 ```sh
 cd plugin
 npm run build            # src/ → lib/client.js
-npm run verify           # build, i18n key parity, gates X1–X15 (static), unit tests
+npm run verify           # build, i18n key parity, static gates, unit tests
 npm run test:ui-stress   # headless Chromium on a real DSH web: 360/420/600 px × zh/en × light/dark
 node scripts/dock-ui-test.mjs   # status bar and settings page on a temporary DSH
 node scripts/e2e-020.mjs        # live acceptance on a temporary DSH_HOME (uses a model)
@@ -125,7 +232,7 @@ node scripts/trio-020.mjs       # joint tests with DSH-Strata and DSH-Mem0 (uses
 npm pack --dry-run
 ```
 
-The browser scripts need Playwright: install it in `plugin/` or set `PLAYWRIGHT_ENTRY` to a `playwright/index.mjs`. The live scripts create a temporary `DSH_HOME`, `HOME` and profiles under `.test-runtime/`, bind `127.0.0.1` on a random port, and delete everything afterwards; they never touch `~/.dsh`. See [TESTING.md](TESTING.md) for the latest results, [SPEC.md](SPEC.md) for the requirements, and [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md) for publishing.
+The browser scripts need Playwright: install it in `plugin/` or set `PLAYWRIGHT_ENTRY` to a `playwright/index.mjs`. The live scripts create a temporary `DSH_HOME`, `HOME` and profiles under `.test-runtime/`, bind `127.0.0.1` on a random port, and delete everything afterwards; they never touch your own DSH profiles. See [TESTING.md](TESTING.md) for the latest results, [SPEC.md](SPEC.md) for the requirements, and [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md) for publishing.
 
 ## License
 

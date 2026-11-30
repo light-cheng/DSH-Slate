@@ -1,28 +1,28 @@
 {
   "screenshots": [
     {
-      "path": "assets/screenshots/01-project-en-light.png",
-      "alt": "Projects tab, This project view in English light mode: locked goal, a failing session that needs you, and the project's other sessions as two-line rows"
+      "path": "assets/screenshots/01-board-zh-light.png",
+      "alt": "「项目」Tab 当前项目监控台（中文浅色）：回来摘要、带进度清单的项目卡、需要确认标签、运行中、Slate 提醒记录和近期完成"
     },
     {
-      "path": "assets/screenshots/02-all-en-dark.png",
-      "alt": "Projects tab, All view in English dark mode with Needs you / Running / Recently done groups and a failing session's details: checks, output and Fix in new session"
+      "path": "assets/screenshots/04-board-en-dark.png",
+      "alt": "Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you tags, running sessions with their latest reminder, and the Slate reminders log"
     },
     {
-      "path": "assets/screenshots/03-project-zh-light.png",
-      "alt": "「项目」Tab 当前项目视图（中文浅色）：锁定目标、需介入的会话和本项目其他会话"
+      "path": "assets/screenshots/06-reminder-log-en-light.png",
+      "alt": "Slate reminders log in English light mode: reminders with different outcomes (rerun and passed, stopped, no response) and one passed to you"
     },
     {
-      "path": "assets/screenshots/04-all-zh-dark.png",
-      "alt": "「项目」Tab 全部视图（中文深色）：需介入 / 运行中 / 近期完成三组，以及一个未通过会话的详情"
+      "path": "assets/screenshots/07-away-summary-zh-light.png",
+      "alt": "回来摘要横幅（中文浅色）：离开时长、完成与已验证数、红色的未通过、清单进度和提醒数"
     },
     {
-      "path": "assets/screenshots/05-dock-card-en-light.png",
-      "alt": "Status bar next to the composer with its hover card: sessions that need you and a summary of running and done sessions"
+      "path": "assets/screenshots/08-dock-states-light.png",
+      "alt": "Status bar icon states next to the composer, light: ready, running, new error, waiting for you, done in ice blue, cleared and unavailable"
     },
     {
-      "path": "assets/screenshots/06-settings-zh-light.png",
-      "alt": "设置页（中文浅色）：刷新频率、近期完成保留、底部栏与联动选项"
+      "path": "assets/screenshots/10-settings-strength-zh-light.png",
+      "alt": "设置页（中文浅色）：「提醒模型」卡片与关闭 / 克制 / 标准 / 积极 4 档提醒强度条"
     }
   ]
 }

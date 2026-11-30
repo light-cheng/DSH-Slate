@@ -6,16 +6,17 @@ See the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/bl
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
-## v0.2.0 — Session status across projects *(not released yet: local commits only, waiting for the owner's own test and go-ahead)*
+## v0.2.0 — Work status across sessions, with short reminders *(not released yet: waiting for the owner's own test and go-ahead)*
 
-A rewrite: Slate now watches sessions from the host side and makes no model calls.
+A rewrite: Slate watches sessions from the host side. Nothing is added to any request unless a session runs into a problem, and then only one short reminder.
 
-- **Removed:** the `project_progress_report` / `project_progress_get` tools, the system-prompt section, the task / check / issue board and Quick Init.
-- **Projects tab:** *This project* (goal, sessions that need you, other sessions) and *All* (Needs you / Running / Recently done); two-line rows; details with checks, full output, changed files, to-dos and folds; **Fix in new session** and **Send to this session…**.
-- **Updates:** host events within a second for this process; every session on the machine (other processes, `dsh headless`, cold logs) reconciled every 60 s by default while a window is visible.
-- **Status bar** next to the composer and a **settings page** under Plugins → Slate (hot-applied).
-- **DSH-Strata / DSH-Mem0:** optional; Strata context use from 65% on other sessions' rows, fold topics in details, project names matching the Mem0 chip.
-- **Upgrade from 0.1.2:** goals and acceptance criteria migrate once per project; old files stay unchanged and can be copied as Markdown from the settings page.
+- **Removed:** the `project_progress_report` / `project_progress_get` tools, the system-prompt section, the task / check / issue board, Quick Init and the editable project goal.
+- **Reminders:** seven kinds judged from observed facts only, each one message of about 120 tokens at most appended to the end of the session and marked as not from the user; one per cause, at most 2 (3 on Active), then escalated to *Needs you*; at most one plugin reminder per step. Levels Off / Light (default) / Standard / Active plus Custom; `DSH_SLATE_REMINDERS=off` turns them off. The hand-off reminder needs DSH-Strata's `strataBudget` v2 `lines()` and is hidden without it.
+- **Projects tab:** *This project* is a board (come-back summary, project card with the read-only progress checklist, *Needs you* tags with in-place approval and answers on DSH 0.2.2-rc.5, Running, Slate reminders log, Recently done); *All* lists every project.
+- **Status bar:** colors (foreground, red, ice blue; never yellow) and motion "D"; `{n} unanswered`.
+- **Settings page:** *Remind the model* with the four-step level bar, *Board*, *Refresh*, *Status bar*, *Works with*, *Earlier records*; hot-applied.
+- **Updates:** host events within a second for this process; every session on the machine reconciled every 60 s by default while a window is visible.
+- **Upgrade from 0.1.2:** goals and acceptance criteria are kept read-only; old files stay unchanged and can be copied as Markdown from the settings page.
 
 ## v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 
