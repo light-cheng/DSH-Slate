@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createSlateEngine } from '../index.js';
@@ -179,7 +179,11 @@ test('find: the main worktree root first, then a linked worktree; results cache 
     const before = reads;
     await svc.find({ roots: [main, wt] });
     assert.equal(reads, before, 'unchanged fingerprint → no re-read');
+    // Same size as before, and on Windows the two writes can share one mtime: push the
+    // mtime forward so the (mtimeMs, size) fingerprint really changes.
     await writeFile(join(main, 'PROGRESS.md'), boxes(4, 3));
+    const later = new Date(Date.now() + 10_000);
+    await utimes(join(main, 'PROGRESS.md'), later, later);
     const r = await svc.find({ roots: [main, wt] });
     assert.equal(reads, before + 1);
     assert.equal(checklistWindow(r.items).done, 3);
