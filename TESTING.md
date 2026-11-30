@@ -1,6 +1,6 @@
 # 测试基线与隔离验收报告
 
-> **证据区分**：本文件区分三类证据：**本轮 0.2.0 重构（M5，2026-11-29 新执行，`v020-*`）**、**被重构取代的旧版本地 0.2.0 草案（工具汇报模型，`v02-*`，仅作历史）**、**已发布版本 `v0.1.0`–`v0.1.2` 与早期原型的基线**。不以旧结果冒充本轮验收。
+> **证据区分**：本文件区分几类证据：**0.2.0 新方向集成验收（M12，2026-11-30 新执行）**、**0.2.0 重构（M5，2026-11-29 新执行，`v020-*`）**、**被重构取代的旧版本地 0.2.0 草案（工具汇报模型，`v02-*`，仅作历史）**、**已发布版本 `v0.1.0`–`v0.1.2` 与早期原型的基线**。不以旧结果冒充本轮验收。
 
 ## 隔离测试环境规范（本轮）
 
@@ -9,6 +9,44 @@
 - **网络与模型**：`127.0.0.1` 随机端口、`--no-open`。模型固定 **`workbuddy/deepseek-v4.1-flash`**，经本机 Magpie 网关（`127.0.0.1:3425`）；脚本在网关前放一个记录代理（只记哈希、计数、TTFB、usage，不存正文），本机网关接受任意 bearer，**未读取、未保存任何凭据**。
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
+
+## 0.2.0 新方向集成验收（M12，分支 `claude/slate-020-m12-accept-da47df`，2026-11-30 新执行）
+
+M8–M11（提醒引擎、项目板 P4 与清单、Dock 动效 D 与设置页、收件箱与回来摘要）合入后的整体验收。隔离方式同上；实机模型 `workbuddy/deepseek-v4.1-flash`，宿主 DSH `0.2.2-rc.5`。每个实机脚本结束时 `~/.dsh/profiles/{desktop,web}/package.json` 哈希与开始时一致，临时目录已删。逐条 AC 清单在 M12 PR 描述里。
+
+### 1. 构建、门禁、单测、UI 压测、打包
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 30 个套件全过；中英 365 键一致；门禁 X1–X8、X2/X18/X20（M12 起 `additionalContexts` 在任何文件都禁止）、X7 白名单、X10/X11 静态、X17 静态、X19、宿主 CSS 变量 |
+| AC-22 性能（单测里打印） | 实时事件 p99 0.019 ms；200 会话对账 CPU 中位数 6.7 ms；500 会话冷启动 461 ms；快照 ≤ 64 KiB；**RSS 增量 32 MiB**（M12 补）；无触发钩子 p99 < 0.2 ms；**触发判定 p50 0.044 ms**（M12 补） |
+| `npm run test:ui-stress` | 68 项全过，浏览器错误 0（360/420/600 × 中/英 × 浅/深；P4、清单、提醒记录、回来摘要、收件箱、降级变体） |
+| `node scripts/dock-ui-test.mjs` | 27 项全过（AC-17、AC-18、AC-30、AC-31、X17；设置页两处交互按用户 2026-11-30 的决定每次断言） |
+| `node scripts/remind-gates.mjs` | 通过 |
+| `npm pack --dry-run` | 73 个文件，2.5 MB（11 张 README 截图），版本仍 `0.2.0` |
+
+### 2. 实机
+
+| 脚本 | 覆盖 | 结果 | 报告 |
+|---|---|---|---|
+| `e2e-remind.mjs` | AC-01（无触发、关闭档）、AC-24、AC-29（send、board、spawn、积极档唤醒与预算、重启补发） | 8 项全 PASS；AC-24 提醒 55 provider token，下一请求缓存命中覆盖 | `test-results/v020-remind-report.json` |
+| `e2e-remind-cases.mjs`（M12 新增） | AC-25 真实会话、AC-26、AC-27 | stale、gap（含干净反例）、loop（含完全相同命令反例）、conflict、regress、AC-27 分档、recon 全 PASS；AC-26 升级 NOT REACHED（模型收到第一条提醒就照做，走不到「未回应」；升级由单测与 ui-stress 覆盖） | `test-results/v020-remind-cases-report.json` |
+| `e2e-inbox.mjs` | AC-33、AC-34 | 6 项全 PASS | `test-results/v020-inbox-report.json` |
+| `trio-020.mjs` | T1–T5、T8–T10 | 全 PASS | `test-results/v020-trio-report.json` |
+| `trio-remind.mjs`（M12 新增） | T11–T13（T13 用 `scripts/e2e-strata-v2-mock/`） | {TRIOR} | `test-results/v020-trio-remind-report.json` |
+| `e2e-020.mjs` | AC-01–04、06、08、10、14–16、19 | AC-01/02/03/04/06/08/10/14 PASS；AC-16、AC-19 PARTIAL（按 11-29 裁决）；AC-15 {AC15} | `test-results/v020-e2e-report.json` |
+
+### 3. 本轮修复（联调与实机中发现）
+
+1. 快照推送：`getSnapshot` 落在「变化」与合并推送之间时，所有 SSE 窗口漏掉这次变化（M11 发现）。`flush()` 改为与上次推送的 revision 比较。
+2. 清单「让模型整理」在当前会话忙、设置为「发给那个会话」时改走提醒引擎的 `inject()` 队列（SPEC §2.12.5）。
+3. 按轮 diff 在轮末之后才到，按到达时间记改动会让下一轮误报「验证过期」（实机发现）。
+4. T12：标准档下工具结果经 `additionalContexts` 带出的提醒会和 Strata 的 nudge 落在同一步（实机发现）。按用户 2026-11-30 的决定，提醒统一由下一步 pre-step 追加并避让。
+5. e2e-020 的 AC-15 改为向已完成会话派发（P4 看板不显示 idle 会话，§7.2 第 11 条）。
+
+### 4. README 截图
+
+全部来自夹具（虚构项目 `shop-web`），不含真实路径或个人信息：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`、`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`、`python3 scripts/compose-readme-shots.py <dir> <M4_SHOTS_DIR>/m10`。
 
 ## 本轮 0.2.0 重构验收（M5，分支 `claude/slate-020-m5-5f3479`）
 

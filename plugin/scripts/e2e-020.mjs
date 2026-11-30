@@ -383,7 +383,9 @@ try {
     await runCase('retry3', wsTwo.workspaceId, PONG, { failNext: 3 });
     const abort = await runCase('userAbort', wsApp.workspaceId, 'Run the shell command `sleep 40` and then reply done.', { cancelAfterMs: 6000 });
     sessionsApp.idle = abort.sessionId;
-    await runCase('orTrue', wsApp.workspaceId, 'Run exactly this shell command once, unchanged: `npm test || true` — then reply done. Do not run anything else.');
+    // M12: the dispatch target of AC-15. Idle sessions are not on the P4 board (SPEC §7.2 #11),
+    // so "Send to this session…" is used on a finished one of the same project.
+    sessionsApp.done = (await runCase('orTrue', wsApp.workspaceId, 'Run exactly this shell command once, unchanged: `npm test || true` — then reply done. Do not run anything else.')).sessionId;
     await runCase('lsFail', wsTwo.workspaceId, 'Run exactly this shell command once: `ls does-not-exist` — then reply done. Do not run anything else.');
     await runCase('failThenPass', wsBig.workspaceId, 'Run `npm test` once (it fails). Then edit test/big.test.mjs so the assertion is assert.equal(1, 1) and the loop prints nothing, run `npm test` again, and reply done.');
     const checks = {
@@ -574,23 +576,28 @@ try {
     ev.promptHead = prompt.slice(0, 300).replace(/\n/g, ' ');
     ev.prompt = { hasCommand: /npm test/.test(prompt), hasSummary: /exit|退出码|摘要|fail/i.test(prompt), noProjectProgress: !/project_progress/.test(prompt), secretRedacted: !prompt.includes(SECRET), chars: prompt.length };
     if (fixSid) await P.cancel(fixSid).catch(() => {});
-    // Dispatch to the idle session (user-aborted, same project).
-    if (sessionsApp.idle) {
+    // Dispatch to a finished session of the same project (idle sessions are not on the P4
+    // board, SPEC §7.2 #11); it must start running.
+    const target = sessionsApp.done || '';
+    ev.dispatchTarget = target ? { sessionId: target, state: (await P.session(target))?.state } : null;
+    if (target) {
       await P.page.waitForTimeout(1500);
-      const idleRow = root.locator(`.sl-row-wrap[data-session-id="${sessionsApp.idle}"]`);
+      const idleRow = root.locator(`.sl-row-wrap[data-session-id="${target}"]`);
       await root.locator('.sl-seg-btn[data-view="current"]').click();
       if (!(await idleRow.isVisible().catch(() => false))) await P.openSessionInTree((await P.session(failingSession))?.title || '');
+      const doneLine = root.locator('.sl-done-line');
+      if (!(await idleRow.isVisible().catch(() => false)) && (await doneLine.count()) && (await doneLine.getAttribute('aria-expanded')) !== 'true') await doneLine.click();
       await idleRow.locator('.sl-row').click();
       await idleRow.locator('[data-action="dispatch"]').click();
       const box = idleRow.locator('[data-dispatch-box] input').first();
       await box.fill('Reply with the single word: dispatched');
       await box.press('Enter');
-      const ran = await P.waitSession(sessionsApp.idle, (s) => s?.state === 'running', 20_000, 200);
+      const ran = await P.waitSession(target, (s) => s?.state === 'running', 20_000, 200);
       ev.dispatchRunning = ran.ms !== null;
-      await waitTurnEnd(P, sessionsApp.idle);
+      await waitTurnEnd(P, target);
     }
     const ok = fixSid && ev.tabVisibleAfterFix && ev.prompt.hasCommand && ev.prompt.noProjectProgress && ev.prompt.secretRedacted && ev.dispatchRunning;
-    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${fixSid ? 'created' : 'missing'}; prompt has command ${ev.prompt.hasCommand}, redacted ${ev.prompt.secretRedacted}, no project_progress ${ev.prompt.noProjectProgress}; dispatch → running ${ev.dispatchRunning}`, ev);
+    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${fixSid ? 'created' : 'missing'}; prompt has command ${ev.prompt.hasCommand}, redacted ${ev.prompt.secretRedacted}, no project_progress ${ev.prompt.noProjectProgress}; dispatch to a ${ev.dispatchTarget?.state || '?'} session → running ${ev.dispatchRunning}`, ev);
   });
 
   // ================================================================ AC-16 part 2: >64 KiB and cold read after restart
