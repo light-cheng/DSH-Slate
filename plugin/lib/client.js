@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
     const ICON_DARK_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACdElEQVR4nOyYO2/TUBTHz7Fj8sAJcRQVOy1DKhClW6WiMrAwMPAYGfgIbMx8A0Y+AisjLIydQBVYYkACFSEBgobWJTiJ82pt34MtwdBHrtM8fBvk32LL95x7z98+554rSzDjSDDjJAJEkwgQTSJANIkA0aSiDL4TZam5V1F8NwMx4spK37fTW9Uq9nl2XAGmaSqpZu8O832ZQbzIvguKxlZMoueriO4gO24KVRYXjTB4EES4dsW2DZ5NZAqJxmcZnzfO/QKGptUYSg4IgiFrXSjntng2CENgWZbaYtkcxIh6Xu3oiJ0ou6EEnGaSRiaa/78TxwURSdt291Zwc4UB+y3LyrpezH6J8oss4lqrVUaP1ghkDcYAwbezUuF1sYj24bFGg7SO77xEwLV/z4hgTwJ8YJTVp/x5OdSIclh3nhGiAhMAiVz0uvd1XT+wPdbqzpPg8vAYF1c6Awt6Pm8NmpNbA9hoX51U8CHhXJQ+u3rkOdC1AS4KebAMHGKvAcbIPYk9MeSegrlfgHrO2+D1/IJJgbTzqZR/c3QhNAd4MDkN74A3JUSwTpRaarSvE+ECjAX7uqnlN24geodHthu9KvO8jSCauQMDhI8rZfURb9ZTc5QIttH0jt29GVyXwm0UFHg1XyhsRvklZyHRJAJEM1QfsJr9iz5zx9yFjkeWlB9z5zKfYUS4RWwRqW7dMRHxMkyXD0ZJXQnW2YcTwk0h127fjSH4kOWfdec2jMDM1wA3hXZ3Kb8vtT8GRvMwVeibUcpfQs4PrEFENrKgMyo1u3MvuJlKKgUBvA/y/8Uowf/1n22SRiaaRIBoEgGiSQSIZuYF/AEAAP//4OwUfAAAAAZJREFUAwC8O9jNZcxhJwAAAABJRU5ErkJggg==";
     const ICON_LIGHT_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACaklEQVR4nOyYz28SQRTH38zuUIpKQmJN3GxBAQW5mWjqwasHfxw9+Cd48+x/4NE/watHTRqPnjSNNvFg0gBxKWwpCcZIrCXCwu5z1oMaCrNbfuyUZj4JyWbem+F9Yd68t0NhyaGw5CgBslECZKMEyEYJkI0e5GCa5iohcYOsxOIQIdh3epo23K/X6z2RX5AARtmZ+5RSDRAhUmIMPE+7zp9e8c9gkptwCxnZ7MU/wUvC/24/BpFP4BaSDXV0V2gXGVu1WgvR/QmSQHAPms3qvsiHQAjW1kpnabKfgCg5POy22+1ukFsoAScZVchkc/orcYTQTPbKXUDtmkfwO3XhbaNR2Q2aFJjEhnH1PIvjBiJNwQwQ4nVw2H9v23Zn1JZOp1NET7zh0Wz8G8W+B+TxnlV+IVxXZDQMI6HHky+5F4N5gDDodzuPRo/HdLbwnBDyZMyMQQ8GZtuyvk5aUpgDNJa8ObfgffhabDV14+gwuTVhBmMuK4GAyHPAw8mN2XhQ2AUL/wHPOfjIu9BvMC88aLca5Q9jLNvj3BHRc4jzCQSEqcS6eal4mxI0YRYI1u1adYs/DUdNmUzhMmiwxTP9wv/jvIN/ZtfKT4XLwkkhn19Je/odglD0j1EX4V1rt1IJmqZ6IdkoAbIJVQfMXC4PLpvtFJqENmg2LesLTIkwif03scQ5d5sfbwVYIPy+Y8e2KL+B2HHgmAi3UDw5fLDo4H34r1hazw3vwRSc7iT+9YNsIqDwVmAuIDT2rOomTEGYQsbWs8WH3HEhW4mv+7lRK78GOG6T93f+cqMKmWyUANkoAbJRAmSz9AJ+AwAA//9pCEz8AAAABklEQVQDAPstshb1t1YQAAAAAElFTkSuQmCC";
     const SLATE_I18N = (() => {
-      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","workspace.fallbackName":"当前项目","common.tbd":"待定","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","task.status.verified":"已验收","task.status.failed":"验收未通过","task.status.awaitingAcceptance":"待验收","task.status.blocked":"阻塞中","task.status.planned":"待开始","task.status.inProgress":"进行中","export.title":"项目交付摘要","export.workspaceLabel":"工作区","export.updatedAtLabel":"更新时间","export.notUpdated":"尚未更新","export.section.goal":"项目目标","export.goalEmpty":"未设置","export.section.criteria":"验收标准","export.criteriaEmpty":"暂无验收标准","export.section.tasks":"任务与验收结果","export.tasksEmpty":"暂无任务记录","export.col.task":"任务","export.col.priority":"优先级","export.col.status":"状态","export.col.evidence":"验证记录","export.archivedTag":"已归档","export.evidence.verifiedWithCmd":"实测通过 [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"实测通过","export.evidence.manualConfirmed":"人工确认","export.evidence.failedWithCmd":"未通过 [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"未通过","export.evidence.awaiting":"待验收","export.evidence.running":"验收中","export.section.issues":"待修问题","export.issuesEmpty":"暂无问题记录","export.issuesOpenHeading":"未解决","export.issuesResolvedHeading":"已解决","export.issuesNoneOpen":"无未解决问题","export.issuesNoneResolved":"无已解决问题","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。不调用模型，不占对话 Token。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.showContextLevel":"显示上下文用量（DSH-Strata）","settings.showProjectBackground":"显示项目背景（DSH-Mem0）","settings.offerSaveToMemory":"允许把完成的会话存入记忆","settings.noStrata":"未检测到 DSH-Strata","settings.noMem0":"未检测到 DSH-Mem0 的项目背景服务","settings.card.legacy":"旧版记录","settings.legacyRow":"{folder} · {tasks} 项任务 · {issues} 个问题","settings.legacyCopy":"复制为 Markdown","settings.legacyCopied":"已复制","settings.legacyFailed":"复制失败","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…","sidebar.view.current":"当前项目","sidebar.view.all":"全部","sidebar.view.label":"视图","sidebar.updated":"更新于 {time}","sidebar.updatedFailed":"刷新失败","sidebar.refresh":"刷新","sidebar.time.justNow":"刚刚","sidebar.time.minutesAgo":"{n} 分钟前","sidebar.state.error":"报错","sidebar.state.approval":"待审批","sidebar.state.question":"待回答","sidebar.state.failing":"未通过","sidebar.state.interrupted":"中断","sidebar.state.running":"运行中","sidebar.state.done":"已完成","sidebar.state.idle":"空闲","sidebar.line2.approval":"待审批：{text}","sidebar.line2.question":"待回答：{text}","sidebar.line2.questionBare":"等待回答","sidebar.line2.error":"报错：{text}","sidebar.line2.interrupted":"上次运行未结束","sidebar.line2.milestone":"阶段：{text}","sidebar.goal.placeholder":"设定目标","sidebar.goal.edit":"编辑目标","sidebar.goal.inputLabel":"项目目标","sidebar.goal.criteria":"验收标准","sidebar.goal.criteriaToggle":"展开验收标准","sidebar.goal.criteriaHint":"每行一条，最多 10 条","sidebar.goal.criteriaEmpty":"还没有验收标准","sidebar.goal.save":"保存","sidebar.goal.saving":"正在保存…","sidebar.goal.cancel":"取消","sidebar.goal.clear":"清除目标","sidebar.goal.saveFailed":"保存失败：{message}","sidebar.goal.conflict":"已被其他窗口修改，请刷新后再试","sidebar.section.attention":"需介入 ({n})","sidebar.section.sessions":"会话 ({n})","sidebar.section.running":"运行中 ({n})","sidebar.section.recentDone":"近期完成 ({n})","sidebar.section.background":"项目背景 ({n})","sidebar.background.source":"来自 DSH-Mem0","sidebar.showEarlier.one":"显示更早的 {n} 个会话","sidebar.showEarlier.other":"显示更早的 {n} 个会话","sidebar.empty.all":"没有进行中的会话","sidebar.empty.current":"这个项目还没有会话","sidebar.empty.noProject":"当前会话还没有可显示的状态","sidebar.ratio.title":"上下文已用 {n}%（{time}读取）","sidebar.ratio.titleNoTime":"上下文已用 {n}%","sidebar.more":"更多操作","sidebar.menu.open":"打开会话","sidebar.menu.saveMemory":"存入记忆","sidebar.menu.savedMemory":"已存入","sidebar.detail.loading":"正在加载…","sidebar.detail.failed":"详情加载失败","sidebar.detail.retry":"重试","sidebar.detail.checks":"验证记录","sidebar.detail.viewOutput":"查看输出","sidebar.detail.outputLoading":"正在读取输出…","sidebar.detail.outputUnavailable":"输出已不可用","sidebar.detail.outputTruncated":"输出较长，只显示前 64 KiB","sidebar.detail.copy":"复制","sidebar.detail.copied":"已复制","sidebar.detail.collapse":"收起","sidebar.detail.changes.one":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.changes.other":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.todo":"待办","sidebar.detail.todo.completed":"已完成","sidebar.detail.todo.inProgress":"进行中","sidebar.detail.todo.pending":"未开始","sidebar.detail.folds":"阶段","sidebar.detail.empty":"暂时没有更多细节","sidebar.action.open":"打开会话","sidebar.action.fix":"新建会话修复","sidebar.action.dispatch":"派发到此会话…","sidebar.action.dispatchPlaceholder":"写一句要做的事","sidebar.action.dispatchSend":"派发","sidebar.action.dispatchCancel":"取消","sidebar.action.working":"正在发送…","sidebar.action.failed":"没有发出去：{message}","sidebar.nav.archived":"这个会话已归档，无法打开","sidebar.nav.missing":"这个会话已删除或不可用","sidebar.nav.failed":"没能打开这个会话","sidebar.project.unassigned":"未归属项目","sidebar.error.generic":"请稍后再试","session.untitled":"会话 {id}","remind.kind.stale":"验证过期","remind.kind.gap":"验证缺口","remind.kind.loop":"原地打转","remind.kind.conflict":"冲突预警","remind.kind.regress":"回归哨兵","remind.kind.relay":"接力提醒","remind.kind.recon":"清单对账","remind.rowPrefix":"Slate · ","remind.escalated":"提醒未回应","remind.off":"模型提醒已关闭","remind.takenOverBy":"已由「{title}」接手","remind.delivery.queued":"排队中","remind.delivery.delivered":"已送达","remind.delivery.board":"只标在项目板","remind.delivery.sent":"已发给「{title}」","remind.delivery.spawned":"已开新会话「{title}」","remind.delivery.expired":"已失效","remind.response.pending":"等待回应","remind.response.none":"未回应","remind.response.escalated":"提醒未回应（{n} 次）→ 已升级给你","remind.response.rerun-pass":"已重跑，通过 ✓","remind.response.rerun-fail":"已重跑，未通过","remind.response.check-pass":"已补跑，通过 ✓","remind.response.check-fail":"已补跑，未通过","remind.response.fixed":"已修复，通过 ✓","remind.response.stopped":"已停手","remind.response.handoff":"已写交接 ✓","remind.response.ticked":"已勾选 ✓","remind.response.lapsed":"已失效","remind.envOverride":"已被环境变量 DSH_SLATE_REMINDERS 覆盖"};
-      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","workspace.fallbackName":"Current project","common.tbd":"TBD","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","task.status.verified":"Verified","task.status.failed":"Verification failed","task.status.awaitingAcceptance":"Awaiting acceptance","task.status.blocked":"Blocked","task.status.planned":"Planned","task.status.inProgress":"In progress","export.title":"Project Delivery Summary","export.workspaceLabel":"Workspace","export.updatedAtLabel":"Updated","export.notUpdated":"Not yet updated","export.section.goal":"Project Goal","export.goalEmpty":"Not set","export.section.criteria":"Acceptance Criteria","export.criteriaEmpty":"No acceptance criteria recorded.","export.section.tasks":"Tasks & Checks","export.tasksEmpty":"No tasks recorded.","export.col.task":"Task","export.col.priority":"Priority","export.col.status":"Status","export.col.evidence":"Checks","export.archivedTag":"Archived","export.evidence.verifiedWithCmd":"Verified [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"Verified","export.evidence.manualConfirmed":"Manually confirmed","export.evidence.failedWithCmd":"Failed [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"Failed","export.evidence.awaiting":"Awaiting acceptance","export.evidence.running":"Running check","export.section.issues":"Issues","export.issuesEmpty":"No issues recorded.","export.issuesOpenHeading":"Open","export.issuesResolvedHeading":"Resolved","export.issuesNoneOpen":"No open issues.","export.issuesNoneResolved":"No resolved issues.","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. No model calls, no conversation tokens.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.showContextLevel":"Show context usage (DSH-Strata)","settings.showProjectBackground":"Show project background (DSH-Mem0)","settings.offerSaveToMemory":"Offer to save finished sessions to memory","settings.noStrata":"DSH-Strata not detected","settings.noMem0":"DSH-Mem0 project background service not detected","settings.card.legacy":"Earlier records","settings.legacyRow":"{folder} · {tasks} tasks · {issues} issues","settings.legacyCopy":"Copy as Markdown","settings.legacyCopied":"Copied","settings.legacyFailed":"Could not copy","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…","sidebar.view.current":"This project","sidebar.view.all":"All","sidebar.view.label":"View","sidebar.updated":"Updated {time}","sidebar.updatedFailed":"Refresh failed","sidebar.refresh":"Refresh","sidebar.time.justNow":"just now","sidebar.time.minutesAgo":"{n} min ago","sidebar.state.error":"Error","sidebar.state.approval":"Needs approval","sidebar.state.question":"Needs answer","sidebar.state.failing":"Failing","sidebar.state.interrupted":"Stopped","sidebar.state.running":"Running","sidebar.state.done":"Done","sidebar.state.idle":"Idle","sidebar.line2.approval":"Needs approval: {text}","sidebar.line2.question":"Needs answer: {text}","sidebar.line2.questionBare":"Waiting for an answer","sidebar.line2.error":"Error: {text}","sidebar.line2.interrupted":"Last run did not finish","sidebar.line2.milestone":"Phase: {text}","sidebar.goal.placeholder":"Set a goal","sidebar.goal.edit":"Edit goal","sidebar.goal.inputLabel":"Project goal","sidebar.goal.criteria":"Acceptance criteria","sidebar.goal.criteriaToggle":"Show acceptance criteria","sidebar.goal.criteriaHint":"One per line, up to 10","sidebar.goal.criteriaEmpty":"No acceptance criteria yet","sidebar.goal.save":"Save","sidebar.goal.saving":"Saving…","sidebar.goal.cancel":"Cancel","sidebar.goal.clear":"Clear goal","sidebar.goal.saveFailed":"Could not save: {message}","sidebar.goal.conflict":"Changed in another window. Refresh and try again","sidebar.section.attention":"Needs attention ({n})","sidebar.section.sessions":"Sessions ({n})","sidebar.section.running":"Running ({n})","sidebar.section.recentDone":"Recently done ({n})","sidebar.section.background":"Project background ({n})","sidebar.background.source":"From DSH-Mem0","sidebar.showEarlier.one":"Show {n} earlier session","sidebar.showEarlier.other":"Show {n} earlier sessions","sidebar.empty.all":"Nothing running","sidebar.empty.current":"No sessions in this project yet","sidebar.empty.noProject":"Nothing to show for this session yet","sidebar.ratio.title":"Context {n}% (read {time})","sidebar.ratio.titleNoTime":"Context {n}%","sidebar.more":"More actions","sidebar.menu.open":"Open session","sidebar.menu.saveMemory":"Save to memory","sidebar.menu.savedMemory":"Saved","sidebar.detail.loading":"Loading…","sidebar.detail.failed":"Could not load details","sidebar.detail.retry":"Retry","sidebar.detail.checks":"Checks","sidebar.detail.viewOutput":"View output","sidebar.detail.outputLoading":"Reading output…","sidebar.detail.outputUnavailable":"Output is no longer available","sidebar.detail.outputTruncated":"Long output, showing the first 64 KiB","sidebar.detail.copy":"Copy","sidebar.detail.copied":"Copied","sidebar.detail.collapse":"Hide","sidebar.detail.changes.one":"{n} file changed +{added} −{removed}","sidebar.detail.changes.other":"{n} files changed +{added} −{removed}","sidebar.detail.todo":"To-dos","sidebar.detail.todo.completed":"Done","sidebar.detail.todo.inProgress":"In progress","sidebar.detail.todo.pending":"Not started","sidebar.detail.folds":"Phases","sidebar.detail.empty":"No more details yet","sidebar.action.open":"Open session","sidebar.action.fix":"Fix in new session","sidebar.action.dispatch":"Send to this session…","sidebar.action.dispatchPlaceholder":"Describe the task in one line","sidebar.action.dispatchSend":"Send","sidebar.action.dispatchCancel":"Cancel","sidebar.action.working":"Sending…","sidebar.action.failed":"Not sent: {message}","sidebar.nav.archived":"This session is archived and cannot be opened","sidebar.nav.missing":"This session was deleted or is unavailable","sidebar.nav.failed":"Could not open this session","sidebar.project.unassigned":"No project","sidebar.error.generic":"Try again later","session.untitled":"Session {id}","remind.kind.stale":"Stale check","remind.kind.gap":"Missing check","remind.kind.loop":"Going in circles","remind.kind.conflict":"Possible conflict","remind.kind.regress":"Possible regression","remind.kind.relay":"Hand-off","remind.kind.recon":"Checklist","remind.rowPrefix":"Slate · ","remind.escalated":"Reminder unanswered","remind.off":"Reminders are off","remind.takenOverBy":"Taken over by \"{title}\"","remind.delivery.queued":"Queued","remind.delivery.delivered":"Delivered","remind.delivery.board":"Board only","remind.delivery.sent":"Sent to \"{title}\"","remind.delivery.spawned":"New session \"{title}\"","remind.delivery.expired":"No longer applies","remind.response.pending":"Waiting","remind.response.none":"No response","remind.response.escalated":"No response ({n}×) → passed to you","remind.response.rerun-pass":"Rerun, passed ✓","remind.response.rerun-fail":"Rerun, failed","remind.response.check-pass":"Checked, passed ✓","remind.response.check-fail":"Checked, failed","remind.response.fixed":"Fixed, passed ✓","remind.response.stopped":"Stopped","remind.response.handoff":"Hand-off written ✓","remind.response.ticked":"Ticked ✓","remind.response.lapsed":"No longer applies","remind.envOverride":"Overridden by the DSH_SLATE_REMINDERS environment variable"};
+      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","workspace.fallbackName":"当前项目","common.tbd":"待定","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","task.status.verified":"已验收","task.status.failed":"验收未通过","task.status.awaitingAcceptance":"待验收","task.status.blocked":"阻塞中","task.status.planned":"待开始","task.status.inProgress":"进行中","export.title":"项目交付摘要","export.workspaceLabel":"工作区","export.updatedAtLabel":"更新时间","export.notUpdated":"尚未更新","export.section.goal":"项目目标","export.goalEmpty":"未设置","export.section.criteria":"验收标准","export.criteriaEmpty":"暂无验收标准","export.section.tasks":"任务与验收结果","export.tasksEmpty":"暂无任务记录","export.col.task":"任务","export.col.priority":"优先级","export.col.status":"状态","export.col.evidence":"验证记录","export.archivedTag":"已归档","export.evidence.verifiedWithCmd":"实测通过 [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"实测通过","export.evidence.manualConfirmed":"人工确认","export.evidence.failedWithCmd":"未通过 [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"未通过","export.evidence.awaiting":"待验收","export.evidence.running":"验收中","export.section.issues":"待修问题","export.issuesEmpty":"暂无问题记录","export.issuesOpenHeading":"未解决","export.issuesResolvedHeading":"已解决","export.issuesNoneOpen":"无未解决问题","export.issuesNoneResolved":"无已解决问题","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","dock.short.unanswered":"{n} 未回应","dock.full.unanswered":"Slate · {title} 提醒未回应","dock.state.unanswered":"提醒未回应","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。监控本身不调用模型，不占对话 Token；只有触发提醒时才往那个会话追加一条短提醒。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.showContextLevel":"显示上下文用量（DSH-Strata）","settings.showProjectBackground":"显示项目背景（DSH-Mem0）","settings.offerSaveToMemory":"允许把完成的会话存入记忆","settings.noStrata":"未检测到 DSH-Strata","settings.noMem0":"未检测到 DSH-Mem0 的项目背景服务","settings.card.legacy":"旧版记录","settings.legacyRow":"{folder} · {tasks} 项任务 · {issues} 个问题","settings.legacyCopy":"复制为 Markdown","settings.legacyCopied":"已复制","settings.legacyFailed":"复制失败","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…","settings.card.remind":"提醒模型","settings.remindLevel":"提醒强度","settings.level.off":"关闭","settings.level.restrained":"克制","settings.level.standard":"标准","settings.level.active":"积极","settings.level.default":"默认","settings.levelDesc.sep":"：","settings.levelDesc.off":"不提醒模型，问题只在项目板显示。","settings.levelDesc.restrained":"验证过期、验证缺口、原地打转、冲突预警 · 排队送达，不唤醒空闲会话 · 同一问题最多提醒 2 次。","settings.levelDesc.standard":"克制的全部，加回归哨兵、接力提醒 · 运行中的会话即时提醒 · 最多 2 次。","settings.levelDesc.standardNoRelay":"克制的全部，加回归哨兵 · 运行中的会话即时提醒 · 最多 2 次。","settings.levelDesc.active":"标准的全部，加清单对账 · 报告完成前缺少验证时不让本轮结束 · 原地打转 2 次就提醒 · 最多 3 次 · 可在限额内唤醒空闲会话。","settings.levelDesc.custom":"自定义","settings.levelDesc.customBase":"（基于{level}）","settings.levelDesc.customBody":"{types} · 原地打转 {n} 次 · 最多 {m} 次。","settings.levelDesc.customNone":"不提醒模型","settings.typesJoin":"、","settings.remindHint":"Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍未回应，就转到项目板「需要确认」。没有问题时什么都不加。","settings.custom":"自定义","settings.customOffHint":"「关闭」档不提醒模型；选一个档后才能逐项调整。","settings.kind.stale":"验证过期","settings.kind.gap":"验证缺口","settings.kind.loop":"原地打转","settings.kind.conflict":"冲突预警","settings.kind.regress":"回归哨兵","settings.kind.relay":"接力提醒","settings.kind.recon":"清单对账","settings.kindList.stale":"验证过期","settings.kindList.gap":"验证缺口","settings.kindList.loop":"原地打转","settings.kindList.conflict":"冲突预警","settings.kindList.regress":"回归哨兵","settings.kindList.relay":"接力提醒","settings.kindList.recon":"清单对账","settings.kindHint.stale":"验证通过后又改了代码，还在用改动前的结果","settings.kindHint.gap":"改了代码，没跑验证就要结束","settings.kindHint.loop":"同一条验证换了参数仍失败，或连续几轮都失败","settings.kindHint.conflict":"另一个会话也在改同一个文件","settings.kindHint.regress":"别的会话里通过的验证，这里失败了","settings.kindHint.relay":"上下文快到 Strata 的折叠线时，提醒写交接","settings.kindHint.recon":"验证通过收尾时，提醒勾选清单","settings.loopThreshold":"原地打转：同一处失败几次算","settings.maxRepeats":"同一问题最多提醒","settings.times":"{n} 次","settings.timesOne":"{n} 次","settings.backToPreset":"回到「{level}」预设","settings.otherSessionAction":"其他会话出问题时","settings.other.board":"只标在项目板","settings.other.send":"发给那个会话","settings.other.spawn":"开新会话接手","settings.defaultSuffix":"（默认）","settings.otherDesc.board":"不打扰那个会话，只在项目板和提醒记录里标出来。","settings.otherDesc.send":"排队发给出问题的会话，随它下一轮送到；只有「积极」档会唤醒空闲会话。","settings.otherDesc.spawn":"新开一个会话，带上问题和交接接手。","settings.otherScope":"三项都只对本窗口里的活跃会话生效，其他会话只标在项目板。","settings.card.board":"项目板","settings.awaySummary":"回来时显示摘要","settings.checklist":"进度清单","settings.checklistRow":"{project} · {file} › {section}","settings.checklistRowFile":"{project} · {file}","settings.checklistClear":"清除","settings.checklistHint":"进度清单只认复选框 - [ ] / - [x]，按「手动指定 → MAINTENANCE.md → PROGRESS.md → SPEC.md」查找项目根目录和 docs/。","settings.checklistRestoreHints":"恢复所有清单提示","settings.checklistHintsRestored":"已恢复清单提示","settings.checklistFailed":"没有成功，请稍后重试","sidebar.view.current":"当前项目","sidebar.view.all":"全部","sidebar.view.label":"视图","sidebar.updated":"更新于 {time}","sidebar.updatedFailed":"刷新失败","sidebar.refresh":"刷新","sidebar.time.justNow":"刚刚","sidebar.time.minutesAgo":"{n} 分钟前","sidebar.state.error":"报错","sidebar.state.approval":"待审批","sidebar.state.question":"待回答","sidebar.state.failing":"未通过","sidebar.state.interrupted":"中断","sidebar.state.running":"运行中","sidebar.state.done":"已完成","sidebar.state.idle":"空闲","sidebar.line2.approval":"待审批：{text}","sidebar.line2.question":"待回答：{text}","sidebar.line2.questionBare":"等待回答","sidebar.line2.error":"报错：{text}","sidebar.line2.interrupted":"上次运行未结束","sidebar.line2.milestone":"阶段：{text}","sidebar.goal.placeholder":"设定目标","sidebar.goal.edit":"编辑目标","sidebar.goal.inputLabel":"项目目标","sidebar.goal.criteria":"验收标准","sidebar.goal.criteriaToggle":"展开验收标准","sidebar.goal.criteriaHint":"每行一条，最多 10 条","sidebar.goal.criteriaEmpty":"还没有验收标准","sidebar.goal.save":"保存","sidebar.goal.saving":"正在保存…","sidebar.goal.cancel":"取消","sidebar.goal.clear":"清除目标","sidebar.goal.saveFailed":"保存失败：{message}","sidebar.goal.conflict":"已被其他窗口修改，请刷新后再试","sidebar.section.attention":"需介入 ({n})","sidebar.section.sessions":"会话 ({n})","sidebar.section.running":"运行中 ({n})","sidebar.section.recentDone":"近期完成 ({n})","sidebar.section.background":"项目背景 ({n})","sidebar.background.source":"来自 DSH-Mem0","sidebar.showEarlier.one":"显示更早的 {n} 个会话","sidebar.showEarlier.other":"显示更早的 {n} 个会话","sidebar.empty.all":"没有进行中的会话","sidebar.empty.current":"这个项目还没有会话","sidebar.empty.noProject":"当前会话还没有可显示的状态","sidebar.ratio.title":"上下文已用 {n}%（{time}读取）","sidebar.ratio.titleNoTime":"上下文已用 {n}%","sidebar.more":"更多操作","sidebar.menu.open":"打开会话","sidebar.menu.saveMemory":"存入记忆","sidebar.menu.savedMemory":"已存入","sidebar.detail.loading":"正在加载…","sidebar.detail.failed":"详情加载失败","sidebar.detail.retry":"重试","sidebar.detail.checks":"验证记录","sidebar.detail.viewOutput":"查看输出","sidebar.detail.outputLoading":"正在读取输出…","sidebar.detail.outputUnavailable":"输出已不可用","sidebar.detail.outputTruncated":"输出较长，只显示前 64 KiB","sidebar.detail.copy":"复制","sidebar.detail.copied":"已复制","sidebar.detail.collapse":"收起","sidebar.detail.changes.one":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.changes.other":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.todo":"待办","sidebar.detail.todo.completed":"已完成","sidebar.detail.todo.inProgress":"进行中","sidebar.detail.todo.pending":"未开始","sidebar.detail.folds":"阶段","sidebar.detail.empty":"暂时没有更多细节","sidebar.action.open":"打开会话","sidebar.action.fix":"新建会话修复","sidebar.action.dispatch":"派发到此会话…","sidebar.action.dispatchPlaceholder":"写一句要做的事","sidebar.action.dispatchSend":"派发","sidebar.action.dispatchCancel":"取消","sidebar.action.working":"正在发送…","sidebar.action.failed":"没有发出去：{message}","sidebar.nav.archived":"这个会话已归档，无法打开","sidebar.nav.missing":"这个会话已删除或不可用","sidebar.nav.failed":"没能打开这个会话","sidebar.project.unassigned":"未归属项目","sidebar.error.generic":"请稍后再试","session.untitled":"会话 {id}","remind.kind.stale":"验证过期","remind.kind.gap":"验证缺口","remind.kind.loop":"原地打转","remind.kind.conflict":"冲突预警","remind.kind.regress":"回归哨兵","remind.kind.relay":"接力提醒","remind.kind.recon":"清单对账","remind.rowPrefix":"Slate · ","remind.escalated":"提醒未回应","remind.off":"模型提醒已关闭","remind.takenOverBy":"已由「{title}」接手","remind.delivery.queued":"排队中","remind.delivery.delivered":"已送达","remind.delivery.board":"只标在项目板","remind.delivery.sent":"已发给「{title}」","remind.delivery.spawned":"已开新会话「{title}」","remind.delivery.expired":"已失效","remind.response.pending":"等待回应","remind.response.none":"未回应","remind.response.escalated":"提醒未回应（{n} 次）→ 已升级给你","remind.response.rerun-pass":"已重跑，通过 ✓","remind.response.rerun-fail":"已重跑，未通过","remind.response.check-pass":"已补跑，通过 ✓","remind.response.check-fail":"已补跑，未通过","remind.response.fixed":"已修复，通过 ✓","remind.response.stopped":"已停手","remind.response.handoff":"已写交接 ✓","remind.response.ticked":"已勾选 ✓","remind.response.lapsed":"已失效","remind.envOverride":"已被环境变量 DSH_SLATE_REMINDERS 覆盖"};
+      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","workspace.fallbackName":"Current project","common.tbd":"TBD","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","task.status.verified":"Verified","task.status.failed":"Verification failed","task.status.awaitingAcceptance":"Awaiting acceptance","task.status.blocked":"Blocked","task.status.planned":"Planned","task.status.inProgress":"In progress","export.title":"Project Delivery Summary","export.workspaceLabel":"Workspace","export.updatedAtLabel":"Updated","export.notUpdated":"Not yet updated","export.section.goal":"Project Goal","export.goalEmpty":"Not set","export.section.criteria":"Acceptance Criteria","export.criteriaEmpty":"No acceptance criteria recorded.","export.section.tasks":"Tasks & Checks","export.tasksEmpty":"No tasks recorded.","export.col.task":"Task","export.col.priority":"Priority","export.col.status":"Status","export.col.evidence":"Checks","export.archivedTag":"Archived","export.evidence.verifiedWithCmd":"Verified [{command} · exit {exitCode}]","export.evidence.verifiedNoCmd":"Verified","export.evidence.manualConfirmed":"Manually confirmed","export.evidence.failedWithCmd":"Failed [{command} · exit {exitCode}]","export.evidence.failedNoCmd":"Failed","export.evidence.awaiting":"Awaiting acceptance","export.evidence.running":"Running check","export.section.issues":"Issues","export.issuesEmpty":"No issues recorded.","export.issuesOpenHeading":"Open","export.issuesResolvedHeading":"Resolved","export.issuesNoneOpen":"No open issues.","export.issuesNoneResolved":"No resolved issues.","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","dock.short.unanswered":"{n} unanswered","dock.full.unanswered":"Slate · {title} ignored a reminder","dock.state.unanswered":"Reminder unanswered","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project, and reminds the working model when something is off.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. Watching makes no model calls and uses no conversation tokens; only a reminder adds one short note to that session.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.showContextLevel":"Show context usage (DSH-Strata)","settings.showProjectBackground":"Show project background (DSH-Mem0)","settings.offerSaveToMemory":"Offer to save finished sessions to memory","settings.noStrata":"DSH-Strata not detected","settings.noMem0":"DSH-Mem0 project background service not detected","settings.card.legacy":"Earlier records","settings.legacyRow":"{folder} · {tasks} tasks · {issues} issues","settings.legacyCopy":"Copy as Markdown","settings.legacyCopied":"Copied","settings.legacyFailed":"Could not copy","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…","settings.card.remind":"Remind the model","settings.remindLevel":"Reminder level","settings.level.off":"Off","settings.level.restrained":"Light","settings.level.standard":"Standard","settings.level.active":"Active","settings.level.default":"Default","settings.levelDesc.sep":": ","settings.levelDesc.off":"no reminders; problems only show on the board.","settings.levelDesc.restrained":"stale checks, missing checks, going in circles, conflicts · queued, never wakes an idle session · at most 2 reminders per problem.","settings.levelDesc.standard":"everything in Light, plus regressions and hand-offs · immediate for running sessions · at most 2.","settings.levelDesc.standardNoRelay":"everything in Light, plus regressions · immediate for running sessions · at most 2.","settings.levelDesc.active":"everything in Standard, plus checklist ticks · holds the turn open when a finish is reported without a check · circles flagged after 2 failures · at most 3 · may wake idle sessions within a budget.","settings.levelDesc.custom":"Custom","settings.levelDesc.customBase":" (from {level})","settings.levelDesc.customBody":"{types} · circles after {n} · at most {m}.","settings.levelDesc.customNone":"no reminders","settings.typesJoin":", ","settings.remindHint":"When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem is still unanswered after the limit, it moves to \"Needs you\" on the board. Nothing is added when there is no problem.","settings.custom":"Custom","settings.customOffHint":"Off sends no reminders; pick a level to adjust each kind.","settings.kind.stale":"Stale checks","settings.kind.gap":"Missing checks","settings.kind.loop":"Going in circles","settings.kind.conflict":"Conflicts","settings.kind.regress":"Regressions","settings.kind.relay":"Hand-offs","settings.kind.recon":"Checklist ticks","settings.kindList.stale":"stale checks","settings.kindList.gap":"missing checks","settings.kindList.loop":"going in circles","settings.kindList.conflict":"conflicts","settings.kindList.regress":"regressions","settings.kindList.relay":"hand-offs","settings.kindList.recon":"checklist ticks","settings.kindHint.stale":"Code changed after a check passed, and the old result is still being relied on","settings.kindHint.gap":"Code changed and the turn is ending without a check","settings.kindHint.loop":"The same check keeps failing with new arguments, or across turns","settings.kindHint.conflict":"Another session is editing the same file","settings.kindHint.regress":"A check that passed in another session fails here","settings.kindHint.relay":"Context is near Strata's fold line; ask for a hand-off","settings.kindHint.recon":"Checks passed at the end of a turn; ask to tick the checklist","settings.loopThreshold":"Going in circles: failures before it counts","settings.maxRepeats":"Reminders per problem, at most","settings.times":"{n} times","settings.timesOne":"{n} time","settings.backToPreset":"Back to the \"{level}\" preset","settings.otherSessionAction":"When another session has a problem","settings.other.board":"Board only","settings.other.send":"Send to that session","settings.other.spawn":"Start a new session","settings.defaultSuffix":" (default)","settings.otherDesc.board":"Leaves that session alone; it is only marked on the board and in the reminder log.","settings.otherDesc.send":"Queued for that session and delivered with its next turn; only Active wakes an idle session.","settings.otherDesc.spawn":"Opens a new session that takes over with the problem and a hand-off.","settings.otherScope":"All three apply only to active sessions in this window; other sessions are only marked on the board.","settings.card.board":"Board","settings.awaySummary":"Show a summary when you come back","settings.checklist":"Checklist","settings.checklistRow":"{project} · {file} › {section}","settings.checklistRowFile":"{project} · {file}","settings.checklistClear":"Clear","settings.checklistHint":"Checklists only count checkboxes (- [ ] / - [x]) and are looked up in the project root and docs/ in this order: your choice → MAINTENANCE.md → PROGRESS.md → SPEC.md.","settings.checklistRestoreHints":"Restore all checklist hints","settings.checklistHintsRestored":"Checklist hints restored","settings.checklistFailed":"That did not work; try again later","sidebar.view.current":"This project","sidebar.view.all":"All","sidebar.view.label":"View","sidebar.updated":"Updated {time}","sidebar.updatedFailed":"Refresh failed","sidebar.refresh":"Refresh","sidebar.time.justNow":"just now","sidebar.time.minutesAgo":"{n} min ago","sidebar.state.error":"Error","sidebar.state.approval":"Needs approval","sidebar.state.question":"Needs answer","sidebar.state.failing":"Failing","sidebar.state.interrupted":"Stopped","sidebar.state.running":"Running","sidebar.state.done":"Done","sidebar.state.idle":"Idle","sidebar.line2.approval":"Needs approval: {text}","sidebar.line2.question":"Needs answer: {text}","sidebar.line2.questionBare":"Waiting for an answer","sidebar.line2.error":"Error: {text}","sidebar.line2.interrupted":"Last run did not finish","sidebar.line2.milestone":"Phase: {text}","sidebar.goal.placeholder":"Set a goal","sidebar.goal.edit":"Edit goal","sidebar.goal.inputLabel":"Project goal","sidebar.goal.criteria":"Acceptance criteria","sidebar.goal.criteriaToggle":"Show acceptance criteria","sidebar.goal.criteriaHint":"One per line, up to 10","sidebar.goal.criteriaEmpty":"No acceptance criteria yet","sidebar.goal.save":"Save","sidebar.goal.saving":"Saving…","sidebar.goal.cancel":"Cancel","sidebar.goal.clear":"Clear goal","sidebar.goal.saveFailed":"Could not save: {message}","sidebar.goal.conflict":"Changed in another window. Refresh and try again","sidebar.section.attention":"Needs attention ({n})","sidebar.section.sessions":"Sessions ({n})","sidebar.section.running":"Running ({n})","sidebar.section.recentDone":"Recently done ({n})","sidebar.section.background":"Project background ({n})","sidebar.background.source":"From DSH-Mem0","sidebar.showEarlier.one":"Show {n} earlier session","sidebar.showEarlier.other":"Show {n} earlier sessions","sidebar.empty.all":"Nothing running","sidebar.empty.current":"No sessions in this project yet","sidebar.empty.noProject":"Nothing to show for this session yet","sidebar.ratio.title":"Context {n}% (read {time})","sidebar.ratio.titleNoTime":"Context {n}%","sidebar.more":"More actions","sidebar.menu.open":"Open session","sidebar.menu.saveMemory":"Save to memory","sidebar.menu.savedMemory":"Saved","sidebar.detail.loading":"Loading…","sidebar.detail.failed":"Could not load details","sidebar.detail.retry":"Retry","sidebar.detail.checks":"Checks","sidebar.detail.viewOutput":"View output","sidebar.detail.outputLoading":"Reading output…","sidebar.detail.outputUnavailable":"Output is no longer available","sidebar.detail.outputTruncated":"Long output, showing the first 64 KiB","sidebar.detail.copy":"Copy","sidebar.detail.copied":"Copied","sidebar.detail.collapse":"Hide","sidebar.detail.changes.one":"{n} file changed +{added} −{removed}","sidebar.detail.changes.other":"{n} files changed +{added} −{removed}","sidebar.detail.todo":"To-dos","sidebar.detail.todo.completed":"Done","sidebar.detail.todo.inProgress":"In progress","sidebar.detail.todo.pending":"Not started","sidebar.detail.folds":"Phases","sidebar.detail.empty":"No more details yet","sidebar.action.open":"Open session","sidebar.action.fix":"Fix in new session","sidebar.action.dispatch":"Send to this session…","sidebar.action.dispatchPlaceholder":"Describe the task in one line","sidebar.action.dispatchSend":"Send","sidebar.action.dispatchCancel":"Cancel","sidebar.action.working":"Sending…","sidebar.action.failed":"Not sent: {message}","sidebar.nav.archived":"This session is archived and cannot be opened","sidebar.nav.missing":"This session was deleted or is unavailable","sidebar.nav.failed":"Could not open this session","sidebar.project.unassigned":"No project","sidebar.error.generic":"Try again later","session.untitled":"Session {id}","remind.kind.stale":"Stale check","remind.kind.gap":"Missing check","remind.kind.loop":"Going in circles","remind.kind.conflict":"Possible conflict","remind.kind.regress":"Possible regression","remind.kind.relay":"Hand-off","remind.kind.recon":"Checklist","remind.rowPrefix":"Slate · ","remind.escalated":"Reminder unanswered","remind.off":"Reminders are off","remind.takenOverBy":"Taken over by \"{title}\"","remind.delivery.queued":"Queued","remind.delivery.delivered":"Delivered","remind.delivery.board":"Board only","remind.delivery.sent":"Sent to \"{title}\"","remind.delivery.spawned":"New session \"{title}\"","remind.delivery.expired":"No longer applies","remind.response.pending":"Waiting","remind.response.none":"No response","remind.response.escalated":"No response ({n}×) → passed to you","remind.response.rerun-pass":"Rerun, passed ✓","remind.response.rerun-fail":"Rerun, failed","remind.response.check-pass":"Checked, passed ✓","remind.response.check-fail":"Checked, failed","remind.response.fixed":"Fixed, passed ✓","remind.response.stopped":"Stopped","remind.response.handoff":"Hand-off written ✓","remind.response.ticked":"Ticked ✓","remind.response.lapsed":"No longer applies","remind.envOverride":"Overridden by the DSH_SLATE_REMINDERS environment variable"};
       const DICTIONARIES = { zh, en };
 
       /**
@@ -2212,7 +2212,7 @@ function SlateSidebar(props) {
   );
 }
     const SLATE_M4 = (() => {
-      const DOCK_CSS = "/* DSH-Slate Composer Dock (SPEC §4.8), S1 glyph (§4.10) and settings page (§4.9).\n   Host tokens only. The two ice-blue values appear only in `.slate-glyph.is-success`\n   (gate X5 / X10). Theme selector follows DSH-Mem0: body[data-ds-dark-theme]. */\n\n.slate-dock-wrap { position: relative; display: inline-flex; max-width: 100%; }\n.slate-dock { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; line-height: 1.5; padding: 0 2px; cursor: pointer; white-space: nowrap; max-width: 100%; }\n.slate-dock:hover { color: var(--dsw-alias-label-secondary); }\n.slate-dock:focus-visible { outline: 1px solid var(--dsw-alias-border-l3); outline-offset: 1px; border-radius: 4px; }\n.slate-glyph { width: 18px; height: 18px; flex: none; color: currentColor; overflow: visible; transition: color .25s ease, filter .25s ease; }\nbody[data-ds-dark-theme] .slate-glyph.is-success { color: #7dd3fc; filter: drop-shadow(0 0 2px color-mix(in srgb, #7dd3fc 65%, transparent)); }\nbody:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; }\n.slate-glyph.is-success { animation: slate-flash 1.2s ease-out 1; }\n.slate-glyph.is-running .slate-pulse { animation: slate-pulse 2.4s ease-in-out infinite; }\n.slate-glyph.is-unavailable { color: var(--dsw-alias-label-dimmed); }\n.slate-dock-text { overflow: hidden; text-overflow: ellipsis; animation: slate-fade .25s ease; }\n@keyframes slate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }\n@keyframes slate-flash { 0% { opacity: .35; } 35% { opacity: 1; } 60% { opacity: .55; } 100% { opacity: 1; } }\n@keyframes slate-fade { from { opacity: .25; } to { opacity: 1; } }\n@media (prefers-reduced-motion: reduce) {\n  .slate-dock-text, .slate-glyph, .slate-glyph .slate-pulse, .slate-glyph.is-success, .slate-glyph.is-running .slate-pulse { animation: none; transition: none; }\n}\n.slate-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }\n\n/* Hover card: same box as .strata-dock-card, opens upwards, 8px transparent bridge. */\n.slate-dock-card { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 60; box-sizing: border-box; width: max-content; min-width: 240px; max-width: min(380px, 90vw); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 20px rgba(0, 0, 0, .14); padding: 8px 10px; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); white-space: normal; text-align: left; display: none; flex-direction: column; gap: 2px; }\n.slate-dock-card::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }\n.slate-dock-wrap:hover .slate-dock-card, .slate-dock-wrap:focus-within .slate-dock-card { display: flex; }\n.slate-dock-card-title { font-weight: 600; color: var(--dsw-alias-label-primary); }\n.slate-dock-card-lead { color: var(--dsw-alias-label-primary); margin-bottom: 2px; overflow-wrap: anywhere; }\n.slate-dock-card-line { color: var(--dsw-alias-label-secondary); }\n.slate-dock-card-recent { display: flex; flex-direction: column; gap: 1px; padding: 3px 0; margin: 2px 0; border-top: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1); }\n.slate-dock-card-attention { display: flex; flex-direction: column; gap: 1px; }\n.slate-dock-card-item { display: block; max-width: 100%; border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-dock-card-item:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }\n.slate-dock-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }\n.slate-dock-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); cursor: pointer; text-decoration: underline; }\n.slate-dock-link:hover { color: var(--dsw-alias-label-primary); }\n\n/* Tab title glyph (18px, monochrome). */\n.slate-tab-glyph { width: 18px; height: 18px; flex: none; display: block; color: currentColor; }\n\n/* ---- Settings page (§4.9.1): same layout as the Strata page, graphite only. ---- */\n.slate-page { display: flex; flex-direction: column; gap: 14px; max-width: 820px; padding: 2px 0 18px; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }\n.slate-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; }\n.slate-sub { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 12px; }\n.slate-card { border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }\n.slate-card-title { font-size: 13px; font-weight: 600; margin: 0; }\n.slate-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.slate-label { font-size: 12px; color: var(--dsw-alias-label-secondary); font-weight: 500; }\n.slate-segments { display: grid; grid-template-columns: repeat(var(--slate-segments, 3), minmax(0, 1fr)); gap: 8px; }\n.slate-segment { border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: transparent; color: var(--dsw-alias-label-secondary); padding: 7px 8px; font: inherit; font-size: 12px; cursor: pointer; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-segment:hover { background: var(--dsw-alias-bg-layer-2); }\n.slate-segment[data-active=\"true\"] { border-color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-weight: 600; }\n.slate-segment:disabled { opacity: .5; cursor: default; }\n.slate-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); margin: 0; }\n.slate-toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }\n.slate-toggle-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }\n.slate-toggle-label { font-size: 12px; font-weight: 500; }\n.slate-toggle { position: relative; flex: 0 0 auto; width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-3); padding: 0; cursor: pointer; }\n.slate-toggle span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); transition: left .12s; }\n.slate-toggle[data-on=\"true\"] { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }\n.slate-toggle[data-on=\"true\"] span { left: 16px; background: var(--dsw-alias-bg-layer-1); }\n.slate-toggle:disabled { opacity: .5; cursor: default; }\n@media (prefers-reduced-motion: reduce) { .slate-toggle span { transition: none; } }\n.slate-legacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.slate-legacy-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.slate-primary, .slate-secondary { border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }\n.slate-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); }\n.slate-secondary { background: transparent; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l2); }\n.slate-primary:disabled, .slate-secondary:disabled { opacity: .5; cursor: default; }\n.slate-ok { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.slate-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; margin: 0; }\n";
+      const DOCK_CSS = "/* DSH-Slate Composer Dock (SPEC §4.8), S1 glyph (§4.10) and settings page (§4.9).\n   Host tokens only. The two ice-blue values appear only in `.slate-glyph.is-success`\n   (gate X5 / X10). Theme selector follows DSH-Mem0: body[data-ds-dark-theme]. */\n\n.slate-dock-wrap { position: relative; display: inline-flex; max-width: 100%; }\n.slate-dock { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; line-height: 1.5; padding: 0 2px; cursor: pointer; white-space: nowrap; max-width: 100%; }\n.slate-dock:hover { color: var(--dsw-alias-label-secondary); }\n.slate-dock:focus-visible { outline: 1px solid var(--dsw-alias-border-l3); outline-offset: 1px; border-radius: 4px; }\n/* M10 glyph colours (§4.8.2): three family colours plus light grey, never yellow (gate X17).\n   Resting colour is the foreground (label-primary, black / white with the theme), as on the\n   Mem0 and Strata docks; the short line stays grey. Theme selector as in DSH-Mem0. */\n.slate-glyph { width: 18px; height: 18px; flex: none; overflow: visible; color: var(--dsw-alias-label-primary); transition: color .25s ease, filter .25s ease, opacity .25s ease; }\n.slate-glyph.is-error { color: var(--dsw-alias-state-error-primary); }\nbody[data-ds-dark-theme] .slate-glyph.is-success { color: #7dd3fc; filter: drop-shadow(0 0 2px color-mix(in srgb, #7dd3fc 65%, transparent)); }\nbody:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter: drop-shadow(0 0 2px color-mix(in srgb, #38bdf8 65%, transparent)); }\n.slate-glyph.is-unavailable { color: var(--dsw-alias-label-tertiary); opacity: .55; }\n/* Motion D (§4.8.3): the S1 lanes move. Running: one CSS transform inside the middle lane's clip.\n   Events run as short requestAnimationFrame loops in dock.js; idle is 0 frames. */\n.slate-glyph .slate-sweep { opacity: 0; }\n.slate-glyph.is-sweep .slate-t2 { opacity: .5; }\n.slate-glyph.is-sweep .slate-sweep { animation: slate-sweep 3.4s ease-in-out infinite; }\n@keyframes slate-sweep { 0% { transform: translateX(0); opacity: 0; } 8% { opacity: 1; } 60% { transform: translateX(19px); opacity: 1; } 66%, 100% { transform: translateX(19px); opacity: 0; } }\n/* Waiting for you: after the raise the node is a ring until every waiting session clears. */\n.slate-glyph.is-hollow:not([data-motion=\"raise\"]) .slate-pulse { fill: none; stroke: currentColor; stroke-width: 1.5px; }\n.slate-dock-text { overflow: hidden; text-overflow: ellipsis; animation: slate-fade .25s ease; }\n@keyframes slate-fade { from { opacity: .25; } to { opacity: 1; } }\n/* Reduced motion: colour only. The hollow node and the dashed lanes are static shapes and stay. */\n@media (prefers-reduced-motion: reduce) {\n  .slate-dock-text, .slate-glyph, .slate-glyph *, .slate-glyph.is-sweep .slate-sweep { animation: none; transition: none; }\n  .slate-glyph.is-sweep .slate-t2 { opacity: .72; }\n}\n.slate-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }\n\n/* Hover card: same box as .strata-dock-card, opens upwards, 8px transparent bridge. */\n.slate-dock-card { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 60; box-sizing: border-box; width: max-content; min-width: 240px; max-width: min(380px, 90vw); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 20px rgba(0, 0, 0, .14); padding: 8px 10px; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); white-space: normal; text-align: left; display: none; flex-direction: column; gap: 2px; }\n.slate-dock-card::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }\n.slate-dock-wrap:hover .slate-dock-card, .slate-dock-wrap:focus-within .slate-dock-card { display: flex; }\n.slate-dock-card-title { font-weight: 600; color: var(--dsw-alias-label-primary); }\n.slate-dock-card-lead { color: var(--dsw-alias-label-primary); margin-bottom: 2px; overflow-wrap: anywhere; }\n.slate-dock-card-line { color: var(--dsw-alias-label-secondary); }\n.slate-dock-card-recent { display: flex; flex-direction: column; gap: 1px; padding: 3px 0; margin: 2px 0; border-top: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1); }\n.slate-dock-card-attention { display: flex; flex-direction: column; gap: 1px; }\n.slate-dock-card-item { display: block; max-width: 100%; border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-dock-card-item:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }\n.slate-dock-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }\n.slate-dock-link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--dsw-alias-label-secondary); cursor: pointer; text-decoration: underline; }\n.slate-dock-link:hover { color: var(--dsw-alias-label-primary); }\n\n/* Tab title glyph (18px, monochrome). */\n.slate-tab-glyph { width: 18px; height: 18px; flex: none; display: block; color: currentColor; }\n\n/* ---- Settings page (§4.9.1): same layout as the Strata page, graphite only. ---- */\n.slate-page { display: flex; flex-direction: column; gap: 14px; max-width: 820px; padding: 2px 0 18px; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }\n.slate-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; }\n.slate-sub { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 12px; }\n.slate-card { border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }\n.slate-card-title { font-size: 13px; font-weight: 600; margin: 0; }\n.slate-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.slate-label { font-size: 12px; color: var(--dsw-alias-label-secondary); font-weight: 500; }\n.slate-segments { display: grid; grid-template-columns: repeat(var(--slate-segments, 3), minmax(0, 1fr)); gap: 8px; }\n.slate-segment { border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: transparent; color: var(--dsw-alias-label-secondary); padding: 7px 8px; font: inherit; font-size: 12px; cursor: pointer; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.slate-segment:hover { background: var(--dsw-alias-bg-layer-2); }\n.slate-segment[data-active=\"true\"] { border-color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-weight: 600; }\n.slate-segment:disabled { opacity: .5; cursor: default; }\n.slate-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); margin: 0; }\n.slate-toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }\n.slate-toggle-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }\n.slate-toggle-label { font-size: 12px; font-weight: 500; }\n.slate-toggle { position: relative; flex: 0 0 auto; width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-3); padding: 0; cursor: pointer; }\n.slate-toggle span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); transition: left .12s; }\n.slate-toggle[data-on=\"true\"] { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }\n.slate-toggle[data-on=\"true\"] span { left: 16px; background: var(--dsw-alias-bg-layer-1); }\n.slate-toggle:disabled { opacity: .5; cursor: default; }\n@media (prefers-reduced-motion: reduce) { .slate-toggle span { transition: none; } }\n.slate-legacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.slate-legacy-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.slate-primary, .slate-secondary { border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }\n.slate-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); }\n.slate-secondary { background: transparent; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l2); }\n.slate-primary:disabled, .slate-secondary:disabled { opacity: .5; cursor: default; }\n.slate-ok { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.slate-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; margin: 0; }\n\n/* ---- M10 settings: remind card, level bar (§4.9.4), custom list, board card. Host tokens only. ---- */\n.slate-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }\n.slate-level-line { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); min-height: 18px; }\n.slate-level-line b { font-weight: 600; color: var(--dsw-alias-label-primary); }\n.slate-level-base { color: var(--dsw-alias-label-tertiary); }\n.slate-text-button { align-self: flex-start; border: 0; background: transparent; padding: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary); text-decoration: underline; cursor: pointer; }\n.slate-text-button:hover { color: var(--dsw-alias-label-primary); }\n.slate-text-button:disabled { opacity: .5; cursor: default; }\n.slate-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }\n.slate-custom { display: flex; flex-direction: column; gap: 8px; }\n.slate-disclosure { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; font: inherit; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); cursor: pointer; }\n.slate-disclosure:hover { color: var(--dsw-alias-label-primary); }\n.slate-disclosure:focus-visible { outline: 2px solid var(--dsw-alias-border-l3); outline-offset: 2px; border-radius: 4px; }\n.slate-disclosure-mark { width: 0; height: 0; border-style: solid; border-width: 4px 0 4px 5px; border-color: transparent transparent transparent currentColor; transition: transform .15s ease; }\n.slate-disclosure[aria-expanded=\"true\"] .slate-disclosure-mark { transform: rotate(90deg); }\n.slate-custom-body { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); padding: 12px 14px; }\n.slate-other-line { margin-top: -2px; }\n\n/* Level bar: four stops on one rail; the walked part is label-primary. */\n.slate-steps { position: relative; padding: 4px 28px 0; user-select: none; }\n.slate-steps[aria-disabled=\"true\"] { opacity: .5; }\n.slate-steps-inner { position: relative; height: 58px; }\n.slate-steps-rail, .slate-steps-fill { position: absolute; left: 0; right: 0; top: 8px; height: 2px; border-radius: 1px; }\n.slate-steps-rail { background: var(--dsw-alias-border-l2); }\n.slate-steps-fill { background: var(--dsw-alias-label-primary); transform-origin: left center; transform: scaleX(0); }\n.slate-steps-grains { position: absolute; inset: 0; pointer-events: none; overflow: visible; }\n.slate-steps-grain { position: absolute; width: 2px; height: 2px; margin-left: -1px; border-radius: .5px; background: var(--dsw-alias-label-primary); will-change: transform, opacity; }\n.slate-step { position: absolute; top: -1px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 7px; border: 0; background: transparent; padding: 0; font: inherit; font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-tertiary); cursor: pointer; white-space: nowrap; outline: none; }\n.slate-step:disabled { cursor: default; }\n.slate-step-dot { position: relative; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--dsw-alias-bg-layer-1); border: 1.5px solid var(--dsw-alias-border-l2); transition: background .18s, border-color .18s, box-shadow .2s; }\n.slate-step-dot > span { grid-area: 1 / 1; }\n.slate-step-check { width: 3.5px; height: 6.5px; margin-top: -2px; border: solid var(--dsw-alias-bg-layer-1); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg) scale(.6); opacity: 0; transition: opacity .15s, transform .18s; }\n.slate-step-inner { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-bg-layer-1); transform: scale(0); transition: transform .2s; }\n.slate-step:not(:disabled):hover .slate-step-dot { border-color: var(--dsw-alias-border-l3); }\n.slate-step:not(:disabled):hover { color: var(--dsw-alias-label-secondary); }\n.slate-step:focus-visible .slate-step-dot { outline: 2px solid var(--dsw-alias-border-l3); outline-offset: 3px; }\n.slate-step[data-st=\"done\"] { color: var(--dsw-alias-label-secondary); }\n.slate-step[data-st=\"done\"] .slate-step-dot { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }\n.slate-step[data-st=\"done\"] .slate-step-check { opacity: 1; transform: rotate(45deg) scale(1); }\n/* Current stop: solid dot, a small hollow centre and a soft halo; no double ring. */\n.slate-step[data-st=\"current\"] { color: var(--dsw-alias-label-primary); font-weight: 600; }\n.slate-step[data-st=\"current\"] .slate-step-dot { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); box-shadow: 0 0 0 5px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent); }\n.slate-step[data-st=\"current\"] .slate-step-inner { transform: scale(1); }\n.slate-step-name { display: flex; flex-direction: column; align-items: center; }\n.slate-step-default { font-weight: 400; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-tertiary); }\n@media (prefers-reduced-motion: reduce) {\n  .slate-step-dot, .slate-step-check, .slate-step-inner, .slate-disclosure-mark { transition: none; }\n}\n";
       /**
        * Settings defaults and resolution (SPEC §4.9.2 / §4.9.3, reminders §2.11.3).
        * Zero dependencies so the Host works even when `lib/config.js` (schemastery) fails to load.
@@ -2397,6 +2397,183 @@ function SlateSidebar(props) {
         return SETTINGS_KEYS.map((key) => ({ op: 'unset', path: [key] }));
       }
       /**
+       * Settings page, new cards (SPEC §4.9.2 / §4.9.4, M10): the reminder level, the
+       * per-kind "custom" overrides, "when another session has a problem" and the
+       * board card's switch. Pure functions, no React; shared by the Client bundle
+       * (scripts/build.mjs strips the ESM syntax; src/settings.js comes first in the
+       * same scope) and `test/settings-remind.test.mjs`.
+       *
+       * Levels, kinds, presets, choices and defaults are M8's (src/settings.js), the
+       * same definitions the Host merges into `settings.remind`; this file only adds
+       * the page's display order and the draft / save logic.
+       */
+
+      /** The seven kinds in the order the "custom" list shows them (§4.9.4); REMIND_KINDS is the priority order. */
+      const REMIND_DISPLAY_KINDS = Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
+
+      /** Plain keys of the remind and board cards, with M8's defaults (§4.9.3). */
+      const REMIND_PLAIN_KEYS = Object.freeze(['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary']);
+      const REMIND_DEFAULTS = Object.freeze(Object.fromEntries(REMIND_PLAIN_KEYS.map((key) => [key, DEFAULT_SETTINGS[key]])));
+
+      function unwrap(raw) {
+        let value = raw;
+        try {
+          value = raw && typeof raw.get === 'function' ? raw.get() : raw;
+        } catch {
+          value = null;
+        }
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      }
+
+      /** The preset of a level as `{ types: {kind: bool}, loopThreshold, maxRepeats }`. */
+      function remindPreset(level) {
+        const preset = REMIND_PRESETS[level] || REMIND_PRESETS[REMIND_DEFAULTS.remindLevel];
+        return {
+          types: Object.fromEntries(REMIND_DISPLAY_KINDS.map((kind) => [kind, preset.types[kind] === true])),
+          loopThreshold: preset.loopThreshold,
+          maxRepeats: preset.maxRepeats,
+        };
+      }
+
+      /**
+       * Read the form row into a draft. Overrides keep only values that differ from
+       * the preset of the stored level ("not set = follow the level", §4.9.2).
+       * @returns {{ remindEnabled: boolean, remindLevel: string, otherSessionAction: string, awaySummary: boolean,
+       *             overrides: { types: Record<string, boolean>, loopThreshold?: number, maxRepeats?: number } }}
+       */
+      function resolveRemindDraft(raw) {
+        const input = unwrap(raw);
+        const pick = (key, ok) => (ok(input[key]) ? input[key] : REMIND_DEFAULTS[key]);
+        const draft = {
+          remindEnabled: pick('remindEnabled', (v) => typeof v === 'boolean'),
+          remindLevel: pick('remindLevel', (v) => REMIND_LEVELS.includes(v)),
+          otherSessionAction: pick('otherSessionAction', (v) => OTHER_SESSION_ACTIONS.includes(v)),
+          awaySummary: pick('awaySummary', (v) => typeof v === 'boolean'),
+          overrides: { types: {} },
+        };
+        const types = input.remindTypes && typeof input.remindTypes === 'object' && !Array.isArray(input.remindTypes) ? input.remindTypes : {};
+        for (const kind of REMIND_DISPLAY_KINDS) if (typeof types[kind] === 'boolean') draft.overrides.types[kind] = types[kind];
+        if (REMIND_LOOP_THRESHOLD_CHOICES.includes(input.remindLoopThreshold)) draft.overrides.loopThreshold = input.remindLoopThreshold;
+        if (REMIND_MAX_REPEATS_CHOICES.includes(input.remindMaxRepeats)) draft.overrides.maxRepeats = input.remindMaxRepeats;
+        return normalizeRemindDraft(draft);
+      }
+
+      /** Drop overrides equal to the preset of the draft's level, so a match goes back to the level. */
+      function normalizeRemindDraft(draft) {
+        const preset = remindPreset(draft.remindLevel);
+        const types = {};
+        for (const kind of REMIND_DISPLAY_KINDS) {
+          const value = draft.overrides?.types?.[kind];
+          if (typeof value === 'boolean' && value !== preset.types[kind]) types[kind] = value;
+        }
+        const overrides = { types };
+        if (draft.overrides?.loopThreshold != null && draft.overrides.loopThreshold !== preset.loopThreshold) overrides.loopThreshold = draft.overrides.loopThreshold;
+        if (draft.overrides?.maxRepeats != null && draft.overrides.maxRepeats !== preset.maxRepeats) overrides.maxRepeats = draft.overrides.maxRepeats;
+        return { ...draft, overrides };
+      }
+
+      /** True when any override is left (the level line says "Custom (from {level})"). */
+      function remindIsCustom(draft) {
+        const o = draft?.overrides || {};
+        return Object.keys(o.types || {}).length > 0 || o.loopThreshold != null || o.maxRepeats != null;
+      }
+
+      /** What the page shows: preset merged with overrides. */
+      function remindEffective(draft) {
+        const preset = remindPreset(draft.remindLevel);
+        const o = draft.overrides || {};
+        return {
+          types: Object.fromEntries(REMIND_DISPLAY_KINDS.map((kind) => [kind, typeof o.types?.[kind] === 'boolean' ? o.types[kind] : preset.types[kind]])),
+          loopThreshold: o.loopThreshold ?? preset.loopThreshold,
+          maxRepeats: o.maxRepeats ?? preset.maxRepeats,
+        };
+      }
+
+      /** Flip one kind / pick a threshold; the result is normalised against the level. */
+      function remindSetType(draft, kind, on) {
+        return normalizeRemindDraft({ ...draft, overrides: { ...draft.overrides, types: { ...draft.overrides.types, [kind]: on } } });
+      }
+      function remindSetNumber(draft, key, value) {
+        return normalizeRemindDraft({ ...draft, overrides: { ...draft.overrides, [key]: value } });
+      }
+      /**
+       * Picking a level starts from that level's preset (overrides cleared), as in the
+       * approved board prototype; "Back to the {level} preset" does the same.
+       */
+      function remindSetLevel(draft, level) {
+        return { ...draft, remindLevel: level, overrides: { types: {} } };
+      }
+
+      /** Kinds to list (relay only with Strata's v2 fold lines, §2.11.3). */
+      function remindVisibleKinds(hasRelay) {
+        return REMIND_DISPLAY_KINDS.filter((kind) => kind !== 'relay' || hasRelay);
+      }
+
+      /**
+       * The one-line description under the level bar (§4.9.4).
+       * @returns {{ name: string, base: string, body: string }} the name is shown bold
+       */
+      function remindLevelLine(t, draft, { hasRelay = false } = {}) {
+        const levelName = t(`settings.level.${draft.remindLevel}`);
+        if (remindIsCustom(draft) && draft.remindLevel !== 'off') {
+          const eff = remindEffective(draft);
+          const on = remindVisibleKinds(hasRelay).filter((kind) => eff.types[kind]);
+          const types = on.length ? on.map((kind) => t(`settings.kindList.${kind}`)).join(t('settings.typesJoin')) : t('settings.levelDesc.customNone');
+          return {
+            name: t('settings.levelDesc.custom'),
+            base: t('settings.levelDesc.customBase', { level: levelName }),
+            body: t('settings.levelDesc.customBody', { types, n: eff.loopThreshold, m: eff.maxRepeats }),
+          };
+        }
+        const key = draft.remindLevel === 'standard' && !hasRelay ? 'settings.levelDesc.standardNoRelay' : `settings.levelDesc.${draft.remindLevel}`;
+        return { name: levelName, base: '', body: t(key) };
+      }
+
+      /**
+       * Config-form ops that turn `initial` into `draft` (Strata semantics): plain keys
+       * equal to their default are `unset`; overrides equal to the level's preset are
+       * `unset` (they are already dropped by normalisation); anything else is `set`.
+       * Kinds are written one by one under `remindTypes`.
+       */
+      function remindSaveOps(draft, initial) {
+        const ops = [];
+        for (const key of REMIND_PLAIN_KEYS) {
+          if (draft[key] === initial[key]) continue;
+          ops.push(draft[key] === REMIND_DEFAULTS[key] ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: draft[key] });
+        }
+        const a = normalizeRemindDraft(draft).overrides;
+        const b = initial.overrides || { types: {} };
+        for (const kind of REMIND_DISPLAY_KINDS) {
+          const next = a.types[kind];
+          const before = b.types?.[kind];
+          if (next === before) continue;
+          ops.push(next === undefined ? { op: 'unset', path: ['remindTypes', kind] } : { op: 'set', path: ['remindTypes', kind], value: next });
+        }
+        for (const [field, key] of [['loopThreshold', 'remindLoopThreshold'], ['maxRepeats', 'remindMaxRepeats']]) {
+          if (a[field] === b[field]) continue;
+          ops.push(a[field] === undefined ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: a[field] });
+        }
+        return ops;
+      }
+
+      /** "Restore defaults": every key this module owns unset. */
+      function remindResetOps() {
+        return [...REMIND_PLAIN_KEYS, 'remindTypes', 'remindLoopThreshold', 'remindMaxRepeats'].map((key) => ({ op: 'unset', path: [key] }));
+      }
+      function remindDefaultDraft() {
+        return { ...REMIND_DEFAULTS, overrides: { types: {} } };
+      }
+
+      /**
+       * The level the Host actually uses when `DSH_SLATE_REMINDERS` overrides it
+       * (`settings.remind.envOverride` in the snapshot, §2.11.3), or null. (M8's
+       * `remindEnvOverride(env)` in src/settings.js reads the variable on the Host.)
+       */
+      function remindSnapshotEnvLevel(snapshotSettings) {
+        const value = snapshotSettings?.remind?.envOverride;
+        return REMIND_LEVELS.includes(value) ? value : null;
+      }
+      /**
        * Composer Dock model (SPEC §4.8): pure functions, no React, no DOM.
        *
        * Shared by the Client bundle (scripts/build.mjs concatenates this file with its
@@ -2423,10 +2600,20 @@ function SlateSidebar(props) {
       const DOCK_SHORT_MAX_ZH = 12;
       const DOCK_SHORT_MAX_EN = 16;
       const DOCK_ATTENTION_STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted']);
-      /** Short-line priority (§4.8 table). */
-      const DOCK_SHORT_ORDER = Object.freeze([...DOCK_ATTENTION_STATES, 'running']);
-      /** State priority (§2.7.1); lower is more important. */
-      const DOCK_RANK = Object.freeze({ error: 1, approval: 2, question: 3, failing: 4, interrupted: 5, running: 6, done: 7, idle: 8 });
+      /**
+       * M10 (§4.8.1): a session with the escalation mark (`escalated: true`, set by the
+       * reminder engine) and no attention state of its own counts as "unanswered".
+       * A session with both counts by its state only.
+       */
+      const DOCK_ALERT_KINDS = Object.freeze([...DOCK_ATTENTION_STATES, 'unanswered']);
+      /** Red kinds (§4.8.2): the glyph stays red while any of these is present. */
+      const DOCK_RED_KINDS = Object.freeze(['error', 'failing']);
+      /** "Waiting for you" kinds (§4.8.3): no colour change, a raise and a hollow node. */
+      const DOCK_WAITING_KINDS = Object.freeze(['approval', 'question', 'interrupted', 'unanswered']);
+      /** Short-line priority (§4.8.1 table): "unanswered" after interrupted, before running. */
+      const DOCK_SHORT_ORDER = Object.freeze([...DOCK_ATTENTION_STATES, 'unanswered', 'running']);
+      /** State priority (§2.7.1, plus "unanswered" from §4.8.1); lower is more important. */
+      const DOCK_RANK = Object.freeze({ error: 1, approval: 2, question: 3, failing: 4, interrupted: 5, unanswered: 6, running: 7, done: 8, idle: 9 });
 
       const PREFIX_RE = /^Slate\s·\s/;
       const CJK_RE = /[　-鿿＀-￯]/;
@@ -2490,15 +2677,30 @@ function SlateSidebar(props) {
         }
         return out;
       }
+
+      /**
+       * What the dock calls a session: its state when that needs you, `unanswered` when
+       * only the escalation mark does (§4.8.1), otherwise its state.
+       */
+      function dockKind(session) {
+        const state = session?.state;
+        if (DOCK_ATTENTION_STATES.includes(state)) return state;
+        if (session?.escalated === true) return 'unanswered';
+        return state;
+      }
       function dockCounts(sessions) {
-        const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, running: 0, done: 0, idle: 0 };
+        const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, unanswered: 0, running: 0, done: 0, idle: 0 };
         for (const session of sessions || []) {
           if (Object.prototype.hasOwnProperty.call(counts, session?.state)) counts[session.state] += 1;
+          // The mark adds a count only where the state does not already need you (no double count).
+          if (dockKind(session) === 'unanswered') counts.unanswered += 1;
         }
         return counts;
       }
+
+      /** Sessions that need you: attention states plus "unanswered". */
       function dockAttentionTotal(counts) {
-        return DOCK_ATTENTION_STATES.reduce((sum, state) => sum + (counts?.[state] || 0), 0);
+        return DOCK_ALERT_KINDS.reduce((sum, kind) => sum + (counts?.[kind] || 0), 0);
       }
 
       /**
@@ -2517,9 +2719,9 @@ function SlateSidebar(props) {
         return { kind: 'ready', text: t('dock.short.ready') };
       }
 
-      /** One session's full sentence (`Slate · <title> …`). */
-      function dockSessionSentence(t, session) {
-        return t(`dock.full.${session.state}`, { title: dockTruncateTitle(dockSessionTitle(t, session)) });
+      /** One session's full sentence (`Slate · <title> …`); `kind` defaults to the session's dock kind. */
+      function dockSessionSentence(t, session, kind = dockKind(session)) {
+        return t(`dock.full.${kind}`, { title: dockTruncateTitle(dockSessionTitle(t, session)) });
       }
 
       /** The Host sends `title: ''` when it knows none; show `会话 <short id>` / `Session <short id>`. */
@@ -2543,7 +2745,7 @@ function SlateSidebar(props) {
         const attention = dockAttentionTotal(counts);
         if (attention >= 2) return t('dock.full.multi', { n: attention });
         if (attention === 1) {
-          const session = others.find((item) => DOCK_ATTENTION_STATES.includes(item.state));
+          const session = others.find((item) => DOCK_ALERT_KINDS.includes(dockKind(item)));
           if (session) return dockSessionSentence(t, session);
         }
         const running = counts?.running || 0;
@@ -2556,42 +2758,81 @@ function SlateSidebar(props) {
        *
        * - A dwell fires when an attention category's count goes up (which covers a
        *   higher-priority category appearing) or a non-current session goes
-       *   `running → done`.
+       *   `running → done`. M10: "unanswered" (the escalation mark) is a category too.
        * - Counts going down or states clearing update the short line silently.
        * - The first snapshot only records where we are. An event first seen more than
        *   DOCK_FRESH_MS after it happened (reconnect / reload) is recorded silently.
        * - The ice-blue flash needs a live `running → done` that is fresh.
+       * - M10 (§4.8.3): `motion` names the one event animation to play, or null.
        *
-       * @returns {{ memo: object, notices: object[], trigger: object | null, flash: boolean }}
+       * @returns {{ memo: object, notices: object[], trigger: object | null, flash: boolean, cleared: boolean, motion: string | null }}
        */
       function dockObserve(memo, snapshot, { t, currentSessionId = null, now = Date.now() } = {}) {
         const others = dockOthers(snapshot, currentSessionId);
         const counts = dockCounts(others);
         const states = new Map(others.map((session) => [session.id, session.state]));
-        const next = { states, counts };
-        if (!memo) return { memo: next, notices: [], trigger: null, flash: false };
+        const kinds = new Map(others.map((session) => [session.id, dockKind(session)]));
+        const next = { states, kinds, counts };
+        if (!memo) return { memo: next, notices: [], trigger: null, flash: false, cleared: false, motion: null };
 
         const notices = [];
         let flash = false;
         for (const session of others) {
-          const before = memo.states.get(session.id);
-          if (before === session.state) continue;
-          const at = dockStateTime(session) || now;
+          const kind = kinds.get(session.id);
+          const beforeKind = memo.kinds ? memo.kinds.get(session.id) : memo.states.get(session.id);
+          const beforeState = memo.states.get(session.id);
+          if (beforeKind === kind && beforeState === session.state) continue;
+          const at = dockEventTime(session, kind, now);
           const fresh = now - at <= DOCK_FRESH_MS;
           if (!fresh) continue;
-          if (DOCK_ATTENTION_STATES.includes(session.state)) {
-            if ((counts[session.state] || 0) <= (memo.counts[session.state] || 0)) continue;
+          if (DOCK_ALERT_KINDS.includes(kind)) {
+            if (beforeKind === kind) continue;
+            if ((counts[kind] || 0) <= (memo.counts[kind] || 0)) continue;
           } else if (session.state === 'done') {
-            if (before !== 'running') continue;
+            if (beforeState !== 'running') continue;
             if (session.live === true) flash = true;
           } else {
             continue;
           }
-          const text = dockSessionSentence(t, session);
-          notices.push({ kind: session.state, rank: DOCK_RANK[session.state], at, sessionId: session.id, text, entry: dockStripPrefix(text) });
+          const text = dockSessionSentence(t, session, kind);
+          notices.push({ kind, rank: DOCK_RANK[kind], at, sessionId: session.id, text, entry: dockStripPrefix(text) });
         }
         notices.sort((a, b) => a.rank - b.rank || b.at - a.at);
-        return { memo: next, notices, trigger: dockTrigger(t, notices), flash };
+        const cleared = dockCleared(memo, next, others, now);
+        return { memo: next, notices, trigger: dockTrigger(t, notices), flash, cleared, motion: dockMotionEvent({ notices, flash, cleared }) };
+      }
+
+      /**
+       * When the change behind `kind` happened. The escalation mark carries no time of
+       * its own in the snapshot (§5.3); `escalatedAt` is used when the Host sends one,
+       * otherwise a live change of the mark counts as fresh.
+       */
+      function dockEventTime(session, kind, now) {
+        if (kind === 'unanswered') return session.escalatedAt ? toTime(session.escalatedAt) || now : now;
+        return dockStateTime(session) || now;
+      }
+
+      /**
+       * "Cleared" (§4.8.3): some category that needs you dropped to 0, and at least one
+       * of the sessions that left it did so recently (or left the list). Changes found
+       * late by a reconcile pass or after a reconnect do not animate.
+       */
+      function dockCleared(memo, next, others, now) {
+        const byId = new Map(others.map((session) => [session.id, session]));
+        const beforeKinds = memo.kinds || memo.states;
+        for (const kind of DOCK_ALERT_KINDS) {
+          if (!(memo.counts[kind] > 0) || (next.counts[kind] || 0) !== 0) continue;
+          for (const [id, before] of beforeKinds) {
+            if (before !== kind) continue;
+            const session = byId.get(id);
+            // Gone from the list (archived) while the dock was watching.
+            if (!session) return true;
+            // The mark was lifted while the state stayed put: a live change (no time on the mark).
+            if (kind === 'unanswered' && session.state === memo.states.get(id)) return true;
+            if (now - (dockStateTime(session) || now) <= DOCK_FRESH_MS) return true;
+          }
+        }
+        return false;
       }
 
       /**
@@ -2600,7 +2841,7 @@ function SlateSidebar(props) {
        */
       function dockTrigger(t, notices) {
         if (!notices?.length) return null;
-        const attention = notices.filter((notice) => DOCK_ATTENTION_STATES.includes(notice.kind));
+        const attention = notices.filter((notice) => DOCK_ALERT_KINDS.includes(notice.kind));
         if (attention.length >= 2) {
           const text = t('dock.full.multi', { n: attention.length });
           return {
@@ -2620,8 +2861,11 @@ function SlateSidebar(props) {
       /** A trigger still describes the world while every member session keeps its state. */
       function dockTriggerValid(trigger, others) {
         if (!trigger) return false;
-        const byId = new Map((others || []).map((session) => [session.id, session.state]));
-        return (trigger.members || []).every((member) => byId.get(member.sessionId) === member.kind);
+        const byId = new Map((others || []).map((session) => [session.id, session]));
+        return (trigger.members || []).every((member) => {
+          const session = byId.get(member.sessionId);
+          return !!session && (session.state === member.kind || dockKind(session) === member.kind);
+        });
       }
 
       /** Newest first, at most DOCK_RECENT_MAX; a replaced notice stays in the list (Strata `pushRecent`). */
@@ -2650,11 +2894,14 @@ function SlateSidebar(props) {
 
       /**
        * A new trigger while a notice is on show: keep the more important of the two
-       * (ties go to the new one) and start the 8 s again.
+       * (ties go to the new one) and start the 8 s again. With `others` (the sessions
+       * the dock counts), a notice on show that no longer describes them (its session
+       * moved on, e.g. error → approval) gives way, so the new notice is not lost.
        */
-      function dockNextDwell(current, trigger, now, paused = false) {
+      function dockNextDwell(current, trigger, now, paused = false, others = null) {
         if (!trigger) return current;
-        const keep = dockDwellActive(current, now) && current.notice.rank < trigger.rank ? current.notice : trigger;
+        const stillTrue = !others || dockTriggerValid(current?.notice, others);
+        const keep = dockDwellActive(current, now) && stillTrue && current.notice.rank < trigger.rank ? current.notice : trigger;
         return dockStartDwell(keep, now, paused);
       }
 
@@ -2678,8 +2925,9 @@ function SlateSidebar(props) {
         const full = details ? liveTrigger?.text || summary : liveDwell?.notice.text || summary;
         const label = details ? full : liveDwell ? liveDwell.notice.text : short.text;
         const attention = others
-          .filter((session) => DOCK_ATTENTION_STATES.includes(session.state))
-          .sort((a, b) => DOCK_RANK[a.state] - DOCK_RANK[b.state] || dockStateTime(b) - dockStateTime(a));
+          .filter((session) => DOCK_ALERT_KINDS.includes(dockKind(session)))
+          .sort((a, b) => DOCK_RANK[dockKind(a)] - DOCK_RANK[dockKind(b)] || dockStateTime(b) - dockStateTime(a));
+        const look = dockAppearance({ counts, unavailable, success: !unavailable && now < flashUntil });
         const projects = new Map((Array.isArray(snapshot?.projects) ? snapshot.projects : []).map((project) => [project.projectId, project.kind === 'unassigned' ? t('sidebar.project.unassigned') : project.name]));
         return {
           hidden,
@@ -2691,14 +2939,131 @@ function SlateSidebar(props) {
           dwelling: !details && Boolean(liveDwell),
           success: !unavailable && now < flashUntil,
           running: !unavailable && counts.running > 0,
+          tone: look.tone,
+          hollow: look.hollow,
+          sweep: look.sweep,
           counts,
           attentionRows: attention.slice(0, DOCK_ATTENTION_ROWS).map((session) => ({
             sessionId: session.id,
-            state: session.state,
-            text: [t(`dock.state.${session.state}`), projects.get(session.projectId) || '', dockSessionTitle(t, session)].filter(Boolean).join(' · '),
+            state: dockKind(session),
+            text: [t(`dock.state.${dockKind(session)}`), projects.get(session.projectId) || '', dockSessionTitle(t, session)].filter(Boolean).join(' · '),
           })),
           summaryLine: t('dock.card.summary', { running: counts.running, done: counts.done }),
         };
+      }
+
+      // ---------------------------------------------------------------------------
+      // M10: colour and motion D, "the lanes themselves move" (SPEC §4.8.2 / §4.8.3).
+      // Pure parts only: which event plays, the resting look, and the geometry of each
+      // frame. src/dock.js drives the frames with a short requestAnimationFrame loop
+      // that runs only while an event plays (idle: 0 frames).
+
+      /** Event durations in ms (§4.8.3). `clear` = three 420 ms lanes, 90 ms apart. */
+      const DOCK_MOTION_MS = Object.freeze({ bump: 540, raise: 1500, extend: 620, retract: 520, clear: 600 });
+      /** Lane stagger and per-lane duration for `clear`. */
+      const DOCK_CLEAR_STAGGER_MS = 90;
+      const DOCK_CLEAR_LANE_MS = 420;
+      /** Running sweep loop (CSS only), seconds. */
+      const DOCK_SWEEP_S = 3.4;
+
+      /**
+       * One event per observation, by priority 报错 > 等你处理 > 完成 > 已清除 (rule 6).
+       * Notices only exist for fresh, live changes, so reconcile passes, reconnects and
+       * the first snapshot never animate (rule 5).
+       */
+      function dockMotionEvent({ notices = [], flash = false, cleared = false } = {}) {
+        if (notices.some((notice) => DOCK_RED_KINDS.includes(notice.kind))) return 'bump';
+        if (notices.some((notice) => DOCK_WAITING_KINDS.includes(notice.kind))) return 'raise';
+        if (flash) return 'extend';
+        if (cleared) return 'clear';
+        return null;
+      }
+
+      /**
+       * The resting look (§4.8.2 / §4.8.3):
+       * - tone: `unavailable` (light grey, dashed lanes) > `error` (red while error /
+       *   failing is present) > `success` (ice blue until flashUntil) > `fg`. Red wins
+       *   over ice blue without clearing the flash, so blue comes back if red clears in time.
+       * - hollow: a waiting kind is present (the node is a ring until all of them clear).
+       * - sweep: running sessions and nothing red or waiting.
+       */
+      function dockAppearance({ counts, unavailable = false, success = false } = {}) {
+        if (unavailable) return { tone: 'unavailable', hollow: false, sweep: false };
+        const red = DOCK_RED_KINDS.some((kind) => (counts?.[kind] || 0) > 0);
+        const waiting = DOCK_WAITING_KINDS.some((kind) => (counts?.[kind] || 0) > 0);
+        return {
+          tone: red ? 'error' : success ? 'success' : 'fg',
+          hollow: waiting,
+          sweep: !red && !waiting && (counts?.running || 0) > 0,
+        };
+      }
+
+      /**
+       * Resting geometry in viewBox units. `merged` is the ice-blue "done" shape: the
+       * middle lane reaches the node (14 → 21.9) and the node is gone (r 1.6, opacity 0).
+       */
+      function dockRestGeometry({ merged = false } = {}) {
+        return { t1w: 22, t2w: merged ? 21.9 : 14, t3w: 18, r: merged ? 1.6 : 2.4, nodeOpacity: merged ? 0 : 1, nodeDx: 0, nodeDy: 0 };
+      }
+      const dockEase = Object.freeze({
+        in: (t) => t * t * t,
+        out: (t) => 1 - Math.pow(1 - t, 3),
+        inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+        outBack: (t) => {
+          const c = 1.7;
+          return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
+        },
+      });
+
+      const clamp01 = (value) => (value < 0 ? 0 : value > 1 ? 1 : value);
+      /** One hit: 40 % in (ease-in), 60 % back (ease-out). */
+      const hit = (u) => (u <= 0 || u >= 1 ? 0 : u < 0.4 ? dockEase.in(u / 0.4) : 1 - dockEase.out((u - 0.4) / 0.6));
+
+      /**
+       * Geometry of one frame, `elapsed` ms into event `kind`, around the resting
+       * geometry `rest`. At or past the end it is exactly `rest`.
+       * @param {'bump'|'raise'|'extend'|'retract'|'clear'} kind
+       * @param {{ pop?: boolean }} [opts] clear: the node pops 0.7 → 1 (the resting look changed)
+       */
+      function dockMotionFrame(kind, elapsed, rest, { pop = false } = {}) {
+        const duration = DOCK_MOTION_MS[kind];
+        if (!duration || elapsed >= duration) return { ...rest };
+        const t = clamp01(elapsed / duration);
+        const f = { ...rest };
+        if (kind === 'bump') {
+          // Two knocks to the left: -3, then -1.8 (0.6x). At the bottom of a knock (> 75 %)
+          // the middle lane is pushed 14 → 12.8 and springs back.
+          const o = t < 0.5 ? hit(t / 0.5) : 0.6 * hit((t - 0.5) / 0.5);
+          f.nodeDx = -3 * o;
+          f.t2w = rest.t2w - 1.2 * Math.max(0, (o - 0.75) / 0.25);
+        } else if (kind === 'raise') {
+          // Up 3.4 in 35 % (ease-out), hold 25 %, down in 40 % (ease-in-out).
+          const y = t < 0.35 ? dockEase.out(t / 0.35) : t < 0.6 ? 1 : 1 - dockEase.inOut((t - 0.6) / 0.4);
+          f.nodeDy = -3.4 * y;
+        } else if (kind === 'extend') {
+          const e = dockEase.inOut(t);
+          const k = Math.max(0, (e - 0.55) / 0.45);
+          f.t2w = 14 + 7.9 * e;
+          f.r = 2.4 - 0.8 * k;
+          f.nodeOpacity = 1 - k;
+        } else if (kind === 'retract') {
+          const e = dockEase.inOut(t);
+          const k = Math.max(0, (t - 0.35) / 0.65);
+          f.t2w = 21.9 - 7.9 * e;
+          f.r = 1.6 + 0.8 * dockEase.outBack(k);
+          f.nodeOpacity = Math.min(1, k * 1.5);
+        } else if (kind === 'clear') {
+          const lanes = ['t1w', 't2w', 't3w'];
+          lanes.forEach((key, i) => {
+            const u = (elapsed - i * DOCK_CLEAR_STAGGER_MS) / DOCK_CLEAR_LANE_MS;
+            if (u > 0 && u < 1) f[key] = rest[key] - 2.4 * Math.sin(u * Math.PI);
+          });
+          if (pop) {
+            const u = clamp01(elapsed / DOCK_CLEAR_LANE_MS);
+            f.r = rest.r * (0.7 + 0.3 * dockEase.outBack(u));
+          }
+        }
+        return f;
       }
       /* Composer Dock UI (SPEC §4.8) and the S1 glyph (§4.10).
        *
@@ -2738,18 +3103,166 @@ function SlateSidebar(props) {
         }
       }
 
-      /** The 18px S1 glyph: three tracks and a pulse node, `fill="currentColor"`. */
-      function SlateGlyph({ className = 'slate-glyph', success = false, running = false, state } = {}) {
-        const cls = [className, success ? 'is-success' : '', running ? 'is-running' : '', state === 'unavailable' ? 'is-unavailable' : '']
-          .filter(Boolean)
-          .join(' ');
+      /** The 18px S1 glyph, static: three tracks and a pulse node, `fill="currentColor"` (tab title). */
+      function SlateGlyph({ className = 'slate-glyph' } = {}) {
         return h(
           'svg',
-          { className: cls, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
+          { className, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
           h('rect', { x: 5, y: 7, width: 22, height: 3.2, rx: 1.6, opacity: 0.34 }),
           h('rect', { x: 5, y: 14.4, width: 14, height: 3.2, rx: 1.6, opacity: 0.72 }),
           h('circle', { className: 'slate-pulse', cx: 24.5, cy: 16, r: 2.4 }),
           h('rect', { x: 5, y: 21.8, width: 18, height: 3.2, rx: 1.6 })
+        );
+      }
+
+      const DOCK_REDUCE_QUERY = '(prefers-reduced-motion: reduce)';
+      function dockReducedNow() {
+        try {
+          return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(DOCK_REDUCE_QUERY).matches;
+        } catch {
+          return false;
+        }
+      }
+      /** `prefers-reduced-motion: reduce`, live. */
+      function useDockReducedMotion() {
+        const [reduced, setReduced] = React.useState(dockReducedNow);
+        React.useEffect(() => {
+          if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+          const query = window.matchMedia(DOCK_REDUCE_QUERY);
+          const sync = () => setReduced(query.matches);
+          sync();
+          if (typeof query.addEventListener === 'function') {
+            query.addEventListener('change', sync);
+            return () => query.removeEventListener('change', sync);
+          }
+          query.addListener?.(sync);
+          return () => query.removeListener?.(sync);
+        }, []);
+        return reduced;
+      }
+
+      let dockGlyphSerial = 0;
+
+      /**
+       * The dock glyph with colour and motion D (§4.8.2 / §4.8.3). The resting look comes
+       * from props (React attributes); an event plays as a short requestAnimationFrame
+       * loop that writes 3–4 SVG attributes per frame and puts the resting values back at
+       * the end. Nothing runs while idle; running is one CSS transform (`.slate-sweep`).
+       * Under reduced motion no event plays and the resting look changes colour only
+       * (the hollow node and the dashed lanes are static shapes and stay).
+       */
+      function SlateDockGlyph({ tone = 'fg', hollow = false, sweep = false, motion = null, reduced = false }) {
+        const ids = React.useRef(null);
+        if (!ids.current) {
+          dockGlyphSerial += 1;
+          ids.current = { clip: `slate-sweep-clip-${dockGlyphSerial}`, mask: `slate-dash-mask-${dockGlyphSerial}` };
+        }
+        const merged = tone === 'success' && !reduced;
+        const rest = dockRestGeometry({ merged });
+        const restRef = React.useRef(rest);
+        restRef.current = rest;
+        const els = { t1: React.useRef(null), t2: React.useRef(null), t3: React.useRef(null), node: React.useRef(null), nodeG: React.useRef(null) };
+        const handle = React.useRef(0);
+        const [playing, setPlaying] = React.useState(null);
+        const prev = React.useRef({ motionId: motion?.id ?? 0, merged, look: `${tone}|${hollow}` });
+
+        const paint = (f) => {
+          const t1 = els.t1.current;
+          const t2 = els.t2.current;
+          const t3 = els.t3.current;
+          const node = els.node.current;
+          const nodeG = els.nodeG.current;
+          if (!t1 || !t2 || !t3 || !node || !nodeG) return;
+          t1.setAttribute('width', f.t1w.toFixed(2));
+          t2.setAttribute('width', f.t2w.toFixed(2));
+          t3.setAttribute('width', f.t3w.toFixed(2));
+          node.setAttribute('r', f.r.toFixed(2));
+          node.setAttribute('opacity', f.nodeOpacity.toFixed(2));
+          if (f.nodeDx || f.nodeDy) nodeG.setAttribute('transform', `translate(${f.nodeDx.toFixed(2)} ${f.nodeDy.toFixed(2)})`);
+          else nodeG.removeAttribute('transform');
+        };
+        const stop = () => {
+          if (!handle.current) return;
+          cancelAnimationFrame(handle.current);
+          handle.current = 0;
+          paint(restRef.current);
+          setPlaying(null);
+        };
+        const play = (kind, pop) => {
+          if (handle.current) cancelAnimationFrame(handle.current);
+          handle.current = 0;
+          if (typeof requestAnimationFrame !== 'function') return;
+          const duration = DOCK_MOTION_MS[kind];
+          let start = 0;
+          setPlaying(kind);
+          const frame = (now) => {
+            if (!start) start = now;
+            const elapsed = now - start;
+            paint(dockMotionFrame(kind, elapsed, restRef.current, { pop }));
+            if (elapsed < duration) handle.current = requestAnimationFrame(frame);
+            else {
+              handle.current = 0;
+              paint(restRef.current);
+              setPlaying(null);
+            }
+          };
+          handle.current = requestAnimationFrame(frame);
+        };
+
+        React.useLayoutEffect(() => {
+          const before = prev.current;
+          const look = `${tone}|${hollow}`;
+          const motionId = motion?.id ?? 0;
+          prev.current = { motionId, merged, look };
+          if (reduced) {
+            stop();
+            return;
+          }
+          let kind = null;
+          let pop = false;
+          if (motion && motionId !== before.motionId) {
+            kind = motion.kind;
+            pop = kind === 'clear' && before.look !== look;
+            // The done shape only plays while the glyph is actually ice blue (red wins).
+            if (kind === 'extend' && !merged) kind = null;
+          } else if (before.merged && !merged && tone !== 'unavailable' && tone !== 'error') {
+            kind = 'retract';
+          }
+          if (kind) play(kind, pop);
+        }, [motion?.id, merged, tone, hollow, reduced]);
+
+        React.useEffect(() => () => {
+          if (handle.current) cancelAnimationFrame(handle.current);
+          handle.current = 0;
+        }, []);
+
+        const cls = ['slate-glyph', `is-${tone}`, hollow ? 'is-hollow' : '', sweep && !reduced ? 'is-sweep' : ''].filter(Boolean).join(' ');
+        return h(
+          'svg',
+          { className: cls, viewBox: '0 0 32 32', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false', 'data-motion': playing || undefined },
+          h(
+            'defs',
+            null,
+            h('clipPath', { id: ids.current.clip }, h('rect', { x: 5, y: 14.4, width: 14, height: 3.2, rx: 1.6 })),
+            // Unavailable: the lanes break into dashes (cuts 1.8 wide at x 9.2 / 14.6 / 20).
+            h(
+              'mask',
+              { id: ids.current.mask, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 32, height: 32 },
+              h('rect', { x: 0, y: 0, width: 32, height: 32, fill: 'white' }),
+              h('rect', { x: 9.2, y: 0, width: 1.8, height: 32, fill: 'black' }),
+              h('rect', { x: 14.6, y: 0, width: 1.8, height: 32, fill: 'black' }),
+              h('rect', { x: 20, y: 0, width: 1.8, height: 32, fill: 'black' })
+            )
+          ),
+          h(
+            'g',
+            { className: 'slate-tracks', mask: tone === 'unavailable' ? `url(#${ids.current.mask})` : undefined },
+            h('rect', { ref: els.t1, className: 'slate-t1', x: 5, y: 7, width: rest.t1w, height: 3.2, rx: 1.6, opacity: 0.34 }),
+            h('rect', { ref: els.t2, className: 'slate-t2', x: 5, y: 14.4, width: rest.t2w, height: 3.2, rx: 1.6, opacity: 0.72 }),
+            h('rect', { ref: els.t3, className: 'slate-t3', x: 5, y: 21.8, width: rest.t3w, height: 3.2, rx: 1.6 }),
+            h('g', { clipPath: `url(#${ids.current.clip})` }, h('rect', { className: 'slate-sweep', x: 0, y: 14.4, width: 5, height: 3.2 }))
+          ),
+          h('g', { ref: els.nodeG, className: 'slate-node' }, h('circle', { ref: els.node, className: 'slate-pulse', cx: 24.5, cy: 16, r: rest.r, opacity: rest.nodeOpacity }))
         );
       }
 
@@ -2774,6 +3287,8 @@ function SlateSidebar(props) {
         const [flashUntil, setFlashUntil] = React.useState(0);
         const [announce, setAnnounce] = React.useState('');
         const [recent, setRecent] = React.useState(() => dockRecentMemory.list);
+        const [motion, setMotion] = React.useState(null);
+        const reduced = useDockReducedMotion();
         const [frozen, setFrozen] = React.useState(null);
         const [, setTick] = React.useState(0);
         const hovered = React.useRef(false);
@@ -2802,6 +3317,7 @@ function SlateSidebar(props) {
           setDwell(null);
           setLastTrigger(null);
           setFlashUntil(0);
+          setMotion(null);
         }, [sessionId]);
 
         // Observe each new snapshot once (§4.8 triggers; the first one only records).
@@ -2813,13 +3329,18 @@ function SlateSidebar(props) {
           const observed = dockObserve(memo.current, snapshot, { t: tRef.current, currentSessionId: sessionId || null, now });
           memo.current = observed.memo;
           if (observed.flash) setFlashUntil(now + DOCK_SHOW_MS);
+          // One event animation per observation (§4.8.3 rule 6); the glyph skips it under reduced motion.
+          if (observed.motion) setMotion((current) => ({ kind: observed.motion, id: (current?.id || 0) + 1 }));
           const trigger = observed.trigger;
           if (!trigger) return;
           dockRememberTrigger(trigger);
           setLastTrigger(trigger);
           setAnnounce(trigger.text);
           if (snapshot.settings?.dockDetails === true) setDwell(null);
-          else setDwell((current) => dockNextDwell(current, trigger, now, hovered.current));
+          else {
+            const others = dockOthers(snapshot, sessionId || null);
+            setDwell((current) => dockNextDwell(current, trigger, now, hovered.current, others));
+          }
         }, [feedState.snapshot, sessionId]);
 
         // Settle on time (end of the dwell or of the flash), not on the next snapshot.
@@ -2891,7 +3412,7 @@ function SlateSidebar(props) {
               'data-dwell': view.dwelling ? 'true' : undefined,
               'data-details': view.details ? 'true' : undefined,
             },
-            h(SlateGlyph, { success: view.success, running: view.running, state: view.state }),
+            h(SlateDockGlyph, { tone: view.tone, hollow: view.hollow, sweep: view.sweep, motion, reduced }),
             // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).
             h('span', { key: view.label, className: 'slate-dock-text', 'aria-hidden': 'true' }, view.label)
           ),
@@ -3037,6 +3558,319 @@ function SlateSidebar(props) {
         );
       }
 
+      const SETTINGS_STEP_EASE = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+      /**
+       * Reminder level bar (§4.9.4): a radiogroup of four stops on one rail. The fill
+       * walks from the old stop to the new one in 340 + 180 × stops crossed ms (cubic
+       * ease-in-out) trailing a few 2px grains; on arrival the current stop shows its
+       * small hollow centre and halo. Reduced motion jumps straight there, no grains.
+       */
+      function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
+        const index = Math.max(0, REMIND_LEVELS.indexOf(value));
+        const last = REMIND_LEVELS.length - 1;
+        const [frac, setFrac] = React.useState(index / last);
+        // The stop the fill last reached; only that stop is drawn as current (no flash before the walk).
+        const [arrivedAt, setArrivedAt] = React.useState(index);
+        const fracRef = React.useRef(index / last);
+        const anim = React.useRef(0);
+        const grains = React.useRef(null);
+        const buttons = React.useRef([]);
+        const focusAfter = React.useRef(false);
+
+        React.useEffect(() => {
+          const from = fracRef.current;
+          const to = index / last;
+          if (anim.current) cancelAnimationFrame(anim.current);
+          anim.current = 0;
+          if (reduced || from === to || typeof requestAnimationFrame !== 'function') {
+            fracRef.current = to;
+            setFrac(to);
+            setArrivedAt(index);
+          } else {
+            const duration = 340 + 180 * Math.round(Math.abs(to - from) * last);
+            const dir = to > from ? 1 : -1;
+            let start = 0;
+            let lastGrain = 0;
+            setArrivedAt(-1);
+            const frame = (now) => {
+              if (!start) start = now;
+              const k = Math.min(1, (now - start) / duration);
+              const f = from + (to - from) * SETTINGS_STEP_EASE(k);
+              fracRef.current = f;
+              setFrac(f);
+              if (k < 1) {
+                if (now - lastGrain > 150) {
+                  lastGrain = now;
+                  settingsSpawnGrain(grains.current, f, dir);
+                }
+                anim.current = requestAnimationFrame(frame);
+              } else {
+                anim.current = 0;
+                setArrivedAt(index);
+              }
+            };
+            anim.current = requestAnimationFrame(frame);
+          }
+          if (focusAfter.current) {
+            focusAfter.current = false;
+            buttons.current[index]?.focus?.();
+          }
+          return undefined;
+        }, [index, reduced]);
+        React.useEffect(() => () => {
+          if (anim.current) cancelAnimationFrame(anim.current);
+        }, []);
+
+        const pick = (i, focus = false) => {
+          if (disabled) return;
+          const next = Math.max(0, Math.min(last, i));
+          focusAfter.current = focus;
+          onChange(REMIND_LEVELS[next]);
+        };
+        const onKeyDown = (event) => {
+          const keys = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
+          if (!(event.key in keys)) return;
+          event.preventDefault();
+          pick(keys[event.key], true);
+        };
+
+        return h(
+          'div',
+          { className: 'slate-steps', role: 'radiogroup', 'aria-label': label, 'aria-disabled': disabled ? 'true' : undefined, 'data-slate-level': value, onKeyDown },
+          h(
+            'div',
+            { className: 'slate-steps-inner' },
+            h('span', { className: 'slate-steps-rail', 'aria-hidden': 'true' }),
+            h('span', { className: 'slate-steps-fill', 'aria-hidden': 'true', style: { transform: `scaleX(${frac.toFixed(4)})` } }),
+            h('span', { className: 'slate-steps-grains', 'aria-hidden': 'true', ref: grains }),
+            REMIND_LEVELS.map((level, i) => {
+              const pos = i / last;
+              const st = i === index && arrivedAt === index ? 'current' : i !== index && pos <= frac + 1e-4 ? 'done' : 'todo';
+              return h(
+                'button',
+                {
+                  key: level,
+                  ref: (el) => {
+                    buttons.current[i] = el;
+                  },
+                  type: 'button',
+                  role: 'radio',
+                  className: 'slate-step',
+                  'aria-checked': i === index,
+                  tabIndex: i === index ? 0 : -1,
+                  'data-st': st,
+                  'data-level': level,
+                  disabled,
+                  style: { left: `${pos * 100}%` },
+                  onClick: () => pick(i),
+                },
+                h('span', { className: 'slate-step-dot', 'aria-hidden': 'true' }, h('span', { className: 'slate-step-check' }), h('span', { className: 'slate-step-inner' })),
+                h(
+                  'span',
+                  { className: 'slate-step-name' },
+                  h('span', null, t(`settings.level.${level}`)),
+                  level === REMIND_DEFAULTS.remindLevel ? h('span', { className: 'slate-step-default' }, t('settings.level.default')) : null
+                )
+              );
+            })
+          )
+        );
+      }
+
+      /** One 2px grain at the end of the moving fill, fading out in 380–640 ms (Web Animations, no React). */
+      function settingsSpawnGrain(container, frac, dir) {
+        if (!container || typeof container.animate !== 'function' || typeof document === 'undefined') return;
+        const grain = document.createElement('span');
+        grain.className = 'slate-steps-grain';
+        grain.style.left = `${(frac * 100).toFixed(3)}%`;
+        grain.style.top = `${(8 + (Math.random() - 0.5) * 8).toFixed(1)}px`;
+        container.appendChild(grain);
+        const dx = -dir * (6 + Math.random() * 14);
+        const dy = (Math.random() - 0.5) * 8;
+        const run = grain.animate(
+          [
+            { transform: 'translate(0, 0) scale(1)', opacity: 0.9 },
+            { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(.4)`, opacity: 0 },
+          ],
+          { duration: 380 + Math.random() * 260, easing: 'ease-out' }
+        );
+        run.onfinish = () => grain.remove();
+      }
+
+      /** "Remind the model" card (§4.9.2, first card). */
+      function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLevel }) {
+        const [open, setOpen] = React.useState(false);
+        const locked = !writable || Boolean(envLevel);
+        const off = !rdraft.remindEnabled;
+        const shown = envLevel ? { ...rdraft, remindLevel: envLevel, overrides: { types: {} } } : rdraft;
+        const line = remindLevelLine(t, shown, { hasRelay });
+        const eff = remindEffective(rdraft);
+        const custom = remindIsCustom(rdraft);
+        const kinds = remindVisibleKinds(hasRelay);
+        const bodyDisabled = locked || off;
+        return h(
+          'section',
+          { className: 'slate-card', 'data-slate-remind': 'true', 'data-off': off ? 'true' : undefined },
+          h(
+            'div',
+            { className: 'slate-card-head' },
+            h('h4', { className: 'slate-card-title' }, t('settings.card.remind')),
+            h(SlateSwitch, { label: t('settings.card.remind'), checked: rdraft.remindEnabled, disabled: !writable, onChange: (on) => setR({ ...rdraft, remindEnabled: on }) })
+          ),
+          h(
+            'div',
+            { className: 'slate-field' },
+            h('span', { className: 'slate-label' }, t('settings.remindLevel')),
+            h(SlateLevelBar, { t, label: t('settings.remindLevel'), value: shown.remindLevel, disabled: bodyDisabled, reduced, onChange: (level) => setR(remindSetLevel(rdraft, level)) }),
+            h(
+              'p',
+              { className: 'slate-level-line', 'data-slate-level-line': 'true' },
+              h('b', null, line.name),
+              line.base ? h('span', { className: 'slate-level-base' }, line.base) : null,
+              t('settings.levelDesc.sep'),
+              line.body
+            ),
+            envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('remind.envOverride')) : null
+          ),
+          h('p', { className: 'slate-hint' }, t('settings.remindHint')),
+          h(
+            'div',
+            { className: 'slate-custom' },
+            h(
+              'button',
+              { type: 'button', className: 'slate-disclosure', 'aria-expanded': open, 'data-slate-custom-toggle': 'true', onClick: () => setOpen(!open) },
+              h('span', { className: 'slate-disclosure-mark', 'aria-hidden': 'true' }),
+              t('settings.custom')
+            ),
+            open
+              ? h(
+                  'div',
+                  { className: 'slate-custom-body', 'data-slate-custom': 'true' },
+                  rdraft.remindLevel === 'off'
+                    ? h('p', { className: 'slate-hint' }, t('settings.customOffHint'))
+                    : [
+                        ...kinds.map((kind) =>
+                          h(SlateToggle, {
+                            key: kind,
+                            label: t(`settings.kind.${kind}`),
+                            hint: t(`settings.kindHint.${kind}`),
+                            checked: eff.types[kind],
+                            disabled: bodyDisabled,
+                            onChange: (on) => setR(remindSetType(rdraft, kind, on)),
+                          })
+                        ),
+                        h(SlateSegments, {
+                          key: 'loop',
+                          label: t('settings.loopThreshold'),
+                          value: eff.loopThreshold,
+                          choices: REMIND_LOOP_THRESHOLD_CHOICES,
+                          labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
+                          onChange: (n) => setR(remindSetNumber(rdraft, 'loopThreshold', n)),
+                          disabled: bodyDisabled,
+                        }),
+                        h(SlateSegments, {
+                          key: 'max',
+                          label: t('settings.maxRepeats'),
+                          value: eff.maxRepeats,
+                          choices: REMIND_MAX_REPEATS_CHOICES,
+                          labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
+                          onChange: (n) => setR(remindSetNumber(rdraft, 'maxRepeats', n)),
+                          disabled: bodyDisabled,
+                        }),
+                        custom
+                          ? h(
+                              'button',
+                              { key: 'back', type: 'button', className: 'slate-text-button', 'data-slate-back-to-preset': 'true', disabled: bodyDisabled, onClick: () => setR(remindSetLevel(rdraft, rdraft.remindLevel)) },
+                              t('settings.backToPreset', { level: t(`settings.level.${rdraft.remindLevel}`) })
+                            )
+                          : null,
+                      ]
+                )
+              : null
+          ),
+          h(SlateSegments, {
+            label: t('settings.otherSessionAction'),
+            value: rdraft.otherSessionAction,
+            choices: OTHER_SESSION_ACTIONS,
+            labelOf: (choice) => `${t(`settings.other.${choice}`)}${choice === REMIND_DEFAULTS.otherSessionAction ? t('settings.defaultSuffix') : ''}`,
+            onChange: (choice) => setR({ ...rdraft, otherSessionAction: choice }),
+            disabled: bodyDisabled,
+          }),
+          h('p', { className: 'slate-level-line slate-other-line' }, t(`settings.otherDesc.${rdraft.otherSessionAction}`)),
+          h('p', { className: 'slate-hint' }, t('settings.otherScope'))
+        );
+      }
+
+      /** "Board" card (§4.9.2): the come-back summary switch and manually chosen checklists. */
+      function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
+        const [status, setStatus] = React.useState({});
+        const manual = (projects || []).filter((project) => project?.checklist?.manual === true && project.checklist.file);
+        const clear = async (project) => {
+          try {
+            await callRpc('clearChecklistSource', { projectId: project.projectId, revision: project.revision ?? 0 });
+            setStatus((current) => ({ ...current, [project.projectId]: 'cleared' }));
+          } catch {
+            setStatus((current) => ({ ...current, [project.projectId]: 'failed' }));
+          }
+        };
+        const restore = async () => {
+          try {
+            for (const project of projects || []) {
+              if (project?.projectId) await callRpc('setChecklistHint', { projectId: project.projectId, kind: null, action: 'resetAll' });
+            }
+            setStatus((current) => ({ ...current, hints: 'restored' }));
+          } catch {
+            setStatus((current) => ({ ...current, hints: 'failed' }));
+          }
+        };
+        return h(
+          'section',
+          { className: 'slate-card', 'data-slate-board': 'true' },
+          h('h4', { className: 'slate-card-title' }, t('settings.card.board')),
+          h(SlateToggle, { label: t('settings.awaySummary'), checked: rdraft.awaySummary, disabled: !writable, onChange: (on) => setR({ ...rdraft, awaySummary: on }) }),
+          manual.length
+            ? h(
+                'div',
+                { className: 'slate-field', 'data-slate-checklists': 'true' },
+                h('span', { className: 'slate-label' }, t('settings.checklist')),
+                manual.map((project) =>
+                  h(
+                    'div',
+                    { key: project.projectId, className: 'slate-legacy-row' },
+                    h(
+                      'span',
+                      null,
+                      project.checklist.section
+                        ? t('settings.checklistRow', { project: project.name || t('sidebar.project.unassigned'), file: project.checklist.file, section: project.checklist.section })
+                        : t('settings.checklistRowFile', { project: project.name || t('sidebar.project.unassigned'), file: project.checklist.file })
+                    ),
+                    status[project.projectId] === 'failed' ? h('span', { className: 'slate-error' }, t('settings.checklistFailed')) : null,
+                    h('button', { type: 'button', className: 'slate-secondary', disabled: status[project.projectId] === 'cleared', onClick: () => void clear(project) }, t('settings.checklistClear'))
+                  )
+                )
+              )
+            : null,
+          h('p', { className: 'slate-hint' }, t('settings.checklistHint')),
+          h(
+            'div',
+            { className: 'slate-inline' },
+            h('button', { type: 'button', className: 'slate-text-button', 'data-slate-restore-hints': 'true', onClick: () => void restore() }, t('settings.checklistRestoreHints')),
+            status.hints === 'restored' ? h('span', { className: 'slate-ok' }, t('settings.checklistHintsRestored')) : null,
+            status.hints === 'failed' ? h('span', { className: 'slate-error' }, t('settings.checklistFailed')) : null
+          )
+        );
+      }
+
+      /** A bare switch (card title row). */
+      function SlateSwitch({ label, checked, onChange, disabled }) {
+        return h(
+          'button',
+          { type: 'button', className: 'slate-toggle', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'data-on': checked ? 'true' : 'false', disabled, onClick: () => onChange(!checked) },
+          h('span')
+        );
+      }
+
       function SlateLegacyCard({ t, callRpc, locale }) {
         const [rows, setRows] = React.useState([]);
         const [status, setStatus] = React.useState({});
@@ -3097,10 +3931,21 @@ function SlateSidebar(props) {
         const [state, setState] = React.useState({ phase: 'idle', message: '' });
         const [confirmReset, setConfirmReset] = React.useState(false);
         const [capabilities, setCapabilities] = React.useState(() => feed.getState().snapshot?.capabilities || null);
+        // M10: reminder / board keys (§4.9.2), kept apart from the M4 keys in src/settings.js.
+        const [rdraft, setRdraft] = React.useState(null);
+        const [rinitial, setRinitial] = React.useState(null);
+        const [hostSettings, setHostSettings] = React.useState(() => feed.getState().snapshot?.settings || null);
+        const [projects, setProjects] = React.useState(() => feed.getState().snapshot?.projects || []);
+        const reduced = useDockReducedMotion();
 
         React.useEffect(() => (form?.subscribe ? form.subscribe(() => setSnapshot(form.getSnapshot())) : undefined), [form]);
         React.useEffect(() => {
-          const sync = () => setCapabilities(feed.getState().snapshot?.capabilities || null);
+          const sync = () => {
+            const snap = feed.getState().snapshot;
+            setCapabilities(snap?.capabilities || null);
+            setHostSettings(snap?.settings || null);
+            setProjects(Array.isArray(snap?.projects) ? snap.projects : []);
+          };
           const unsubscribe = feed.subscribe(sync);
           sync();
           return unsubscribe;
@@ -3113,27 +3958,39 @@ function SlateSidebar(props) {
             if (!current || !draft || JSON.stringify(draft) === JSON.stringify(current)) setDraft(next);
             return next;
           });
+          const nextR = resolveRemindDraft(snapshot.value);
+          setRinitial((current) => {
+            if (!current || !rdraft || JSON.stringify(rdraft) === JSON.stringify(current)) setRdraft(nextR);
+            return nextR;
+          });
         }, [snapshot]);
 
         const header = h('div', null, h('h3', { className: 'slate-title' }, t('settings.title')), h('p', { className: 'slate-sub' }, t('settings.subtitle')));
-        if (!form || !draft || !initial) {
+        if (!form || !draft || !initial || !rdraft || !rinitial) {
           return h('div', { className: 'slate-page', 'data-slate-settings': 'true', lang: locale }, header, h('p', { className: 'slate-sub' }, t('settings.loading')));
         }
 
         const writable = snapshot.writable !== false;
-        const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+        const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || remindSaveOps(rdraft, rinitial).length > 0;
         const set = (key) => (value) => {
           setDraft({ ...draft, [key]: value });
           setState({ phase: 'idle', message: '' });
         };
+        const setR = (next) => {
+          setRdraft(next);
+          setState({ phase: 'idle', message: '' });
+        };
 
         const save = async () => {
-          const ops = settingsSaveOps(draft, initial);
+          const ops = [...settingsSaveOps(draft, initial), ...remindSaveOps(rdraft, rinitial)];
           if (!ops.length) return;
           setState({ phase: 'saving', message: '' });
           try {
             const accepted = await form.mutate(ops, snapshot.revision);
-            if (accepted) setInitial({ ...draft });
+            if (accepted) {
+              setInitial({ ...draft });
+              setRinitial(normalizeRemindDraft(rdraft));
+            }
             setState(accepted ? { phase: 'saved', message: t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
           } catch {
             setState({ phase: 'error', message: t('settings.saveFailed') });
@@ -3148,10 +4005,12 @@ function SlateSidebar(props) {
           setConfirmReset(false);
           setState({ phase: 'saving', message: '' });
           try {
-            const accepted = await form.mutate(settingsResetOps(), snapshot.revision);
+            const accepted = await form.mutate([...settingsResetOps(), ...remindResetOps()], snapshot.revision);
             if (accepted) {
               setDraft({ ...DEFAULT_SETTINGS });
               setInitial({ ...DEFAULT_SETTINGS });
+              setRdraft(remindDefaultDraft());
+              setRinitial(remindDefaultDraft());
             }
             setState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
           } catch {
@@ -3182,9 +4041,12 @@ function SlateSidebar(props) {
           'div',
           { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
           header,
+          // Card order (§4.9.2): remind → board → refresh → status bar → works with → earlier records.
+          h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings) }),
+          h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
           h(
             'section',
-            { className: 'slate-card' },
+            { className: 'slate-card', 'data-slate-refresh': 'true' },
             h('h4', { className: 'slate-card-title' }, t('settings.card.refresh')),
             h(SlateSegments, {
               label: t('settings.refreshSeconds'),
@@ -3206,7 +4068,7 @@ function SlateSidebar(props) {
           ),
           h(
             'section',
-            { className: 'slate-card' },
+            { className: 'slate-card', 'data-slate-dock': 'true' },
             h('h4', { className: 'slate-card-title' }, t('settings.card.dock')),
             h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
             h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })

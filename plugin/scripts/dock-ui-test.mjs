@@ -151,6 +151,8 @@ const setSession = (snap, id, patch) => {
   Object.assign(s, patch);
   return snap;
 };
+// M10 (§4.8.2): red wins over ice blue, so flash checks use a snapshot with nothing red.
+const noRed = (snap) => setSession(setSession(snap, 'ses_fx01error', { state: 'idle' }), 'ses_fx04failing', { state: 'idle' });
 
 async function main() {
   const before = hashRealProfiles();
@@ -173,8 +175,9 @@ async function main() {
     const { chromium } = await loadPlaywright();
     browser = await chromium.launch({ headless: true, ...(chromiumPath ? { executablePath: chromiumPath } : {}) });
     const consoleErrors = [];
-    const newPage = async ({ colorScheme = 'light', locale = 'en', fakeSse = false, reducedMotion = 'no-preference', width = 1400, height = 900 } = {}) => {
-      const context = await browser.newContext({ viewport: { width, height }, colorScheme, reducedMotion });
+    const newPage = async ({ colorScheme = 'light', locale = 'en', fakeSse = false, reducedMotion = 'no-preference', width = 1400, height = 900, deviceScaleFactor = 1, initScript = null } = {}) => {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme, reducedMotion, deviceScaleFactor });
+      if (initScript) await context.addInitScript(initScript);
       if (locale === 'zh') await context.addInitScript(() => localStorage.setItem('dsh-slate:locale', 'zh'));
       if (fakeSse) await context.addInitScript(FAKE_SSE);
       const page = await context.newPage();
@@ -198,16 +201,94 @@ async function main() {
 
     // ================================================================ AC-18 + hot settings
     {
-      const page = await newPage({ height: 1100 });
+      const page = await newPage({ height: 2400 });
       const sp = await openSettings(page);
       const settings0 = (await rpc(page, 'getSnapshot')).value.settings;
       assert.equal(settings0.refreshSeconds, 60);
       assert.equal(settings0.dockDetails, false);
       // Fields and defaults (§4.9.2)
-      const radios = await sp.locator('[role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
+      const radios = await sp.locator('[data-slate-refresh] [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
       assert.deepEqual(radios, [['10 s', 'false'], ['30 s', 'false'], ['60 s', 'true'], ['5 min', 'false'], ['Manual', 'false'], ['2 hours', 'false'], ['24 hours', 'true'], ['3 days', 'false']]);
       const toggles = await sp.locator('[role=switch]').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')]));
-      assert.deepEqual(toggles, [['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
+      assert.deepEqual(toggles, [['Remind the model', 'true'], ['Show a summary when you come back', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
+      // M10 (§4.9.2): card order, level bar, "when another session has a problem".
+      const cards = await sp.locator('.slate-card-title').allInnerTexts();
+      assert.deepEqual(cards, ['Remind the model', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
+      const steps = await sp.locator('.slate-step').evaluateAll((els) => els.map((e) => [e.querySelector('.slate-step-name').innerText.replace(/\n+/g, ' '), e.getAttribute('aria-checked'), e.dataset.st, e.tabIndex]));
+      assert.deepEqual(steps, [['Off', 'false', 'done', -1], ['Light Default', 'true', 'current', 0], ['Standard', 'false', 'todo', -1], ['Active', 'false', 'todo', -1]]);
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Light: stale checks, missing checks, going in circles, conflicts · queued, never wakes an idle session · at most 2 reminders per problem.');
+      const other = await sp.locator('[data-slate-remind] .slate-segments [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
+      assert.deepEqual(other, [['Board only', 'false'], ['Send to that session (default)', 'true'], ['Start a new session', 'false']]);
+      const bar = await sp.evaluate((root) => {
+        const cur = root.querySelector('.slate-step[data-st=current]');
+        const dot = cur.querySelector('.slate-step-dot');
+        const name = cur.querySelector('.slate-step-name > span:first-child').getBoundingClientRect();
+        const def = cur.querySelector('.slate-step-default').getBoundingClientRect();
+        const inner = cur.querySelector('.slate-step-inner');
+        const steps = root.querySelector('.slate-steps');
+        return {
+          dot: [dot.getBoundingClientRect().width, getComputedStyle(dot).backgroundColor, getComputedStyle(dot).boxShadow],
+          inner: [inner.getBoundingClientRect().width, getComputedStyle(inner).backgroundColor],
+          fg: getComputedStyle(root).color,
+          defBelow: def.top >= name.bottom - 1,
+          pad: getComputedStyle(steps).padding,
+          height: steps.querySelector('.slate-steps-inner').getBoundingClientRect().height,
+          weight: getComputedStyle(cur).fontWeight,
+        };
+      });
+      assert.equal(bar.dot[0], 20, 'dot 20px');
+      assert.equal(bar.dot[1], bar.fg, 'current dot is solid label-primary');
+      assert.match(bar.dot[2], /0px 0px 0px 5px/, 'soft halo, 5px');
+      assert.equal(bar.inner[0], 6, 'small hollow centre 6px');
+      assert.equal(bar.defBelow, true, '"Default" sits under the level name');
+      assert.equal(bar.pad, '4px 28px 0px');
+      assert.equal(bar.height, 58);
+      assert.equal(bar.weight, '600');
+      note('AC-18 M10: card order, level bar (current = solid + hollow centre + halo, Default under Light), other-session segments');
+
+      // Keyboard: arrows / Home / End move between stops; only the current stop is tabbable.
+      await sp.locator('.slate-step[data-st=current]').focus();
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'standard');
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Standard: everything in Light, plus regressions · immediate for running sessions · at most 2.', 'no hand-offs without Strata v2');
+      // The walk: fill moves with grains; 340 + 180 × 3 ms for Standard → Off is not checked to the ms here.
+      const tWalk = Date.now();
+      await page.keyboard.press('Home');
+      const grains = await page.evaluate(async () => {
+        let max = 0;
+        for (let i = 0; i < 20; i += 1) {
+          max = Math.max(max, document.querySelectorAll('.slate-steps-grain').length);
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return max;
+      });
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=off]')?.dataset.st === 'current');
+      const walkMs = Date.now() - tWalk;
+      assert.ok(grains >= 1, 'grains trail the moving fill');
+      assert.ok(walkMs >= 600, `walk Standard → Off takes 340 + 180 × 2 ms (saw ${walkMs} ms)`);
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Off: no reminders; problems only show on the board.');
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
+      note('AC-18 level bar keyboard: ArrowRight / Home / End, focus follows, grains while walking', `Standard → Off in ${walkMs} ms, up to ${grains} grains`);
+
+      // Custom: open, flip a kind → "Custom (from Active)"; back to preset.
+      await sp.locator('[data-slate-custom-toggle]').click();
+      const kinds = await sp.locator('[data-slate-custom] .slate-toggle-label').allInnerTexts();
+      assert.deepEqual(kinds, ['Stale checks', 'Missing checks', 'Going in circles', 'Conflicts', 'Regressions', 'Checklist ticks'], 'hand-offs hidden without Strata v2');
+      await sp.getByRole('switch', { name: 'Checklist ticks' }).click();
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): stale checks, missing checks, going in circles, conflicts, regressions · circles after 2 · at most 3\.$/);
+      assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
+      await sp.locator('[data-slate-back-to-preset]').click();
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Active: /);
+      await shootSettings(page, sp, join(SHOTS_DIR, 'settings-custom-en-light.png'), '[data-slate-remind]');
+      await sp.locator('[data-slate-custom-toggle]').click();
+      // Back to Light so the save checks below start from the defaults.
+      await sp.locator('.slate-step[data-level=restrained]').click();
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=restrained]')?.dataset.st === 'current');
+      assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'back at the defaults: nothing to save');
+      note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
       assert.ok(text.includes('DSH-Strata not detected') && text.includes('DSH-Mem0 project background service not detected'), 'interop grey lines');
       assert.ok(text.includes('On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.'));
@@ -221,7 +302,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|showContextLevel|showProjectBackground|offerSaveToMemory)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|showContextLevel|showProjectBackground|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|otherSessionAction|awaySummary)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -229,7 +310,7 @@ async function main() {
         };
       });
       assert.deepEqual(x11.headerTags, ['H3', 'P']);
-      assert.equal(x11.headerText, 'Slate\nWatches session status and checks across your workspaces, grouped by project.');
+      assert.equal(x11.headerText, 'Slate\nWatches session status and checks across your workspaces, grouped by project, and reminds the working model when something is off.');
       assert.equal(x11.images, 0, 'X11: no icon in the page');
       assert.equal(x11.gradients, 0, 'X11: no gradient');
       assert.equal(x11.keyNames, false, 'X11: no internal key names');
@@ -288,19 +369,92 @@ async function main() {
       assert.equal(/dockDetails: true|refreshSeconds: (?!60\b)/.test(patch), false, `restore defaults unsets every key:\n${patch}`);
       note('restore defaults: confirm step, all keys unset, Host back to defaults');
 
+      // M10 × M8: the new cards write M8's keys; the Host merges them into the effective
+      // `settings.remind` (src/settings.js effectiveRemind) and the next snapshot carries it.
+      // Each save must reach the Host within 1 s, without a restart (AC-18).
+      {
+        const saveAndWait = async (label, predicate) => {
+          const t0 = Date.now();
+          await sp.locator('[data-slate-save]').click();
+          const ms = await waitSettings(predicate);
+          const total = ms === null ? null : Date.now() - t0;
+          assert.notEqual(ms, null, `${label}: never reached the Host snapshot (${JSON.stringify((await rpc(page, 'getSnapshot')).value.settings)})`);
+          assert.ok(total <= 1000, `${label}: took ${total} ms (> 1 s)`);
+          await sp.locator('.slate-ok').waitFor();
+          return total;
+        };
+        const hot = {};
+        await sp.locator('.slate-step[data-level=standard]').click();
+        await sp.getByRole('radio', { name: 'Board only' }).click();
+        await sp.getByRole('switch', { name: 'Show a summary when you come back' }).click();
+        hot.level = await saveAndWait('level standard', (s) => s.remind?.level === 'standard' && s.remind.types.regress === true && s.remind.types.relay === false && s.remind.custom === false && s.otherSessionAction === 'board' && s.awaySummary === false);
+        let patch = await readFile(patchPath, 'utf8');
+        assert.match(patch, /remindLevel: standard/);
+        assert.match(patch, /otherSessionAction: board/);
+        assert.match(patch, /awaySummary: false/);
+
+        // Custom: one kind off and the loop threshold changed → remindTypes.gap and remindLoopThreshold.
+        await sp.locator('[data-slate-custom-toggle]').click();
+        await sp.getByRole('switch', { name: 'Missing checks' }).click();
+        await sp.locator('[data-slate-custom] .slate-segment', { hasText: '4 times' }).click();
+        hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'standard');
+        patch = await readFile(patchPath, 'utf8');
+        assert.match(patch, /remindTypes:\s*\n\s+gap: false/, `remindTypes.gap written:\n${patch}`);
+        assert.match(patch, /remindLoopThreshold: 4/);
+
+        // Back to the preset: the overrides are unset, the Host is back on the plain level.
+        await sp.locator('[data-slate-back-to-preset]').click();
+        hot.preset = await saveAndWait('back to preset', (s) => s.remind?.custom === false && s.remind.types.gap === true && s.remind.loopThreshold === 3 && s.remind.level === 'standard');
+        patch = await readFile(patchPath, 'utf8');
+        assert.equal(/gap: false|remindLoopThreshold: 4/.test(patch), false, `overrides unset:\n${patch}`);
+        await sp.locator('[data-slate-custom-toggle]').click();
+
+        // Master switch off: reminders off on the Host, the chosen level kept.
+        await sp.getByRole('switch', { name: 'Remind the model' }).click();
+        hot.off = await saveAndWait('switch off', (s) => s.remind?.enabled === false && s.remind.level === 'off' && Object.values(s.remind.types).every((on) => on === false));
+        assert.match(await readFile(patchPath, 'utf8'), /remindEnabled: false/);
+        assert.match(await readFile(patchPath, 'utf8'), /remindLevel: standard/, 'the chosen level is kept');
+
+        const reset2 = sp.locator('[data-slate-reset]');
+        await reset2.click();
+        await reset2.click();
+        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'restrained' && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
+        patch = await readFile(patchPath, 'utf8');
+        assert.equal(/remindEnabled: false|remindLevel: standard|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
+        note('M10 × M8 hot settings: level, custom, back to preset, switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.off} ms after Save`);
+      }
+
       // Screenshots of the settings page (en light here; zh light / dark below).
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-en-light.png'));
       await page.context().close();
     }
     for (const colorScheme of ['light', 'dark']) {
-      const page = await newPage({ colorScheme, locale: 'zh', height: 1100 });
+      const page = await newPage({ colorScheme, locale: 'zh', height: 2400 });
       const sp = await openSettings(page);
-      assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并。/);
+      assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
+
+    // ================================================================ AC-18: DSH_SLATE_REMINDERS override (UI half)
+    // The Host half (reading the variable into settings.remind.envOverride) is M8's; here the page
+    // gets a snapshot that carries it and must show the bar read-only with the note.
+    {
+      const page = await newPage({ fakeSse: true, height: 2400 });
+      const sp = await openSettings(page);
+      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => s, { remind: { enabled: false, level: 'off', custom: false, envOverride: 'off' } }));
+      await sp.locator('[data-slate-env]').waitFor({ timeout: 5000 });
+      assert.equal(await sp.locator('[data-slate-env]').innerText(), 'Overridden by the DSH_SLATE_REMINDERS environment variable');
+      assert.equal(await sp.locator('.slate-steps').getAttribute('data-slate-level'), 'off');
+      assert.equal(await sp.locator('.slate-steps').getAttribute('aria-disabled'), 'true');
+      assert.equal(await sp.locator('.slate-step:not([disabled])').count(), 0, 'all stops read-only');
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Off: /);
+      await shootSettings(page, sp, join(SHOTS_DIR, 'settings-env-override-en-light.png'), '[data-slate-remind]');
+      await page.context().close();
+      note('AC-18 env override: bar read-only at the forced level, note shown');
+    }
 
     // ================================================================ Dock (fixture-driven)
     {
@@ -321,7 +475,7 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === '1 error');
       assert.equal(await dock.getAttribute('data-dwell'), null);
       assert.equal(await page.locator('.slate-glyph.is-success').count(), 0, 'no flash on load');
-      assert.equal(await page.locator('.slate-glyph.is-running').count(), 1, 'running pulse');
+      assert.equal(await page.locator('.slate-glyph.is-sweep').count(), 0, 'M10: no sweep while something is red or waiting');
       // X10 runtime
       const x10 = await page.evaluate(() => {
         const d = document.querySelector('.slate-dock');
@@ -334,8 +488,7 @@ async function main() {
           weight: Number(getComputedStyle(text).fontWeight),
           height: d.getBoundingClientRect().height,
           glyph: [document.querySelector('.slate-glyph').getBoundingClientRect().width, getComputedStyle(document.querySelector('.slate-glyph')).color, cs.color],
-          pulseAnim: getComputedStyle(document.querySelector('.slate-pulse')).animationName,
-          pulseDur: getComputedStyle(document.querySelector('.slate-pulse')).animationDuration,
+          sweepAnim: getComputedStyle(document.querySelector('.slate-sweep')).animationName,
         };
       });
       assert.deepEqual(x10.border, ['0px', '0px', '0px', '0px'], 'X10: no border');
@@ -344,11 +497,10 @@ async function main() {
       assert.ok(x10.weight < 600, 'X10: not bold');
       assert.ok(x10.height <= 20, `single line (${x10.height}px)`);
       assert.equal(x10.glyph[0], 18);
-      assert.equal(x10.glyph[1], x10.glyph[2], 'glyph uses currentColor (monochrome)');
-      assert.equal(x10.pulseAnim, 'slate-pulse');
-      assert.equal(x10.pulseDur, '2.4s');
+      assert.notEqual(x10.glyph[1], x10.glyph[2], 'M10: the glyph is coloured (fixture has an error: red), the text stays grey');
+      assert.equal(x10.sweepAnim, 'none');
       assert.equal(/slate/i.test(await label()), false);
-      note('X10 runtime: no border / background, 11px, not bold, one line, 18px monochrome glyph, 2.4 s pulse');
+      note('X10 runtime: no border / background, 11px, not bold, one line, 18px glyph; no sweep while red');
 
       // Trigger: a running session asks for approval → full sentence for 8 s.
       const tTrig = Date.now();
@@ -380,9 +532,9 @@ async function main() {
       note('AC-17 dwell: full sentence, paused on hover (> 9 s), card frozen, back to the short line after leaving');
 
       // Flash: a live running → done, fresh.
-      await emit(snapshotWith((s) => setSession(setSession(s, 'ses_fx06running', { state: 'approval', stateAt: new Date(tTrig).toISOString(), title: '排查旧版单帧解压截断问题并补充回归测试' }), 'ses_fx07running', { state: 'running' })));
+      await emit(snapshotWith((s) => noRed(setSession(setSession(s, 'ses_fx06running', { state: 'approval', stateAt: new Date(tTrig).toISOString(), title: '排查旧版单帧解压截断问题并补充回归测试' }), 'ses_fx07running', { state: 'running' }))));
       await page.waitForTimeout(150);
-      await emit(snapshotWith((s) => setSession(setSession(s, 'ses_fx06running', { state: 'approval', stateAt: new Date(tTrig).toISOString(), title: '排查旧版单帧解压截断问题并补充回归测试' }), 'ses_fx07running', { state: 'done', live: true, doneAt: new Date().toISOString(), stateAt: new Date().toISOString() })));
+      await emit(snapshotWith((s) => noRed(setSession(setSession(s, 'ses_fx06running', { state: 'approval', stateAt: new Date(tTrig).toISOString(), title: '排查旧版单帧解压截断问题并补充回归测试' }), 'ses_fx07running', { state: 'done', live: true, doneAt: new Date().toISOString(), stateAt: new Date().toISOString() }))));
       await page.locator('.slate-glyph.is-success').waitFor({ timeout: 2000 });
       await page.waitForTimeout(400);
       const flashColor = await page.evaluate(() => getComputedStyle(document.querySelector('.slate-glyph.is-success')).color);
@@ -403,7 +555,7 @@ async function main() {
       await page.reload({ waitUntil: 'networkidle' });
       await sessionTitleInList.click().catch(() => {});
       await page.locator('.slate-dock').waitFor({ timeout: 20_000 });
-      await emit(snapshotWith((s) => setSession(s, 'ses_fx07running', { state: 'done', live: true, doneAt: new Date(Date.now() - 30_000).toISOString(), stateAt: new Date(Date.now() - 30_000).toISOString() })));
+      await emit(snapshotWith((s) => noRed(setSession(s, 'ses_fx07running', { state: 'done', live: true, doneAt: new Date(Date.now() - 30_000).toISOString(), stateAt: new Date(Date.now() - 30_000).toISOString() }))));
       await page.waitForTimeout(500);
       await page.locator('.slate-dock').hover();
       assert.equal(await page.locator('[data-slate-recent]').count(), 0, 'reload clears the recent list');
@@ -415,7 +567,7 @@ async function main() {
       // dockDetails on: always the full sentence.
       await emit(snapshotWith((s) => s, { dockDetails: true }));
       await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.details === 'true');
-      assert.equal(await page.locator('.slate-dock-text').innerText(), 'Slate · 5 sessions need you');
+      assert.equal(await page.locator('.slate-dock-text').innerText(), 'Slate · 6 sessions need you', 'five attention states + the escalated session (M8 fixture)');
       note('AC-17 dockDetails on: the full sentence stays');
 
       // dockEnabled off: nothing rendered.
@@ -440,11 +592,22 @@ async function main() {
       await page.getByText('m4 dock check').first().click();
       await page.locator('.slate-dock').waitFor({ timeout: 20_000 });
       await page.evaluate((s) => window.__slateEmit(s), snapshotWith());
-      await page.waitForFunction(() => document.querySelector('.slate-glyph.is-running'));
-      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.slate-pulse')).animationName), 'none');
+      await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === '1 error');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.slate-sweep')).animationName), 'none');
       await page.context().close();
-      note('prefers-reduced-motion: pulse animation off');
+      note('prefers-reduced-motion: no glyph animation');
     }
+
+    // ================================================================ M10: colours and motion D (AC-30, AC-31, X17)
+    for (const variant of [
+      { colorScheme: 'light', reducedMotion: 'no-preference', tag: 'light' },
+      { colorScheme: 'dark', reducedMotion: 'no-preference', tag: 'dark' },
+      { colorScheme: 'light', reducedMotion: 'reduce', tag: 'reduce-light' },
+      { colorScheme: 'dark', reducedMotion: 'reduce', tag: 'reduce-dark' },
+    ]) {
+      await dockMotionStates(newPage, variant);
+    }
+    note('M10 states', 'ready / running / error / cleared / waiting / unanswered / done (+ red during the flash) / unavailable, in light, dark and reduced motion (both themes)');
 
     // Dark theme flash colour + the three docks side by side (360 / 560, light / dark, zh).
     for (const colorScheme of ['light', 'dark']) {
@@ -479,9 +642,9 @@ async function main() {
         await page.screenshot({ path: join(SHOTS_DIR, `dock-trio-${width}-${colorScheme}-zh.png`), clip: await composerClip(page) });
       }
       // Flash colour in this theme.
-      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => setSession(s, 'ses_fx07running', { state: 'running' })));
+      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => noRed(setSession(s, 'ses_fx07running', { state: 'running' }))));
       await page.waitForTimeout(150);
-      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => setSession(s, 'ses_fx07running', { state: 'done', live: true, doneAt: new Date().toISOString(), stateAt: new Date().toISOString() })));
+      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => noRed(setSession(s, 'ses_fx07running', { state: 'done', live: true, doneAt: new Date().toISOString(), stateAt: new Date().toISOString() }))));
       await page.locator('.slate-glyph.is-success').waitFor({ timeout: 2000 });
       await page.waitForTimeout(400);
       const color = await page.evaluate(() => getComputedStyle(document.querySelector('.slate-glyph.is-success')).color);
@@ -505,12 +668,292 @@ async function main() {
   console.log(`[m4-live] PASSED (${results.length} checks). Screenshots: ${SHOTS_DIR}`);
 }
 
-/** Screenshot the settings section: wait for the interop card, scroll it into view, clip by its box. */
-async function shootSettings(page, sp, file) {
+
+// ---------------------------------------------------------------- M10 helpers
+const M10_INIT = `(() => {
+  window.__slateRaf = 0;
+  const orig = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => { if (String(cb).includes('dockMotionFrame')) window.__slateRaf += 1; return orig(cb); };
+  window.__slateMotions = [];
+  new MutationObserver((list) => {
+    for (const m of list) {
+      if (m.target.classList && m.target.classList.contains('slate-glyph')) window.__slateMotions.push([m.target.getAttribute('data-motion'), performance.now()]);
+    }
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-motion'] });
+})();`;
+
+let synthRevision = 90_000;
+/** A snapshot of synthetic sessions (all "other" sessions for the composer under test). */
+function synth(list, settings = {}) {
+  const base = JSON.parse(JSON.stringify(fixture));
+  const old = new Date(Date.now() - 3_600_000).toISOString();
+  return {
+    ...base,
+    revision: ++synthRevision,
+    reconciledAt: new Date().toISOString(),
+    settings: { ...base.settings, ...settings },
+    sessions: list.map(([id, state, extra = {}]) => {
+      const at = extra.fresh ? new Date().toISOString() : old;
+      const { fresh, ...rest } = extra;
+      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: `M10 ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
+    }),
+  };
+}
+
+async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
+  const reduce = reducedMotion === 'reduce';
+  const page = await newPage({ fakeSse: true, colorScheme, reducedMotion, deviceScaleFactor: 4, initScript: M10_INIT });
+  page.on('pageerror', (e) => console.log(`[m10 ${tag}] pageerror: ${e.stack || e}`));
+  page.on('console', (m) => { if (m.type() === 'error' && /slate/i.test(m.text())) console.log(`[m10 ${tag}] console: ${m.text()}`); });
+  await page.getByText('m4 dock check').first().click();
+  await page.locator('.slate-dock').waitFor({ timeout: 20_000 });
+  const emit = (snap) => page.evaluate((s) => window.__slateEmit(s), snap);
+  // New notices show the full sentence for 8 s first, so wait on the short line's kind (data-state).
+  const SHORT_KIND = { Ready: 'ready', '2 running': 'running', '1 running': 'running', '1 error': 'error', '1 to approve': 'approval', '1 unanswered': 'unanswered', Unavailable: 'unavailable' };
+  const text = (value) =>
+    page.waitForFunction((v) => document.querySelector('.slate-dock')?.dataset.state === v, SHORT_KIND[value], { timeout: value === 'Unavailable' ? 20_000 : 5000 }).catch(async (error) => {
+      const seen = await page.evaluate(() => ({ state: document.querySelector('.slate-dock')?.dataset.state, label: document.querySelector('.slate-dock')?.getAttribute('aria-label'), text: document.querySelector('.slate-dock-text')?.textContent }));
+      throw new Error(`${tag}: expected ${value}, dock shows ${JSON.stringify(seen)}`, { cause: error });
+    });
+  const textSettled = async (value) => {
+    await text(value);
+    await page.waitForTimeout(350); // colour transition .25 s
+  };
+  const ref = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    document.body.appendChild(probe);
+    const read = (v) => {
+      probe.style.color = `var(${v})`;
+      return getComputedStyle(probe).color;
+    };
+    const out = { fg: read('--dsw-alias-label-primary'), red: read('--dsw-alias-state-error-primary'), grey: read('--dsw-alias-label-tertiary'), secondary: read('--dsw-alias-label-secondary'), warn: read('--dsw-alias-state-warn-primary') };
+    probe.remove();
+    return out;
+  });
+  const ice = colorScheme === 'dark' ? 'rgb(125, 211, 252)' : 'rgb(56, 189, 248)';
+  const look = () =>
+    page.evaluate(() => {
+      const g = document.querySelector('.slate-dock .slate-glyph');
+      const cs = getComputedStyle(g);
+      const node = g.querySelector('.slate-pulse');
+      const t2 = g.querySelector('.slate-t2');
+      const sweep = g.querySelector('.slate-sweep');
+      const colours = [];
+      for (const el of document.querySelectorAll('.slate-dock, .slate-dock *')) {
+        if (el.closest('defs')) continue;
+        const s = getComputedStyle(el);
+        colours.push(s.color);
+        if (el instanceof SVGElement) for (const v of [s.fill, s.stroke]) if (v && v !== 'none') colours.push(v);
+      }
+      return {
+        cls: g.getAttribute('class'),
+        color: cs.color,
+        filter: cs.filter,
+        opacity: cs.opacity,
+        motion: g.getAttribute('data-motion'),
+        mask: g.querySelector('.slate-tracks').getAttribute('mask'),
+        nodeFill: getComputedStyle(node).fill,
+        nodeStroke: getComputedStyle(node).stroke,
+        nodeStrokeWidth: getComputedStyle(node).strokeWidth,
+        nodeR: Number(node.getAttribute('r')),
+        nodeOpacity: Number(node.getAttribute('opacity')),
+        t2w: Number(t2.getAttribute('width')),
+        t2Opacity: getComputedStyle(t2).opacity,
+        sweepAnim: getComputedStyle(sweep).animationName,
+        sweepDur: getComputedStyle(sweep).animationDuration,
+        colours: [...new Set(colours)],
+      };
+    });
+  const x17 = (state, l) => {
+    const allowed = new Set([ref.fg, ref.red, ref.grey, ref.secondary, ice, 'rgba(0, 0, 0, 0)']);
+    assert.ok([ref.fg, ref.red, ref.grey, ice].includes(l.color), `X17 ${tag} ${state}: glyph colour ${l.color}`);
+    for (const c of l.colours) {
+      assert.notEqual(c, ref.warn, `X17 ${tag} ${state}: yellow in the dock`);
+      assert.ok(allowed.has(c), `X17 ${tag} ${state}: colour ${c} outside the family (${JSON.stringify(ref)})`);
+    }
+  };
+  const motions = () => page.evaluate(() => window.__slateMotions.splice(0));
+  /** Wait for event `kind` to finish; return its measured duration (ms) from the data-motion log. */
+  const played = async (kind, limit = 4000) => {
+    const t0 = Date.now();
+    let log = [];
+    while (Date.now() - t0 < limit) {
+      log = log.concat(await motions());
+      const start = log.findIndex(([k]) => k === kind);
+      const end = start >= 0 ? log.findIndex(([k], i) => i > start && k === null) : -1;
+      if (end > 0) return log[end][1] - log[start][1];
+      await page.waitForTimeout(40);
+    }
+    throw new Error(`${tag}: motion ${kind} did not play; log ${JSON.stringify(log)}`);
+  };
+  const expectMotion = async (kind, ms) => {
+    if (reduce) {
+      await page.waitForTimeout(ms + 300);
+      assert.deepEqual(await motions(), [], `${tag}: no ${kind} under reduced motion`);
+      return null;
+    }
+    const took = await played(kind);
+    assert.ok(took >= ms - 20 && took <= ms + 150, `${tag}: ${kind} took ${Math.round(took)} ms (spec ${ms})`);
+    return took;
+  };
+  const shot = async (name) => {
+    const box = await page.locator('.slate-dock').boundingBox();
+    await page.screenshot({ path: join(SHOTS_DIR, 'm10', `${tag}-${name}.png`), clip: { x: box.x - 6, y: box.y - 6, width: box.width + 12, height: box.height + 12 } });
+  };
+  await mkdir(join(SHOTS_DIR, 'm10'), { recursive: true });
+  const timings = {};
+
+  // Ready (first snapshot: records only, never animates).
+  await emit(synth([['a', 'idle'], ['b', 'done']]));
+  await textSettled('Ready');
+  assert.deepEqual(await motions(), [], `${tag}: nothing plays on first load`);
+  let l = await look();
+  assert.equal(l.color, ref.fg, `${tag}: ready rests in the foreground colour`);
+  x17('ready', l);
+  await shot('1-ready');
+
+  // Running: sweep (CSS only), 3.4 s; idle frame loop count stays 0.
+  await emit(synth([['a', 'running'], ['b', 'running']]));
+  await textSettled('2 running');
+  l = await look();
+  assert.equal(l.color, ref.fg);
+  if (reduce) {
+    assert.equal(l.sweepAnim, 'none');
+    assert.equal(l.t2Opacity, '0.72');
+  } else {
+    assert.match(l.cls, /is-sweep/);
+    assert.equal(l.sweepAnim, 'slate-sweep');
+    assert.equal(l.sweepDur, '3.4s');
+    assert.equal(l.t2Opacity, '0.5');
+  }
+  await page.evaluate(() => { window.__slateRaf = 0; });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => window.__slateRaf), 0, `${tag}: running / idle uses 0 animation frames`);
+  x17('running', l);
+  await shot('2-running');
+
+  // New error: bump 540 ms, red, sweep stops.
+  await emit(synth([['a', 'error', { fresh: true }], ['b', 'running']]));
+  await text('1 error');
+  timings.bump = await expectMotion('bump', 540);
+  l = await look();
+  assert.equal(l.color, ref.red, `${tag}: error is red`);
+  assert.equal(l.sweepAnim, 'none', 'sweep stops while red');
+  x17('error', l);
+  await shot('3-error');
+
+  // Cleared: three lanes, ~600 ms; the resting look changed (red → foreground) so the node pops.
+  await emit(synth([['a', 'running', { fresh: true }], ['b', 'running']]));
+  await text('2 running');
+  timings.clear = await expectMotion('clear', 600);
+  l = await look();
+  assert.equal(l.color, ref.fg);
+  x17('cleared', l);
+
+  // Waiting for you: raise 1.5 s with a solid node, then a hollow node; colour unchanged; no sweep.
+  await emit(synth([['a', 'approval', { fresh: true }], ['b', 'running']]));
+  await text('1 to approve');
+  // The error notice from before no longer holds (a moved on): the approval gets its 8 s.
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a needs approval', null, { timeout: 2000 });
+  if (!reduce) {
+    await page.waitForFunction(() => document.querySelector('.slate-dock .slate-glyph')?.dataset.motion === 'raise');
+    await page.waitForTimeout(600);
+    const mid = await look();
+    assert.notEqual(mid.nodeFill, 'none', 'the node stays solid while it is raised');
+    await shot('4-waiting-raised');
+  }
+  timings.raise = await expectMotion('raise', 1500);
+  l = await look();
+  assert.equal(l.color, ref.fg, `${tag}: waiting does not change colour`);
+  assert.equal(l.nodeFill, 'none', `${tag}: hollow node after the raise`);
+  assert.equal(l.nodeStrokeWidth, '1.5px');
+  assert.equal(l.sweepAnim, 'none', 'sweep stops while waiting');
+  assert.doesNotMatch(l.cls, /is-success/, 'a waiting change never flashes');
+  x17('waiting', l);
+  await shot('5-waiting');
+
+  // All waiting cleared: solid again.
+  await emit(synth([['a', 'running', { fresh: true }], ['b', 'running']]));
+  await text('2 running');
+  await expectMotion('clear', 600);
+  l = await look();
+  assert.notEqual(l.nodeFill, 'none', 'solid node once nothing waits');
+
+  // Unanswered reminder (escalation mark): short line, raise, hollow node.
+  await emit(synth([['a', 'running', { escalated: true }], ['b', 'running']]));
+  await text('1 unanswered');
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a ignored a reminder', null, { timeout: 2000 });
+  await expectMotion('raise', 1500);
+  l = await look();
+  assert.equal(l.color, ref.fg);
+  assert.equal(l.nodeFill, 'none');
+  x17('unanswered', l);
+  await shot('6-unanswered');
+  await emit(synth([['a', 'running'], ['b', 'running']]));
+  await text('2 running');
+  await expectMotion('clear', 600);
+
+  // Done: extend 620 ms, ice blue with the glow until flashUntil (8 s).
+  const tDone = Date.now();
+  await emit(synth([['a', 'done', { fresh: true }], ['b', 'running']]));
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a is done', null, { timeout: 2000 });
+  timings.extend = await expectMotion('extend', 620);
+  l = await look();
+  assert.equal(l.color, ice, `${tag}: done is ice blue`);
+  assert.match(l.filter, /drop-shadow/, 'glow');
+  if (reduce) assert.deepEqual([l.t2w, l.nodeR, l.nodeOpacity], [14, 2.4, 1], 'reduced motion: colour only, S1 shape kept');
+  else assert.deepEqual([l.t2w, l.nodeR, l.nodeOpacity], [21.9, 1.6, 0], 'merged shape while blue');
+  x17('done', l);
+  await shot('7-done');
+  // Red during the flash wins at once; the flash is not ended: blue returns when red clears in time.
+  await emit(synth([['a', 'done', { fresh: true }], ['b', 'error', { fresh: true }]]));
+  await text('1 error');
+  await expectMotion('bump', 540);
+  l = await look();
+  assert.equal(l.color, ref.red, `${tag}: red wins over ice blue`);
+  await shot('8-done-then-error');
+  await emit(synth([['a', 'done'], ['b', 'running', { fresh: true }]]));
+  await text('1 running');
+  await page.waitForTimeout(reduce ? 200 : 700);
+  l = await look();
+  assert.equal(l.color, ice, `${tag}: back to ice blue inside the 8 s`);
+  assert.ok(Date.now() - tDone < 8000, 'checked inside the flash');
+  // Flash ends at flashUntil → retract 520 ms, back to the foreground.
+  if (!reduce) {
+    timings.retract = await played('retract', 9000);
+    assert.ok(timings.retract >= 500 && timings.retract <= 670, `${tag}: retract took ${Math.round(timings.retract)} ms`);
+  } else {
+    await page.waitForFunction(() => !document.querySelector('.slate-dock .slate-glyph.is-success'), null, { timeout: 9000 });
+  }
+  const flashMs = Date.now() - tDone;
+  assert.ok(flashMs >= 7800 && flashMs <= 9500, `${tag}: flash lasted ${flashMs} ms`);
+  l = await look();
+  assert.equal(l.color, ref.fg);
+  assert.deepEqual([l.t2w, l.nodeR, l.nodeOpacity], [14, 2.4, 1]);
+  assert.equal(reduce ? await page.evaluate(() => window.__slateRaf) : 0, 0, `${tag}: no animation frames under reduced motion`);
+
+  // Unavailable: dashed lanes (mask), light grey, opacity .55 — a static shape, kept under reduced motion.
+  await page.route('**/api/dsh-slate/rpc', (route) => route.fulfill({ status: 500, body: 'down' }));
+  await page.evaluate(() => window.__slateFail());
+  await textSettled('Unavailable');
+  l = await look();
+  assert.match(l.mask || '', /^url\(#slate-dash-mask-\d+\)$/, `${tag}: dashed lanes`);
+  assert.equal(l.color, ref.grey);
+  assert.equal(l.opacity, '0.55');
+  x17('unavailable', l);
+  await shot('9-unavailable');
+  await page.unroute('**/api/dsh-slate/rpc');
+  await page.context().close();
+  note(`AC-30 / AC-31 / X17 ${tag}`, reduce ? 'no animations, colours and static shapes only, 0 frames' : `bump ${Math.round(timings.bump)} · clear ${Math.round(timings.clear)} · raise ${Math.round(timings.raise)} · extend ${Math.round(timings.extend)} · retract ${Math.round(timings.retract)} ms; idle 0 frames`);
+}
+
+/** Screenshot the settings section (or one card): wait for the interop card, scroll into view, clip by its box. */
+async function shootSettings(page, sp, file, part = null) {
   await sp.locator('[data-slate-interop]').waitFor({ timeout: 10_000 });
-  await sp.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const target = part ? sp.locator(part) : sp;
+  await target.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.waitForTimeout(300);
-  const box = await sp.boundingBox();
+  const box = await target.boundingBox();
   const vp = page.viewportSize();
   await page.screenshot({ path: file, clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 16), width: Math.min(box.width + 32, vp.width), height: Math.min(box.height + 32, vp.height - Math.max(0, box.y - 16)) } });
 }
