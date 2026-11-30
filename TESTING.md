@@ -10,6 +10,16 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 「旧版记录」卡片改版（用户 2026-11-30 决定，分支 `claude/legacy-card-case-5d6337`）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 30 套件、289 项全过；新增单测：按项目合并（v3 身份 → `migratedFrom` → 文件夹名不区分大小写）、空项目不列、全空隐藏、整项目导出不含路径、旧文件哈希不变 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0 |
+| `node scripts/dock-ui-test.mjs` | 28 项全过。新增场景用 `scripts/legacy-fixture.mjs`（7 个旧文件、8 个 v3 项目，形状仿照真实升级数据，没有真实路径）：默认折叠成一行、展开后 6 行、复制只导出一个项目且不含路径、清空后卡片隐藏；`~/.dsh` profile 哈希不变 |
+
+改版前后截图：`test-results/legacy-card/`（改版前用 `main` `d493da3` 和同一份夹具拍）。
+
 ## 0.2.0 新方向集成验收（M12，分支 `claude/slate-020-m12-accept-da47df`，2026-11-30 新执行）
 
 M8–M11（提醒引擎、项目板 P4 与清单、Dock 动效 D 与设置页、收件箱与回来摘要）合入后的整体验收。隔离方式同上；实机模型 `workbuddy/deepseek-v4.1-flash`，宿主 DSH `0.2.2-rc.5`。每个实机脚本结束时 `~/.dsh/profiles/{desktop,web}/package.json` 哈希与开始时一致，临时目录已删。逐条 AC 清单在 M12 PR 描述里。
