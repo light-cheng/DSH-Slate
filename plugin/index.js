@@ -117,7 +117,7 @@ export function createSlateEngine(ctx, options) {
   async function reloadLineage() {
     lineageAt = now();
     try {
-      lineage = await store.readLineage();
+      lineage = await remindStore.readLineage();
     } catch {
       lineage = [];
     }
@@ -134,7 +134,8 @@ export function createSlateEngine(ctx, options) {
       if (!c || c.projectId !== projectId || c.textHash !== hash || c.ordinal !== ordinal) return false;
       if (String(c.file || '').toLowerCase() !== result.file.toLowerCase()) return false;
       const child = index.get(e.child);
-      if (!child) return t - Date.parse(e.at || 0) < DISPATCH_UNKNOWN_CHILD_MS;
+      const at = typeof e.at === 'number' ? e.at : Date.parse(e.at || 0);
+      if (!child) return Number.isFinite(at) && t - at < DISPATCH_UNKNOWN_CHILD_MS;
       const state = effectiveState(child, t, getSettings().recentDoneHours);
       return state !== 'done' && state !== 'idle';
     });
@@ -314,6 +315,7 @@ export function createSlateEngine(ctx, options) {
       checklistRoots,
       refreshChecklist,
       reloadLineage,
+      remindStore,
       isDispatched,
       noteMountedCwd: (pid, cwd) => {
         mountedCwds.delete(pid);
@@ -356,6 +358,8 @@ export function createSlateEngine(ctx, options) {
     },
     checklists,
     refreshChecklist,
+    checklistFileOf,
+    remindStore,
     /** An open SSE stream counts as a visible window until it closes or reports hidden. */
     onSseOpen(clientId) {
       const id = clientId || `sse-${(sseSeq += 1)}`;

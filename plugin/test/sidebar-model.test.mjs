@@ -36,8 +36,9 @@ test('current view (P4): needs-you / running / done are disjoint; idle is not sh
   const v = sbCurrentView(fixture, 'ses_fx06running');
   assert.equal(v.projectId, 'p3f9a1c0d2e4b6a8c');
   assert.equal(v.unassigned, false);
-  assert.deepEqual(v.need.map((s) => s.state), ['error', 'approval', 'failing']);
-  assert.deepEqual(v.running.map((s) => s.state), ['running']);
+  // ses_fx06running is escalated in the fixture (M8): it is in needs-you, after the attention states.
+  assert.deepEqual(v.need.map((s) => s.id), ['ses_fx01error', 'ses_fx02approval', 'ses_fx04failing', 'ses_fx06running']);
+  assert.deepEqual(v.running.map((s) => s.state), []);
   assert.deepEqual(v.done.map((s) => s.state), ['done']);
   const ids = [...v.need, ...v.running, ...v.done].map((s) => s.id);
   assert.equal(new Set(ids).size, ids.length);
@@ -47,12 +48,12 @@ test('current view (P4): needs-you / running / done are disjoint; idle is not sh
 
 test('escalated sessions join needs-you (after interrupted) and leave running / done, in both views', () => {
   const snap = JSON.parse(JSON.stringify(fixture));
-  const run = snap.sessions.find((s) => s.id === 'ses_fx06running');
-  run.escalated = true;
+  assert.equal(snap.sessions.find((s) => s.id === 'ses_fx06running').escalated, true, 'fixture: an escalated running session');
   const done = snap.sessions.find((s) => s.id === 'ses_fx08done');
   done.escalated = true;
   const v = sbCurrentView(snap, 'ses_fx06running');
-  assert.deepEqual(v.need.map((s) => s.id), ['ses_fx01error', 'ses_fx02approval', 'ses_fx04failing', ...[run, done].sort((a, b) => Date.parse(b.stateAt) - Date.parse(a.stateAt)).map((s) => s.id)]);
+  // Escalated non-attention sessions come after the attention states, newest state first.
+  assert.deepEqual(v.need.map((s) => s.id), ['ses_fx01error', 'ses_fx02approval', 'ses_fx04failing', 'ses_fx06running', 'ses_fx08done']);
   assert.deepEqual([v.running.length, v.done.length], [0, 0]);
   const all = sbAllView(snap);
   assert.ok(all.attention.some((s) => s.id === 'ses_fx06running'));
@@ -80,12 +81,17 @@ test('reminder line (§4.3): newest only, response / delivery text, hidden when 
   const now = Date.parse('2026-11-29T15:00:00Z');
   const at = (min) => new Date(now - min * 60_000).toISOString();
   const s = (reminder) => ({ id: 'a', state: 'running', reminder });
-  const ok = sbReminderLine(zh, s({ at: at(5), kind: 'stale', delivery: 'delivered', response: 'ok', responseText: '已重跑，通过 ✓', summary: '改了 store.js' }), {}, now);
+  const ok = sbReminderLine(zh, s({ at: at(5), kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓', summary: '改了 store.js' }), {}, now);
   assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['验证过期', '已重跑，通过 ✓', 'ok']);
   assert.match(ok.title, /改了 store\.js$/);
-  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
-  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated' }), {}, now).resp, { text: '已升级给你', tone: 'escalated' });
-  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'sent', response: 'pending', targetTitle: '修复登录' }), {}, now).resp.text, '已发给「修复登录」');
+  // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
+  assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');
+  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
+  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒未回应（2 次）→ 已升级给你', tone: 'escalated' });
+  const titles = (id) => ({ a: '修复登录', 'ses-new': '接手：修复登录' })[id] || '';
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'sent', response: 'pending' }), {}, now, titles).resp.text, '已发给「修复登录」', 'sent names the reminded session');
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'ses-new' }), {}, now, titles).resp.text, '已开新会话「接手：修复登录」');
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'gone' }), {}, now, titles).resp.text, '已开新会话', 'unknown child → bare text');
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'queued', response: 'pending' }), {}, now).resp.text, '排队中');
   assert.equal(sbReminderLine(zh, s({ at: at(30), kind: 'gap', delivery: 'expired', response: 'pending' }), {}, now).resp.text, '已失效');
   assert.equal(sbReminderLine(zh, s({ at: at(61), kind: 'gap', delivery: 'expired', response: 'pending' }), {}, now), null);
@@ -107,7 +113,7 @@ test('reminder log: newest first, ≤ 50, unanswered / escalated counts', () => 
 
 test('all view: three groups, idle excluded', () => {
   const v = sbAllView(fixture);
-  assert.equal(v.attention.length, 5);
+  assert.equal(v.attention.length, 6, '5 attention states + 1 escalated running session');
   assert.ok(v.running.every((s) => s.state === 'running'));
   assert.ok(v.done.every((s) => s.state === 'done'));
   const all = [...v.attention, ...v.running, ...v.done];

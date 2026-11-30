@@ -570,7 +570,7 @@ function SbNeedChips({ t, sessions, projects, ctx }) {
             'data-session-id': s.id,
             'data-escalated': up ? 'true' : undefined,
             'aria-expanded': openId === s.id ? 'true' : 'false',
-            title: up ? `${title} · ${stateLabel} · ${t('remind.unanswered')}` : `${title} · ${stateLabel}`,
+            title: up ? `${title} · ${stateLabel} · ${t('remind.escalated')}` : `${title} · ${stateLabel}`,
             onClick: () => {
               ctx.setExpandedId('');
               setOpenId(openId === s.id ? '' : s.id);
@@ -578,7 +578,7 @@ function SbNeedChips({ t, sessions, projects, ctx }) {
           },
           h('span', { className: 'sl-glyph', 'data-s': s.state, 'aria-hidden': 'true' }, SB_GLYPHS[s.state]),
           h('span', { className: 'sl-chip-t' }, title),
-          up ? h('span', { className: 'sl-up', 'aria-label': t('remind.unanswered') }, '↑') : null
+          up ? h('span', { className: 'sl-up', 'aria-label': t('remind.escalated') }, '↑') : null
         );
       })
     ),
@@ -610,7 +610,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
         }
         const s = sessionsById.get(e.sessionId) || null;
         const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: e.sessionId || '' });
-        const resp = sbReminderResponse(t, e);
+        const resp = sbReminderResponse(t, e, ctx.titleOf);
         rows.push(
           h(
             'button',
@@ -934,7 +934,7 @@ function SbDetail({ t, session, project, ctx }) {
 function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
   const { expandedId, setExpandedId, menuId, setMenuId, notice, navigate, rowNow, currentSessionId, settings, capabilities } = ctx;
   const escalated = sbIsEscalated(session);
-  const reminder = sbReminderLine(t, session, settings, rowNow);
+  const reminder = sbReminderLine(t, session, settings, rowNow, ctx.titleOf);
   const expanded = expandedId === session.id;
   const menuOpen = menuId === session.id;
   const tone = sbStateTone(session.state);
@@ -987,7 +987,7 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
         h('span', { className: 'sl-glyph', 'data-s': session.state, role: 'img', 'aria-label': stateLabel, title: stateLabel }, SB_GLYPHS[session.state]),
         projectName ? h('span', { className: 'sl-proj-prefix', title: projectName }, `${projectName} ·`) : null,
         h('span', { className: 'sl-title', title }, title),
-        escalated ? h('span', { className: 'sl-up', role: 'img', 'aria-label': t('remind.unanswered'), title: t('remind.unanswered') }, '↑') : null,
+        escalated ? h('span', { className: 'sl-up', role: 'img', 'aria-label': t('remind.escalated'), title: t('remind.escalated') }, '↑') : null,
         branch ? h('span', { className: 'sl-branch', title: branch }, branch) : null,
         ratio
           ? h(
@@ -1392,6 +1392,11 @@ function SlateSidebar(props) {
     canDispatchNew: SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) && snapshot?.capabilities?.dispatch === true,
     canAsk: SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) && snapshot?.capabilities?.dispatch === true,
     locale,
+    // Reminder delivery names a session by id (M8 `sessionId` / `spawnedSessionId`).
+    titleOf: (id) => {
+      const s = Array.isArray(snapshot?.sessions) ? snapshot.sessions.find((x) => x && x.id === id) : null;
+      return s ? sbSessionTitle(t, s) : '';
+    },
     // M11 fills the away summary (§2.13); until then the banner and log split stay hidden.
     away: null,
     closeAway: () => {},

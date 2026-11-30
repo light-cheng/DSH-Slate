@@ -322,23 +322,14 @@ export async function triggerTaskSession(ctx, { workspacePath, sessionId = '', p
 // ---- M9: title for a session dispatched from a checklist item (SPEC §2.12.4) ----
 
 /**
- * Best-effort `session/rename`. The method is P24 (verified by M8 on a real Host); a
- * failure leaves the default title and never undoes the dispatch.
+ * Title of a session dispatched from a checklist item (≤ 40 characters), through M8's
+ * `renameSession` (P24). Best effort: false on failure; the dispatch stands.
  * @param {object} ctx
  * @param {string} sessionId
- * @param {string} title ≤ 40 characters
+ * @param {string} title
  */
-export async function renameSession(ctx, sessionId, title) {
-  const gateway = requireGateway(ctx);
-  const text = Array.from(String(title || '').replace(/\s+/g, ' ').trim()).slice(0, 40).join('');
+export async function renameChecklistSession(ctx, sessionId, title) {
+  const text = Array.from(String(title || '').replace(/\s+/g, ' ').trim()).slice(0, 40).join('').trim();
   if (!sessionId || !text) return false;
-  const peer = resolveBrowserPeer(ctx);
-  await gateway.invoke({
-    namespace: 'session',
-    method: 'rename',
-    args: { request: { sessionId, title: text } },
-    signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
-    ...(peer ? { peer } : {}),
-  });
-  return true;
+  return renameSession(ctx, requireGateway(ctx), sessionId, text);
 }

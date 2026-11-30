@@ -54,6 +54,7 @@ function rpcError(code, message) {
  *   checklistRoots: (projectId: string) => string[],
  *   refreshChecklist: (projectId: string) => Promise<unknown>,
  *   noteMountedCwd?: (projectId: string, cwd: string) => void,
+ *   remindStore: { addLineage: (edge: object) => Promise<unknown> },
  *   reloadLineage?: () => Promise<unknown>,
  *   dispatch?: object, effectiveState: (rec: object) => string,
  *   getSettings: () => object, remind?: { queueText?: Function },
@@ -296,12 +297,13 @@ export function createChecklistEndpoints(engine, base = {}) {
       const out = await base.dispatchSession(rest);
       const title = Array.from(target.text).slice(0, CHECKLIST_TITLE_MAX).join('');
       try {
-        await engine.dispatch?.renameSession?.(engine.ctx, out.sessionId, title);
+        await engine.dispatch?.renameChecklistSession?.(engine.ctx, out.sessionId, title);
       } catch {
-        // Rename is cosmetic (P24 is verified by M8); the dispatch already happened.
+        // Rename is cosmetic; the dispatch already happened.
       }
       try {
-        await engine.store.appendLineage({
+        // M8's remind/store.js is the one writer of lineage.json (`{ version: 1, edges }`).
+        await engine.remindStore.addLineage({
           child: out.sessionId,
           parent: null,
           kind: 'checklist',

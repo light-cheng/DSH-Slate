@@ -422,22 +422,32 @@ export function sbRemindOn(settings) {
 }
 
 /**
- * Response half of a reminder: `{ text, tone }` where tone is `ok` / `none` (○) /
- * `escalated` (↑, bold) / `delivery`. Host `responseText` is shown as sent.
+ * Response half of a reminder (§2.11.6) as `{ text, tone }`; tone is `ok` / `none` (○) /
+ * `escalated` (↑, bold) / `delivery`. The Host sends a locale-neutral `responseCode`
+ * (M8); the text comes from the UI dictionary (`remind.response.<code>`). While the
+ * response is pending the delivery is shown; `sent` names the reminded session and
+ * `spawned` the new one, both looked up by id through `titleOf`.
  */
-export function sbReminderResponse(t, entry) {
+export function sbReminderResponse(t, entry, titleOf = () => '') {
   const response = entry?.response;
-  if (response === 'escalated') return { text: t('remind.resp.escalated'), tone: 'escalated' };
-  if (response === 'none') return { text: t('remind.resp.none'), tone: 'none' };
-  if (response === 'ok') {
-    const text = typeof entry.responseText === 'string' && entry.responseText.trim() ? entry.responseText.trim() : t('remind.resp.ok');
-    return { text, tone: 'ok' };
-  }
+  const code = typeof entry?.responseCode === 'string' ? entry.responseCode : '';
+  const known = (key) => {
+    const text = t(key, { n: Number.isInteger(entry?.attempt) ? entry.attempt : 1 });
+    return text && text !== key ? text : '';
+  };
+  const hostText = typeof entry?.responseText === 'string' ? entry.responseText.trim() : '';
+  if (response === 'escalated') return { text: known('remind.response.escalated'), tone: 'escalated' };
+  if (response === 'none') return { text: known('remind.response.none'), tone: 'none' };
+  if (response === 'ok') return { text: (code && known(`remind.response.${code}`)) || hostText || known('remind.response.pending'), tone: 'ok' };
   const delivery = entry?.delivery;
-  const target = typeof entry?.targetTitle === 'string' && entry.targetTitle.trim() ? entry.targetTitle.trim() : '';
-  if ((delivery === 'sent' || delivery === 'spawned') && target) return { text: t(`remind.delivery.${delivery}`, { title: target }), tone: 'delivery' };
-  if (['queued', 'delivered', 'board', 'sent', 'spawned', 'expired'].includes(delivery)) return { text: t(`remind.delivery.${delivery}Bare`), tone: 'delivery' };
-  return { text: t('remind.delivery.queuedBare'), tone: 'delivery' };
+  if (delivery === 'sent' || delivery === 'spawned') {
+    const id = delivery === 'sent' ? entry.sessionId : entry.spawnedSessionId;
+    const title = (id && titleOf(id)) || '';
+    if (title) return { text: t(`remind.delivery.${delivery}`, { title }), tone: 'delivery' };
+  }
+  if (['queued', 'delivered', 'board', 'expired'].includes(delivery)) return { text: t(`remind.delivery.${delivery}`), tone: 'delivery' };
+  if (delivery === 'sent' || delivery === 'spawned') return { text: t(`remind.delivery.${delivery}Bare`), tone: 'delivery' };
+  return { text: t('remind.delivery.queued'), tone: 'delivery' };
 }
 
 export function sbReminderKind(t, kind) {
@@ -448,12 +458,12 @@ export function sbReminderKind(t, kind) {
  * The one reminder line under a session row (§4.3), or null. Hidden when reminders are
  * off, or the latest reminder expired more than an hour ago.
  */
-export function sbReminderLine(t, session, settings, now = Date.now()) {
+export function sbReminderLine(t, session, settings, now = Date.now(), titleOf = () => '') {
   const r = session?.reminder;
   if (!r || typeof r !== 'object' || !sbRemindOn(settings)) return null;
   const at = toMs(r.at);
   if (r.delivery === 'expired' && (!at || now - at > SB_HOUR)) return null;
-  const resp = sbReminderResponse(t, r);
+  const resp = sbReminderResponse(t, { sessionId: session.id, ...r }, titleOf);
   const summary = typeof r.summary === 'string' ? r.summary.trim() : '';
   const clock = sbFormatClock(r.at, now);
   return { kind: sbReminderKind(t, r.kind), resp, title: [clock, summary].filter(Boolean).join(' ') };

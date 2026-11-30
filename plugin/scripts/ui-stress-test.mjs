@@ -190,15 +190,15 @@ function ckField(items, extra = {}) {
 }
 
 const REMIND_RESPONSES = [
-  { kind: 'stale', delivery: 'delivered', response: 'ok', responseText: '已重跑，通过 ✓' },
-  { kind: 'loop', delivery: 'delivered', response: 'none' },
-  { kind: 'conflict', delivery: 'sent', response: 'pending', targetTitle: '修复登录' },
-  { kind: 'gap', delivery: 'delivered', response: 'escalated' },
-  { kind: 'gap', delivery: 'delivered', response: 'ok', responseText: '已补跑，通过 ✓' },
-  { kind: 'regress', delivery: 'queued', response: 'pending' },
-  { kind: 'relay', delivery: 'board', response: 'pending' },
-  { kind: 'recon', delivery: 'delivered', response: 'ok', responseText: '已勾选 ✓' },
-  { kind: 'gap', delivery: 'expired', response: 'pending' },
+  { kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓' },
+  { kind: 'loop', delivery: 'delivered', response: 'none', responseCode: 'none', responseText: '未回应' },
+  { kind: 'conflict', delivery: 'sent', response: 'pending', responseText: '' },
+  { kind: 'gap', delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（2 次）→ 已升级给你' },
+  { kind: 'gap', delivery: 'delivered', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' },
+  { kind: 'regress', delivery: 'queued', response: 'pending', responseText: '' },
+  { kind: 'relay', delivery: 'board', response: 'pending', responseText: '' },
+  { kind: 'recon', delivery: 'delivered', response: 'ok', responseCode: 'ticked', responseText: '已勾选 ✓' },
+  { kind: 'gap', delivery: 'expired', response: 'pending', responseText: '' },
 ];
 
 /**
@@ -249,7 +249,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     ...extra,
   });
   const p0 = projects[0].projectId;
-  const remind = (i, agoMs, summary) => ({ at: iso(agoMs), summary, ...REMIND_RESPONSES[i % REMIND_RESPONSES.length] });
+  const remind = (i, agoMs, summary) => ({ at: iso(agoMs), causeId: `c${String(i).padStart(16, '0')}`, summary, attempt: 2, ...REMIND_RESPONSES[i % REMIND_RESPONSES.length] });
   if (!emptyAll) {
     add(mk(currentId, p0, 'running', 20_000, { title: '当前会话：重写会话监控内核与多帧读取', ratio: 0.9, reminder: remind(0, 4 * 60_000, '改了 store.js，还在引用改动前的 12/12 PASS') }));
     add(mk('ses_lvl060', p0, 'done', 40 * 60_000, { title: 'Level 0.60 session', ratio: 0.6 }));
@@ -273,7 +273,9 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
       n++;
     }
     // Reminder log for the first project: one entry per p0 session that has a reminder, plus history.
-    const log = sessions.filter((s) => s.projectId === p0 && s.reminder).map((s) => ({ sessionId: s.id, ...s.reminder, attempt: 1 }));
+    // M8 publicEntry shape: every reminder names its session.
+    for (const s of sessions) if (s.reminder) s.reminder = { ...s.reminder, sessionId: s.id };
+    const log = sessions.filter((s) => s.projectId === p0 && s.reminder).map((s) => ({ ...s.reminder }));
     for (let i = 0; i < 12; i++) log.push({ sessionId: `ses_p0_${i * 3}`, ...remind(i + 2, (5 + i) * 3_600_000, `更早的提醒 ${i}`), attempt: 2 });
     projects[0].reminderLog = log.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 50);
   } else {
@@ -1004,7 +1006,7 @@ async function main() {
         await openRow.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
         assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
-        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 验证缺口 → ↑ 已升级给你$/, /^Slate · Missing check → ↑ Escalated to you$/));
+        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 验证缺口 → ↑ 提醒未回应（2 次）→ 已升级给你$/, /^Slate · Missing check → ↑ No response \(2×\) → passed to you$/));
         await chip('ses_esc0').click();
         assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
         const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');
@@ -1033,7 +1035,7 @@ async function main() {
         assert.equal(await logSec.locator('.sl-rl').count(), log0.length);
         const firstEntry = await logSec.locator('.sl-rl').first().evaluate((el) => ({ h: el.getBoundingClientRect().height, l2: el.querySelector('.sl-rl-l2').textContent }));
         assert.ok(firstEntry.h >= 49 && firstEntry.h <= 53, `entries are two lines (20 + 18 + padding), got ${firstEntry.h}`);
-        assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 已升级给你', '↑ Escalated to you'));
+        assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 提醒未回应（2 次）→ 已升级给你', '↑ No response (2×) → passed to you'));
         assert.match(await logSec.locator('.sl-rl-resp[data-tone="none"]').first().textContent(), t(/^○ 未回应$/, /^○ No response$/));
         await logSec.locator('.sl-sec-head').click();
         assert.equal(await logSec.locator('.sl-rl').count(), 0);

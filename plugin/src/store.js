@@ -14,7 +14,6 @@ import { basename, dirname, join, resolve } from 'node:path';
  *     v3/state/projects/<projectId>.lock
  *     v3/state/known-projects.json        project names and aliases, locked atomic write + revision
  *     v3/state/known-projects.lock
- *     v3/state/remind/lineage.json        dispatch parent/child records (M9 checklist, M8 takeover), locked
  *     v3/cache/sessions.json              derived cache, unlocked atomic write, last writer wins
  */
 
@@ -25,7 +24,6 @@ export const SESSIONS_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 export const GOAL_TEXT_MAX = 120;
 export const GOAL_CRITERIA_MAX = 10;
 export const GOAL_CRITERION_MAX = 120;
-export const LINEAGE_MAX = 500;
 
 const PROJECT_ID_RE = /^p[0-9a-f]{16}$/;
 const LEGACY_KEY_RE = /^[0-9a-f]{24}$/;
@@ -542,8 +540,6 @@ export function createSlateStore(options = {}) {
     knownProjectsPath: join(root, 'v3', 'state', 'known-projects.json'),
     knownProjectsLockPath: join(root, 'v3', 'state', 'known-projects.lock'),
     sessionsCachePath: join(root, 'v3', 'cache', 'sessions.json'),
-    lineagePath: join(root, 'v3', 'state', 'remind', 'lineage.json'),
-    lineageLockPath: join(root, 'v3', 'state', 'remind', 'lineage.lock'),
   };
 
   function projectPaths(projectId) {
@@ -734,28 +730,6 @@ export function createSlateStore(options = {}) {
     return entries.filter((n) => n.endsWith('.json') && isProjectId(n.slice(0, -5))).map((n) => n.slice(0, -5)).sort();
   }
 
-  // ---- M9: lineage of Slate dispatches (SPEC §2.9.1 `remind/lineage.json`, §2.12.4) ----
-  // `{ child, parent, kind, at }`, ≤ 500 entries. M9 writes `kind: 'checklist'` with
-  // `checklist: { projectId, file, index, textHash, ordinal }`; M8's takeover entries
-  // (`kind: 'takeover'`) go through the same two functions.
-
-  async function readLineage() {
-    const raw = await readJsonOrNull(paths.lineagePath).catch(() => null);
-    const list = Array.isArray(raw?.entries) ? raw.entries : [];
-    return list.filter((e) => e && typeof e === 'object' && typeof e.child === 'string' && typeof e.kind === 'string');
-  }
-
-  async function appendLineage(entry) {
-    if (!entry || typeof entry.child !== 'string' || !entry.child || typeof entry.kind !== 'string') {
-      throw createStoreError('slate/invalid-params', 'Lineage entry needs child and kind');
-    }
-    const out = await mutate('lineage', paths.lineagePath, paths.lineageLockPath, readLineage, (current, { now }) => {
-      const next = [...current, { parent: null, at: now, ...entry }].slice(-LINEAGE_MAX);
-      return { value: { schemaVersion: STATE_SCHEMA_VERSION, entries: next } };
-    });
-    return out.value?.entries || [];
-  }
-
   async function readKnownProjects() {
     return normalizeKnownProjects(await readJsonOrNull(paths.knownProjectsPath));
   }
@@ -869,8 +843,6 @@ export function createSlateStore(options = {}) {
     clearChecklistSource,
     setChecklistHint,
     listProjectIds,
-    readLineage,
-    appendLineage,
     readKnownProjects,
     mutateKnownProjects,
     readSessionsCache,

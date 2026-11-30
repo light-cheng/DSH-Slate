@@ -473,9 +473,13 @@ test('RPC dispatchSession with checklistItem: new session, renamed to the item, 
     assert.equal(out.value.sessionId, 'session-created-1');
     const rename = host.state.invokes.find((r) => r.method === 'rename');
     assert.deepEqual(rename.args.request, { sessionId: 'session-created-1', title: Array.from(item.text).slice(0, 40).join('').trim() });
-    const lineage = JSON.parse(await readFile(join(engine.store.paths.lineagePath), 'utf8'));
-    assert.equal(lineage.entries[0].kind, 'checklist');
-    assert.deepEqual(lineage.entries[0].checklist, { projectId: pid, file: 'PROGRESS.md', index: 2, textHash: checklistTextHash(item.text), ordinal: 1 });
+    // One writer: M8's remind/store.js, schema { version: 1, edges }.
+    const lineage = JSON.parse(await readFile(engine.remindStore.paths.lineage, 'utf8'));
+    assert.equal(lineage.version, 1);
+    assert.deepEqual([lineage.edges[0].child, lineage.edges[0].parent, lineage.edges[0].kind], ['session-created-1', null, 'checklist']);
+    assert.deepEqual(lineage.edges[0].checklist, { projectId: pid, file: 'PROGRESS.md', index: 2, textHash: checklistTextHash(item.text), ordinal: 1 });
+    // 清单对账 (M8) reads the recognised checklist file through checklistFileOf.
+    assert.equal(engine.checklistFileOf(pid), 'PROGRESS.md');
     engine.hub.flushNow();
     assert.equal(project().checklist.window.find((w) => w.index === 2).dispatched, true, 'shown as dispatched');
     assert.equal(project().checklist.window.find((w) => w.index === 3).dispatched, false);
