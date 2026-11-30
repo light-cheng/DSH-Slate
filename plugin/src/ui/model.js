@@ -80,6 +80,19 @@ export function sbFormatClock(iso, now = Date.now()) {
   return sameDay ? hm : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`;
 }
 
+/**
+ * Time column of the reminder log (§4.2.1 ⑤, §4.11 #7): `HH:mm` today, `MM-DD` on another
+ * day, so the column stays one line wide.
+ */
+export function sbFormatLogTime(iso, now = Date.now()) {
+  const ms = toMs(iso);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const n = new Date(now);
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
 /** "Updated" time: the newer of `reconciledAt` and `eventAt` (§4.2). */
 export function sbSnapshotUpdatedAt(snapshot) {
   const a = toMs(snapshot?.reconciledAt);

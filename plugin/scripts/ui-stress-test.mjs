@@ -528,9 +528,7 @@ async function auditView(page, label, { view, currentId }) {
           .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-l2, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
           .forEach((el) => el.remove());
         // §4.11 #6: "Slate" only in the reminder-log title and the reminder line prefix.
-        clone.querySelectorAll('.sl-remind').forEach((el) => {
-          if (el.firstChild && el.firstChild.nodeType === 3) el.firstChild.textContent = el.firstChild.textContent.replace(/^Slate · /, '');
-        });
+        clone.querySelectorAll('.sl-remind-pre').forEach((el) => el.remove());
         clone.querySelectorAll('[data-section="remind-log"] .sl-sec-head > span:first-child').forEach((el) => {
           el.textContent = el.textContent.replace(/^Slate /, '');
         });
@@ -1035,6 +1033,9 @@ async function main() {
         assert.equal(await logSec.locator('.sl-rl').count(), log0.length);
         const firstEntry = await logSec.locator('.sl-rl').first().evaluate((el) => ({ h: el.getBoundingClientRect().height, l2: el.querySelector('.sl-rl-l2').textContent }));
         assert.ok(firstEntry.h >= 49 && firstEntry.h <= 53, `entries are two lines (20 + 18 + padding), got ${firstEntry.h}`);
+        const entryHeights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        assert.ok(entryHeights.every((hh) => hh >= 49 && hh <= 53), `every log entry is two lines, got ${entryHeights}`);
+        assert.ok((await logSec.locator('.sl-rl-time').allTextContents()).every((x) => /^(?:\d{2}:\d{2}|\d{2}-\d{2})$/.test(x)), 'log time is HH:mm or MM-DD');
         assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 提醒未回应（2 次）→ 已升级给你', '↑ No response (2×) → passed to you'));
         assert.match(await logSec.locator('.sl-rl-resp[data-tone="none"]').first().textContent(), t(/^○ 未回应$/, /^○ No response$/));
         await logSec.locator('.sl-sec-head').click();

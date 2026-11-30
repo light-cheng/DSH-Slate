@@ -757,6 +757,26 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   white-space: nowrap;
 }
 
+.sl-remind {
+  display: flex;
+  min-width: 0;
+}
+
+.sl-remind-pre,
+.sl-remind-kind,
+.sl-remind-arrow {
+  flex: none;
+  white-space: pre;
+}
+
+.sl-remind-resp {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sl-remind-kind {
   font-weight: 500;
   color: var(--dsw-alias-label-secondary, #5c5c5c);
@@ -890,6 +910,10 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
 .sl-pc-sep,
 .sl-pc-count {
   flex: none;
+}
+
+.sl-pc-sep {
+  white-space: pre;
 }
 
 .sl-ck-prog {

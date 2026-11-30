@@ -25,6 +25,7 @@ import {
   sbChecklistRatio,
   sbReminderLine,
   sbReminderLog,
+  sbFormatLogTime,
   sbRemindOn,
 } from '../src/ui/model.js';
 
@@ -222,4 +223,11 @@ test('ratio label: “上下文已用 {n}%（{time}读取）” / “Context {n}
   assert.equal(sbRatioLabel(en, { ...r, at: new Date(now - 10_000).toISOString() }, now), 'Context 81% (read just now)');
   assert.equal(sbRatioLabel(en, { ...r, at: null }, now), 'Context 81%');
   assert.equal(sbRatioLabel(en, null, now), '');
+});
+
+test('reminder log time column: HH:mm today, MM-DD on another day', () => {
+  const now = Date.parse('2026-11-30T10:00:00');
+  assert.equal(sbFormatLogTime(new Date(Date.parse('2026-11-30T08:05:00')).toISOString(), now), '08:05');
+  assert.equal(sbFormatLogTime(new Date(Date.parse('2026-11-29T23:12:00')).toISOString(), now), '11-29');
+  assert.equal(sbFormatLogTime('', now), '');
 });

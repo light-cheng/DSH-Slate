@@ -618,7 +618,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
             h(
               'span',
               { className: 'sl-rl-l1' },
-              h('span', { className: 'sl-rl-time' }, sbFormatClock(e.at, ctx.rowNow)),
+              h('span', { className: 'sl-rl-time', title: sbFormatClock(e.at, ctx.rowNow) }, sbFormatLogTime(e.at, ctx.rowNow)),
               h('span', { className: 'sl-rl-kind' }, sbReminderKind(t, e.kind)),
               h('span', { className: 'sl-rl-arrow', 'aria-hidden': 'true' }, '→'),
               h('span', { className: 'sl-rl-resp', 'data-tone': resp.tone }, resp.tone === 'escalated' ? '↑ ' : resp.tone === 'none' ? '○ ' : '', resp.text)
@@ -1009,9 +1009,9 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
         ? h(
             'div',
             { className: 'sl-remind', title: reminder.title || undefined },
-            'Slate · ',
+            h('span', { className: 'sl-remind-pre' }, 'Slate · '),
             h('span', { className: 'sl-remind-kind' }, reminder.kind),
-            ' → ',
+            h('span', { className: 'sl-remind-arrow' }, ' → '),
             h('span', { className: 'sl-remind-resp', 'data-tone': reminder.resp.tone }, reminder.resp.tone === 'escalated' ? '↑ ' : reminder.resp.tone === 'none' ? '○ ' : '', reminder.resp.text)
           )
         : null
