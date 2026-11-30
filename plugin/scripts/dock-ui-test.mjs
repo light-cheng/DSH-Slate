@@ -434,6 +434,27 @@ async function main() {
       assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
+      // REVIEW_SHOTS_DIR (optional): the two M10 interactions the user has to decide on, in the
+      // draft only (nothing is saved): master switch off → the controls below dim; level Off →
+      // the custom area keeps one line.
+      if (process.env.REVIEW_SHOTS_DIR && colorScheme === 'light') {
+        const dir = process.env.REVIEW_SHOTS_DIR;
+        await mkdir(dir, { recursive: true });
+        const remind = sp.locator('[data-slate-remind]');
+        await remind.getByRole('switch').first().click();
+        await page.waitForTimeout(400);
+        await shootSettings(page, sp, join(dir, 'review-1-remind-switch-off-zh-light.png'), '[data-slate-remind]');
+        await remind.getByRole('switch').first().click();
+        await page.waitForTimeout(300);
+        await sp.locator('.slate-step[data-level=off]').click();
+        await page.waitForFunction(() => document.querySelector('.slate-step[data-level=off]')?.dataset.st === 'current');
+        await page.waitForTimeout(900);
+        const toggle = sp.locator('[data-slate-custom-toggle]');
+        if (await toggle.count()) await toggle.click().catch(() => {});
+        await page.waitForTimeout(400);
+        await shootSettings(page, sp, join(dir, 'review-2-level-off-zh-light.png'), '[data-slate-remind]');
+        note('review shots (draft only, not saved)', dir);
+      }
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');

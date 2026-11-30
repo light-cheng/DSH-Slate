@@ -1245,6 +1245,23 @@ async function main() {
         await apInbox.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await apInbox.getAttribute('data-inbox-mode'), 'jump', 'nothing answerable in this Client: jump only');
         assert.deepEqual(await apInbox.locator('.sl-ib-actions button').allTextContents(), [t('打开会话', 'Open session')]);
+        // REVIEW_SHOTS_DIR (optional): an approval while the host version is not in
+        // INBOX_VERIFIED_HOSTS → "Open session" only (zh light).
+        if (process.env.REVIEW_SHOTS_DIR && combo === 'zh-light') {
+          const rv = structuredClone(ibSnap);
+          rv.capabilities.hostVersion = '0.2.3';
+          await push(rv);
+          await page.waitForTimeout(300);
+          const rvInbox = root.locator('.sl-inbox[data-inbox-for="ses_appr0"]');
+          if (!(await rvInbox.isVisible())) await chip('ses_appr0').click();
+          await rvInbox.waitFor({ state: 'visible', timeout: 3000 });
+          assert.deepEqual(await rvInbox.locator('.sl-ib-actions button').allTextContents(), ['打开会话'], 'unverified host version: jump only');
+          await mkdir(process.env.REVIEW_SHOTS_DIR, { recursive: true });
+          await panel.screenshot({ path: join(process.env.REVIEW_SHOTS_DIR, 'review-3-inbox-unverified-host-zh-light.png') });
+          await push(ibSnap);
+          await page.waitForTimeout(300);
+          if (!(await apInbox.isVisible())) await chip('ses_appr0').click();
+        }
         await chip('ses_int0').click();
         const intInbox = root.locator('.sl-inbox[data-inbox-for="ses_int0"]');
         await intInbox.waitFor({ state: 'visible', timeout: 3000 });
