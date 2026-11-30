@@ -464,15 +464,18 @@ async function main() {
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
-    // README_SHOTS_DIR (optional): the reminder card with the level bar, zh light and en dark.
+    // README_SHOTS_DIR (optional): the reminder card with the level bar, zh / en × light / dark
+    // (each README shows only its own language; the dock states follow the M10 block below).
     if (process.env.README_SHOTS_DIR) {
       const dir = process.env.README_SHOTS_DIR;
       await mkdir(dir, { recursive: true });
-      for (const [locale, colorScheme, name] of [['zh', 'light', '10-settings-strength-zh-light.png'], ['en', 'dark', '11-settings-strength-en-dark.png']]) {
-        const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
-        const sp = await openSettings(page);
-        await shootSettings(page, sp, join(dir, name), '[data-slate-remind]');
-        await page.context().close();
+      for (const locale of ['zh', 'en']) {
+        for (const colorScheme of ['light', 'dark']) {
+          const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
+          const sp = await openSettings(page);
+          await shootSettings(page, sp, join(dir, `settings-strength-${locale}-${colorScheme}.png`), '[data-slate-remind]');
+          await page.context().close();
+        }
       }
       note('README settings shots', dir);
     }
@@ -670,6 +673,11 @@ async function main() {
       await dockMotionStates(newPage, variant);
     }
     note('M10 states', 'ready / running / error / cleared / waiting / unanswered / done (+ red during the flash) / unavailable, in light, dark and reduced motion (both themes)');
+    // README_SHOTS_DIR (optional): the seven dock states, zh / en × light / dark.
+    if (process.env.README_SHOTS_DIR) {
+      for (const locale of ['zh', 'en']) for (const colorScheme of ['light', 'dark']) await dockReadmeStates(newPage, { colorScheme, locale, dir: process.env.README_SHOTS_DIR });
+      note('README dock shots', process.env.README_SHOTS_DIR);
+    }
 
     // Dark theme flash colour + the three docks side by side (360 / 560, light / dark, zh).
     for (const colorScheme of ['light', 'dark']) {
@@ -747,9 +755,10 @@ const M10_INIT = `(() => {
 let synthRevision = 90_000;
 /** Plain titles: the state crops double as README screenshots. */
 const M10_TITLES = { a: 'Fix login', b: 'Refactor cart', c: 'Update docs', d: 'Add search', e: 'Clean up tests' };
+const M10_TITLES_ZH = { a: '修复登录', b: '重构购物车', c: '更新文档', d: '加搜索', e: '清理测试' };
 
 /** A snapshot of synthetic sessions (all "other" sessions for the composer under test). */
-function synth(list, settings = {}) {
+function synth(list, settings = {}, titles = M10_TITLES) {
   const base = JSON.parse(JSON.stringify(fixture));
   const old = new Date(Date.now() - 3_600_000).toISOString();
   return {
@@ -760,7 +769,7 @@ function synth(list, settings = {}) {
     sessions: list.map(([id, state, extra = {}]) => {
       const at = extra.fresh ? new Date().toISOString() : old;
       const { fresh, ...rest } = extra;
-      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: M10_TITLES[id] || `Session ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
+      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: titles[id] || `Session ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
     }),
   };
 }
@@ -1010,6 +1019,64 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   await page.unroute('**/api/dsh-slate/rpc');
   await page.context().close();
   note(`AC-30 / AC-31 / X17 ${tag}`, reduce ? 'no animations, colours and static shapes only, 0 frames' : `bump ${Math.round(timings.bump)} · clear ${Math.round(timings.clear)} · raise ${Math.round(timings.raise)} · extend ${Math.round(timings.extend)} · retract ${Math.round(timings.retract)} ms; idle 0 frames`);
+}
+
+/** README dock shots: the seven resting states in one language and theme, as dock-<locale>-<theme>-<state>.png. */
+const README_DOCK_TEXT = {
+  en: { ready: 'Ready', running: '2 running', error: 'Slate · Fix login hit an error', approval: 'Slate · Fix login needs approval', unanswered: 'Slate · Fix login ignored a reminder', done: 'Slate · Fix login is done', unavailable: 'Unavailable' },
+  zh: { ready: '待命', running: '2 运行', error: 'Slate · 修复登录 报错了', approval: 'Slate · 修复登录 等你审批', unanswered: 'Slate · 修复登录 提醒未回应', done: 'Slate · 修复登录 已完成', unavailable: '状态不可用' },
+};
+async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
+  const titles = locale === 'zh' ? M10_TITLES_ZH : M10_TITLES;
+  const want = README_DOCK_TEXT[locale];
+  const page = await newPage({ fakeSse: true, colorScheme, locale, deviceScaleFactor: 4, initScript: M10_INIT });
+  await page.getByText('m4 dock check').first().click();
+  await page.locator('.slate-dock').waitFor({ timeout: 20_000 });
+  const emit = (list) => page.evaluate((s) => window.__slateEmit(s), synth(list, {}, titles));
+  /** Wait for the dock text, then for the glyph motion to finish. */
+  const rest = async (value, timeout = 5000) => {
+    await page.waitForFunction((v) => document.querySelector('.slate-dock-text')?.textContent === v, value, { timeout }).catch(async (error) => {
+      const seen = await page.evaluate(() => document.querySelector('.slate-dock-text')?.textContent);
+      throw new Error(`README dock ${locale}-${colorScheme}: expected ${JSON.stringify(value)}, dock shows ${JSON.stringify(seen)}`, { cause: error });
+    });
+    await page.waitForTimeout(250);
+    await page.waitForFunction(() => !document.querySelector('.slate-dock .slate-glyph')?.dataset.motion, null, { timeout: 4000 });
+    await page.waitForTimeout(350);
+  };
+  const shot = async (name) => {
+    const box = await page.locator('.slate-dock').boundingBox();
+    await page.screenshot({ path: join(dir, `dock-${locale}-${colorScheme}-${name}.png`), clip: { x: box.x - 6, y: box.y - 6, width: box.width + 12, height: box.height + 12 } });
+  };
+  await emit([['a', 'idle'], ['b', 'done']]);
+  await rest(want.ready);
+  await shot('1-ready');
+  await emit([['a', 'running'], ['b', 'running']]);
+  await rest(want.running);
+  await shot('2-running');
+  await emit([['a', 'error', { fresh: true }], ['b', 'running']]);
+  await rest(want.error);
+  await shot('3-error');
+  await emit([['a', 'running', { fresh: true }], ['b', 'running']]);
+  await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.state === 'running');
+  await emit([['a', 'approval', { fresh: true }], ['b', 'running']]);
+  await rest(want.approval);
+  await shot('5-waiting');
+  await emit([['a', 'running', { fresh: true }], ['b', 'running']]);
+  await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.state === 'running');
+  await emit([['a', 'running', { escalated: true }], ['b', 'running']]);
+  await rest(want.unanswered);
+  await shot('6-unanswered');
+  await emit([['a', 'running'], ['b', 'running']]);
+  await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.state === 'running');
+  await emit([['a', 'done', { fresh: true }], ['b', 'running']]);
+  await rest(want.done);
+  await shot('7-done');
+  await page.route('**/api/dsh-slate/rpc', (route) => route.fulfill({ status: 500, body: 'down' }));
+  await page.evaluate(() => window.__slateFail());
+  await rest(want.unavailable, 20_000);
+  await shot('9-unavailable');
+  await page.unroute('**/api/dsh-slate/rpc');
+  await page.context().close();
 }
 
 /** Screenshot the settings section (or one card): wait for the interop card, scroll into view, clip by its box. */

@@ -64,10 +64,6 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ![「项目」Tab 当前项目监控台（中文深色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/02-board-zh-dark.png)
 
-![Projects tab, This project board in English light mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/03-board-en-light.png)
-
-![Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/04-board-en-dark.png)
-
 **当前项目**从上到下：
 
 1. **回来摘要**（离开一段时间后出现，见下文）。
@@ -91,7 +87,7 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 没有可用的清单时，项目卡改显示一行淡色提示，每个项目每种只提示一次：
 
-![进度清单的三种提示（中文浅色）：没有找到进度清单、文件里没有复选框、指定的小节里没有复选框](plugin/assets/screenshots/05-checklist-hints-zh-light.png)
+![进度清单的三种提示（中文浅色）：没有找到进度清单、文件里没有复选框、指定的小节里没有复选框](plugin/assets/screenshots/03-checklist-hints-zh-light.png)
 
 | 提示 | 按钮 |
 |---|---|
@@ -103,7 +99,7 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ### Slate 提醒记录
 
-![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/06-reminder-log-en-light.png)
+![Slate 提醒记录（中文浅色）：不同的后续，如已重跑并通过、已停手、未回应，以及一条已升级给你的提醒](plugin/assets/screenshots/04-reminder-log-zh-light.png)
 
 每条显示时间、种类和后续：`已重跑，通过 ✓`、`已补跑，通过 ✓`、`已修复，通过 ✓`、`已停手`、`已写交接 ✓`、`已勾选 ✓`、`已失效`、`未回应`，或 `提醒未回应（2 次）→ 已升级给你`。第二行是会话标题和 Slate 看到的事实。点一条跳到那个会话。记录保留 7 天（每个项目最多 200 条）。提醒关闭时只显示一行说明。
 
@@ -125,15 +121,15 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ### 回来摘要
 
-![回来摘要（中文浅色）：你离开了多久，以及完成、未通过、等你处理、清单变化和提醒条数](plugin/assets/screenshots/07-away-summary-zh-light.png)
+![回来摘要（中文浅色）：你离开了多久，以及完成、未通过、等你处理、清单变化和提醒条数](plugin/assets/screenshots/05-away-summary-zh-light.png)
 
 所有 DSH 窗口都在后台 30 分钟以上后，你回来时项目板顶部会出现一条横幅：`你离开了 2 小时`，下面一行 `完成 3（2 个已验证）· ✕ 1 未通过 · 1 等你处理 · 清单 9 → 12 · 提醒 4 条（1 未回应）`。只显示非零的部分，只有未通过和报错用红色。横幅显示期间，提醒记录分成 **你离开后** 和 **更早** 两段。点 **知道了**（`✕`）关闭，直到下次离开再回来。可以用 **回来时显示摘要** 关掉它。
 
 ## 底部栏
 
-![Status bar next to the composer in light mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/08-dock-states-light.png)
+![输入框旁的底部栏（中文浅色）：待命、运行中、报错、等你处理、提醒未回应、刚完成和不可用时的 Slate 图标](plugin/assets/screenshots/06-dock-states-zh-light.png)
 
-![Status bar next to the composer in dark mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/09-dock-states-dark.png)
+![输入框旁的底部栏（中文深色）：待命、运行中、报错、等你处理、提醒未回应、刚完成和不可用时的 Slate 图标](plugin/assets/screenshots/07-dock-states-zh-dark.png)
 
 输入框旁，Slate 用一句短状态说明你的其他会话：`1 报错`、`1 待审批`、`1 待回答`、`1 未通过`、`1 中断`、`1 未回应`、`2 运行` 或 `待命`。有新情况时显示完整句 8 秒（`Slate · 修复登录 测试未通过`、`Slate · 修复登录 提醒未回应`），然后收进悬停浮窗。悬停浮窗列出最近的提示、需要你的会话、运行中 / 近期完成的数量，以及 **打开面板** 和 **设置**。
 
@@ -144,9 +140,9 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ## 设置
 
-![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/10-settings-strength-zh-light.png)
+![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/08-settings-strength-zh-light.png)
 
-![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/11-settings-strength-en-dark.png)
+![设置页「提醒模型」卡片（中文深色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/09-settings-strength-zh-dark.png)
 
 在 DSH 里打开 **插件 → Slate**：
 

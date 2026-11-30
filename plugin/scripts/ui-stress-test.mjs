@@ -705,16 +705,14 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
   await push(snap());
   await settle();
   await page.waitForTimeout(400);
-  const boardName = { 'zh-light': '01-board-zh-light.png', 'zh-dark': '02-board-zh-dark.png', 'en-light': '03-board-en-light.png', 'en-dark': '04-board-en-dark.png' }[combo];
-  await panel.screenshot({ path: join(dir, boardName) });
-  if (combo === 'en-light') {
-    await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, '06-reminder-log-en-light.png') });
-  }
-  if (combo === 'zh-light') {
+  // Every scene in both languages, so each README shows only its own language (file names carry -zh- / -en-).
+  await panel.screenshot({ path: join(dir, `board-${combo}.png`) });
+  if (theme === 'light') {
+    await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, `reminder-log-${combo}.png`) });
     const hints = [
       { status: 'nofile', file: null, section: null, manual: false, hint: 'nofile' },
       { status: 'nobox', file: 'SPEC.md', section: null, manual: false, hint: 'nobox' },
-      { status: 'nosection', file: 'PROGRESS.md', section: '里程碑', manual: true, hint: 'nosection' },
+      { status: 'nosection', file: 'PROGRESS.md', section: locale === 'zh' ? '里程碑' : 'Milestones', manual: true, hint: 'nosection' },
     ];
     for (const [i, hnt] of hints.entries()) {
       const sx = snap();
@@ -724,7 +722,7 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
       await settle();
       const card = root.locator('[data-section="project"]');
       await card.locator(`[data-hint="${hnt.hint}"]`).waitFor({ state: 'visible', timeout: 3000 });
-      await card.screenshot({ path: join(dir, `hint-${i + 1}-${hnt.hint}.png`) });
+      await card.screenshot({ path: join(dir, `hint-${locale}-${i + 1}-${hnt.hint}.png`) });
     }
     // Come-back summary: away 2 h, checklist 7 → 9 while away.
     const sx = snap();
@@ -739,7 +737,7 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
     const a = await root.locator('.sl-away').boundingBox();
     const c = await root.locator('[data-section="project"]').boundingBox();
     const p = await panel.boundingBox();
-    await page.screenshot({ path: join(dir, '07-away-summary-zh-light.png'), clip: { x: p.x, y: a.y - 8, width: p.width, height: c.y + c.height - a.y + 16 } });
+    await page.screenshot({ path: join(dir, `away-summary-${combo}.png`), clip: { x: p.x, y: a.y - 8, width: p.width, height: c.y + c.height - a.y + 16 } });
     await page.evaluate(() => localStorage.removeItem('dsh-slate:away'));
   }
 }
