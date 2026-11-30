@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import zh from '../src/i18n/zh.js';
 import en from '../src/i18n/en.js';
 import { checkRemindGates } from './remind-gates.mjs';
+import { checkPair, checkReadmeShots } from './readme-shots-lang.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -64,6 +65,18 @@ for (const entry of screenshotsManifest.screenshots) {
   assert.ok(typeof entry.path === 'string' && entry.path.trim(), 'screenshot entry must define path');
   const shotBuf = await readFile(join(root, entry.path));
   assert.equal(shotBuf.subarray(0, 4).toString('hex'), '89504e47', `${entry.path} must be a valid PNG file`);
+}
+
+// README screenshots: each README shows only its own language (-en- / -zh-), both languages show
+// the same scenes in the same order, every image exists and is used (scripts/readme-shots-lang.mjs).
+{
+  const shot = (f) => `![x](assets/screenshots/${f})`;
+  assert.ok(checkPair('probe', shot('01-board-en-light.png'), shot('01-board-en-light.png')).length > 0, 'README language gate misses an -en- shot in the Chinese README');
+  assert.ok(checkPair('probe', shot('01-board-zh-light.png'), shot('01-board-zh-light.png')).length > 0, 'README language gate misses a -zh- shot in the English README');
+  assert.ok(checkPair('probe', shot('01-board-en-light.png'), shot('02-board-zh-dark.png')).length > 0, 'README language gate misses different scenes per language');
+  assert.deepEqual(checkPair('probe', shot('01-board-en-light.png'), shot('01-board-zh-light.png')), [], 'README language gate rejects a matching pair');
+  const shotFailures = checkReadmeShots(root);
+  assert.deepEqual(shotFailures, [], `README screenshot language gate failed:\n${shotFailures.join('\n')}`);
 }
 
 for (const rel of [
@@ -394,4 +407,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M9 X7-whitelist/X19 + M4 X10/X11-static + M10 X17-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M9 X7-whitelist/X19 + M4 X10/X11-static + M10 X17-static + README screenshot languages + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

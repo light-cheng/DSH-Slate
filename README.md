@@ -60,13 +60,9 @@ Any one of these works. The board keeps showing session status and checks either
 
 ## The Projects tab
 
-![「项目」Tab 当前项目监控台（中文浅色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/01-board-zh-light.png)
+![Projects tab, This project board in English light mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/01-board-en-light.png)
 
-![「项目」Tab 当前项目监控台（中文深色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/02-board-zh-dark.png)
-
-![Projects tab, This project board in English light mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/03-board-en-light.png)
-
-![Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/04-board-en-dark.png)
+![Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/02-board-en-dark.png)
 
 **This project**, from top to bottom:
 
@@ -91,7 +87,7 @@ The card shows a window of 5 items: the 2 most recently done before the **Next**
 
 When there is no usable checklist, the card shows one faint line instead, once per project per kind:
 
-![进度清单的三种提示（中文浅色）：没有找到进度清单、文件里没有复选框、指定的小节里没有复选框](plugin/assets/screenshots/05-checklist-hints-zh-light.png)
+![The three checklist hints in English light mode: no checklist found, no checkboxes in the file, no checkboxes in the chosen section](plugin/assets/screenshots/03-checklist-hints-en-light.png)
 
 | Hint | Buttons |
 |---|---|
@@ -103,7 +99,7 @@ When there is no usable checklist, the card shows one faint line instead, once p
 
 ### Slate reminders log
 
-![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/06-reminder-log-en-light.png)
+![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
 
 Each entry shows the time, the kind and what happened next: `Rerun, passed ✓`, `Checked, passed ✓`, `Fixed, passed ✓`, `Stopped`, `Hand-off written ✓`, `Ticked ✓`, `No longer applies`, `No response`, or `No response (2×) → passed to you`. The second line is the session title and the fact Slate saw. Click an entry to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
 
@@ -125,15 +121,15 @@ Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the vers
 
 ### Come-back summary
 
-![回来摘要（中文浅色）：你离开了多久，以及完成、未通过、等你处理、清单变化和提醒条数](plugin/assets/screenshots/07-away-summary-zh-light.png)
+![Come-back summary in English light mode: how long you were away, then done, failing, waiting for you, checklist change and reminder count](plugin/assets/screenshots/05-away-summary-en-light.png)
 
 When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. **Got it** (`✕`) closes it until the next time you come back. You can turn it off with **Show a summary when you come back**.
 
 ## Status bar
 
-![Status bar next to the composer in light mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/08-dock-states-light.png)
+![Status bar next to the composer in English light mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/06-dock-states-en-light.png)
 
-![Status bar next to the composer in dark mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/09-dock-states-dark.png)
+![Status bar next to the composer in English dark mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/07-dock-states-en-dark.png)
 
 Next to the composer, Slate shows one short status about your other sessions: `1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 unanswered`, `2 running` or `Ready`. Something new shows as a full sentence for 8 seconds (`Slate · Fix login is failing`, `Slate · Fix login ignored a reminder`) and then moves into the hover card. The hover card lists recent notices, the sessions that need you, a running / recently done count, **Open panel** and **Settings**.
 
@@ -144,9 +140,9 @@ The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and 
 
 ## Settings
 
-![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/10-settings-strength-zh-light.png)
+![Settings page, Remind the model card in English light mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/08-settings-strength-en-light.png)
 
-![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/11-settings-strength-en-dark.png)
+![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/09-settings-strength-en-dark.png)
 
 In DSH, **Plugins → Slate**:
 

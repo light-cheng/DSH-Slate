@@ -37,19 +37,19 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 - **All:** every project's sessions in *Needs attention*, *Running* and *Recently done*.
 - **Status bar:** a short status such as `1 to approve` or `2 running`; the icon turns red on errors and failing checks, ice blue for 8 seconds when a session finishes, and moves gently while sessions run (no animation with *reduce motion*).
 
-![This project board, Chinese, light](assets/screenshots/01-board-zh-light.png)
+![This project board, English, light](assets/screenshots/01-board-en-light.png)
 
-![This project board, English, dark](assets/screenshots/04-board-en-dark.png)
+![This project board, English, dark](assets/screenshots/02-board-en-dark.png)
 
-![Slate reminders log with different outcomes and one reminder passed to you](assets/screenshots/06-reminder-log-en-light.png)
+![Slate reminders log with different outcomes and one reminder passed to you, English, light](assets/screenshots/04-reminder-log-en-light.png)
 
-![Come-back summary banner](assets/screenshots/07-away-summary-zh-light.png)
+![Come-back summary banner, English, light](assets/screenshots/05-away-summary-en-light.png)
 
-![Status bar icon states, light](assets/screenshots/08-dock-states-light.png)
+![Status bar icon states, English, light](assets/screenshots/06-dock-states-en-light.png)
 
-![Settings page with the four-step reminder level bar, Chinese, light](assets/screenshots/10-settings-strength-zh-light.png)
+![Settings page with the four-step reminder level bar, English, light](assets/screenshots/08-settings-strength-en-light.png)
 
-More screenshots (both languages and themes, the three checklist hints) are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data comes from test fixtures.
+More screenshots (dark mode for the status bar and settings, the three checklist hints) are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data comes from test fixtures.
 
 ## Works with DSH-Strata and DSH-Mem0
 

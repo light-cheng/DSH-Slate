@@ -46,7 +46,7 @@ M8–M11（提醒引擎、项目板 P4 与清单、Dock 动效 D 与设置页、
 
 ### 4. README 截图
 
-全部来自夹具（虚构项目 `shop-web`），不含真实路径或个人信息：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`、`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`、`python3 scripts/compose-readme-shots.py <dir> <M4_SHOTS_DIR>/m10`。
+全部来自夹具（虚构项目 `shop-web`），不含真实路径或个人信息：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`、`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`、`python3 scripts/compose-readme-shots.py <dir>`，再把 `<dir>/[0-9][0-9]-*.png` 拷到 `assets/screenshots/`。每种语言 9 张（看板浅 / 深、清单提示、提醒记录、回来摘要、底部栏浅 / 深、设置页浅 / 深），文件名带 `-zh-` / `-en-`；英文 README 只用 `-en-`、中文 README 只用 `-zh-`，两种语言画面和顺序一致，由 `npm run verify` 的 README 截图语言门禁（`scripts/readme-shots-lang.mjs`）检查。
 
 ## 本轮 0.2.0 重构验收（M5，分支 `claude/slate-020-m5-5f3479`）
 

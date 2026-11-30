@@ -8,6 +8,6 @@ Package metadata for DSH Marketplace & npm publishing:
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
 - `icon`: `./icon.png` (S1 scale-track icon, rendered from `./icon.svg`; dark & light variants in `./assets/`)
-- `screenshots.json`: 6 PNG screenshots under `assets/screenshots/` (0.2.0, from test fixtures: the board in Chinese light and English dark, the Slate reminders log, the come-back summary, the status-bar icon states and the reminder level bar on the settings page)
+- `screenshots.json`: 6 PNG screenshots under `assets/screenshots/` (0.2.0, from test fixtures, English UI: the board in light and dark, the Slate reminders log, the come-back summary, the status-bar icon states and the reminder level bar on the settings page)
 
 See the repository root [MARKETPLACE.md](https://github.com/light-cheng/DSH-Slate/blob/main/MARKETPLACE.md) for the OIDC Trusted Publishing setup and `awesome-dsh-plugin` submission manifest (`light-cheng__DSH-Slate--plugin.yml`).
