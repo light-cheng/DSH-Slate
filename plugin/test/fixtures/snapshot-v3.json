@@ -47,13 +47,6 @@
       "projectId": "p3f9a1c0d2e4b6a8c",
       "name": "dsh-slate",
       "kind": "git",
-      "goal": {
-        "text": "0.2.0 重构：0 Token 会话监控上线",
-        "criteria": [
-          "npm run verify 全绿",
-          "AC-01 系统提示词 SHA-256 不变"
-        ]
-      },
       "revision": 3,
       "background": null,
       "counts": {
@@ -122,13 +115,57 @@
           "responseCode": "escalated",
           "spawnedSessionId": "ses_fx08done"
         }
-      ]
+      ],
+      "branch": "feat/board",
+      "sessionCount": 6,
+      "checklist": {
+        "status": "ok",
+        "file": "PROGRESS.md",
+        "section": null,
+        "manual": false,
+        "done": 12,
+        "total": 30,
+        "next": 13,
+        "window": [
+          {
+            "index": 11,
+            "text": "设置页（照 Strata）",
+            "done": true,
+            "dispatched": false
+          },
+          {
+            "index": 12,
+            "text": "PR #7 集成合入 main",
+            "done": true,
+            "dispatched": false
+          },
+          {
+            "index": 13,
+            "text": "AC-19 Desktop 实测",
+            "done": false,
+            "dispatched": false
+          },
+          {
+            "index": 14,
+            "text": "修复登录态过期后快照 401",
+            "done": false,
+            "dispatched": true
+          },
+          {
+            "index": 15,
+            "text": "项目板改版原型（监控台）",
+            "done": false,
+            "dispatched": false
+          }
+        ],
+        "hint": null,
+        "truncated": false
+      }
     },
     {
       "projectId": "p7b2e4d6f8a0c1e3d",
       "name": "Notes-Archive",
       "kind": "root",
-      "goal": null,
       "revision": 1,
       "background": null,
       "counts": {
@@ -149,13 +186,26 @@
           "responseText": "Rerun, passed ✓",
           "responseCode": "rerun-pass"
         }
-      ]
+      ],
+      "branch": null,
+      "sessionCount": 4,
+      "checklist": {
+        "status": "nofile",
+        "file": null,
+        "section": null,
+        "manual": false,
+        "done": 0,
+        "total": 0,
+        "next": null,
+        "window": [],
+        "hint": "nofile",
+        "truncated": false
+      }
     },
     {
       "projectId": "unassigned",
       "name": "",
       "kind": "unassigned",
-      "goal": null,
       "revision": 0,
       "background": null,
       "counts": {
@@ -175,7 +225,10 @@
           "response": "pending",
           "responseText": ""
         }
-      ]
+      ],
+      "branch": null,
+      "sessionCount": 2,
+      "checklist": null
     }
   ],
   "sessions": [

@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path';
  *   ${DSH_HOME}/storages/dsh-slate/
  *     projects/<workspaceKey>.json        legacy v1 / v2, read-only (never written or deleted)
  *     outputs/<workspaceKey>/             legacy output artifacts, read-only (never touched)
- *     v3/state/projects/<projectId>.json  user data (goal), locked atomic write + revision
+ *     v3/state/projects/<projectId>.json  user data (checklist source, hints, read-only goal), locked atomic write + revision
  *     v3/state/projects/<projectId>.lock
  *     v3/state/known-projects.json        project names and aliases, locked atomic write + revision
  *     v3/state/known-projects.lock
@@ -431,6 +431,7 @@ export function normalizeProjectState(raw, projectId) {
     kind: PROJECT_KINDS.has(raw.kind) ? raw.kind : 'cwd',
     aliases: Array.isArray(raw.aliases) ? raw.aliases.filter(isProjectId) : [],
     goal,
+    ...normalizeChecklistFields(raw),
     migratedFrom: Array.isArray(raw.migratedFrom) ? raw.migratedFrom.filter((m) => m && typeof m === 'object') : [],
     revision: Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0,
     createdAt: raw.createdAt || null,
@@ -451,11 +452,38 @@ export function createEmptyProjectState(projectId, meta = {}) {
     kind: PROJECT_KINDS.has(meta.kind) ? meta.kind : 'cwd',
     aliases: Array.isArray(meta.aliases) ? meta.aliases.filter(isProjectId) : [],
     goal: null,
+    checklist: null,
+    hintsOff: [],
+    hintsShown: [],
     migratedFrom: [],
     revision: 0,
     createdAt: null,
     updatedAt: null,
   };
+}
+
+// ---- M9: progress checklist fields of the v3 project state (SPEC §2.9.2, §2.12) ----
+
+export const CHECKLIST_HINT_KINDS = Object.freeze(['nofile', 'nobox', 'nosection']);
+export const CHECKLIST_FILE_MAX = 200;
+export const CHECKLIST_SECTION_MAX = 120;
+
+/**
+ * Optional M9 fields of a v3 state. Files written before M9 have none of them and read
+ * as "default lookup order, no hints dismissed"; `schemaVersion` stays 3.
+ * @param {object} raw
+ */
+export function normalizeChecklistFields(raw) {
+  const ck = raw?.checklist;
+  const checklist = ck && typeof ck === 'object' && typeof ck.file === 'string' && ck.file.trim()
+    ? {
+        file: ck.file.trim().slice(0, CHECKLIST_FILE_MAX),
+        section: typeof ck.section === 'string' && ck.section.trim() ? ck.section.trim().slice(0, CHECKLIST_SECTION_MAX) : null,
+        updatedAt: ck.updatedAt || null,
+      }
+    : null;
+  const kinds = (list) => (Array.isArray(list) ? [...new Set(list.filter((k) => CHECKLIST_HINT_KINDS.includes(k)))] : []);
+  return { checklist, hintsOff: kinds(raw?.hintsOff), hintsShown: kinds(raw?.hintsShown) };
 }
 
 function normalizeKnownProjects(raw) {
@@ -630,6 +658,78 @@ export function createSlateStore(options = {}) {
     return project;
   }
 
+  // ---- M9: checklist source and hint writes (SPEC §2.12.5, §5.2, §5.4) ----
+
+  /**
+   * Set the manual checklist file / section. The caller validates `file` against the
+   * project root first (`resolveManualFile`); only the relative path is stored.
+   * @param {string} projectId
+   * @param {{ file: string, section?: string | null }} source
+   * @param {{ expectedRevision?: number, name?: string, kind?: string }} [opts]
+   */
+  async function setChecklistSource(projectId, source, opts = {}) {
+    const file = typeof source?.file === 'string' ? source.file.trim() : '';
+    if (!file || file.length > CHECKLIST_FILE_MAX) throw createStoreError('slate/invalid-file', 'Checklist file is required');
+    const section = typeof source?.section === 'string' && source.section.trim() ? source.section.trim().slice(0, CHECKLIST_SECTION_MAX) : null;
+    const { project } = await mutateProject(projectId, (current, { now }) => ({
+      ...(current || createEmptyProjectState(projectId, opts)),
+      ...(current ? {} : { name: opts.name || '', kind: PROJECT_KINDS.has(opts.kind) ? opts.kind : 'cwd' }),
+      checklist: { file, section, updatedAt: now },
+    }), { expectedRevision: opts.expectedRevision });
+    return project;
+  }
+
+  /** Back to the default lookup order. */
+  async function clearChecklistSource(projectId, opts = {}) {
+    const { project } = await mutateProject(projectId, (current) => {
+      if (!current || !current.checklist) return { skipWrite: true };
+      return { ...current, checklist: null };
+    }, { expectedRevision: opts.expectedRevision });
+    return project;
+  }
+
+  /**
+   * Record a checklist hint as shown, turned off, or reset every hint (§2.12.5).
+   * @param {string} projectId
+   * @param {'nofile' | 'nobox' | 'nosection' | null} kind
+   * @param {'shown' | 'off' | 'resetAll'} action
+   */
+  async function setChecklistHint(projectId, kind, action, opts = {}) {
+    if (!['shown', 'off', 'resetAll'].includes(action)) throw createStoreError('slate/invalid-params', 'Unknown hint action');
+    if (action !== 'resetAll' && !CHECKLIST_HINT_KINDS.includes(kind)) throw createStoreError('slate/invalid-params', 'Unknown hint kind');
+    const { project } = await mutateProject(projectId, (current) => {
+      const base = current || createEmptyProjectState(projectId, opts);
+      const off = new Set(base.hintsOff || []);
+      const shown = new Set(base.hintsShown || []);
+      if (action === 'resetAll') {
+        if (!current || (!off.size && !shown.size)) return { skipWrite: true };
+        return { ...base, hintsOff: [], hintsShown: [] };
+      }
+      const set = action === 'off' ? off : shown;
+      if (set.has(kind)) return { skipWrite: true };
+      set.add(kind);
+      return {
+        ...base,
+        ...(current ? {} : { name: opts.name || '', kind: PROJECT_KINDS.has(opts.kind) ? opts.kind : 'cwd' }),
+        hintsOff: [...off],
+        hintsShown: [...shown],
+      };
+    });
+    return project;
+  }
+
+  /** Every project id that has a v3 state file. */
+  async function listProjectIds() {
+    let entries;
+    try {
+      entries = await readdir(paths.projectsDir);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return [];
+      throw error;
+    }
+    return entries.filter((n) => n.endsWith('.json') && isProjectId(n.slice(0, -5))).map((n) => n.slice(0, -5)).sort();
+  }
+
   async function readKnownProjects() {
     return normalizeKnownProjects(await readJsonOrNull(paths.knownProjectsPath));
   }
@@ -739,6 +839,10 @@ export function createSlateStore(options = {}) {
     mutateProject,
     setGoal,
     clearGoal,
+    setChecklistSource,
+    clearChecklistSource,
+    setChecklistHint,
+    listProjectIds,
     readKnownProjects,
     mutateKnownProjects,
     readSessionsCache,

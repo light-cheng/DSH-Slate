@@ -336,10 +336,18 @@ test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 a
   }
 });
 
+async function withChecklist(h) {
+  const { writeFile: write } = await import('node:fs/promises');
+  await write(join(h.repo, 'PROGRESS.md'), '# Progress\n- [x] one\n- [ ] two\n');
+  await h.engine.checklists.refresh(PROJECT, { roots: [h.repo] });
+  assert.equal(h.engine.checklistFileOf(PROJECT), 'PROGRESS.md');
+}
+
 test('recon (active): checks passed and code changed without touching the checklist → 1; ticking answers; else "no response" next turn', async () => {
   const h = await remindHost({ settings: { remindLevel: 'active' } });
   try {
-    h.engine.projects.set(PROJECT, { name: 'p', kind: 'git', goal: null, revision: 0, checklistFile: 'PROGRESS.md' });
+    // M9: the checklist file comes from the checklist reader (checklistFileOf).
+    await withChecklist(h);
     const s = h.session('session-a');
     await turn(h, s, [() => s.edit('src/a.js'), () => s.bash('npm test', 0)], { user: 'x' });
     assert.equal(byKind(h, 'recon').length, 1);
@@ -358,7 +366,8 @@ test('recon (active): checks passed and code changed without touching the checkl
   }
   const h2 = await remindHost({ settings: { remindLevel: 'standard' } });
   try {
-    h2.engine.projects.set(PROJECT, { name: 'p', kind: 'git', goal: null, revision: 0, checklistFile: 'PROGRESS.md' });
+    // M9: the checklist file comes from the checklist reader (checklistFileOf).
+    await withChecklist(h2);
     const s = h2.session('session-a');
     await turn(h2, s, [() => s.edit('src/a.js'), () => s.bash('npm test', 0)], { user: 'x' });
     assert.equal(byKind(h2, 'recon').length, 0, 'standard has no checklist reminder');

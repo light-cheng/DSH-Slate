@@ -50,6 +50,8 @@ export function createIdentityResolver(options = {}) {
   const store = options.store || null;
 
   const cache = new Map();
+  /** M9: cwd key → { main, worktree } absolute roots (Host memory only, never in a snapshot). */
+  const roots = new Map();
   const pending = new Map();
   /** projectId → { name, kind, aliases } */
   const known = new Map();
@@ -132,6 +134,11 @@ export function createIdentityResolver(options = {}) {
     const origin = root ? remote.stdout : '';
     const isHome = Boolean(homeDir) && key(dir) === key(homeDir);
     if (!root && isHome) return { identity: UNASSIGNED_PROJECT, transient };
+    // M9 (§2.12.1 #3): checklist roots. The main worktree is the parent of a `.git`
+    // common dir; a linked worktree keeps its own top level as the second place to look.
+    const mainRoot = commonDir && /[\\/]\.git$/i.test(commonDir.replace(/[\\/]+$/, '')) ? path.dirname(commonDir.replace(/[\\/]+$/, '')) : root;
+    roots.set(key(cwd), { main: mainRoot || dir, worktree: root || dir });
+    while (roots.size > IDENTITY_CACHE_MAX) roots.delete(roots.keys().next().value);
     const found = projectIdentity({ cwd: dir, root, commonDir, origin }, { platform });
     if (!found) return { identity: null, transient };
     return { identity: { ...found, name: chipName(found.name) }, transient };
@@ -214,6 +221,8 @@ export function createIdentityResolver(options = {}) {
     peekCwd,
     flushKnown,
     knownProjects: () => new Map(known),
+    /** M9: `{ main, worktree }` roots of a looked-up cwd (null before `resolveCwd`). */
+    rootsOf: (cwd) => (typeof cwd === 'string' && cwd.trim() ? roots.get(key(cwd)) || null : null),
     invalidate: () => cache.clear(),
     stats,
   };

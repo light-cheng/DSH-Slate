@@ -11,8 +11,11 @@
 // shipped client knows about the test.
 //
 // Matrix: 360 / 420 / 600 px × zh / en × light / dark, both views. Asserts X4 (DOM text),
-// X5–X7, X12–X15, AC-11 structure, AC-12 hover freeze, AC-13 levels, AC-14 in-place notice,
-// AC-15 client side of fix / dispatch, goal edit + conflict, and 0 console errors.
+// X5–X7 (incl. the one checklist bar), X12–X15 (54 / 74 px rows), AC-11 P4 structure
+// (project card → needs-you chips → running → reminder log → done line), AC-12 hover
+// freeze, AC-13 levels, AC-14 in-place notice, AC-15 client side of fix / dispatch,
+// AC-32 client side (window, bar, expand all, dispatch from an item, three hints,
+// specify file + conflict, ask the model), and 0 console errors.
 //
 // Flags: --keep-screenshots=<dir>  save the light/dark × zh/en screenshots there.
 
@@ -165,12 +168,46 @@ const LINE2 = {
   idle: (r) => (r() < 0.5 ? { kind: 'none', text: '' } : { kind: 'progress', text: 'Stopped by the user before the second step.' }),
 };
 
+const CK_TEXTS = [
+  '状态机迁移表补测', 'project-scope 重拷', '冷读 zstd 截断修复', 'SSE 退避轮询', '设置页（照 Strata）', 'Dock 三色与动效 D',
+  'resolveProject 受控例外', 'PR #6 集成', '旧版记录导出', '会话行两行布局', '设置页 4 档设置条', 'PR #7 集成合入 main',
+  'AC-19 Desktop 实测', '修复登录态过期后快照 401', '项目板改版原型（监控台）', 'Write the very long checklist item that needs to be cut with an ellipsis at narrow widths',
+];
+
+/** `n` checklist items, the first `done` checked (texts cycle with an index suffix past the list). */
+function ckItems(n, done) {
+  return Array.from({ length: n }, (_, i) => ({ index: i + 1, text: i < CK_TEXTS.length ? CK_TEXTS[i] : `清单第 ${i + 1} 项 · item ${i + 1}`, done: i < done, dispatched: false }));
+}
+
+/** §5.3 checklist field: middle window of `items` (2 checked + 3 unchecked from the next). */
+function ckField(items, extra = {}) {
+  const done = items.filter((x) => x.done).length;
+  const nextPos = items.findIndex((x) => !x.done);
+  let window;
+  if (nextPos === -1) window = items.slice(-2);
+  else window = [...items.slice(Math.max(0, nextPos - 2), nextPos), ...items.slice(nextPos).filter((x) => !x.done).slice(0, 3)];
+  return { status: 'ok', file: 'PROGRESS.md', section: null, manual: false, done, total: items.length, next: nextPos === -1 ? null : nextPos + 1, window, hint: null, truncated: false, ...extra };
+}
+
+const REMIND_RESPONSES = [
+  { kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓' },
+  { kind: 'loop', delivery: 'delivered', response: 'none', responseCode: 'none', responseText: '未回应' },
+  { kind: 'conflict', delivery: 'sent', response: 'pending', responseText: '' },
+  { kind: 'gap', delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（2 次）→ 已升级给你' },
+  { kind: 'gap', delivery: 'delivered', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' },
+  { kind: 'regress', delivery: 'queued', response: 'pending', responseText: '' },
+  { kind: 'relay', delivery: 'board', response: 'pending', responseText: '' },
+  { kind: 'recon', delivery: 'delivered', response: 'ok', responseCode: 'ticked', responseText: '已勾选 ✓' },
+  { kind: 'gap', delivery: 'expired', response: 'pending', responseText: '' },
+];
+
 /**
  * 30 projects (29 named + unassigned), 200 sessions. The mounted session gets id
- * `currentId` and sits in the first project together with 40+ others (so the "show
- * earlier" fold appears) and the three AC-13 sessions at 0.60 / 0.68 / 0.80.
+ * `currentId` and sits in the first project together with 40+ others and the AC-13
+ * sessions at 0.60 / 0.68 / 0.80. M9: the first project has a 30-item checklist
+ * (12 done), a reminder log, reminder lines and two escalated sessions.
  */
-function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata = true, mem0 = false, emptyAll = false } = {}) {
+function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata = true, mem0 = true, emptyAll = false, remindLevel = 'restrained', checklist = null } = {}) {
   const r = rng(20261128);
   const iso = (agoMs) => new Date(now - agoMs).toISOString();
   const projects = [];
@@ -181,12 +218,15 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
       name,
       kind: 'git',
       revision: 3,
-      goal: i === 0 ? { text: '0.2.0 重构：会话监控上线，并与另外两个插件对齐交互（目标文本很长时单行省略显示）', criteria: ['npm run verify 全绿', 'AC-11 至 AC-15 全部通过'] } : null,
-      background: mem0 && i === 0 ? { text: '项目背景摘要：这是只读文本。', items: 3 } : null,
+      background: mem0 && i === 0 ? { text: 'Slate 是 DSH 插件：跨会话工作状态监控，与 DSH-Mem0、DSH-Strata 同一家族。只读文本，最多 600 字。', items: 3 } : null,
       counts: { attention: 0, running: 0, done: 0 },
+      branch: i === 0 ? 'feat/slate-board' : null,
+      sessionCount: 0,
+      checklist: i === 0 ? (checklist || ckField(ckItems(30, 12), { window: ckField(ckItems(30, 12)).window.map((w) => (w.index === 15 ? { ...w, dispatched: true } : w)) })) : i % 3 === 1 ? { status: 'nofile', file: null, section: null, manual: false, done: 0, total: 0, next: null, window: [], hint: 'nofile', truncated: false } : null,
+      reminderLog: [],
     });
   }
-  projects.push({ projectId: 'unassigned', name: '未归属项目', kind: 'unassigned', goal: null, background: null, counts: { attention: 0, running: 0, done: 0 } });
+  projects.push({ projectId: 'unassigned', name: '', kind: 'unassigned', background: null, counts: { attention: 0, running: 0, done: 0 }, branch: null, sessionCount: 0, checklist: null, reminderLog: [] });
   const states = ['error', 'approval', 'question', 'failing', 'interrupted', 'running', 'done', 'idle'];
   const sessions = [];
   const add = (s) => sessions.push(s);
@@ -202,26 +242,42 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     line2: LINE2[state](r),
     doneAt: state === 'done' ? iso(agoMs) : null,
     milestoneSaved: false,
+    escalated: false,
+    verified: state === 'done',
+    takenOverBy: null,
+    reminder: null,
     ...extra,
   });
   const p0 = projects[0].projectId;
+  const remind = (i, agoMs, summary) => ({ at: iso(agoMs), causeId: `c${String(i).padStart(16, '0')}`, summary, attempt: 2, ...REMIND_RESPONSES[i % REMIND_RESPONSES.length] });
   if (!emptyAll) {
-    add(mk(currentId, p0, 'running', 20_000, { title: '当前会话：重写会话监控内核与多帧读取', ratio: 0.9 }));
+    add(mk(currentId, p0, 'running', 20_000, { title: '当前会话：重写会话监控内核与多帧读取', ratio: 0.9, reminder: remind(0, 4 * 60_000, '改了 store.js，还在引用改动前的 12/12 PASS') }));
     add(mk('ses_lvl060', p0, 'done', 40 * 60_000, { title: 'Level 0.60 session', ratio: 0.6 }));
     add(mk('ses_lvl068', p0, 'done', 41 * 60_000, { title: 'Level 0.68 session', ratio: 0.68 }));
-    add(mk('ses_lvl080', p0, 'idle', 42 * 60_000, { title: 'Level 0.80 session', ratio: 0.8 }));
-    add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79 }));
+    add(mk('ses_lvl080', p0, 'running', 42 * 60_000, { title: 'Level 0.80 session', ratio: 0.8, reminder: remind(1, 10 * 60_000, '同一段 keyframes 第 3 次改回去') }));
+    add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true }));
     add(mk('ses_appr0', p0, 'approval', 2 * 60_000, { title: '修复 Desktop 协议下 SSE 断连', ratio: 0.68 }));
-    add(mk('ses_idle0', p0, 'idle', 3 * 3_600_000, { title: 'Idle session that can receive a task' }));
-    for (let i = 0; i < 36; i++) add(mk(`ses_p0_${i}`, p0, i % 3 === 0 ? 'running' : i % 3 === 1 ? 'done' : 'idle', (i + 2) * 7 * 60_000));
+    add(mk('ses_esc0', p0, 'done', 25 * 60_000, { title: '更新 README 截图', escalated: true, reminder: remind(3, 26 * 60_000, '说「截图已更新」，但没跑 e2e') }));
+    add(mk('ses_done0', p0, 'done', 3 * 3_600_000, { title: 'Done session that can receive a task', reminder: remind(4, 3 * 3_600_000, '补跑 npm run verify') }));
+    add(mk('ses_idle0', p0, 'idle', 3 * 3_600_000, { title: 'Idle session (never on the board)' }));
+    for (let i = 0; i < 36; i++) add(mk(`ses_p0_${i}`, p0, i % 3 === 0 ? 'running' : i % 3 === 1 ? 'done' : 'idle', (i + 2) * 7 * 60_000, i % 3 === 0 && i % 2 === 0 ? { reminder: remind(i, (i + 3) * 7 * 60_000, `第 ${i} 条摘要：只写事实，单行省略`) } : {}));
     let n = 0;
     while (sessions.length < 200) {
       const project = projects[1 + (n % 29)];
       const state = states[n % states.length];
       const ratio = r() < 0.4 ? [0.66, 0.7, 0.77, 0.92][n % 4] : undefined;
-      add(mk(`ses_${String(n).padStart(3, '0')}`, project.projectId, state, Math.floor(r() * 26 * 3_600_000), ratio !== undefined ? { ratio } : {}));
+      const extra = ratio !== undefined ? { ratio } : {};
+      if (n % 5 === 0) extra.reminder = remind(n, Math.floor(r() * 3_600_000), 'Ran the build after editing src/app.ts, still failing on the same import');
+      if (n % 17 === 0 && state === 'running') extra.escalated = true;
+      add(mk(`ses_${String(n).padStart(3, '0')}`, project.projectId, state, Math.floor(r() * 26 * 3_600_000), extra));
       n++;
     }
+    // Reminder log for the first project: one entry per p0 session that has a reminder, plus history.
+    // M8 publicEntry shape: every reminder names its session.
+    for (const s of sessions) if (s.reminder) s.reminder = { ...s.reminder, sessionId: s.id };
+    const log = sessions.filter((s) => s.projectId === p0 && s.reminder).map((s) => ({ ...s.reminder }));
+    for (let i = 0; i < 12; i++) log.push({ sessionId: `ses_p0_${i * 3}`, ...remind(i + 2, (5 + i) * 3_600_000, `更早的提醒 ${i}`), attempt: 2 });
+    projects[0].reminderLog = log.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 50);
   } else {
     add(mk(currentId, p0, 'idle', 20_000, { title: 'Only idle sessions here' }));
   }
@@ -229,17 +285,24 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
   for (const s of sessions) if (typeof s.ratio === 'number') s.ratioAt = iso(3 * 60_000);
   for (const s of sessions) {
     const p = projects.find((x) => x.projectId === s.projectId);
-    if (['error', 'approval', 'question', 'failing', 'interrupted'].includes(s.state)) p.counts.attention++;
+    p.sessionCount++;
+    if (['error', 'approval', 'question', 'failing', 'interrupted'].includes(s.state) || s.escalated) p.counts.attention++;
     else if (s.state === 'running') p.counts.running++;
     else if (s.state === 'done') p.counts.done++;
   }
+  const types = { stale: true, gap: true, loop: true, conflict: true, regress: false, relay: false, recon: false };
   return {
     v: 3,
     revision,
     reconciledAt: iso(90_000),
     eventAt: iso(5_000),
-    settings: { refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true },
-    capabilities: { strata, mem0Context: mem0, mem0Milestone: false, coldHistory: true, dispatch: true },
+    settings: {
+      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true,
+      remind: { enabled: true, level: remindLevel, custom: false, envOverride: null, types, loopThreshold: 3, maxRepeats: 2 },
+      otherSessionAction: 'send',
+      awaySummary: true,
+    },
+    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true },
     projects,
     sessions,
   };
@@ -372,7 +435,11 @@ async function auditView(page, label, { view, currentId }) {
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       if (cs.wordBreak === 'break-all') breakAll.push(el.className);
       if (el.tagName === 'PROGRESS' || el.tagName === 'METER' || el.getAttribute('role') === 'progressbar') progress.push(el.tagName);
-      if (/%/.test(el.style?.width || '')) progress.push(`inline width ${el.style.width} on ${el.className}`);
+      // X7: the one allowed bar is the checklist's `.slate-ck-bar` in the project card.
+      const inCkBar = el.parentElement?.matches?.('.sl-pcard .sl-ck-prog > .slate-ck-bar[role="img"]');
+      if (/%/.test(el.style?.width || '') && !inCkBar) progress.push(`inline width ${el.style.width} on ${el.className}`);
+      if (el.matches('.slate-ck-bar') && !el.matches('.sl-pcard .sl-ck-prog > .slate-ck-bar')) progress.push('checklist bar outside the project card');
+      if (el.matches('.slate-ck-bar') && el.closest('.sl-row-wrap, .sl-detail, .sl-chips')) progress.push('checklist bar inside a session row');
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.right > rootRect.right + 1 && !el.closest('.sl-output-box')) overflow.push(`${el.tagName}.${el.className} +${Math.round(rect.right - rootRect.right)}`);
       const isIce = el.matches('.slate-glyph.is-success, .slate-glyph.is-success *');
@@ -387,12 +454,19 @@ async function auditView(page, label, { view, currentId }) {
       const wrap = row.closest('.sl-row-wrap');
       const l1 = row.querySelector('.sl-line1');
       const l2 = row.querySelector('.sl-line2');
+      const rl = row.querySelector('.sl-remind');
       return {
         id: wrap.getAttribute('data-session-id'),
         state: wrap.getAttribute('data-state'),
         section: wrap.closest('.sl-sec')?.getAttribute('data-section') || '',
         h: row.getBoundingClientRect().height,
         children: row.children.length,
+        remind: row.getAttribute('data-remind') === 'true',
+        rl: rl ? rl.getBoundingClientRect().height : -1,
+        rlFont: rl ? parseFloat(getComputedStyle(rl).fontSize) : 0,
+        rlText: rl ? rl.textContent : '',
+        escalated: wrap.getAttribute('data-escalated') === 'true',
+        up: Boolean(wrap.querySelector('.sl-line1 .sl-up')),
         l1: l1 ? l1.getBoundingClientRect().height : -1,
         l2: l2 ? l2.getBoundingClientRect().height : -1,
         titleFont: parseFloat(getComputedStyle(row.querySelector('.sl-title')).fontSize),
@@ -409,8 +483,30 @@ async function auditView(page, label, { view, currentId }) {
     const sections = [...root.querySelectorAll('.sl-sec')].map((sec) => ({
       id: sec.getAttribute('data-section'),
       rows: sec.querySelectorAll('.sl-row').length,
+      content: sec.querySelectorAll('.sl-row, .sl-chip, .sl-rl, .sl-rl-off, .sl-done-line').length,
       collapsed: sec.querySelector('.sl-sec-head')?.getAttribute('aria-expanded') === 'false',
     }));
+    // P4 block order (§4.2.1): direct children of the view.
+    const blocks = [...(root.querySelector('.sl-view')?.children || [])].map((el) => el.getAttribute('data-section') || (el.classList.contains('sl-empty') ? 'empty' : el.className));
+    const ck = root.querySelector('.sl-pcard .sl-ck');
+    const bar = root.querySelector('.slate-ck-bar');
+    const checklist = ck
+      ? {
+          count: ck.querySelector('.sl-ck-count')?.textContent || '',
+          file: ck.querySelector('.sl-ck-file')?.textContent || '',
+          fileTitle: ck.querySelector('.sl-ck-file')?.getAttribute('title') || '',
+          fileFont: parseFloat(getComputedStyle(ck.querySelector('.sl-ck-file')).fontSize),
+          items: [...ck.querySelectorAll('.sl-ck-item')].map((li) => ({ index: Number(li.getAttribute('data-index')), done: li.getAttribute('data-done') === 'true', next: li.getAttribute('data-next') === 'true', tags: [...li.querySelectorAll('.sl-ck-tag')].map((x) => x.textContent), font: parseFloat(getComputedStyle(li).fontSize) })),
+          gaps: [...ck.querySelectorAll('.sl-ck-gap')].map((g) => g.textContent),
+          barRatio: bar ? bar.firstElementChild.getBoundingClientRect().width / bar.getBoundingClientRect().width : -1,
+          barH: bar ? bar.getBoundingClientRect().height : -1,
+          barRole: bar?.getAttribute('role') || '',
+          barLabel: bar?.getAttribute('aria-label') || '',
+        }
+      : null;
+    const chips = [...root.querySelectorAll('.sl-chip')].map((c) => ({ id: c.getAttribute('data-session-id'), up: Boolean(c.querySelector('.sl-up')), h: c.getBoundingClientRect().height, font: parseFloat(getComputedStyle(c).fontSize) }));
+    const hint = root.querySelector('.sl-ck-hint');
+    const hintInfo = hint ? { text: hint.querySelector('.sl-ck-hint-text').textContent, buttons: [...hint.querySelectorAll('.sl-ck-hint-btn')].map((b) => b.textContent), font: parseFloat(getComputedStyle(hint).fontSize), color: getComputedStyle(hint).color } : null;
     const probe = document.createElement('span');
     probe.style.color = 'var(--dsw-alias-state-error-primary)';
     root.appendChild(probe);
@@ -429,9 +525,16 @@ async function auditView(page, label, { view, currentId }) {
       chromeText: (() => {
         const clone = root.cloneNode(true);
         clone
-          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-goal-btn[data-empty="false"], .sl-criteria-list, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, input, textarea')
+          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-l2, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
           .forEach((el) => el.remove());
-        return clone.textContent;
+        // §4.11 #6: "Slate" only in the reminder-log title and the reminder line prefix.
+        clone.querySelectorAll('.sl-remind-pre').forEach((el) => el.remove());
+        clone.querySelectorAll('[data-section="remind-log"] .sl-sec-head > span:first-child').forEach((el) => {
+          el.textContent = el.textContent.replace(/^Slate /, '');
+        });
+        // SPEC §2.11.1 names one reminder kind 「清单对账」; §4.11 #3 lists 对账 as jargon.
+        // Allowed here as the SPEC's own kind name (reported to the project master).
+        return clone.textContent.split('清单对账').join('');
       })(),
       colors: colors.slice(0, 8),
       breakAll,
@@ -441,7 +544,11 @@ async function auditView(page, label, { view, currentId }) {
       sections,
       errorColor,
       warnColor,
-      showEarlier: Boolean(root.querySelector('.sl-more-rows')),
+      blocks,
+      checklist,
+      chips,
+      hint: hintInfo,
+      bars: root.querySelectorAll('.slate-ck-bar').length,
       emptyText: root.querySelector('.sl-empty')?.textContent || '',
       currentId,
       expectView: view,
@@ -457,10 +564,19 @@ async function auditView(page, label, { view, currentId }) {
   assert.deepEqual(r.progress, [], `[${label}] X7 progress elements`);
   for (const re of X4_BANNED_TEXT) assert.equal(re.test(r.chromeText), false, `[${label}] X4 DOM text matches ${re}`);
   assert.ok(r.rows.length > 0 || r.emptyText, `[${label}] no rows and no empty text`);
+  assert.ok(r.bars <= 1, `[${label}] X7 only one checklist bar`);
   for (const row of r.rows) {
-    assert.ok(Math.abs(row.h - 54) <= 1, `[${label}] X15 row ${row.id} height ${row.h}`);
-    assert.equal(row.children, 2, `[${label}] X15 row ${row.id} must have exactly 2 lines`);
+    // X15: 2 lines at 54 ±1 px, or 2 lines + 1 reminder line at 74 ±1 px.
+    const expectH = row.remind ? 74 : 54;
+    assert.ok(Math.abs(row.h - expectH) <= 1, `[${label}] X15 row ${row.id} height ${row.h} (expected ${expectH})`);
+    assert.equal(row.children, row.remind ? 3 : 2, `[${label}] X15 row ${row.id} must have ${row.remind ? 3 : 2} lines`);
     assert.ok(row.l1 <= 20.5 && row.l2 <= 18.5, `[${label}] X15 row ${row.id} line heights ${row.l1}/${row.l2}`);
+    if (row.remind) {
+      assert.ok(row.rl <= 18.5 && row.rl >= 17.5, `[${label}] X15 reminder line of ${row.id} is one 18px line, got ${row.rl}`);
+      assert.equal(row.rlFont, 12, `[${label}] reminder line font 12px`);
+      assert.match(row.rlText, /^Slate · .+ → .+/, `[${label}] reminder line text ${row.rlText}`);
+    }
+    if (row.escalated) assert.equal(row.up, true, `[${label}] escalated row ${row.id} carries ↑`);
     assert.equal(row.titleFont, 14, `[${label}] title font 14px`);
     assert.equal(row.l2Font, 12, `[${label}] line 2 font 12px`);
     if (row.ratio) {
@@ -470,14 +586,24 @@ async function auditView(page, label, { view, currentId }) {
       assert.match(row.ratioTitle, /^(?:上下文已用 \d{2,3}%（.+读取）|Context \d{2,3}% \(read .+\))$/, `[${label}] level title ${row.ratioTitle}`);
       assert.equal(row.ratioAria, row.ratioTitle, `[${label}] level aria-label`);
     }
-    if (row.attention) assert.equal(row.bar, row.attention === 'error' ? r.errorColor : r.warnColor, `[${label}] 2px bar colour for ${row.id}`);
+    if (row.attention === 'error' || row.attention === 'warning') assert.equal(row.bar, row.attention === 'error' ? r.errorColor : r.warnColor, `[${label}] 2px bar colour for ${row.id}`);
   }
   const ids = r.rows.map((x) => x.id);
   assert.equal(new Set(ids).size, ids.length, `[${label}] AC-11 a session appears twice`);
   // X13: the mounted session's row never shows a level.
   const cur = r.rows.find((x) => x.id === currentId);
   if (cur) assert.equal(cur.ratio, '', `[${label}] X13 current row shows ${cur.ratio}`);
-  for (const sec of r.sections) if (sec.id !== 'background' && !sec.collapsed) assert.ok(sec.rows > 0, `[${label}] empty section ${sec.id} must be hidden`);
+  for (const sec of r.sections) if (!sec.collapsed) assert.ok(sec.content > 0, `[${label}] empty section ${sec.id} must be hidden`);
+  if (view === 'current' && r.blocks.length) {
+    const order = ['away', 'project', 'need', 'running', 'remind-log', 'done', 'empty'];
+    const seen = r.blocks.filter((b) => order.includes(b));
+    assert.deepEqual(seen, r.blocks, `[${label}] unknown block in This project: ${r.blocks}`);
+    assert.deepEqual(seen, [...seen].sort((a, b) => order.indexOf(a) - order.indexOf(b)), `[${label}] AC-11 P4 order ${seen}`);
+    assert.equal(r.rows.some((x) => x.state === 'idle'), false, `[${label}] idle in This project`);
+    const chipIds = new Set(r.chips.map((c) => c.id));
+    assert.equal(r.rows.some((x) => x.section === 'running' && chipIds.has(x.id)), false, `[${label}] AC-11 a session is both in needs-you and running`);
+    for (const c of r.chips) assert.equal(c.font, 12, `[${label}] chip font 12px`);
+  }
   if (view === 'all') {
     assert.equal(r.rows.some((x) => x.state === 'idle'), false, `[${label}] idle in All`);
     if (r.rows.length) assert.deepEqual(r.sections.map((x) => x.id), ['attention', 'running', 'done'], `[${label}] All groups`);
@@ -547,8 +673,10 @@ async function main() {
           else if (endpoint === 'getSessionDetail') value = sessionDetail(payload.sessionId);
           else if (endpoint === 'getEvidenceOutput') value = evidenceOutput();
           else if (endpoint === 'refresh') value = { accepted: true };
-          else if (endpoint === 'setGoal' || endpoint === 'clearGoal') value = {};
           else if (endpoint === 'presence') value = {};
+          else if (endpoint === 'getChecklist') value = rpc.fullChecklist || { file: 'PROGRESS.md', section: null, items: ckItems(30, 12), truncated: false };
+          else if (endpoint === 'setChecklistSource' || endpoint === 'clearChecklistSource' || endpoint === 'setChecklistHint') value = { revision: 0, project: null };
+          else if (endpoint === 'askChecklist') value = rpc.askReply || { delivery: 'prompted', sessionId: payload.sessionId };
           else if (endpoint === 'resolveProject') value = { projectId: rpc.resolveProjectId || '' };
           else if (endpoint === 'dispatchFix') value = { sessionId: rpc.currentId };
           else if (endpoint === 'dispatchSession') value = { sessionId: rpc.currentId, reused: true };
@@ -614,27 +742,54 @@ async function main() {
           for (const view of ['current', 'all']) {
             await setView(view);
             const r = await auditView(page, `${combo}-${width}-${view}`, { view, currentId });
+            const byId = Object.fromEntries(r.rows.map((x) => [x.id, x]));
             if (view === 'current') {
-              assert.deepEqual(r.sections.map((x) => x.id), ['attention', 'sessions'], 'current view sections');
-              assert.equal(r.showEarlier, true, 'more than 30 sessions fold into "show earlier"');
-              const byId = Object.fromEntries(r.rows.map((x) => [x.id, x]));
+              assert.deepEqual(r.blocks, ['project', 'need', 'running', 'remind-log', 'done'], 'P4 blocks (no away summary yet)');
+              assert.deepEqual(r.sections.map((x) => x.id), ['need', 'running', 'remind-log', 'done'], 'current view sections');
               assert.ok(byId[currentId], 'current session is listed in This project');
+              assert.ok(byId[currentId].remind, 'current session shows its reminder line');
+              assert.equal(byId.ses_appr0, undefined, 'needs-you sessions are chips, not rows');
+              assert.deepEqual(r.chips.slice(0, 2).map((c) => c.id), ['ses_appr0', 'ses_fail0'], 'chips by attention priority');
+              assert.equal(r.chips.find((c) => c.id === 'ses_fail0').up, true, 'escalated chip carries ↑');
+              assert.equal(r.chips.find((c) => c.id === 'ses_esc0').up, true, 'escalated done session is a chip');
+              assert.equal(r.chips.find((c) => c.id === 'ses_appr0').up, false);
+              const ck = r.checklist;
+              assert.equal(ck.count, '12/30');
+              assert.equal(ck.file, 'PROGRESS.md');
+              assert.equal(ck.fileFont, 11);
+              assert.deepEqual(ck.items.map((x) => [x.index, x.done]), [[11, true], [12, true], [13, false], [14, false], [15, false]], 'window: 2 checked + 3 unchecked');
+              assert.deepEqual(ck.items.filter((x) => x.next).map((x) => x.index), [13], 'next item highlighted');
+              assert.deepEqual(ck.items.find((x) => x.index === 13).tags, [t('下一项', 'Next')]);
+              assert.deepEqual(ck.items.find((x) => x.index === 15).tags, [t('已派发', 'Dispatched')]);
+              assert.ok(ck.items.every((x) => x.font === 13), 'checklist items 13px');
+              assert.deepEqual(ck.gaps, [t('前 10 项已完成', 'First 10 items done'), t('还有 15 项未完成', '15 more to do')]);
+              assert.ok(Math.abs(ck.barRatio - 12 / 30) < 0.02, `bar width = checked / total, got ${ck.barRatio}`);
+              assert.ok(ck.barH <= 2.5 && ck.barH >= 1.5, `bar is 2px, got ${ck.barH}`);
+              assert.equal(ck.barRole, 'img');
+              assert.equal(ck.barLabel, t('清单已完成 12 / 30', 'Checklist 12 / 30 done'));
+            } else {
               assert.equal(byId.ses_lvl060?.ratio, '', 'AC-13 0.60 hidden');
               assert.equal(byId.ses_lvl068?.ratio, '68%', 'AC-13 0.68 shown');
               assert.equal(byId.ses_lvl068?.ratioTone, 'warning', 'AC-13 0.68 warning');
               assert.equal(byId.ses_lvl080?.ratio, '80%', 'AC-13 0.80 shown');
               assert.equal(byId.ses_lvl080?.ratioTone, 'error', 'AC-13 0.80 error');
-              assert.ok(r.rows.filter((x) => x.section === 'attention').every((x) => x.attention), 'attention rows carry the 2px bar');
+              assert.ok(r.rows.filter((x) => x.section === 'attention').every((x) => x.attention), 'needs-you rows carry the 2px bar');
+              assert.equal(byId.ses_esc0?.section, 'attention', 'escalated done session is in needs-you');
+              assert.equal(r.checklist, null, 'All has no checklist');
+              assert.equal(r.sections.some((x) => x.id === 'remind-log'), false, 'All has no reminder log');
             }
           }
         }
-        pass(`${combo}: 360/420/600 × This project / All — X4–X7, X13, X15, AC-11, AC-13`);
+        pass(`${combo}: 360/420/600 × This project (P4) / All — X4–X7, X13, X15 54/74, AC-11, AC-13, AC-32 window`);
 
         // ---- screenshots at 420
         await setWidth(420);
         await setView('current');
         const panel = page.locator('.slate-root').first();
-        await panel.screenshot({ path: join(shotsDir, `m3-${combo}-current.png`) });
+        await panel.screenshot({ path: join(shotsDir, `m9-${combo}-current.png`) });
+        await root.locator('.sl-body').evaluate((el) => (el.scrollTop = el.scrollHeight));
+        await panel.screenshot({ path: join(shotsDir, `m9-${combo}-current-bottom.png`) });
+        await root.locator('.sl-body').evaluate((el) => (el.scrollTop = 0));
 
         // ---- detail, output, fix (All view, failing row)
         await setView('all');
@@ -654,7 +809,7 @@ async function main() {
         assert.equal(await detail.locator('[data-action="fix"]').count(), 1, 'fix offered on failing');
         assert.equal(await detail.locator('[data-action="dispatch"]').count(), 0, 'dispatch not offered on failing');
         await auditView(page, `${combo}-detail-open`, { view: 'all', currentId });
-        await panel.screenshot({ path: join(shotsDir, `m3-${combo}-all-expanded.png`) });
+        await panel.screenshot({ path: join(shotsDir, `m9-${combo}-all-expanded.png`) });
         // only one row expanded at a time
         await root.locator('.sl-row-wrap[data-session-id="ses_appr0"] .sl-row').click();
         assert.equal(await root.locator('.sl-row[aria-expanded="true"]').count(), 1, 'one expanded row at a time');
@@ -671,26 +826,22 @@ async function main() {
         assert.deepEqual(fixCall?.payload, { sessionId: 'ses_fail0', evidenceId: 'ses_fail0:ev1' }, 'dispatchFix payload');
         pass(`${combo}: detail (Checks, output ≤240, detail ≤320, one open), fix → dispatchFix`);
 
-        // ---- dispatch to an idle session (This project)
+        // ---- dispatch to a done session (All: idle sessions are never on the board)
         await settle();
-        await setView('current');
-        const rowsBefore = await root.locator('.sl-sec[data-section="sessions"] .sl-row').count();
-        assert.equal(rowsBefore, 30, 'This project lists 30 sessions before the fold');
-        await root.locator('.sl-more-rows').click();
-        assert.ok((await root.locator('.sl-sec[data-section="sessions"] .sl-row').count()) > 30, '"show earlier" reveals the rest');
-        const idleRow = root.locator('.sl-row-wrap[data-session-id="ses_idle0"]');
-        await idleRow.locator('.sl-row').click();
-        await idleRow.locator('[data-action="dispatch"]').waitFor({ state: 'visible', timeout: 5000 });
-        assert.equal(await idleRow.locator('[data-action="fix"]').count(), 0, 'fix not offered on idle');
-        await idleRow.locator('[data-action="dispatch"]').click();
-        const box = idleRow.locator('[data-dispatch-box] input');
+        await setView('all');
+        const doneRow = root.locator('.sl-row-wrap[data-session-id="ses_done0"]');
+        await doneRow.locator('.sl-row').click();
+        await doneRow.locator('[data-action="dispatch"]').waitFor({ state: 'visible', timeout: 5000 });
+        assert.equal(await doneRow.locator('[data-action="fix"]').count(), 0, 'fix not offered on done');
+        await doneRow.locator('[data-action="dispatch"]').click();
+        const box = doneRow.locator('[data-dispatch-box] input');
         await box.fill('把 README 的安装步骤更新到 0.2.0');
         rpc.calls.length = 0;
         await box.press('Enter');
         await page.waitForTimeout(300);
         const dCall = rpc.calls.find((c) => c.endpoint === 'dispatchSession');
-        assert.deepEqual(dCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, brief: '把 README 的安装步骤更新到 0.2.0', targetSessionId: 'ses_idle0' }, 'dispatchSession payload');
-        pass(`${combo}: send to idle session → dispatchSession`);
+        assert.deepEqual(dCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, brief: '把 README 的安装步骤更新到 0.2.0', targetSessionId: 'ses_done0' }, 'dispatchSession payload');
+        pass(`${combo}: send to a done session → dispatchSession`);
 
         // ---- navigation notice (session unknown to this host) and the ⋯ menu
         await settle();
@@ -711,28 +862,208 @@ async function main() {
           pass(`${combo}: ⋯ menu; host had no session list, openSession was attempted`);
         }
 
-        // ---- goal: save, conflict, cancel
+        // ---- AC-32 client side: checklist window → expand all → dispatch from an item
+        const pid0 = buildStressSnapshot({ currentId }).projects[0].projectId;
         await settle();
-        await root.locator('.sl-goal-btn').click();
-        const goalInput = root.locator('.sl-goal-wrap input.sl-input');
-        await goalInput.fill('新目标：侧栏 UI 验收');
+        await setView('current');
+        const ckBox = root.locator('.sl-pcard .sl-ck');
         rpc.calls.length = 0;
-        await goalInput.press('Enter');
-        await root.locator('.sl-goal-btn').waitFor({ state: 'visible', timeout: 5000 });
-        const setCall = rpc.calls.find((c) => c.endpoint === 'setGoal');
-        assert.deepEqual(setCall?.payload, { projectId: buildStressSnapshot({ currentId }).projects[0].projectId, revision: 3, text: '新目标：侧栏 UI 验收', criteria: ['npm run verify 全绿', 'AC-11 至 AC-15 全部通过'] });
-        assert.equal(await root.locator('.sl-goal-btn').textContent(), '新目标：侧栏 UI 验收', 'saved goal shows at once');
-        rpc.mode.setGoal = 'slate/conflict';
-        await root.locator('.sl-goal-btn').click();
-        await goalInput.fill('另一个窗口里的改动');
-        await goalInput.press('Enter');
-        await root.locator('.sl-goal-wrap .sl-inline-error').waitFor({ state: 'visible', timeout: 5000 });
-        assert.equal(await root.locator('.sl-goal-wrap .sl-inline-error').textContent(), t('已被其他窗口修改，请刷新后再试', 'Changed in another window. Refresh and try again'));
-        assert.equal(await goalInput.inputValue(), '另一个窗口里的改动', 'failed save keeps the editor open with the text');
-        await goalInput.press('Escape');
-        assert.equal(await root.locator('.sl-goal-btn').textContent(), '新目标：侧栏 UI 验收', 'conflict never shows as success');
-        delete rpc.mode.setGoal;
-        pass(`${combo}: goal save → setGoal; slate/conflict shown in place; Esc cancels`);
+        await ckBox.locator('[data-action="ck-all"]').click();
+        await ckBox.locator('.sl-ck-list.is-all .sl-ck-item').nth(29).waitFor({ state: 'attached', timeout: 5000 });
+        assert.deepEqual(rpc.calls.find((c) => c.endpoint === 'getChecklist')?.payload, { projectId: pid0 }, 'expand all → getChecklist');
+        const listH = await ckBox.locator('.sl-ck-list.is-all').evaluate((el) => el.getBoundingClientRect().height);
+        assert.ok(listH <= 300.5, `expanded list ≤ 300px, got ${listH}`);
+        assert.equal(await ckBox.locator('.sl-ck-item').count(), 30);
+        assert.equal(await ckBox.locator('[data-action="ck-all"]').textContent(), t('收起', 'Collapse'));
+        await auditView(page, `${combo}-ck-all`, { view: 'current', currentId });
+        await ckBox.locator('[data-action="ck-all"]').click();
+        assert.equal(await ckBox.locator('.sl-ck-item').count(), 5, 'collapse back to the window');
+        // Hover an unchecked item → "派发新会话" → prefilled first message → dispatchSession.
+        const item14 = ckBox.locator('.sl-ck-item[data-index="14"]');
+        await item14.hover();
+        await page.waitForTimeout(220);
+        assert.equal(await item14.locator('.sl-ck-go').evaluate((el) => getComputedStyle(el).opacity), '1', 'dispatch button shows on hover');
+        assert.equal(await ckBox.locator('.sl-ck-item[data-index="12"] .sl-ck-go').count(), 0, 'no dispatch on checked items');
+        assert.equal(await ckBox.locator('.sl-ck-item[data-index="15"] .sl-ck-go').count(), 0, 'no dispatch on dispatched items');
+        await item14.locator('.sl-ck-go').click();
+        const ta = ckBox.locator('[data-ck-dispatch="14"] textarea');
+        const brief14 = t('完成 PROGRESS.md 第 14 项「修复登录态过期后快照 401」。做完跑相关验证，再勾选这一项。', 'Finish item 14 in PROGRESS.md: "修复登录态过期后快照 401". Run the relevant checks when done, then check this item.');
+        assert.equal(await ta.inputValue(), brief14, 'prefilled first message');
+        rpc.calls.length = 0;
+        await ckBox.locator('[data-action="ck-dispatch-send"]').click();
+        await page.waitForTimeout(300);
+        const ckCall = rpc.calls.find((c) => c.endpoint === 'dispatchSession');
+        assert.equal(ckCall?.payload.projectId, pid0);
+        assert.equal(ckCall?.payload.brief, brief14);
+        assert.deepEqual(Object.keys(ckCall?.payload.checklistItem || {}).sort(), ['file', 'index', 'textHash']);
+        assert.deepEqual([ckCall.payload.checklistItem.file, ckCall.payload.checklistItem.index], ['PROGRESS.md', 14]);
+        assert.match(ckCall.payload.checklistItem.textHash, /^[0-9a-f]{8}$/);
+        assert.equal(await ckBox.locator('[data-ck-dispatch]').count(), 0, 'the inline box closes after dispatch');
+        pass(`${combo}: AC-32 window, 2px bar, expand all (≤300px), dispatch from an item → dispatchSession + checklistItem`);
+
+        // ---- AC-32: three hints, one faint line each; buttons call the RPCs
+        const withCk = (ck, extra = {}) => buildStressSnapshot({ currentId, revision: ++revision, checklist: ck, ...extra });
+        const hintCk = (hint, extra = {}) => ({ status: hint, file: hint === 'nofile' ? null : 'PROGRESS.md', section: hint === 'nosection' ? '下一步' : null, manual: hint === 'nosection', done: 0, total: 0, next: null, window: [], hint, truncated: false, ...extra });
+        const hints = {
+          nofile: [t('没有找到进度清单（找过项目根目录和 docs/ 下的 MAINTENANCE.md、PROGRESS.md、SPEC.md）', 'No checklist found (looked for MAINTENANCE.md, PROGRESS.md and SPEC.md in the project root and docs/)'), [t('让模型新建 PROGRESS.md', 'Ask the model to create PROGRESS.md'), t('指定文件', 'Choose file'), t('不再提示', "Don't show again")]],
+          nobox: [t('PROGRESS.md 里没有复选框（只认 - [ ] / - [x]）', 'PROGRESS.md has no checkboxes (only - [ ] / - [x] count)'), [t('让模型整理成清单', 'Ask the model to make a checklist'), t('指定文件', 'Choose file'), t('不再提示', "Don't show again")]],
+          nosection: [t('PROGRESS.md › 「下一步」里没有复选框', 'PROGRESS.md › "下一步" has no checkboxes'), [t('重新指定', 'Choose again'), t('不再提示', "Don't show again")]],
+        };
+        for (const [kind, [text, buttons]] of Object.entries(hints)) {
+          await settle();
+          await push(withCk(hintCk(kind)));
+          // A button that was disabled while focused drops focus without a blur event; the
+          // list's watchdog releases the freeze within ~650 ms.
+          await root.locator(`.sl-ck-hint-wrap[data-hint="${kind}"]`).waitFor({ state: 'attached', timeout: 3000 });
+          const r = await auditView(page, `${combo}-hint-${kind}`, { view: 'current', currentId });
+          assert.equal(r.checklist, null, 'no checklist list while hinting');
+          assert.equal(r.hint?.text, text, `${kind} hint text`);
+          assert.deepEqual(r.hint?.buttons, buttons, `${kind} hint buttons`);
+          assert.equal(r.hint.font, 12, 'hint is 12px');
+          rpc.calls.length = 0;
+          await root.locator('.sl-ck-hint [data-hint-action="off"]').click();
+          await page.waitForTimeout(200);
+          assert.deepEqual(rpc.calls.find((c) => c.endpoint === 'setChecklistHint')?.payload, { projectId: pid0, kind, action: 'off' }, `${kind}: "不再提示" → setChecklistHint off`);
+          if (kind !== 'nosection') {
+            rpc.calls.length = 0;
+            rpc.askReply = { delivery: 'board' };
+            await root.locator(`.sl-ck-hint [data-hint-action="${kind === 'nofile' ? 'create' : 'organize'}"]`).click();
+            await root.locator('.sl-pcard .sl-ck-asknote').waitFor({ state: 'visible', timeout: 3000 });
+            assert.deepEqual(rpc.calls.find((c) => c.endpoint === 'askChecklist')?.payload, { projectId: pid0, sessionId: currentId, kind: kind === 'nofile' ? 'create' : 'organize', locale });
+            assert.equal(await root.locator('.sl-pcard .sl-ck-asknote').textContent(), t('当前会话在忙，等它停下再点', 'This session is busy. Try again when it stops'));
+            delete rpc.askReply;
+          }
+          if (kind === 'nofile') await panel.screenshot({ path: join(shotsDir, `m9-${combo}-hint-nofile.png`) });
+        }
+        // A dismissed hint (hint: null) hides the whole block.
+        await settle();
+        await push(withCk(hintCk('nobox', { hint: null })));
+        await root.locator('.sl-ck-hint-wrap').waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(await root.locator('.sl-pcard .sl-ck, .sl-pcard .sl-ck-hint').count(), 0, 'dismissed hint → nothing in the card');
+        pass(`${combo}: AC-32 hints nofile / nobox / nosection — text, buttons, "不再提示", ask the model (busy → board note)`);
+
+        // ---- specify file: setChecklistSource, then the hint is marked shown; conflict / invalid file in place
+        await settle();
+        await push(withCk(hintCk('nosection')));
+        await root.locator('.sl-ck-hint-wrap[data-hint="nosection"]').waitFor({ state: 'attached', timeout: 3000 });
+        await root.locator('.sl-ck-hint [data-hint-action="specify"]').click();
+        const src = root.locator('[data-ck-source]');
+        assert.equal(await src.locator('input').first().inputValue(), 'PROGRESS.md', 'prefilled with the manual file');
+        assert.equal(await src.locator('input').nth(1).inputValue(), '下一步');
+        await src.locator('input').first().fill('docs/plan.md');
+        await src.locator('input').nth(1).fill('进度清单');
+        rpc.mode.setChecklistSource = 'slate/conflict';
+        await src.locator('.sl-btn-sm.is-primary').click();
+        await src.locator('.sl-inline-error').waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await src.locator('.sl-inline-error').textContent(), t('已被其他窗口修改，请刷新后再试', 'Changed in another window. Refresh and try again'));
+        rpc.mode.setChecklistSource = 'slate/invalid-file';
+        await src.locator('.sl-btn-sm.is-primary').click();
+        await page.waitForTimeout(200);
+        assert.equal(await src.locator('.sl-inline-error').textContent(), t('只接受项目根目录或 docs/ 下已存在的 .md 文件', 'Only an existing .md file in the project root or docs/ works'));
+        delete rpc.mode.setChecklistSource;
+        rpc.calls.length = 0;
+        await src.locator('input').first().press('Enter');
+        await page.waitForTimeout(300);
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint.startsWith('setChecklist')).map((c) => [c.endpoint, c.payload]), [
+          ['setChecklistSource', { projectId: pid0, file: 'docs/plan.md', section: '进度清单', revision: 3 }],
+          ['setChecklistHint', { projectId: pid0, kind: 'nosection', action: 'shown' }],
+        ]);
+        assert.equal(await root.locator('[data-ck-source]').count(), 0, 'editor closes after saving');
+        pass(`${combo}: specify file → setChecklistSource (+ hint shown); conflict / invalid file shown in place`);
+
+        // ---- 2000-item checklist and the all-done window
+        await settle();
+        const big = ckItems(2000, 1500);
+        rpc.fullChecklist = { file: 'PROGRESS.md', section: null, items: big, truncated: true };
+        await push(withCk(ckField(big, { truncated: true })));
+        await root.locator('.sl-pcard .sl-ck-count', { hasText: '1500/2000' }).waitFor({ timeout: 3000 });
+        let r2 = await auditView(page, `${combo}-ck-2000`, { view: 'current', currentId });
+        assert.equal(r2.checklist.count, '1500/2000');
+        assert.equal(await root.locator('.sl-pcard .sl-ck-note:not(.sl-ck-asknote)').textContent(), t('只显示前 2000 项', 'Showing the first 2000 items'));
+        await root.locator('.sl-pcard [data-action="ck-all"]').click();
+        await root.locator('.sl-pcard .sl-ck-list.is-all .sl-ck-item').nth(1999).waitFor({ state: 'attached', timeout: 8000 });
+        assert.ok((await root.locator('.sl-pcard .sl-ck-list.is-all').evaluate((el) => el.getBoundingClientRect().height)) <= 300.5);
+        await root.locator('.sl-pcard [data-action="ck-all"]').click();
+        delete rpc.fullChecklist;
+        await settle();
+        await push(withCk(ckField(ckItems(7, 7))));
+        await root.locator('.sl-pcard .sl-ck-count', { hasText: '7/7' }).waitFor({ timeout: 3000 });
+        r2 = await auditView(page, `${combo}-ck-alldone`, { view: 'current', currentId });
+        assert.deepEqual(r2.checklist.gaps, [t('全部 7 项已完成', 'All 7 items done')]);
+        assert.deepEqual(r2.checklist.items.map((x) => x.index), [6, 7]);
+        assert.ok(Math.abs(r2.checklist.barRatio - 1) < 0.02);
+        pass(`${combo}: 2000-item checklist (truncated note, scroll ≤ 300px); all-done window`);
+
+        // ---- needs-you chips: one open at a time, full row with its reminder line and 2px bar
+        await settle();
+        await push(base());
+        await root.locator('.sl-pcard .sl-ck-count', { hasText: '12/30' }).waitFor({ timeout: 3000 });
+        const chip = (id) => root.locator(`.sl-chip[data-session-id="${id}"]`);
+        await chip('ses_fail0').click();
+        const openRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_fail0"]');
+        await openRow.waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
+        assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
+        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 验证缺口 → ↑ 提醒未回应（2 次）→ 已升级给你$/, /^Slate · Missing check → ↑ No response \(2×\) → passed to you$/));
+        await chip('ses_esc0').click();
+        assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
+        const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');
+        const primary = await page.evaluate(() => {
+          const el = document.createElement('span');
+          el.style.color = 'var(--dsw-alias-label-primary)';
+          document.querySelector('.slate-root').appendChild(el);
+          const c = getComputedStyle(el).color;
+          el.remove();
+          return c;
+        });
+        assert.equal(await escRow.evaluate((el) => getComputedStyle(el).borderLeftColor), primary, 'escalated non-attention row: graphite 2px bar');
+        await auditView(page, `${combo}-chip-open`, { view: 'current', currentId });
+        await panel.screenshot({ path: join(shotsDir, `m9-${combo}-chip-open.png`) });
+        await chip('ses_esc0').click();
+        assert.equal(await root.locator('.sl-chip-open').count(), 0, 'clicking again closes it');
+        pass(`${combo}: needs-you chips — ↑ on escalated, one open at a time, reason and reminder line only when open`);
+
+        // ---- reminder log: counts, two-line entries, collapse stored; off level; done line
+        await settle();
+        const logSec = root.locator('[data-section="remind-log"]');
+        const snap0 = base();
+        const log0 = snap0.projects[0].reminderLog;
+        assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${log0.length})`, `Slate reminders (${log0.length})`));
+        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${log0.filter((e) => e.response === 'none').length} 未回应 · ${log0.filter((e) => e.response === 'escalated').length} 已升级`, `${log0.filter((e) => e.response === 'none').length} unanswered · ${log0.filter((e) => e.response === 'escalated').length} escalated`));
+        assert.equal(await logSec.locator('.sl-rl').count(), log0.length);
+        const firstEntry = await logSec.locator('.sl-rl').first().evaluate((el) => ({ h: el.getBoundingClientRect().height, l2: el.querySelector('.sl-rl-l2').textContent }));
+        assert.ok(firstEntry.h >= 49 && firstEntry.h <= 53, `entries are two lines (20 + 18 + padding), got ${firstEntry.h}`);
+        const entryHeights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        assert.ok(entryHeights.every((hh) => hh >= 49 && hh <= 53), `every log entry is two lines, got ${entryHeights}`);
+        assert.ok((await logSec.locator('.sl-rl-time').allTextContents()).every((x) => /^(?:\d{2}:\d{2}|\d{2}-\d{2})$/.test(x)), 'log time is HH:mm or MM-DD');
+        assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 提醒未回应（2 次）→ 已升级给你', '↑ No response (2×) → passed to you'));
+        assert.match(await logSec.locator('.sl-rl-resp[data-tone="none"]').first().textContent(), t(/^○ 未回应$/, /^○ No response$/));
+        await logSec.locator('.sl-sec-head').click();
+        assert.equal(await logSec.locator('.sl-rl').count(), 0);
+        assert.match(await page.evaluate(() => localStorage.getItem('dsh-slate:collapsed')), /"remindLog":true/);
+        await logSec.locator('.sl-sec-head').click();
+        // Recently done: one line, opens into full rows.
+        const doneLine = root.locator('.sl-done-line');
+        assert.match(await doneLine.locator('.sl-done-n').textContent(), t(/^近期完成 \d+$/, /^Recently done \d+$/));
+        await doneLine.click();
+        assert.ok((await root.locator('[data-section="done"] .sl-row').count()) > 0);
+        await auditView(page, `${combo}-done-open`, { view: 'current', currentId });
+        await doneLine.click();
+        assert.equal(await root.locator('[data-section="done"] .sl-row').count(), 0);
+        // Level "off": one grey line, and no reminder lines anywhere.
+        await settle();
+        await push(buildStressSnapshot({ currentId, revision: ++revision, remindLevel: 'off' }));
+        await root.locator('[data-section="remind-log"] .sl-rl-off').waitFor({ timeout: 3000 });
+        const off = await auditView(page, `${combo}-remind-off`, { view: 'current', currentId });
+        assert.equal(off.rows.some((x) => x.remind), false, 'no reminder lines when off');
+        assert.equal(await logSec.locator('.sl-rl-off').textContent(), t('模型提醒已关闭，问题只在项目板显示（设置 › 提醒强度）。', 'Model reminders are off; problems show only on the board (Settings › Reminder level).'));
+        assert.equal(await logSec.locator('.sl-rl').count(), 0);
+        await setView('all');
+        const offAll = await auditView(page, `${combo}-remind-off-all`, { view: 'all', currentId });
+        assert.equal(offAll.rows.some((x) => x.remind), false);
+        await push(base());
+        await page.waitForTimeout(150);
+        pass(`${combo}: reminder log (counts, ○ / ↑, collapse stored), done line, level off`);
 
         // ---- refresh: busy state, then failure text
         await settle();
@@ -831,7 +1162,7 @@ async function main() {
         // ---- X12 degraded: no Strata (with and without stray ratios), no Mem0, empty All
         await settle();
         for (const variant of ['noStrataStray', 'noStrata']) {
-          const snap = buildStressSnapshot({ currentId, revision: ++revision, strata: variant !== 'noStrataStray' ? false : true });
+          const snap = buildStressSnapshot({ currentId, revision: ++revision, strata: variant !== 'noStrataStray' ? false : true, mem0: false });
           if (variant === 'noStrataStray') snap.capabilities.strata = false;
           await push(snap);
           await page.waitForTimeout(150);
@@ -840,7 +1171,7 @@ async function main() {
             const r = await auditView(page, `${combo}-${variant}-${view}`, { view, currentId });
             assert.equal(r.rows.some((x) => x.ratio), false, `X12 ${variant}: no level shown`);
             assert.equal(/(^|\D)0%|未安装|not installed/i.test(r.text), false, `X12 ${variant}: no placeholder`);
-            assert.equal(r.sections.some((x) => x.id === 'background'), false, 'no background without Mem0');
+            assert.equal(await root.locator('[data-section="background"]').count(), 0, 'no background without Mem0');
           }
         }
         await push(buildStressSnapshot({ currentId, revision: ++revision, emptyAll: true }));

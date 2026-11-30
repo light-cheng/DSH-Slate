@@ -156,7 +156,9 @@ test('reconcile: home is unassigned, legacy goals migrate, unchanged fingerprint
     await engine.reconciler.run();
     let snap = engine.hub.current();
     const project = snap.projects[0];
-    assert.deepEqual(project.goal, { text: 'Ship 1.0', criteria: ['tests green'] });
+    // §2.9.6: the migrated goal stays in the v3 file but is no longer in the snapshot.
+    assert.equal('goal' in project, false);
+    assert.deepEqual((await realStore.readProject(project.projectId)).goal, { text: 'Ship 1.0', criteria: ['tests green'], source: 'legacy', updatedAt: (await realStore.readProject(project.projectId)).goal.updatedAt });
     assert.equal(project.revision, 1);
     assert.equal(await readFile(legacyFile, 'utf8'), legacyRaw, 'legacy file untouched');
 
@@ -167,11 +169,15 @@ test('reconcile: home is unassigned, legacy goals migrate, unchanged fingerprint
     const reads = stateReads;
     await engine.reconciler.run();
     assert.equal(stateReads, reads, 'unchanged project state file is not re-read');
-    // A goal written by another process (its own store) is picked up on the next cycle.
-    await createSlateStore({ dshHome: home }).setGoal(project.projectId, { text: 'Ship 2.0' }, { expectedRevision: 1 });
+    // A checklist source written by another process (its own store) is picked up on the next cycle.
+    await writeFile(join(repo, 'PROGRESS.md'), '# Plan\n- [x] one\n- [ ] two\n');
+    await createSlateStore({ dshHome: home }).setChecklistSource(project.projectId, { file: 'PROGRESS.md' }, { expectedRevision: 1 });
     await engine.reconciler.run();
     assert.equal(stateReads, reads + 1);
-    assert.equal(engine.hub.current().projects[0].goal.text, 'Ship 2.0');
+    const ck = engine.hub.current().projects[0].checklist;
+    assert.equal(ck.status, 'ok');
+    assert.equal(ck.manual, true);
+    assert.deepEqual([ck.done, ck.total, ck.next], [1, 2, 2]);
 
     await appendSessionEvents(file, [ev.turnStart(2, Date.now()), ev.bash('c', 'npm test', Date.now())]);
     await engine.reconciler.run();

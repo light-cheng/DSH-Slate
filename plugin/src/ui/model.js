@@ -80,6 +80,19 @@ export function sbFormatClock(iso, now = Date.now()) {
   return sameDay ? hm : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`;
 }
 
+/**
+ * Time column of the reminder log (§4.2.1 ⑤, §4.11 #7): `HH:mm` today, `MM-DD` on another
+ * day, so the column stays one line wide.
+ */
+export function sbFormatLogTime(iso, now = Date.now()) {
+  const ms = toMs(iso);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const n = new Date(now);
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
 /** "Updated" time: the newer of `reconciledAt` and `eventAt` (§4.2). */
 export function sbSnapshotUpdatedAt(snapshot) {
   const a = toMs(snapshot?.reconciledAt);
@@ -186,10 +199,29 @@ export function sbProjectsById(snapshot) {
   return map;
 }
 
+/** Escalated (§2.7.1): Slate reminded up to the limit without an answer. Not a state. */
+export function sbIsEscalated(session) {
+  return session?.escalated === true;
+}
+
+/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions. */
+export function sbNeedsYou(session) {
+  return sbIsAttention(session?.state) || sbIsEscalated(session);
+}
+
+/** Order inside "needs you": state priority; escalated non-attention after `interrupted`. */
+export function sbNeedRank(session) {
+  return sbIsAttention(session.state) ? sbStateRank(session.state) : SB_ATTENTION.size;
+}
+
+function byNeedThenStateTime(a, b) {
+  return sbNeedRank(a) - sbNeedRank(b) || toMs(b.stateAt) - toMs(a.stateAt) || sbByActivityDesc(a, b);
+}
+
 /**
- * "This project" view (§4.2): resolves the project of the session the sidebar is mounted
- * in, then splits its sessions into attention (priority order) and the rest
- * (running → done → idle, newest first). No session appears in both lists.
+ * "This project" — monitoring desk P4 (§4.2.1). Resolves the project of the session the
+ * sidebar is mounted in, then splits its sessions into needs-you (chips), running and
+ * recently done. `idle` sessions are not shown. No session is in two groups.
  */
 export function sbCurrentView(snapshot, currentSessionId, fallbackProjectId = '') {
   const sessions = sbSessions(snapshot);
@@ -199,20 +231,22 @@ export function sbCurrentView(snapshot, currentSessionId, fallbackProjectId = ''
   // through `resolveProject` and keeps that project listed.
   const projectId = mine?.projectId || (typeof fallbackProjectId === 'string' ? fallbackProjectId : '');
   const project = projectId ? projects.get(projectId) || null : null;
-  if (!projectId) return { projectId: '', project: null, unassigned: false, attention: [], rest: [] };
+  const empty = { projectId: '', project: null, unassigned: false, need: [], running: [], done: [], mine: null };
+  if (!projectId) return empty;
   const inProject = sessions.filter((s) => s.projectId === projectId);
-  const attention = inProject.filter((s) => sbIsAttention(s.state)).sort(byRankThenActivity);
-  const rest = inProject.filter((s) => !sbIsAttention(s.state)).sort(byRankThenActivity);
+  const need = inProject.filter(sbNeedsYou).sort(byNeedThenStateTime);
+  const running = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
+  const done = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'done').sort(sbByActivityDesc);
   const unassigned = project?.kind === SB_UNASSIGNED_KIND || projectId === SB_UNASSIGNED_KIND;
-  return { projectId, project, unassigned, attention, rest };
+  return { projectId, project, unassigned, need, running, done, mine };
 }
 
-/** "All" view (§4.2): attention / running / recently done; idle never appears. */
+/** "All" view (§4.2.2): needs-you (with escalated) / running / recently done; idle never appears. */
 export function sbAllView(snapshot) {
   const sessions = sbSessions(snapshot);
-  const attention = sessions.filter((s) => sbIsAttention(s.state)).sort(byRankThenActivity);
-  const running = sessions.filter((s) => s.state === 'running').sort(sbByActivityDesc);
-  const done = sessions.filter((s) => s.state === 'done').sort(sbByActivityDesc);
+  const attention = sessions.filter(sbNeedsYou).sort(byNeedThenStateTime);
+  const running = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
+  const done = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'done').sort(sbByActivityDesc);
   return { attention, running, done };
 }
 
@@ -249,17 +283,6 @@ export function sbBackground(project, { settings, capabilities } = {}) {
   if (!text.trim()) return null;
   const items = Number.isFinite(bg.items) ? bg.items : Array.isArray(bg.items) ? bg.items.length : 1;
   return { text: text.length > 600 ? `${text.slice(0, 599)}…` : text, items };
-}
-
-/** Goal editor input → `{ text, criteria }` with SPEC limits (≤120 chars, ≤10 criteria). */
-export function sbNormalizeGoalInput(text, criteriaText) {
-  const goal = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const criteria = String(criteriaText ?? '')
-    .split('\n')
-    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 120))
-    .filter(Boolean)
-    .slice(0, 10);
-  return { text: goal, criteria };
 }
 
 /**
@@ -343,4 +366,132 @@ export function sbRatioLabel(t, ratio, now = Date.now()) {
   if (!ratio) return '';
   const time = ratio.at ? sbFormatTime(t, ratio.at, now) : '';
   return time ? t('sidebar.ratio.title', { n: ratio.pct, time }) : t('sidebar.ratio.titleNoTime', { n: ratio.pct });
+}
+
+/* ---------------------------------------------------------------- M9: checklist (§2.12) */
+
+/** Same FNV-1a 32-bit hash as `checklistTextHash` in `src/checklist.js`. */
+export function sbChecklistTextHash(text) {
+  let h = 0x811c9dc5;
+  const s = String(text ?? '');
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Grey lines around the middle window (§2.12.3), from the snapshot counts alone.
+ * `before`: items above the window (all checked → "前 N 项已完成", else "前面还有 N 项").
+ * `after`: items below it (any checked → "后面还有 M 项", else "还有 M 项未完成").
+ */
+export function sbChecklistGaps(ck) {
+  const win = Array.isArray(ck?.window) ? ck.window : [];
+  const total = Number.isFinite(ck?.total) ? ck.total : 0;
+  const done = Number.isFinite(ck?.done) ? ck.done : 0;
+  const next = Number.isInteger(ck?.next) ? ck.next : null;
+  if (!win.length) return { before: 0, beforeAllDone: true, after: 0, afterHasDone: false, allDone: total > 0 && done === total };
+  const first = win[0].index;
+  const last = win[win.length - 1].index;
+  const before = Math.max(0, first - 1);
+  const beforeAllDone = next === null || first <= next;
+  const after = Math.max(0, total - last);
+  let doneThroughLast = done;
+  if (next !== null) {
+    const openShown = win.filter((w) => w.index >= next).length;
+    doneThroughLast = next - 1 + Math.max(0, last - next + 1 - openShown);
+  }
+  return { before, beforeAllDone, after, afterHasDone: done - doneThroughLast > 0, allDone: next === null && total > 0 };
+}
+
+/** Width of the 2px bar: checked / total from the checklist alone (X7 exception). */
+export function sbChecklistRatio(ck) {
+  const total = Number.isFinite(ck?.total) ? ck.total : 0;
+  const done = Number.isFinite(ck?.done) ? ck.done : 0;
+  if (total <= 0) return 0;
+  return Math.max(0, Math.min(1, done / total));
+}
+
+/** Visible checklist block: 'list', a hint kind, or '' (hidden). Unassigned shows nothing. */
+export function sbChecklistMode(project, unassigned) {
+  const ck = project?.checklist;
+  if (unassigned || !ck || typeof ck !== 'object') return '';
+  if (ck.status === 'ok' && Number.isFinite(ck.total) && ck.total > 0) return 'list';
+  if (['nofile', 'nobox', 'nosection'].includes(ck.hint)) return ck.hint;
+  return '';
+}
+
+/* ---------------------------------------------------------------- M9: reminders (§4.2.1 ⑤, §4.3) */
+
+export const SB_REMIND_KINDS = ['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon'];
+const SB_HOUR = 3_600_000;
+
+/** Reminders on (§2.11.3): level not `off` and the master switch on. Missing settings → on. */
+export function sbRemindOn(settings) {
+  const r = settings?.remind;
+  if (!r || typeof r !== 'object') return true;
+  return r.enabled !== false && r.level !== 'off';
+}
+
+/**
+ * Response half of a reminder (§2.11.6) as `{ text, tone }`; tone is `ok` / `none` (○) /
+ * `escalated` (↑, bold) / `delivery`. The Host sends a locale-neutral `responseCode`
+ * (M8); the text comes from the UI dictionary (`remind.response.<code>`). While the
+ * response is pending the delivery is shown; `sent` names the reminded session and
+ * `spawned` the new one, both looked up by id through `titleOf`.
+ */
+export function sbReminderResponse(t, entry, titleOf = () => '') {
+  const response = entry?.response;
+  const code = typeof entry?.responseCode === 'string' ? entry.responseCode : '';
+  const known = (key) => {
+    const text = t(key, { n: Number.isInteger(entry?.attempt) ? entry.attempt : 1 });
+    return text && text !== key ? text : '';
+  };
+  const hostText = typeof entry?.responseText === 'string' ? entry.responseText.trim() : '';
+  if (response === 'escalated') return { text: known('remind.response.escalated'), tone: 'escalated' };
+  if (response === 'none') return { text: known('remind.response.none'), tone: 'none' };
+  if (response === 'ok') return { text: (code && known(`remind.response.${code}`)) || hostText || known('remind.response.pending'), tone: 'ok' };
+  const delivery = entry?.delivery;
+  if (delivery === 'sent' || delivery === 'spawned') {
+    const id = delivery === 'sent' ? entry.sessionId : entry.spawnedSessionId;
+    const title = (id && titleOf(id)) || '';
+    if (title) return { text: t(`remind.delivery.${delivery}`, { title }), tone: 'delivery' };
+  }
+  if (['queued', 'delivered', 'board', 'expired'].includes(delivery)) return { text: t(`remind.delivery.${delivery}`), tone: 'delivery' };
+  if (delivery === 'sent' || delivery === 'spawned') return { text: t(`remind.delivery.${delivery}Bare`), tone: 'delivery' };
+  return { text: t('remind.delivery.queued'), tone: 'delivery' };
+}
+
+export function sbReminderKind(t, kind) {
+  return SB_REMIND_KINDS.includes(kind) ? t(`remind.kind.${kind}`) : t('remind.kind.other');
+}
+
+/**
+ * The one reminder line under a session row (§4.3), or null. Hidden when reminders are
+ * off, or the latest reminder expired more than an hour ago.
+ */
+export function sbReminderLine(t, session, settings, now = Date.now(), titleOf = () => '') {
+  const r = session?.reminder;
+  if (!r || typeof r !== 'object' || !sbRemindOn(settings)) return null;
+  const at = toMs(r.at);
+  if (r.delivery === 'expired' && (!at || now - at > SB_HOUR)) return null;
+  const resp = sbReminderResponse(t, { sessionId: session.id, ...r }, titleOf);
+  const summary = typeof r.summary === 'string' ? r.summary.trim() : '';
+  const clock = sbFormatClock(r.at, now);
+  return { kind: sbReminderKind(t, r.kind), resp, title: [clock, summary].filter(Boolean).join(' ') };
+}
+
+/** Reminder log entries (newest first, ≤ 50) and the `{u} 未回应 · {e} 已升级` counts. */
+export function sbReminderLog(project) {
+  const list = (Array.isArray(project?.reminderLog) ? project.reminderLog : [])
+    .filter((e) => e && typeof e === 'object')
+    .slice()
+    .sort((a, b) => toMs(b.at) - toMs(a.at))
+    .slice(0, 50);
+  return {
+    entries: list,
+    unanswered: list.filter((e) => e.response === 'none').length,
+    escalated: list.filter((e) => e.response === 'escalated').length,
+  };
 }

@@ -1,4 +1,4 @@
-import { registerRpc, createEngineEndpoints, MOUNTED_PROJECT_TTL_MS } from './src/rpc.js';
+import { registerRpc, createEngineEndpoints, MOUNTED_PROJECT_TTL_MS, MOUNTED_PROJECTS_MAX } from './src/rpc.js';
 import { effectiveRemind, resolveSettings } from './src/settings.js';
 import { createSlateStore } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
@@ -16,6 +16,8 @@ import { createOutputRing, createSessionIndex, createTracker } from './src/track
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
 import { archivedSessionIds } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
+import { checklistSnapshot, checklistTextHash, createChecklistService, itemOrdinal } from './src/checklist.js';
+import { createChecklistEndpoints } from './src/checklist-rpc.js';
 
 // The settings page's Config. Loaded apart so a schemastery failure leaves the
 // plugin working with built-in defaults (same pattern as DSH-Strata gate.js).
@@ -63,6 +65,110 @@ export function createSlateEngine(ctx, options) {
   let eventAt = 0;
   let hub = null;
 
+  // ---- M9: progress checklist (SPEC §2.12) ----
+  const checklists = options.checklists || createChecklistService();
+  /** projectId → cwd of a blank draft the sidebar is mounted in (resolveProject). */
+  const mountedCwds = new Map();
+  let lineage = [];
+  const CHECKLIST_ROOTS_MAX = 4;
+  const DISPATCH_UNKNOWN_CHILD_MS = 10 * 60 * 1000;
+
+  /** cwds of a project's sessions, newest first (one pass over the index). */
+  function cwdsByProject(recs) {
+    const out = new Map();
+    const sorted = recs.filter((r) => !r.hidden && r.projectId && (r.cwd || r.workspacePath)).sort((a, b) => index.activityOf(b) - index.activityOf(a));
+    for (const r of sorted) {
+      const list = out.get(r.projectId) || [];
+      if (list.length < 8) list.push(r.cwd || r.workspacePath);
+      out.set(r.projectId, list);
+    }
+    return out;
+  }
+
+  /** Main worktree root(s) first, then the worktrees of the newest sessions (§2.12.1 #3). */
+  function checklistRoots(projectId, grouped = null) {
+    const cwds = [...((grouped || cwdsByProject([...index.values()])).get(projectId) || [])];
+    if (mountedCwds.has(projectId)) cwds.unshift(mountedCwds.get(projectId));
+    const mains = [];
+    const trees = [];
+    for (const cwd of cwds) {
+      const r = identity.rootsOf(cwd);
+      if (!r) continue;
+      if (!mains.includes(r.main)) mains.push(r.main);
+      if (!trees.includes(r.worktree)) trees.push(r.worktree);
+    }
+    return [...new Set([...mains, ...trees])].slice(0, CHECKLIST_ROOTS_MAX);
+  }
+
+  async function refreshChecklist(projectId, grouped = null) {
+    if (!projectId || projectId === UNASSIGNED_ID) return false;
+    const roots = checklistRoots(projectId, grouped);
+    if (!roots.length) return false;
+    const meta = projects.get(projectId) || {};
+    const changed = await checklists.refresh(projectId, { roots, manual: meta.checklist || null });
+    if (changed) hub?.markDirty();
+    return changed;
+  }
+
+  // lineage.json changes only on a Slate dispatch: our own appends reload it at once;
+  // another process's appear within LINEAGE_RELOAD_MS (it only drives the "已派发" tag).
+  const LINEAGE_RELOAD_MS = 60 * 1000;
+  let lineageAt = 0;
+  async function reloadLineage() {
+    lineageAt = now();
+    try {
+      lineage = await remindStore.readLineage();
+    } catch {
+      lineage = [];
+    }
+  }
+
+  /** "已派发" (§2.12.4): a lineage record for the item whose child has not finished. */
+  function isDispatched(projectId, result, item) {
+    if (!lineage.length || !result?.file) return false;
+    const hash = checklistTextHash(item.text);
+    const ordinal = itemOrdinal(result.items, item.index);
+    const t = now();
+    return lineage.some((e) => {
+      const c = e.kind === 'checklist' ? e.checklist : null;
+      if (!c || c.projectId !== projectId || c.textHash !== hash || c.ordinal !== ordinal) return false;
+      if (String(c.file || '').toLowerCase() !== result.file.toLowerCase()) return false;
+      const child = index.get(e.child);
+      const at = typeof e.at === 'number' ? e.at : Date.parse(e.at || 0);
+      if (!child) return Number.isFinite(at) && t - at < DISPATCH_UNKNOWN_CHILD_MS;
+      const state = effectiveState(child, t, getSettings().recentDoneHours);
+      return state !== 'done' && state !== 'idle';
+    });
+  }
+
+  /** §2.11.1 清单对账: the checklist file M9 recognised for a project, or null. */
+  function checklistFileOf(projectId) {
+    const r = checklists.get(projectId);
+    return r && r.status === 'ok' && typeof r.file === 'string' ? r.file : null;
+  }
+
+  function checklistFor(projectId) {
+    const meta = projects.get(projectId) || {};
+    return checklistSnapshot(checklists.get(projectId), {
+      hintsOff: meta.hintsOff,
+      hintsShown: meta.hintsShown,
+      dispatched: (item) => isDispatched(projectId, checklists.get(projectId), item),
+    });
+  }
+
+  // A file tool edit or a `workspace/changes` turn may touch the checklist: re-check that
+  // project soon (stat only when nothing changed). No fs.watch (§2.12.2).
+  const checklistTimers = new Map();
+  function scheduleChecklist(projectId) {
+    if (!projectId || projectId === UNASSIGNED_ID || checklistTimers.has(projectId)) return;
+    const timer = setTimeout(() => {
+      checklistTimers.delete(projectId);
+      refreshChecklist(projectId).catch(() => {});
+    }, 400);
+    timer.unref?.();
+    checklistTimers.set(projectId, timer);
+  }
+
   // Reminder engine (§2.11). Hooks mount with the engine (`mountHooks`); until they do, or
   // when they cannot, reminders read as "off" (P21 fallback).
   const deliverer = createDeliverer(ctx, options.setTimer ? { setTimer: options.setTimer } : {});
@@ -81,7 +187,8 @@ export function createSlateEngine(ctx, options) {
     store: remindStore,
     roots: createRootResolver({ now }),
     titleOf,
-    checklistFileOf: (pid) => projects.get(pid)?.checklistFile || null,
+    // M9: the project's recognised checklist file (project-relative), for 清单对账.
+    checklistFileOf: (pid) => checklistFileOf(pid),
     relay: { read: (session) => readRelay(ctx, session) },
     dispatch,
     dispatchCtx: ctx,
@@ -97,9 +204,10 @@ export function createSlateEngine(ctx, options) {
     now,
     onEvent: (rec, event) => reminders.onEvent(rec, event),
     onTurnDiff: (rec, paths) => reminders.onTurnDiff(rec, paths),
-    onChange: (_rec, info) => {
+    onChange: (rec, info) => {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
+      if (rec?.projectId && (info?.type === 'workspace/changes' || info?.type === 'tool/result')) scheduleChecklist(rec.projectId);
     },
     onSessionSeen: (rec) => {
       if (!rec.cwd) return;
@@ -127,6 +235,16 @@ export function createSlateEngine(ctx, options) {
     onChange: () => {
       reminders.sweep();
       hub.markDirty();
+    },
+    // Per cycle: one grouping pass, then a stat-only stamp check per project; a project's
+    // directories are re-read only when a stamp moved (src/checklist.js `refresh`).
+    afterProjects: async (recs) => {
+      if (!lineageAt || now() - lineageAt >= LINEAGE_RELOAD_MS) await reloadLineage();
+      const grouped = cwdsByProject(recs);
+      const pids = new Set(grouped.keys());
+      pids.delete(UNASSIGNED_ID);
+      for (const pid of liveMountedProjects()) if (pid !== UNASSIGNED_ID) pids.add(pid);
+      for (const pid of pids) await refreshChecklist(pid, grouped);
     },
   });
 
@@ -156,13 +274,14 @@ export function createSlateEngine(ctx, options) {
         reconciledAt: reconciler.stats.lastReconciledAt,
         eventAt,
         extraProjectIds: liveMountedProjects(),
+        checklistFor,
       });
     },
   });
 
   const scheduler = createScheduler({ reconciler, presence, getSettings, now });
 
-  const endpoints = createEngineEndpoints({
+  const baseEndpoints = createEngineEndpoints({
     ctx,
     store,
     index,
@@ -182,6 +301,33 @@ export function createSlateEngine(ctx, options) {
     effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
     reminders,
   });
+  const endpoints = {
+    ...baseEndpoints,
+    ...createChecklistEndpoints({
+      ctx,
+      store,
+      index,
+      projects,
+      mountedProjects,
+      hub,
+      identity,
+      checklists,
+      checklistRoots,
+      refreshChecklist,
+      reloadLineage,
+      remindStore,
+      isDispatched,
+      noteMountedCwd: (pid, cwd) => {
+        mountedCwds.delete(pid);
+        mountedCwds.set(pid, cwd);
+        while (mountedCwds.size > MOUNTED_PROJECTS_MAX) mountedCwds.delete(mountedCwds.keys().next().value);
+      },
+      dispatch,
+      effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
+      getSettings,
+      remind: options.remind,
+    }, baseEndpoints),
+  };
 
   let sseSeq = 0;
   return {
@@ -210,6 +356,10 @@ export function createSlateEngine(ctx, options) {
         off();
       };
     },
+    checklists,
+    refreshChecklist,
+    checklistFileOf,
+    remindStore,
     /** An open SSE stream counts as a visible window until it closes or reports hidden. */
     onSseOpen(clientId) {
       const id = clientId || `sse-${(sseSeq += 1)}`;
@@ -224,6 +374,8 @@ export function createSlateEngine(ctx, options) {
       reminders.load().catch(() => {});
     },
     dispose() {
+      for (const timer of checklistTimers.values()) clearTimeout(timer);
+      checklistTimers.clear();
       tracker.dispose();
       scheduler.dispose();
       reminders.flush().catch(() => {});

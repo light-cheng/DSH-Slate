@@ -318,3 +318,18 @@ export async function triggerTaskSession(ctx, { workspacePath, sessionId = '', p
   await queuePrompt(ctx, gateway, resolved, text, 'slate-task');
   return { sessionId: resolved, reused: reuse };
 }
+
+// ---- M9: title for a session dispatched from a checklist item (SPEC §2.12.4) ----
+
+/**
+ * Title of a session dispatched from a checklist item (≤ 40 characters), through M8's
+ * `renameSession` (P24). Best effort: false on failure; the dispatch stands.
+ * @param {object} ctx
+ * @param {string} sessionId
+ * @param {string} title
+ */
+export async function renameChecklistSession(ctx, sessionId, title) {
+  const text = Array.from(String(title || '').replace(/\s+/g, ' ').trim()).slice(0, 40).join('').trim();
+  if (!sessionId || !text) return false;
+  return renameSession(ctx, requireGateway(ctx), sessionId, text);
+}

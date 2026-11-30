@@ -17,36 +17,104 @@ import {
   sbFormatTime,
   sbLine2,
   sbNormalizeDetail,
-  sbNormalizeGoalInput,
   sbPlural,
   sbRatio,
   sbRatioLabel,
   sbSnapshotUpdatedAt,
+  sbChecklistMode,
+  sbChecklistRatio,
+  sbReminderLine,
+  sbReminderLog,
+  sbFormatLogTime,
+  sbRemindOn,
 } from '../src/ui/model.js';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/snapshot-v3.json', import.meta.url), 'utf8'));
 const zh = createTranslator('zh');
 const en = createTranslator('en');
 
-test('current view: attention and list are disjoint, ordered by priority then activity', () => {
+test('current view (P4): needs-you / running / done are disjoint; idle is not shown', () => {
   const v = sbCurrentView(fixture, 'ses_fx06running');
   assert.equal(v.projectId, 'p3f9a1c0d2e4b6a8c');
   assert.equal(v.unassigned, false);
-  assert.deepEqual(v.attention.map((s) => s.state), ['error', 'approval', 'failing']);
-  assert.deepEqual(v.rest.map((s) => s.state), ['running', 'done', 'idle']);
-  const ids = [...v.attention, ...v.rest].map((s) => s.id);
+  // ses_fx06running is escalated in the fixture (M8): it is in needs-you, after the attention states.
+  assert.deepEqual(v.need.map((s) => s.id), ['ses_fx01error', 'ses_fx02approval', 'ses_fx04failing', 'ses_fx06running']);
+  assert.deepEqual(v.running.map((s) => s.state), []);
+  assert.deepEqual(v.done.map((s) => s.state), ['done']);
+  const ids = [...v.need, ...v.running, ...v.done].map((s) => s.id);
   assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.includes('ses_fx11idle'), false);
+  assert.equal(v.mine.id, 'ses_fx06running');
 });
 
-test('current view: unassigned project hides the goal; unknown session resolves to nothing', () => {
+test('escalated sessions join needs-you (after interrupted) and leave running / done, in both views', () => {
+  const snap = JSON.parse(JSON.stringify(fixture));
+  assert.equal(snap.sessions.find((s) => s.id === 'ses_fx06running').escalated, true, 'fixture: an escalated running session');
+  const done = snap.sessions.find((s) => s.id === 'ses_fx08done');
+  done.escalated = true;
+  const v = sbCurrentView(snap, 'ses_fx06running');
+  // Escalated non-attention sessions come after the attention states, newest state first.
+  assert.deepEqual(v.need.map((s) => s.id), ['ses_fx01error', 'ses_fx02approval', 'ses_fx04failing', 'ses_fx06running', 'ses_fx08done']);
+  assert.deepEqual([v.running.length, v.done.length], [0, 0]);
+  const all = sbAllView(snap);
+  assert.ok(all.attention.some((s) => s.id === 'ses_fx06running'));
+  assert.equal(all.running.some((s) => s.id === 'ses_fx06running'), false);
+});
+
+test('current view: unassigned project shows no checklist; unknown session resolves to nothing', () => {
   const unassigned = fixture.sessions.find((s) => s.projectId === 'unassigned');
-  assert.equal(sbCurrentView(fixture, unassigned.id).unassigned, true);
+  const v = sbCurrentView(fixture, unassigned.id);
+  assert.equal(v.unassigned, true);
+  assert.equal(sbChecklistMode(v.project, v.unassigned), '');
   assert.equal(sbCurrentView(fixture, 'ses_missing').projectId, '');
+});
+
+test('checklist mode and bar ratio come from the checklist counts only', () => {
+  const [p0, p1] = fixture.projects;
+  assert.equal(sbChecklistMode(p0, false), 'list');
+  assert.equal(sbChecklistRatio(p0.checklist), 12 / 30);
+  assert.equal(sbChecklistMode(p1, false), 'nofile');
+  assert.equal(sbChecklistMode({ checklist: { ...p1.checklist, hint: null } }, false), '', 'dismissed hint hides the block');
+  assert.equal(sbChecklistRatio({ done: 3, total: 0 }), 0);
+});
+
+test('reminder line (§4.3): newest only, response / delivery text, hidden when off or expired > 1 h', () => {
+  const now = Date.parse('2026-11-29T15:00:00Z');
+  const at = (min) => new Date(now - min * 60_000).toISOString();
+  const s = (reminder) => ({ id: 'a', state: 'running', reminder });
+  const ok = sbReminderLine(zh, s({ at: at(5), kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓', summary: '改了 store.js' }), {}, now);
+  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['验证过期', '已重跑，通过 ✓', 'ok']);
+  assert.match(ok.title, /改了 store\.js$/);
+  // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
+  assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');
+  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
+  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒未回应（2 次）→ 已升级给你', tone: 'escalated' });
+  const titles = (id) => ({ a: '修复登录', 'ses-new': '接手：修复登录' })[id] || '';
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'sent', response: 'pending' }), {}, now, titles).resp.text, '已发给「修复登录」', 'sent names the reminded session');
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'ses-new' }), {}, now, titles).resp.text, '已开新会话「接手：修复登录」');
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'gone' }), {}, now, titles).resp.text, '已开新会话', 'unknown child → bare text');
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'queued', response: 'pending' }), {}, now).resp.text, '排队中');
+  assert.equal(sbReminderLine(zh, s({ at: at(30), kind: 'gap', delivery: 'expired', response: 'pending' }), {}, now).resp.text, '已失效');
+  assert.equal(sbReminderLine(zh, s({ at: at(61), kind: 'gap', delivery: 'expired', response: 'pending' }), {}, now), null);
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', response: 'none' }), { remind: { enabled: true, level: 'off' } }, now), null);
+  assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', response: 'none' }), { remind: { enabled: false, level: 'standard' } }, now), null);
+  assert.equal(sbReminderLine(zh, s(null), {}, now), null);
+  assert.equal(sbRemindOn({}), true, 'no remind settings yet (before M8) → on');
+});
+
+test('reminder log: newest first, ≤ 50, unanswered / escalated counts', () => {
+  const entries = Array.from({ length: 60 }, (_, i) => ({ at: new Date(Date.UTC(2026, 10, 29, 10, i)).toISOString(), kind: 'gap', response: i % 10 === 0 ? 'escalated' : i % 3 === 0 ? 'none' : 'ok' }));
+  const log = sbReminderLog({ reminderLog: entries });
+  assert.equal(log.entries.length, 50);
+  assert.equal(log.entries[0].at, entries[59].at);
+  assert.equal(log.escalated, log.entries.filter((e) => e.response === 'escalated').length);
+  assert.equal(log.unanswered, log.entries.filter((e) => e.response === 'none').length);
+  assert.deepEqual(sbReminderLog({}).entries, []);
 });
 
 test('all view: three groups, idle excluded', () => {
   const v = sbAllView(fixture);
-  assert.equal(v.attention.length, 5);
+  assert.equal(v.attention.length, 6, '5 attention states + 1 escalated running session');
   assert.ok(v.running.every((s) => s.state === 'running'));
   assert.ok(v.done.every((s) => s.state === 'done'));
   const all = [...v.attention, ...v.running, ...v.done];
@@ -107,13 +175,6 @@ test('fix / dispatch / save-to-memory visibility', () => {
   assert.equal(sbCanSaveToMemory({ state: 'done' }, { projectId: 'unassigned', kind: 'unassigned' }, { ...full, phase2: true }), false);
 });
 
-test('goal input limits: 120 chars, 10 criteria, list markers stripped', () => {
-  const out = sbNormalizeGoalInput('x'.repeat(200), Array.from({ length: 14 }, (_, i) => `- item ${i}`).join('\n'));
-  assert.equal(out.text.length, 120);
-  assert.equal(out.criteria.length, 10);
-  assert.equal(out.criteria[0], 'item 0');
-});
-
 test('detail normalization caps sections and formats evidence', () => {
   const d = sbNormalizeDetail({
     evidence: Array.from({ length: 7 }, (_, i) => ({ id: `e${i}`, status: i ? 'passed' : 'failed', exitCode: i ? 0 : 1, command: 'npm test' })),
@@ -131,9 +192,9 @@ test('detail normalization caps sections and formats evidence', () => {
 });
 
 test('plural and command compaction', () => {
-  assert.equal(sbPlural(en, 'sidebar.showEarlier', 1), 'Show 1 earlier session');
-  assert.equal(sbPlural(en, 'sidebar.showEarlier', 3), 'Show 3 earlier sessions');
-  assert.equal(sbPlural(zh, 'sidebar.showEarlier', 3), '显示更早的 3 个会话');
+  assert.equal(sbPlural(en, 'project.sessions', 1), '1 session');
+  assert.equal(sbPlural(en, 'project.sessions', 3), '3 sessions');
+  assert.equal(sbPlural(zh, 'project.sessions', 3), '3 个会话');
   const long = `cd /tmp/x && ${'npm run test -- --grep something '.repeat(4)}`;
   const c = sbCompactCommand(long, 48);
   assert.ok(c.length <= 48 && c.endsWith('…') && !c.startsWith('cd '));
@@ -162,4 +223,11 @@ test('ratio label: “上下文已用 {n}%（{time}读取）” / “Context {n}
   assert.equal(sbRatioLabel(en, { ...r, at: new Date(now - 10_000).toISOString() }, now), 'Context 81% (read just now)');
   assert.equal(sbRatioLabel(en, { ...r, at: null }, now), 'Context 81%');
   assert.equal(sbRatioLabel(en, null, now), '');
+});
+
+test('reminder log time column: HH:mm today, MM-DD on another day', () => {
+  const now = Date.parse('2026-11-30T10:00:00');
+  assert.equal(sbFormatLogTime(new Date(Date.parse('2026-11-30T08:05:00')).toISOString(), now), '08:05');
+  assert.equal(sbFormatLogTime(new Date(Date.parse('2026-11-29T23:12:00')).toISOString(), now), '11-29');
+  assert.equal(sbFormatLogTime('', now), '');
 });
