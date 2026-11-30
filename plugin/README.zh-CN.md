@@ -39,17 +39,17 @@
 
 ![当前项目监控台，中文浅色](assets/screenshots/01-board-zh-light.png)
 
-![当前项目监控台，英文深色](assets/screenshots/04-board-en-dark.png)
+![当前项目监控台，中文深色](assets/screenshots/02-board-zh-dark.png)
 
-![Slate 提醒记录：不同回应和一条已升级给你的提醒](assets/screenshots/06-reminder-log-en-light.png)
+![Slate 提醒记录：不同回应和一条已升级给你的提醒，中文浅色](assets/screenshots/04-reminder-log-zh-light.png)
 
-![回来摘要横幅](assets/screenshots/07-away-summary-zh-light.png)
+![回来摘要横幅，中文浅色](assets/screenshots/05-away-summary-zh-light.png)
 
-![底部栏图标各状态，浅色](assets/screenshots/08-dock-states-light.png)
+![底部栏图标各状态，中文浅色](assets/screenshots/06-dock-states-zh-light.png)
 
-![设置页的 4 档提醒强度条，中文浅色](assets/screenshots/10-settings-strength-zh-light.png)
+![设置页的 4 档提醒强度条，中文浅色](assets/screenshots/08-settings-strength-zh-light.png)
 
-更多截图（中英文、浅深色、清单的三种提示）见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图数据来自测试夹具。
+更多截图（底部栏和设置页的深色、清单的三种提示）见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图数据来自测试夹具。
 
 ## 与 DSH-Strata、DSH-Mem0 联动
 

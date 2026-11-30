@@ -26,7 +26,7 @@ npm pack --dry-run
 | `scripts/trio-020.mjs` | T1–T5、T8–T10（需要旁边的 `../DSH-Strata`、`../DSH-Mem0` 检出） |
 | `scripts/trio-remind.mjs` | T11–T13（T13 用 `scripts/e2e-strata-v2-mock/` 模拟 Strata v2 `lines()`） |
 
-README 截图：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`，`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`，再 `python3 scripts/compose-readme-shots.py <dir> <M4_SHOTS_DIR>/m10`（需要 Pillow），拷到 `assets/screenshots/`。数据全部来自夹具。
+README 截图：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`，`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`，再 `python3 scripts/compose-readme-shots.py <dir>`（需要 Pillow），把 `<dir>/[0-9][0-9]-*.png` 拷到 `assets/screenshots/`。数据全部来自夹具。中英文各一套，文件名带 `-zh-` / `-en-`，每个 README 只用自己语言的图（`npm run verify` 检查）。
 
 先读 [SPEC.md](SPEC.md)（唯一权威规格）、[AGENTS.md](AGENTS.md)（边界与隔离规则）、[TESTING.md](TESTING.md)（本轮结果与历史基线）。
 
