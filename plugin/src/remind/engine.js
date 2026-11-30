@@ -68,6 +68,8 @@ export function factsOf(rec) {
       lastCodeEditStep: -1,
       lastGuessEditAt: 0,
       lastVerifyAt: 0,
+      turnStartAt: 0,
+      turnShellAt: 0,
       editStepByPath: new Map(),
       root: '',
       otherNoticeStep: -1,
@@ -602,6 +604,8 @@ export function createReminderEngine(deps) {
     const rm = factsOf(rec);
     rm.turn = typeof data.turn === 'number' ? data.turn : rm.turn + 1;
     rm.turnCodeEdits = [];
+    rm.turnStartAt = now();
+    rm.turnShellAt = 0;
     rm.turnPassed = false;
     rm.turnChecklistEdited = false;
     for (const r of rm.runners.values()) {
@@ -846,6 +850,7 @@ export function createReminderEngine(deps) {
             if (command) {
               const sig = sigOf(command);
               if (sig) runnerOf(rm, sig).lastCallStep = rm.step;
+              rm.turnShellAt = Math.max(rm.turnShellAt, at);
               for (const g of guessBashWrites(command)) recordTouch(rec, relPath(rec, g), { at, via: 'bash-guess', callId });
             }
           }
@@ -887,9 +892,22 @@ export function createReminderEngine(deps) {
   }
 
   /** `workspace/changes` paths of the last turn (relative already). */
+  /**
+   * The per-turn diff (§2.8.1) arrives a tick after the turn's changes, often after
+   * `turn/end`. Stamping it with the arrival time would date an edit made before a passing
+   * check to after it (a false 验证过期 on the next turn, found live in M12). A path the
+   * write / edit tools already recorded this turn keeps that precise time; any other path
+   * (a bash edit) is dated to the turn's last shell call, the latest moment it can have
+   * happened, else to the turn start.
+   */
   function onTurnDiff(rec, paths) {
-    const at = now();
-    for (const p of paths || []) recordTouch(rec, cleanRel(p), { at, via: 'turn-diff' });
+    const rm = factsOf(rec);
+    const at = rm.turnShellAt || rm.turnStartAt || now();
+    for (const p of paths || []) {
+      const rel = cleanRel(p);
+      if (rel && rm.files.some((t) => t.path === rel && t.via === 'tool' && t.turn === rm.turn)) continue;
+      recordTouch(rec, rel, { at, via: 'turn-diff' });
+    }
   }
 
   /** The precise absolute path the host reports after a file tool ran (P25) replaces the model's spelling. */

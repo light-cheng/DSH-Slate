@@ -450,3 +450,35 @@ test('Slate writes nothing into the project: the repo tree is unchanged (X19)', 
     await h.close();
   }
 });
+
+test('turn diff (M12 live finding): a diff that arrives after the turn keeps the edit time; no false stale on the next turn', async () => {
+  const h = await remindHost();
+  try {
+    const s = h.session('session-a', { title: 'Cart' });
+    const rec = h.engine.index.get('session-a');
+    await turn(h, s, [() => s.bash('npm test', 0, '12/12 passed')], { user: 'fix cart' });
+    h.advance(5 * MIN);
+    // edit, then lint passes; the per-turn diff for src/cart.js only arrives after the turn
+    await turn(h, s, [() => s.edit('src/cart.js'), () => s.bash('npm run lint', 0)]);
+    h.advance(2000);
+    h.reminders.onTurnDiff(rec, ['src/cart.js']);
+    assert.deepEqual(kinds(h), ['stale'], 'npm test is stale (edited after its pass)');
+    await turn(h, s, [() => s.bash('npm test', 0)]);
+    h.advance(2000);
+    h.reminders.onTurnDiff(rec, []);
+    await turn(h, s, [() => s.bash('echo hi', 0)]);
+    assert.deepEqual(kinds(h), ['stale'], 'no second stale for npm run lint: the edit came before the lint pass');
+    // a bash-only edit seen only in the diff is dated to the turn's last shell call
+    await turn(h, s, [() => s.bash('node scripts/gen.js', 0), () => s.bash('npm run lint', 0)]);
+    h.advance(3000);
+    h.reminders.onTurnDiff(rec, ['src/gen.js']);
+    await turn(h, s, [() => s.bash('echo hi', 0)]);
+    // npm test (passed two turns ago) is stale now; npm run lint (passed at the last shell call) is not
+    const stale = byKind(h, 'stale').map((e) => e.summary);
+    assert.equal(stale.length, 2, JSON.stringify(stale));
+    assert.match(stale[0], /npm test/);
+    assert.ok(!stale.some((t) => /lint/.test(t)), 'a diff path dated to the last shell call (lint) is not after the lint pass');
+  } finally {
+    await h.close();
+  }
+});
