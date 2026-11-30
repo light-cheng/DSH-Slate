@@ -72,8 +72,8 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter:
 .slate-toggle[data-on="true"] span { left: 16px; background: var(--dsw-alias-bg-layer-1); }
 .slate-toggle:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .slate-toggle span { transition: none; } }
-.slate-legacy-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.slate-legacy-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slate-list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.slate-list-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .slate-primary, .slate-secondary { border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }
 .slate-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); }

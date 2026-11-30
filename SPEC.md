@@ -68,7 +68,7 @@
 | G3 | 多工作区、多 worktree 按项目归并，项目显示名与 Mem0 chip 逐字一致 |
 | G4 | 界面只有右侧栏「项目」Tab、Composer Dock 和设置页三处，主体严守石墨单色 |
 | G5 | Strata、Mem0 都是可选依赖：缺任一方时对应元素整块隐藏，Slate 单独安装 100% 可用 |
-| G6 | 从 `0.1.2` 原地升级不丢用户手填的目标与验收标准：迁移进 v3 后只读保留、可导出（项目板不再编辑目标，见 §2.9.6） |
+| G6 | 从 `0.1.2` 原地升级不丢用户手填的目标与验收标准：迁移进 v3 后保留在文件里，界面不再显示（项目板不再编辑目标，见 §2.9.6；设置页不再有「旧版记录」，见 §2.9.4，**已确认（用户 2026-11-30）**） |
 | G7 | **提醒有界、可控。** 每条约 120 token 以内；同一原因只提醒一次，没回应时有上限地再提醒，到上限升级给用户；每步最多一条插件提醒；强度可调到「关闭」；Slate 自己从不动手改代码或文件 |
 | G8 | **用户回来就能接上。** 回来摘要、进度清单、就地审批与回答、从清单派发、中断续跑，都在项目板上一步可达 |
 
@@ -81,7 +81,7 @@
 - Slate 不写项目里的任何文件：进度清单只读；「让模型新建 / 整理清单」是给会话发一段要求，由那个会话的模型去写。
 - 不做左侧导航大页、看板列、燃尽图、工时、项目总完成度百分比。清单只显示「已勾 / 总数」和旁边一条细进度条（§2.12.3）：这是全插件**唯一**允许的进度条（门禁 X7 的唯一例外），数据只来自清单复选框计数；会话行、待办、上下文水位仍然不画进度条，也不显示百分比。
 - 不转述 Strata 的「已省」数字，不重复显示当前会话的上下文 %；不说 Mem0 的知识。
-- 不提供 Task / Check / Issue 手工看板。`0.1.2` 的旧记录只读保留并支持导出（§2.9.4）。
+- 不提供 Task / Check / Issue 手工看板。`0.1.2` 的旧记录原样留在磁盘上，0.2.0 不显示、不导出（§2.9.4，**已确认（用户 2026-11-30）**）。
 - 不加「关键事件立即刷新」开关：实时事件永远立即生效，关掉它对用户没有价值。
 - 不加侧栏宽度设置项。
 
@@ -132,7 +132,7 @@
 | `src/domain.js` | **拆分** | `normalizeProject`（v1/v2 读取）、`normalizeAcceptanceCriteria`、`shortHash`、`sessionLabel`、`compactCommandTitle` 迁入 `src/legacy.js`；其余删除 |
 | `src/bootstrap.js` | **拆分** | `collectGitSnapshot`（只取分支）、`resolveBrowserPeer`、`resolveWorkspaceId`、`formatOutputExcerpt`、`triggerFixSession`、`triggerTaskSession` 迁入 `src/dispatch.js`。两个提示词构造函数重写，不得提及任何 Slate 工具。`collectWorkspaceSessions` 中的 `session/list` 调用与 `blank` / `origin === 'subagent'` / 已归档过滤迁入 `src/discovery.js` |
 | `src/rpc.js` | **保留骨架** | 保留 `ctx.connection.fetch.register` 的 RPC（`POST`）与 SSE（`GET`）注册、`rpcSuccess` / `rpcFailure`、20s keepalive、`abort` 清理。分发表按 §5.2 重写；SSE 改为全局快照流 |
-| `src/export.js` | **保留（限 legacy）** | `formatDeliveryMarkdown`、`sanitizeLocalPaths` 只用于设置页「旧版记录 → 复制为 Markdown」 |
+| `src/export.js` | **删除**（**已确认（用户 2026-11-30）**） | 原先只用于设置页「旧版记录 → 复制为 Markdown」，卡片去掉后随之删除（§2.9.4） |
 | `src/client.js` | **重写** | 保留：`isLiveHostOrigin`（`http:` / `https:` / `dsh-app:`）、相对路径 `resolveApiUrl`、SSE + `3s → 6s → 12s` 退避轮询与隐藏时暂停、locale 探测链、`openSession` 与 `openTabIn` 跨会话保持、首次 `requestWidth(420)`（不覆盖用户拖动）、`TabTitle`。其余全部重写 |
 | `src/styles.css` | **重写** | 保留「禁止 `word-break: break-all`」门禁 |
 | `src/i18n/{index,zh,en}.js` | **保留基建，重写词典** | 键集一致性校验继续生效 |
@@ -163,7 +163,7 @@
 | FR-12 子路径与 SSE 节流 | 保留为新 FR-17 |
 | FR-13 被动实测 | 并入新 FR-02 / FR-08 |
 | FR-15 双语 | 保留为新 FR-19 |
-| FR-16 交付摘要导出 | 只留给 legacy 导出（新 FR-10） |
+| FR-16 交付摘要导出 | 删除：「旧版记录」卡片去掉后没有导出入口（§2.9.4，**已确认（用户 2026-11-30）**） |
 
 ### 1.8 后续（不在 0.2.0）
 
@@ -503,9 +503,14 @@ ${DSH_HOME}/storages/dsh-slate/
 4. 写 v3 状态，记录 `migratedFrom`。旧文件不改、不删、不移动。
 5. 旧的 Task / Check / Issue **不进入**新模型，见 §2.9.4。
 
-#### 2.9.4 旧记录只读导出
+#### 2.9.4 旧记录：保留在磁盘上，0.2.0 不显示
 
-设置页「旧版记录」卡片（§4.9）列出全部 v1/v2 旧文件：只显示工作区文件夹名（`basename`）与未验收任务数、未解决问题数。每行提供「复制为 Markdown」，调用 `formatDeliveryMarkdown`，导出内容已去掉本机路径。没有旧文件时整张卡片隐藏。
+**已确认（用户 2026-11-30）**：设置页不再有「旧版记录」卡片，0.2.0 不列出、也不导出 0.1.x 的旧记录。
+
+1. 旧文件（`~/.dsh/storages/dsh-slate/projects/` 下的 v1/v2 JSON）只读保留：不改、不删、不移动。
+2. §2.9.3 的迁移照常执行（AC-10 的迁移部分不变）。迁移所需的读取代码（`legacy.js` 的 `readLegacyRecord`、`normalizeProject`、`collectLegacyRecords` 等，以及 `store.readLegacyRaw`）保留。
+3. 只为卡片服务的代码一并删除：`listLegacy` / `exportLegacy` 两个 RPC（调用时返回 `slate/unknown-endpoint`）、`src/export.js`、设置页卡片、对应的 i18n 键和样式、`store.listLegacyKeys`。
+4. README（根目录和 `plugin/`，中英文）、RELEASE.md 和插件页各写一句：0.1.x 的旧记录保存在 `~/.dsh/storages/dsh-slate/projects/`（JSON 文件），0.2.0 不再显示。
 
 #### 2.9.5 旧工具残留
 
@@ -513,12 +518,12 @@ ${DSH_HOME}/storages/dsh-slate/
 
 #### 2.9.6 「锁定目标」退场：旧目标只读保留（新方向）
 
-项目板的「锁定目标」被进度清单取代（D11）。处理方式与 §2.9.4 的 legacy 一致：**只读保留、可导出、永不删除**。
+项目板的「锁定目标」被进度清单取代（D11）。处理方式与 §2.9.4 的 legacy 一致：**保留在文件里、永不删除，界面不显示**（**已确认（用户 2026-11-30）**：不再导出）。
 
 1. 0.1.2 → v3 的迁移流程（§2.9.3）照常执行，AC-10 不变：旧目标与验收标准仍写进 v3 的 `goal`，`source: legacy`。
 2. M3 起用户在 0.2.0 里手填的 `goal`（`source: user`）原样保留在 v3 文件里。
 3. 界面不再显示、不再编辑目标。RPC `setGoal` / `clearGoal` 删除，调用时返回 `slate/unknown-endpoint`。
-4. 设置页「旧版记录」卡片（§4.9.2）增加「项目目标」一组：每个有 `goal` 的项目一行 `<项目名> · 目标`，提供「复制为 Markdown」（目标一行 + 验收标准列表，不含路径）。没有任何旧文件也没有任何 `goal` 时整张卡片隐藏。
+4. **已确认（用户 2026-11-30）**：设置页不再有「旧版记录」卡片，旧目标不列出、不导出（§2.9.4）；v3 文件里的 `goal` 原样保留。
 5. 目标不参与清单、提醒或回来摘要的任何判断。
 
 ### 2.10 宿主接口探针清单（M0 已完成，原样样本见 `.scratch/v0.2.0-refactor/probes.md`）
@@ -1252,9 +1257,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 联动 | 开关（检测到 `mem0Context` 才显示） | 显示项目背景（DSH-Mem0） | `showProjectBackground` | bool | `true` |
 | 联动 | 开关（`accepts().milestone` 为真才显示） | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
 | 联动 | 灰字（对应服务都不存在时） | `未检测到 DSH-Strata` / `未检测到 DSH-Mem0 的项目背景服务` | — | — | — |
-| 旧版记录（有 v1/v2 旧文件或任一项目有旧目标才显示） | 列表 + 按钮 | `<文件夹名> · {n} 项任务 · {m} 个问题` + `复制为 Markdown`；另一组 `<项目名> · 目标` + `复制为 Markdown`（§2.9.6） | — | — | — |
 
-卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动 → 旧版记录。「刷新」卡说明里的 `Token` 是全插件界面唯一一处提及（X4 白名单键 `settings.refreshHint`）。
+卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动。「旧版记录」卡片已去掉（§2.9.4，**已确认（用户 2026-11-30）**）。「刷新」卡说明里的 `Token` 是全插件界面唯一一处提及（X4 白名单键 `settings.refreshHint`）。
 
 #### 4.9.3 `cordis.patch.yml`
 
@@ -1435,8 +1439,6 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | `dispatchFix` | `{ sessionId, evidenceId? }` | `{ sessionId }` | 在同一工作区新建会话（优先传 `workspaceId`，没有再传 `cwd`，两者互斥），投递修复提示词 |
 | `dispatchSession` | `{ projectId, brief, targetSessionId?, checklistItem?, resume? }` | `{ sessionId, reused }` | 投递到新会话，或投递到同项目内未归档的 `idle` / `done` / `interrupted` 会话。`brief` ≤ 2000 字。新方向：`checklistItem: { file, index, textHash }` 用于「从清单派发」（标题设为条目文字，记录到 `lineage.json`）；`resume: true` 用于「中断续跑」（只接受 `interrupted` 会话，文本用固定要求，忽略 `brief`） |
 | `saveMilestone` | `{ sessionId }` | `{ emitted }` | Phase 2；对 `(sessionId, doneAt)` 幂等 |
-| `listLegacy` | `{}` | `[{ key, folder, tasks, issues }]` | 设置页「旧版记录」 |
-| `exportLegacy` | `{ key }` | `{ markdown }` | `key` 必须是 `listLegacy` 返回过的值。新方向：`listLegacy` 同时返回有旧目标的项目 `{ key: 'goal:<projectId>', project }`，导出为目标 + 验收标准 |
 
 就地审批 / 回答走 Client 的 `uiSession`（§4.2.4），**没有**对应的 RPC。
 
@@ -1547,8 +1549,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | FR-06 | **状态机**：实现 §2.7 的 8 个状态、优先级、迁移和防误报规则；`question` 已由 M0 探针确认实现（信号见 §2.4.1、§2.7.2） |
 | FR-07 | **聚合快照**：按 §5.3 生成快照，并通过 SSE 和 RPC 下发 |
 | FR-08 | **真实证据**：按 §2.8 提取 shell 证据（保留掩盖退出码识别与纯探测过滤）、todo、文件改动、Strata 阶段、进展一句 |
-| FR-09 | **进度清单**（取代「锁定目标」）：按 §2.12 查找、解析（只认复选框）、只读显示中段窗口与进度；手动指定文件与小节（v3 状态，加锁原子写，revision 乐观校验）；三种提示与「让模型新建 / 整理」；旧目标按 §2.9.6 只读保留、可导出 |
-| FR-10 | **0.1.2 迁移与旧记录**：按 §2.9.3 迁移目标；旧文件只读保留；设置页可导出旧记录 |
+| FR-09 | **进度清单**（取代「锁定目标」）：按 §2.12 查找、解析（只认复选框）、只读显示中段窗口与进度；手动指定文件与小节（v3 状态，加锁原子写，revision 乐观校验）；三种提示与「让模型新建 / 整理」；旧目标按 §2.9.6 只读保留（2026-11-30 起不再导出） |
+| FR-10 | **0.1.2 迁移与旧记录**：按 §2.9.3 迁移目标；旧文件只读保留在 `~/.dsh/storages/dsh-slate/projects/`，0.2.0 不显示、不导出（§2.9.4，**已确认（用户 2026-11-30）**） |
 | FR-11 | **右侧栏 UI**：§4.2–§4.6 的信息架构（`当前项目` 为监控台 P4）、2 行会话行与可选提醒行、展开详情、悬停冻结、水位显示 |
 | FR-12 | **会话导航**：点击跳转用 `uiWorkspace.openSession(id)`，跳转后用 `openTabIn` 让侧栏在目标会话里保持打开；会话已删除或归档时就地提示，不跳转 |
 | FR-13 | **派发与修复**：`dispatchFix` 和 `dispatchSession` 复用 `typertGateway` 的 `session/create` 与 `session/prompt`（`mode: 'queue'`）。提示词有长度上限、经过脱敏，不提及 Slate 工具；创建后跳转并保持侧栏 |
@@ -1584,7 +1586,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | AC-07 | 项目身份 | 同一仓库的两个 worktree 合并为一个项目；带 origin 的仓库显示名为小写 `dsh-slate`，并与 Mem0 chip 文本逐字相等；home 目录与 `default-workspace` 的会话进入「未归属项目」；vendor 文件 sha256 与 Mem0 源文件一致 | FR-05 |
 | AC-08 | 防误报 | `llm/retry` 3 次后成功的会话不进入 `error`；用户中止进入 `idle`；`npm test \|\| true` 不产生 `failing`；`ls` 失败不产生证据；先失败后同一 runner 通过时为 `done` | FR-06, FR-08 |
 | AC-09 | 清单来源与并发 | 两个窗口同时 `setChecklistSource`：只有一个成功，另一个返回 `slate/conflict` 且界面提示；重启后设置仍在；`..`、绝对路径、软链接逃逸、非 `.md`、不存在的文件都被拒绝；文件锁与原子写的并发单元测试 ≥ 50 次全部无丢失；任何操作后项目里的文件 SHA-256 不变（Slate 只读） | FR-09 |
-| AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移进 v3（`source: legacy`）；项目板不显示目标；设置页「旧版记录」能把目标与旧任务分别导出为 Markdown 且不含绝对路径；v1 文件 SHA-256 不变；本地 v2 文件可读、不崩溃；`setGoal` 返回 `slate/unknown-endpoint` | FR-10, FR-09 |
+| AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移进 v3（`source: legacy`）；项目板不显示目标；设置页没有「旧版记录」卡片，`listLegacy` / `exportLegacy` 返回 `slate/unknown-endpoint`（§2.9.4，已确认 2026-11-30）；v1 文件 SHA-256 不变；本地 v2 文件可读、不崩溃、逐字节不变；`setGoal` 返回 `slate/unknown-endpoint` | FR-10, FR-09 |
 | AC-11 | 侧栏 UI（P4） | 浅色与深色、中文与英文、360 / 420 / 600px 宽度下：`当前项目` 从上到下依次为回来摘要、项目卡（清单窗口 + 背景）、需要确认标签行、运行中、Slate 提醒记录、近期完成一行，空段隐藏；需要确认只显示标签，点开才出现完整行与报错原因 / 待审批命令，同一时刻只展开一个；被升级的标签带 `↑`；会话行为 2 行 54±1px 或带提醒行 74±1px，提醒行只显示最新一条；`全部` 的三态分组符合 §4.2.2；同一会话不会同时出现在需要确认和运行中 | FR-11, FR-27 |
 | AC-12 | 悬停冻结 | 悬停期间连续推送 5 份快照：列表 DOM 序列化不变；离开后 150ms 内应用最新一份；Dock 在此期间照常更新 | FR-11, FR-15 |
 | AC-13 | 水位 | 其他会话 ratio 为 0.60 / 0.68 / 0.80 时：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
@@ -1622,7 +1624,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | `test/state-machine.test.mjs` | §2.7.2 每一行的迁移（含 `turn/end` 各 `reason.kind`、`question` 的进入与解除、pending 列表兜底），以及 §2.7.3 的 7 条防误报规则 |
 | `test/identity.test.mjs` | origin、common-dir、cwd、home、默认工作区、alias 归并、显示名规范化；vendor sha256 |
 | `test/observer.test.mjs` | 保留原有噪声过滤与掩盖用例，新增 `counts` 识别 |
-| `test/legacy.test.mjs` | v1 和 v2 读取、目标优先级、旧文件不变、导出不含路径；新方向：旧目标导出（§2.9.6） |
+| `test/legacy.test.mjs` | v1 和 v2 读取、目标优先级、迁移后旧文件不变（导出已随「旧版记录」卡片删除，§2.9.4） |
 | `test/store.test.mjs` | 锁、原子写、并发 ≥ 50 次、revision 冲突 |
 | `test/rpc.test.mjs` | 端点表、参数校验、旧端点返回 `unknown-endpoint`、越权 id 被拒 |
 | `test/dock.test.mjs` | 短句表、字数、驻留与暂停、「最近」列表（上限、顺序、替换保留、旧事件过滤）、`dockDetails` 两种模式、闪动条件、不可用态 |
@@ -1694,7 +1696,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 里程碑 | PR | 内容 | 依赖 | 出口验收 |
 |---|---|---|---|---|
 | M8 | 提醒引擎 | 先在隔离 DSH 补测两项未实测的宿主能力：`agent/created` 恢复补发（P23）、`session/rename`（P24）。§2.8.1 逐会话文件改动；§2.11 全部（`remind/engine`、`causes`、`deliver`、`text`、`store`）；状态机升级标记；RPC `getReminderLog`、`spawnTakeover`；快照 `reminder` / `escalated` / `reminderLog` / `settings.remind`；`lib/config.js` 与 `cordis.patch.yml` 的提醒键、环境变量；门禁 X2（新）、X16、X18、X20、X21；改写 `zero-token.test`；更新快照夹具 | main（M5） | AC-01、AC-24 至 AC-29、AC-35（用模拟 v2）；单元测试全绿 |
-| M9 | 项目板 P4 与清单 | §2.12 清单（查找、解析、中段窗口、三种提示、指定文件、让模型新建 / 整理、从清单派发）；§2.9.6 旧目标只读与导出、删除 `setGoal` / `clearGoal`；§4.2–§4.5 的 P4 布局、需要确认标签行、提醒行、提醒记录一节、近期完成一行；X7 白名单、X15 新值、X19 | M8（快照字段）；可先用夹具并行 | AC-09、AC-10、AC-11、AC-12、AC-32，`test:ui-stress` |
+| M9 | 项目板 P4 与清单 | §2.12 清单（查找、解析、中段窗口、三种提示、指定文件、让模型新建 / 整理、从清单派发）；§2.9.6 旧目标只读保留、删除 `setGoal` / `clearGoal`；§4.2–§4.5 的 P4 布局、需要确认标签行、提醒行、提醒记录一节、近期完成一行；X7 白名单、X15 新值、X19 | M8（快照字段）；可先用夹具并行 | AC-09、AC-10、AC-11、AC-12、AC-32，`test:ui-stress` |
 | M10 | Dock 动效 D、配色与设置页 | §4.8.1「未回应」短句与完整句；§4.8.2 家族三色；§4.8.3 动效 D；§4.9 新卡片、4 档设置条（§4.9.4）、自定义、其他会话出问题时、项目板卡；X17 | main（M5）；联调依赖 M8 | AC-17、AC-18、AC-30、AC-31 |
 | M11 | 收件箱与回来摘要 | §4.2.4 就地审批与回答（`src/inbox.js` 适配层，按宿主版本固定）；§2.13 回来摘要与提醒记录分段；§4.4「续跑」；需要确认里的「开新会话接手」按钮 | M9 | AC-33、AC-34 |
 | M12 | 集成验收 | 联调 M8–M11；完整 `e2e-020`（含新方向用例）；T1–T5、T8–T13（T13 无 Strata v2 时用模拟件）；文档、截图与 `TESTING.md`；`HANDOFF.md` 更新 | M8、M9、M10、M11 | AC-01 至 AC-35（Phase 1 范围）全绿，由主控评审；之后交用户亲测 |
@@ -1711,7 +1713,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 以下 4 项默认值已于 2026-11-28 由用户全部接受，按此执行：
 
 1. **已确认** · **Dock 统计范围**：全部项目中除当前会话以外的会话。备选是只统计当前项目。
-2. **已确认** · **0.1.2 的旧任务、检查、问题**：不进入新界面，只读保留并可在设置页导出为 Markdown。备选是在 `当前项目` 显示一行可折叠的只读遗留清单。
+2. **已确认** · **0.1.2 的旧任务、检查、问题**：不进入新界面，只读保留在磁盘上（2026-11-30 起不再导出，见 #17）。备选是在 `当前项目` 显示一行可折叠的只读遗留清单。
 3. **已确认** · **`question`（待回答）状态**：已由 M0 探针确认实现（信号是 `typertGateway.getPendingRemoteEvents()` 的 `user-questions/request` 与 `ask_user_question` 的 `tool/call`，§2.7.2），不做文本猜测。
 4. **已确认** · **Mem0 的 `captureSlateMilestones` 默认开启**：理由是只有用户点击才会触发。最终由 Mem0 主控确认。
 
@@ -1733,7 +1735,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 12. **已确认（用户 2026-11-29）** · **回来摘要的「离开」阈值**：所有窗口不可见持续 ≥ 30 分钟（§2.13）。
 13. **已确认（用户 2026-11-29）** · **清单的项目根（多 worktree 时）**：先看主工作树根，找不到再看侧栏所在会话的工作树根（§2.12.1）。
 14. **已确认（用户 2026-11-29）** · **「中断续跑」与「让模型新建 PROGRESS.md」的固定措辞**：采用正文里的文本（§4.4、§2.12.5）。
-15. **已确认（用户 2026-11-29）** · **旧目标的去处**：不在项目板显示，只在设置页「旧版记录」导出（§2.9.6）。
+15. **已确认（用户 2026-11-29）** · **旧目标的去处**：不在项目板显示（§2.9.6）。2026-11-30 起也不再导出，见 #17。
 16. **已确认（用户 2026-11-29）** · **强度档的英文名**：`Off / Light / Standard / Active`（§4.9.4）。
+17. **已确认（用户 2026-11-30）** · **「旧版记录」卡片**：去掉。设置页不再列出、导出 0.1.x 旧记录，连同导出代码、RPC、i18n、样式一并删除；旧文件保留在 `~/.dsh/storages/dsh-slate/projects/`，不删不改；迁移不变（§2.9.4、§2.9.6、§4.9.2）。
 
 另有需要兄弟插件回答的事项（不由用户定，仍在等待），编号与退路见 §3.6.1：Strata S1–S3（v2 `lines()` 与交接线、`strata/notice` 标记稳定、Slate notice 在 Strata 里怎么算），Mem0 M1–M3（自动记忆不收录 notice、原有三项、是否在步内追加 notice）。

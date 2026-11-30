@@ -1,22 +1,18 @@
 /**
  * Legacy (0.1.2 `schemaVersion: 1` and unreleased local `schemaVersion: 2`) records:
- * read-only normalization, goal migration into v3 state (SPEC §2.9.3) and the
- * read-only "旧版记录" listing / Markdown export (§2.9.4).
+ * read-only normalization and goal migration into v3 state (SPEC §2.9.3).
+ * 0.2.0 does not show them (§2.9.4, user 2026-11-30): they stay on disk as they are.
  *
  * Legacy files are never modified, deleted or moved.
  */
 
 import { createHash } from 'node:crypto';
-import { formatDeliveryMarkdown, formatGoalMarkdown, safeWorkspaceName } from './export.js';
 import {
   canonicalizeWorkspacePath,
   createEmptyProjectState,
-  createStoreError,
   GOAL_CRITERIA_MAX,
   GOAL_CRITERION_MAX,
   GOAL_TEXT_MAX,
-  isLegacyKey,
-  isProjectId,
   workspaceKey,
 } from './store.js';
 
@@ -470,96 +466,4 @@ export async function migrateProjects(store, mapping, options = {}) {
     }
   }
   return results;
-}
-
-// ---------------------------------------------------------------------------
-// Read-only listing and export (SPEC §2.9.4)
-// ---------------------------------------------------------------------------
-
-function isTaskAccepted(project, task) {
-  if (task.userVerified) return true;
-  const checks = project.checks.filter((check) => check && check.taskId === task.id);
-  const failed = checks.some((check) => check.state === 'failed');
-  const evidencePass = checks.some((check) => check.state === 'passed' && check.verifiedBy === 'evidence');
-  return evidencePass && !failed;
-}
-
-/**
- * Summarize one normalized legacy record for the settings-page list.
- * @param {string} key
- * @param {object} project
- * @returns {{ key: string, folder: string, tasks: number, issues: number }}
- */
-export function summarizeLegacyRecord(key, project) {
-  const tasks = project.tasks.filter((task) => !task.archived && !isTaskAccepted(project, task)).length;
-  const issues = project.issues.filter((issue) => issue && issue.status === 'open').length;
-  return { key, folder: safeWorkspaceName(project.workspacePath, key.slice(0, 8)), tasks, issues };
-}
-
-/**
- * List every readable legacy file (`listLegacy` RPC). No absolute paths are returned.
- * @param {ReturnType<import('./store.js').createSlateStore>} store
- * @returns {Promise<Array<{ key: string, folder: string, tasks: number, issues: number }>>}
- */
-export async function listLegacy(store) {
-  const out = [];
-  for (const key of await store.listLegacyKeys()) {
-    const project = readLegacyRecord(await store.readLegacyRaw(key).catch(() => null));
-    if (project) out.push(summarizeLegacyRecord(key, project));
-  }
-  out.push(...(await listLegacyGoals(store)));
-  return out;
-}
-
-// ---- M9: retired project goals, read-only and exportable (SPEC §2.9.6) ----
-
-export const GOAL_KEY_PREFIX = 'goal:';
-
-/**
- * Every v3 project that still has a `goal` (migrated `legacy` or a 0.2.0 `user` goal):
- * `{ key: 'goal:<projectId>', kind: 'goal', project }`. No paths are returned.
- * @param {ReturnType<import('./store.js').createSlateStore>} store
- */
-export async function listLegacyGoals(store) {
-  if (typeof store?.listProjectIds !== 'function') return [];
-  const out = [];
-  let known = {};
-  for (const projectId of await store.listProjectIds().catch(() => [])) {
-    const state = await store.readProject(projectId).catch(() => null);
-    if (!state?.goal?.text) continue;
-    if (!state.name && !Object.keys(known).length && typeof store.readKnownProjects === 'function') {
-      known = (await store.readKnownProjects().catch(() => null))?.projects || {};
-    }
-    out.push({ key: `${GOAL_KEY_PREFIX}${projectId}`, kind: 'goal', project: state.name || known[projectId]?.name || projectId });
-  }
-  return out;
-}
-
-async function exportGoal(store, key, locale) {
-  const projectId = key.slice(GOAL_KEY_PREFIX.length);
-  if (!isProjectId(projectId)) throw createStoreError('slate/invalid-params', 'Invalid legacy key');
-  const state = await store.readProject(projectId).catch(() => null);
-  if (!state?.goal?.text) throw createStoreError('slate/legacy-not-found', 'Legacy record not found');
-  return { markdown: formatGoalMarkdown({ name: state.name, goal: state.goal }, locale) };
-}
-
-/**
- * Export one legacy record as Markdown (`exportLegacy` RPC). `key` must be one
- * `listLegacy` returns; the output carries no absolute local paths.
- * @param {ReturnType<import('./store.js').createSlateStore>} store
- * @param {string} key
- * @param {string} [locale]
- * @returns {Promise<{ markdown: string }>}
- */
-export async function exportLegacy(store, key, locale = 'zh') {
-  if (typeof key === 'string' && key.startsWith(GOAL_KEY_PREFIX)) return exportGoal(store, key, locale);
-  if (!isLegacyKey(key)) throw createStoreError('slate/invalid-params', 'Invalid legacy key');
-  const keys = await store.listLegacyKeys();
-  if (!keys.includes(key)) throw createStoreError('slate/legacy-not-found', 'Legacy record not found');
-  const project = readLegacyRecord(await store.readLegacyRaw(key).catch(() => null));
-  if (!project) throw createStoreError('slate/legacy-not-found', 'Legacy record not found');
-  const canonical = canonicalizeWorkspacePath(project.workspacePath);
-  return {
-    markdown: formatDeliveryMarkdown(project, locale, { extraPaths: canonical ? [canonical] : [] }),
-  };
 }

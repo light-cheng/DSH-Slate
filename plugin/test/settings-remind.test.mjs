@@ -109,9 +109,10 @@ test('labels: English level names Off / Light / Standard / Active; "默认" unde
 
 test('settings page: card order, bar semantics, no bar width / svg / progress role', async () => {
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
-  const order = ['SlateRemindCard, {', 'SlateBoardCard, {', "'data-slate-refresh'", "'data-slate-dock'", "'data-slate-interop'", 'SlateLegacyCard, {'].map((needle) => page.lastIndexOf(needle));
+  const order = ['SlateRemindCard, {', 'SlateBoardCard, {', "'data-slate-refresh'", "'data-slate-dock'", "'data-slate-interop'"].map((needle) => page.lastIndexOf(needle));
   assert.ok(order.every((i) => i > 0), JSON.stringify(order));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'remind → board → refresh → status bar → works with → earlier records');
+  assert.equal(/SlateLegacyCard|listLegacy|exportLegacy|data-slate-legacy/.test(page), false, '旧版记录 card removed (SPEC §2.9.4, 2026-11-30)');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'remind → board → refresh → status bar → works with');
   assert.match(page, /role: 'radiogroup'/);
   assert.match(page, /tabIndex: i === index \? 0 : -1/);
   assert.match(page, /340 \+ 180 \* /);

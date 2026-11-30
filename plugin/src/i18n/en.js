@@ -1,8 +1,6 @@
 export const en = {
   'app.title': 'Projects',
   'app.description': 'Session status across your workspaces, grouped by project',
-  'workspace.fallbackName': 'Current project',
-  'common.tbd': 'TBD',
 
   'shell.loading': 'Loading…',
   'shell.empty': 'No sessions yet',
@@ -10,42 +8,6 @@ export const en = {
 
   'error.requestFailedHttp': 'Request failed ({endpoint}): HTTP {status}',
   'error.requestFailed': 'Request failed ({endpoint})',
-
-  // Legacy (0.1.2) read-only Markdown export — SPEC §2.9.4
-  'task.status.verified': 'Verified',
-  'task.status.failed': 'Verification failed',
-  'task.status.awaitingAcceptance': 'Awaiting acceptance',
-  'task.status.blocked': 'Blocked',
-  'task.status.planned': 'Planned',
-  'task.status.inProgress': 'In progress',
-  'export.title': 'Project Delivery Summary',
-  'export.workspaceLabel': 'Workspace',
-  'export.updatedAtLabel': 'Updated',
-  'export.notUpdated': 'Not yet updated',
-  'export.section.goal': 'Project Goal',
-  'export.goalEmpty': 'Not set',
-  'export.section.criteria': 'Acceptance Criteria',
-  'export.criteriaEmpty': 'No acceptance criteria recorded.',
-  'export.section.tasks': 'Tasks & Checks',
-  'export.tasksEmpty': 'No tasks recorded.',
-  'export.col.task': 'Task',
-  'export.col.priority': 'Priority',
-  'export.col.status': 'Status',
-  'export.col.evidence': 'Checks',
-  'export.archivedTag': 'Archived',
-  'export.evidence.verifiedWithCmd': 'Verified [{command} · exit {exitCode}]',
-  'export.evidence.verifiedNoCmd': 'Verified',
-  'export.evidence.manualConfirmed': 'Manually confirmed',
-  'export.evidence.failedWithCmd': 'Failed [{command} · exit {exitCode}]',
-  'export.evidence.failedNoCmd': 'Failed',
-  'export.evidence.awaiting': 'Awaiting acceptance',
-  'export.evidence.running': 'Running check',
-  'export.section.issues': 'Issues',
-  'export.issuesEmpty': 'No issues recorded.',
-  'export.issuesOpenHeading': 'Open',
-  'export.issuesResolvedHeading': 'Resolved',
-  'export.issuesNoneOpen': 'No open issues.',
-  'export.issuesNoneResolved': 'No resolved issues.',
 
   // ---- M4: Composer Dock (SPEC §4.8) ----
   'dock.short.error.one': '{n} error',
@@ -108,11 +70,6 @@ export const en = {
   'settings.offerSaveToMemory': 'Offer to save finished sessions to memory',
   'settings.noStrata': 'DSH-Strata not detected',
   'settings.noMem0': 'DSH-Mem0 project background service not detected',
-  'settings.card.legacy': 'Earlier records',
-  'settings.legacyRow': '{folder} · {tasks} tasks · {issues} issues',
-  'settings.legacyCopy': 'Copy as Markdown',
-  'settings.legacyCopied': 'Copied',
-  'settings.legacyFailed': 'Could not copy',
   'settings.save': 'Save',
   'settings.saving': 'Saving…',
   'settings.saved': 'Saved',
@@ -266,8 +223,6 @@ export const en = {
   // reminder row and the reminder log section; `remind.response.<code>` maps the Host's
   // locale-neutral `responseCode` to the UI language.
   // M9: monitoring desk P4, checklist, reminder lines and log (SPEC §2.12, §4.2–§4.3)
-  'export.goalTitle': 'Project goal',
-  'settings.legacyGoalRow': '{project} · Goal',
   'sidebar.background.label': 'Background',
   'project.sessions.one': '{n} session',
   'project.sessions.other': '{n} sessions',

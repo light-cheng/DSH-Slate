@@ -8,8 +8,6 @@ import {
   collectLegacyRecords,
   compactCommandTitle,
   ensureProjectState,
-  exportLegacy,
-  listLegacy,
   migrateProjects,
   normalizeAcceptanceCriteria,
   normalizeProject,
@@ -257,47 +255,6 @@ test('migration without legacy files creates an empty state; corrupt legacy file
     assert.equal(res[PID].migrated, false);
     assert.equal(res[PID].project.goal, null);
     assert.equal(res['bad-id'].error, 'slate/invalid-project');
-  } finally {
-    await cleanup();
-  }
-});
-
-test('AC-10: listLegacy shows folder names and open counts; exportLegacy Markdown carries no absolute paths', async () => {
-  const { root, store, writeLegacy, cleanup } = await setup('dsh-slate-legacy-export-');
-  try {
-    const ws = join(root, 'Users-like', 'bookstore');
-    const { key, file } = await writeLegacy(ws, v1Project(ws));
-    const hash = await sha256(file);
-    const homeLike = '/Users/someone/projects/bookstore';
-    const { key: key2 } = await writeLegacy(join(root, 'second'), v2Project(homeLike));
-    await writeFile(join(store.paths.legacyProjectsDir, `${'e'.repeat(24)}.json`), '[]');
-
-    const list = await listLegacy(store);
-    const byKey = Object.fromEntries(list.map((row) => [row.key, row]));
-    assert.deepEqual(byKey[key], { key, folder: 'bookstore', tasks: 1, issues: 1 });
-    assert.equal(byKey[key2].folder, 'bookstore');
-    assert.equal(byKey['e'.repeat(24)], undefined);
-    assert.ok(!JSON.stringify(list).includes(root));
-
-    for (const locale of ['zh', 'en']) {
-      for (const k of [key, key2]) {
-        const { markdown } = await exportLegacy(store, k, locale);
-        assert.ok(markdown.includes('bookstore'));
-        assert.ok(!markdown.includes(root), `${locale}: no temp absolute path`);
-        assert.ok(!markdown.includes(canonicalizeWorkspacePath(ws)), `${locale}: no canonical workspace path`);
-        assert.ok(!/\/Users\/[^/\s]+/.test(markdown), `${locale}: no /Users/<name>`);
-        assert.ok(!markdown.includes('%'), `${locale}: no completion percentage`);
-        assert.ok(!markdown.includes('project_progress'));
-      }
-    }
-    const { markdown: zh } = await exportLegacy(store, key, 'zh');
-    assert.match(zh, /npm test · exit 0/);
-    assert.match(zh, /移动端布局错位/);
-
-    await assert.rejects(() => exportLegacy(store, 'b'.repeat(24)), { code: 'slate/legacy-not-found' });
-    await assert.rejects(() => exportLegacy(store, '../../etc/passwd'), { code: 'slate/invalid-params' });
-    await assert.rejects(() => exportLegacy(store, 'e'.repeat(24)), { code: 'slate/legacy-not-found' });
-    assert.equal(await sha256(file), hash, 'listing and export never modify the legacy file');
   } finally {
     await cleanup();
   }

@@ -7,6 +7,6 @@ Slate watches the sessions on this machine and tells you which ones need you, wh
 - **Projects tab:** a come-back summary after you have been away; the project's progress checklist (read-only, checkboxes only) with the next item highlighted and **New session** on open items; *Needs you* tags that open into the full row, where you can allow or reject an approval and answer a question in place (DSH 0.2.2-rc.5; otherwise **Open session**), fix a failing session in a new one, or resume an interrupted run; running sessions; the Slate reminders log; recently done. *All* lists every project.
 - **Status bar:** a short status next to the composer, for example `1 to approve`; the icon turns red on errors, ice blue when a session finishes, and never yellow.
 - **Works with DSH-Strata and DSH-Mem0:** context use above 65% on other sessions' rows with Strata, and project names that match the Mem0 project chip. Without them, those parts simply do not appear.
-- **Upgrading from 0.1.x:** your old goal and acceptance criteria are kept read-only; old records stay on disk untouched and can be copied as Markdown below.
+- **Upgrading from 0.1.x:** 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
 
 Settings are below on this page and apply without a restart. Source, issues and release notes: https://github.com/light-cheng/DSH-Slate

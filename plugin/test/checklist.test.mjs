@@ -16,7 +16,6 @@ import {
   resolveManualFile,
 } from '../src/checklist.js';
 import { ASK_TEXT, askText, sessionLanguage } from '../src/checklist-rpc.js';
-import { exportLegacy, listLegacy } from '../src/legacy.js';
 import { createRpcDispatcher } from '../src/rpc.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { createSlateStore } from '../src/store.js';
@@ -323,22 +322,12 @@ test('store: hints shown / off per kind, reset; M1 files without the new fields 
 
 /* ------------------------------------------------------------------ retired goal (AC-10 unit part) */
 
-test('retired goal (§2.9.6): listed as "<project> · goal" and exported without paths; setGoal is gone', async () => {
+test('retired goal (§2.9.6): kept in the v3 file, never shown or exported; setGoal is gone', async () => {
   const home = await tmp();
   try {
     const s = createSlateStore({ dshHome: home });
     await s.mutateProject(PID, () => ({ name: 'demo', kind: 'git', goal: { text: 'Ship it from /Users/someone/repo', criteria: ['tests green', 'see /Users/someone/x'], source: 'legacy', updatedAt: null } }));
     await s.setChecklistSource('pfedcba9876543210', { file: 'PROGRESS.md' }, { name: 'nogoal' });
-    const rows = await listLegacy(s);
-    assert.deepEqual(rows, [{ key: `goal:${PID}`, kind: 'goal', project: 'demo' }]);
-    const md = (await exportLegacy(s, `goal:${PID}`, 'en')).markdown;
-    assert.match(md, /^# Project goal · demo/);
-    assert.match(md, /- tests green/);
-    assert.equal(md.includes(home) || /\/Users\/|\/home\//.test(md), false, md);
-    const zh = (await exportLegacy(s, `goal:${PID}`, 'zh')).markdown;
-    assert.match(zh, /^# 项目目标 · demo/);
-    await assert.rejects(() => exportLegacy(s, 'goal:pfedcba9876543210'), { code: 'slate/legacy-not-found' });
-    await assert.rejects(() => exportLegacy(s, 'goal:../x'), { code: 'slate/invalid-params' });
     const rpc = createRpcDispatcher({ store: s });
     assert.equal((await rpc('setGoal', { projectId: PID, text: 'x' })).error.code, 'slate/unknown-endpoint');
     assert.equal((await rpc('clearGoal', { projectId: PID })).error.code, 'slate/unknown-endpoint');

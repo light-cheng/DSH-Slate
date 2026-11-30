@@ -159,7 +159,6 @@ In DSH, **Plugins → Slate**:
 | | Show details in the status bar | on / off | off |
 | Works with | Show context usage (DSH-Strata) | on / off, shown only with Strata | on |
 | | Show project background (DSH-Mem0) / Offer to save finished sessions to memory | on / off, shown only when Mem0 offers them | on |
-| Earlier records | Copy as Markdown | shown only when 0.1.x records exist | — |
 
 Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
 
@@ -196,7 +195,7 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## Upgrading from 0.1.x
 
-0.1.x asked the model to report progress. 0.2.0 no longer does: Slate watches sessions from DSH's side, and the progress checklist from your own project file takes the place of the goal on the board. The goal and acceptance criteria you typed are kept, read-only, and **Plugins → Slate → Earlier records** copies them, and any old task records, as Markdown without local paths. The old files are never changed.
+0.1.x asked the model to report progress. 0.2.0 no longer does: Slate watches sessions from DSH's side, and the progress checklist from your own project file takes the place of the goal on the board. The old files are never changed or deleted. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
 
 ## How it works
 

@@ -17,11 +17,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPlaywright } from './playwright-entry.mjs';
+import { seedLegacy } from './legacy-fixture.mjs';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
@@ -723,6 +724,38 @@ async function main() {
       await page.context().close();
     }
     note('three docks side by side', 'Mem0, Strata, Slate in one row at 360 / 560 px, light / dark; dark flash #7dd3fc');
+
+    // ================================================================ 旧版记录 removed (§2.9.4, user 2026-11-30)
+    // Old 0.1.x records on disk (fixture shaped like a real upgrade) no longer put anything on
+    // the settings page, and the files are left as they are. LEGACY_SHOTS_DIR (optional) keeps
+    // the page bottom, zh light and en dark.
+    {
+      const unseed = await seedLegacy(DSH_HOME, join(RUN_DIR, 'legacy-work'));
+      try {
+        const legacyDir = join(DSH_HOME, 'storages', 'dsh-slate', 'projects');
+        const hashes = async () => Promise.all((await readdir(legacyDir)).sort().map(async (f) => [f, createHash('sha256').update(await readFile(join(legacyDir, f))).digest('hex')]));
+        const before = await hashes();
+        assert.equal(before.length, 7, 'seven old files on disk');
+        const dir = process.env.LEGACY_SHOTS_DIR || SHOTS_DIR;
+        await mkdir(dir, { recursive: true });
+        for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'dark']]) {
+          const zh = locale === 'zh';
+          const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
+          const sp = await openSettings(page);
+          await page.waitForTimeout(800);
+          assert.deepEqual((await sp.locator('.slate-card-title').allInnerTexts()).at(-1), zh ? '联动' : 'Works with', 'last card is Works with');
+          assert.equal(await sp.locator('[data-slate-legacy]').count(), 0, 'no 旧版记录 card');
+          assert.equal(/旧版记录|Earlier records|复制为 Markdown|Copy as Markdown/.test(await sp.innerText()), false, 'no legacy text anywhere');
+          for (const endpoint of ['listLegacy', 'exportLegacy']) assert.equal((await rpc(page, endpoint, {})).error?.code, 'slate/unknown-endpoint', endpoint);
+          await shootSettings(page, sp, join(dir, `settings-no-legacy-${locale}-${colorScheme}.png`));
+          await page.context().close();
+        }
+        assert.deepEqual(await hashes(), before, 'old files untouched');
+      } finally {
+        await unseed();
+      }
+      note('旧版记录 removed (2026-11-30): with 7 old files on disk the settings page shows no card, legacy endpoints are unknown, files unchanged', process.env.LEGACY_SHOTS_DIR || SHOTS_DIR);
+    }
 
     assert.deepEqual(consoleErrors.filter((m) => /slate/i.test(m)), [], `Slate console errors:\n${consoleErrors.join('\n')}`);
     note('browser console: no Slate errors', `${consoleErrors.length} host errors total (dummy model retries)`);

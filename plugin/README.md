@@ -68,10 +68,10 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## Settings
 
-In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar*, *Works with* and *Earlier records*. Changes apply after **Save**, without a restart.
+In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with*. Changes apply after **Save**, without a restart.
 
 ## Upgrading from 0.1.x
 
-0.2.0 no longer has the progress-reporting tools, the task board or the editable project goal; the progress checklist takes the goal's place. Your old goal and acceptance criteria are kept as a read-only record, the old files under `storages/dsh-slate/projects/` are left untouched, and **Plugins → Slate → Earlier records** copies them as Markdown.
+0.2.0 no longer has the progress-reporting tools, the task board or the editable project goal; the progress checklist takes the goal's place. The old files are left untouched. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
 
 Source, issues and release notes: <https://github.com/light-cheng/DSH-Slate> · [MIT](https://github.com/light-cheng/DSH-Slate/blob/main/LICENSE)

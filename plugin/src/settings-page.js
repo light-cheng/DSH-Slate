@@ -346,7 +346,7 @@ function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
           manual.map((project) =>
             h(
               'div',
-              { key: project.projectId, className: 'slate-legacy-row' },
+              { key: project.projectId, className: 'slate-list-row' },
               h(
                 'span',
                 null,
@@ -377,51 +377,6 @@ function SlateSwitch({ label, checked, onChange, disabled }) {
     'button',
     { type: 'button', className: 'slate-toggle', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'data-on': checked ? 'true' : 'false', disabled, onClick: () => onChange(!checked) },
     h('span')
-  );
-}
-
-function SlateLegacyCard({ t, callRpc, locale }) {
-  const [rows, setRows] = React.useState([]);
-  const [status, setStatus] = React.useState({});
-  React.useEffect(() => {
-    let live = true;
-    callRpc('listLegacy', {})
-      .then((value) => {
-        if (live && Array.isArray(value)) setRows(value);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [callRpc]);
-  if (!rows.length) return null;
-  const copy = async (key) => {
-    try {
-      const value = await callRpc('exportLegacy', { key, locale });
-      await navigator.clipboard.writeText(String(value?.markdown || ''));
-      setStatus((current) => ({ ...current, [key]: 'copied' }));
-    } catch {
-      setStatus((current) => ({ ...current, [key]: 'failed' }));
-    }
-  };
-  return h(
-    'section',
-    { className: 'slate-card', 'data-slate-legacy': 'true' },
-    h('h4', { className: 'slate-card-title' }, t('settings.card.legacy')),
-    rows.map((row) =>
-      h(
-        'div',
-        { key: row.key, className: 'slate-legacy-row' },
-        // M9 (§2.9.6): retired project goals are listed as "<project> · goal".
-        h('span', null, row.kind === 'goal' ? t('settings.legacyGoalRow', { project: row.project }) : t('settings.legacyRow', { folder: row.folder, tasks: row.tasks, issues: row.issues })),
-        status[row.key] === 'copied'
-          ? h('span', { className: 'slate-ok' }, t('settings.legacyCopied'))
-          : status[row.key] === 'failed'
-            ? h('span', { className: 'slate-error' }, t('settings.legacyFailed'))
-            : null,
-        h('button', { type: 'button', className: 'slate-secondary', onClick: () => void copy(row.key) }, t('settings.legacyCopy'))
-      )
-    )
   );
 }
 
@@ -584,7 +539,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
     ),
     known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), interop) : null,
-    h(SlateLegacyCard, { t, callRpc, locale }),
     h(
       'div',
       { className: 'slate-actions' },

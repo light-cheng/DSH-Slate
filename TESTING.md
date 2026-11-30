@@ -10,6 +10,16 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 去掉「旧版记录」卡片（用户 2026-11-30 决定，分支 `claude/legacy-card-case-5d6337`）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 全过（i18n 322 键）。单测改为：`listLegacy` / `exportLegacy` 返回 `slate/unknown-endpoint`；设置页源码里没有卡片；迁移与「旧文件不变」的单测保留 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0 |
+| `node scripts/dock-ui-test.mjs` | 28 项全过。新场景用 `scripts/legacy-fixture.mjs` 在磁盘上放 7 个 0.1.x 旧文件：设置页最后一张卡是「联动」，页面上没有任何旧版记录文字，两个旧 RPC 返回 `slate/unknown-endpoint`，旧文件哈希不变；`~/.dsh` profile 哈希不变 |
+
+截图：`test-results/legacy-card/`。`legacy-before-*` 是去掉之前（`main` `d493da3`，同一份夹具），`settings-no-legacy-*` 是去掉之后的整页（中文浅色、英文深色）。
+
 ## 0.2.0 新方向集成验收（M12，分支 `claude/slate-020-m12-accept-da47df`，2026-11-30 新执行）
 
 M8–M11（提醒引擎、项目板 P4 与清单、Dock 动效 D 与设置页、收件箱与回来摘要）合入后的整体验收。隔离方式同上；实机模型 `workbuddy/deepseek-v4.1-flash`，宿主 DSH `0.2.2-rc.5`。每个实机脚本结束时 `~/.dsh/profiles/{desktop,web}/package.json` 哈希与开始时一致，临时目录已删。逐条 AC 清单在 M12 PR 描述里。
