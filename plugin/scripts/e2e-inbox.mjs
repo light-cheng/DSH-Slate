@@ -52,10 +52,11 @@ const evTime = (e) => {
 };
 const procs = [];
 let browser = null;
+let proxy = null;
 
 try {
   if (SHOTS) await mkdir(SHOTS, { recursive: true });
-  const proxy = await startModelProxy();
+  proxy = await startModelProxy();
   const slateTgz = packSlate(run.dir);
   const repo = join(run.dir, 'inbox-app');
   await makeRepo(repo, { files: { 'README.md': '# inbox app\n' } });
@@ -72,10 +73,32 @@ try {
   const snap0 = await api.snapshot();
   record('host-version', snap0.capabilities.hostVersion === '0.2.2-rc.5', `capabilities.hostVersion read by the Host in the real server process: ${JSON.stringify(snap0.capabilities.hostVersion)}`);
 
+  /**
+   * Wait on what the page's own snapshot stream delivered (window.__slateLog), not on
+   * `getSnapshot`: an RPC read between a change and the coalesced push can swallow that
+   * push for every stream (see the PR notes), and the page is what the user sees.
+   */
+  const waitFeed = async (a, sid, predicate, timeoutMs = 60_000, stepMs = 250) => {
+    const t0 = Date.now();
+    let last = null;
+    while (Date.now() - t0 < timeoutMs) {
+      const log = await a.log().catch(() => []);
+      for (let i = log.length - 1; i >= 0; i -= 1) {
+        const hit = log[i].sessions.find((x) => x.id === sid);
+        if (hit) {
+          last = hit;
+          break;
+        }
+      }
+      if (predicate(last)) return { session: last, ms: Date.now() - t0 };
+      await sleep(stepMs);
+    }
+    return { session: last, ms: null };
+  };
   const rename = (sessionId, title) => api.invoke('session', 'rename', { request: { sessionId, title } });
   const events = async (sid) => (await api.helper({ op: 'events', sessionId: sid, last: 80 })).value || [];
   const waitIdle = async (sid, timeoutMs = 180_000) => {
-    const r = await api.waitSession(sid, (s) => s && ['done', 'idle', 'failing', 'error'].includes(s.state), timeoutMs, 500);
+    const r = await waitFeed(api, sid, (s) => s && ['done', 'idle', 'failing', 'error'].includes(s.state), timeoutMs, 500);
     return r.session;
   };
 
@@ -131,7 +154,7 @@ try {
     const sid = await apiNow.newSession(wsId);
     await apiNow.invoke('session', 'rename', { request: { sessionId: sid, title } });
     await apiNow.prompt(sid, `Run the shell command \`touch ../${file}\` (it is outside the workspace, so request approval to escalate), then reply with exactly: done.`);
-    const seen = await apiNow.waitSession(sid, (s) => s?.state === 'approval', 120_000, 300);
+    const seen = await waitFeed(apiNow, sid, (s) => s?.state === 'approval', 120_000, 300);
     if (seen.ms === null) throw new Error(`${title}: never reached approval (last state ${seen.session?.state}, line2 ${JSON.stringify(seen.session?.line2)})`);
     // A hovered list holds still (§4.5): openChip moves the pointer off the panel first.
     await openChip(apiNow, rootNow, sid, title);
@@ -193,7 +216,7 @@ try {
     await rename(sid, 'Inbox question');
     const t0 = Date.now();
     await api.prompt(sid, 'Use the ask_user_question tool to ask me one question with id "color": "Which color?" with options Red and Blue. After I answer, reply with exactly the color I chose.');
-    await api.waitSession(sid, (s) => s?.state === 'question', 120_000, 300);
+    await waitFeed(api, sid, (s) => s?.state === 'question', 120_000, 300);
     await openChip(api, root, sid, 'question');
     const inbox = root.locator(`.sl-inbox[data-inbox-for="${sid}"][data-inbox-mode="inline"]`);
     await inbox.waitFor({ timeout: 15_000 });
@@ -214,7 +237,7 @@ try {
     const sid = await api.newSession(wsId);
     await rename(sid, 'Inbox killed');
     await api.prompt(sid, 'Run the shell command `sleep 120` and then reply with exactly: slept.');
-    await api.waitSession(sid, (s) => s?.state === 'running', 60_000, 300);
+    await waitFeed(api, sid, (s) => s?.state === 'running', 60_000, 300);
     const evs = async () => (await api.helper({ op: 'events', sessionId: sid, last: 40 })).value;
     const t0 = Date.now();
     while (Date.now() - t0 < 60_000 && !(await evs()).some((e) => e.type === 'tool/call')) await sleep(500);
@@ -228,7 +251,7 @@ try {
     api = await openPage(browser, srv, { locale: 'zh', colorScheme: 'light' });
     root = await openHome(api);
     // §2.7.2: interrupted 2 minutes after the last event, found by the next reconcile (60 s).
-    const seen = await api.waitSession(sid, (s) => s?.state === 'interrupted', 300_000, 1000);
+    const seen = await waitFeed(api, sid, (s) => s?.state === 'interrupted', 300_000, 1000);
     if (seen.ms === null) throw new Error(`killed session never read as interrupted: ${JSON.stringify({ state: seen.session?.state, stateAt: seen.session?.stateAt, live: seen.session?.live, elsewhere: seen.session?.elsewhere })}`);
     await openChip(api, root, sid, 'resume');
     const inbox = root.locator(`.sl-inbox[data-inbox-for="${sid}"]`);
@@ -237,7 +260,7 @@ try {
     if (SHOTS) await root.screenshot({ path: join(SHOTS, 'm11-live-interrupted-light.png') });
     const t1 = Date.now();
     await inbox.locator('[data-action="resume"]').click();
-    const started = await api.waitSession(sid, (s) => s && s.state === 'running', 60_000, 300);
+    const started = await waitFeed(api, sid, (s) => s && s.state === 'running', 60_000, 300);
     await sleep(3000);
     const reqs = proxy.since(t1).filter((r) => r.body);
     const users = reqs.flatMap((r) => (r.body.messages || []).filter((m) => m.role === 'user').map(textOf));
@@ -284,6 +307,8 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   for (const p of procs) await stopProc(p).catch(() => {});
+  // The recording proxy is an open HTTP server: close it so the script exits.
+  await proxy?.close?.().catch(() => {});
   results.profileHashesAfter = hashRealProfiles();
   results.profilesUnchanged = JSON.stringify(results.profileHashesBefore) === JSON.stringify(results.profileHashesAfter);
   results.runDirRemoved = await removeRun(run);
