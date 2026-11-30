@@ -35,6 +35,7 @@ const textOf = (m) => (typeof m?.content === 'string' ? m.content : Array.isArra
 const run = await createRun('slate-m10-remind-hot');
 let browser = null;
 let srv = null;
+let proxy = null;
 
 async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 } = {}) {
   const t0 = Date.now();
@@ -53,7 +54,7 @@ async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 }
 }
 
 try {
-  const proxy = await startModelProxy();
+  proxy = await startModelProxy();
   const slateTgz = packSlate(run.dir);
   const repo = join(run.dir, 'hot-app');
   await makeRepo(repo, {
@@ -157,6 +158,8 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (srv) await stopProc(srv.child).catch(() => {});
+  // The recording proxy keeps the event loop alive; close it so the script exits.
+  if (proxy) await proxy.close().catch(() => {});
   results.profileHashesAfter = hashRealProfiles();
   results.profilesUnchanged = JSON.stringify(results.profileHashesBefore) === JSON.stringify(results.profileHashesAfter);
   results.runDirRemoved = await removeRun(run);
