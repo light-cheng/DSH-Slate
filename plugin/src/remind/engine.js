@@ -910,7 +910,12 @@ export function createReminderEngine(deps) {
     }
   }
 
-  /** The precise absolute path the host reports after a file tool ran (P25) replaces the model's spelling. */
+  /**
+   * After a tool ran: the precise absolute path the host reports for a file tool (P25)
+   * replaces the model's spelling. Nothing is delivered here (SPEC §2.4.1, confirmed by the
+   * user 2026-11-30): a reminder raised by the result stays queued and the next step's
+   * step-start hook (`planStep`) appends it, where another plugin's notice makes it wait a step.
+   */
   function onToolExecuted(sid, exec, result) {
     const rec = deps.index.get(sid);
     if (!rec) return null;
@@ -926,14 +931,7 @@ export function createReminderEngine(deps) {
         recordTouch(rec, rel, { at: now(), via: 'tool', callId });
       }
     }
-    // Immediate delivery for running sessions (standard and up): one queued reminder now.
-    const r = remind();
-    if (!r.enabled || r.level === 'restrained' || !rec.turnOpen) return null;
-    if (hasInjected(sid)) return null;
-    const top = pendingOf(sid).filter((e) => e.state === 'queued' && causeHolds(e)).sort(byPriority)[0];
-    if (!top) return null;
-    setPendingState(sid, top.id, 'injected');
-    return noticeFor(top);
+    return null;
   }
 
   /**

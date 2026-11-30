@@ -250,7 +250,7 @@
 | 钩子 | 注册方式 | 用途 |
 |---|---|---|
 | `agent/pre-step` | `ctx.on('agent/pre-step', async (p, next) => …, true)`（第三个参数 `true` = prepend，最外层先执行） | 先 `await next()` 拿到其他插件的决定；本步已有其他插件的 `notice`（特征 `source.kind === 'strata' && form === 'notice'`）时，Slate 本步不发，改用 `inject()` 顺延到下一步；否则在 `messages` 末尾追加 Slate 的提醒（标准档及以上，或领取已排队的提醒）。P21、P26 |
-| `tools/post-execute` | `ctx.on('tools/post-execute', async (exec, res, next) => ({ ...(await next()), additionalContexts: [notice] }))` | 与刚返回的工具结果直接相关的即时提醒（原地打转、回归哨兵），在下一步送达。标准档及以上。同时读 `write` / `edit` 结果里的规范化绝对 `path`（转成项目相对路径后才存）。P21、P25 |
+| `tools/post-execute` | `ctx.on('tools/post-execute', async (exec, res, next) => await next())`，原样返回 | **只记账，不投递（已确认（用户 2026-11-30））**：读 `write` / `edit` 结果里的规范化绝对 `path`（转成项目相对路径后才存）。工具结果引出的提醒（原地打转、回归哨兵等）只进待发队列、记为「下一步送」，由下一步的 `agent/pre-step` 追加，走 §2.11.2 第 9 条的避让，所以「每步最多一条插件提醒」对所有种类都成立；送达时机与原来的 `additionalContexts` 相同（都是下一步）。不使用 `additionalContexts`（门禁 X2）。P21、P25 |
 | `agent/turn-stopping` | `ctx.on('agent/turn-stopping', ({ agent }) => agent.inject(notice))` | **轮末闸门**，只用于「报告完成前缺少验证」（验证缺口），只在积极档。会让本轮至少多跑一步（探针：模型多做了 5 步） |
 | `agent/created` | `ctx.on('agent/created', …)` | 会话被恢复时，把 Slate 持久待发队列里属于它的提醒重新 `inject()`（宿主关停时排队的 inject 会丢，P23） |
 
@@ -603,7 +603,7 @@ ${DSH_HOME}/storages/dsh-slate/
 |---|---|---|---|---|---|
 | 关闭 | 无 | 不判定、不提醒、不写提醒记录；项目板照常显示会话状态与验证记录 | — | — | 否 |
 | **克制（默认）** | 验证过期、验证缺口、原地打转、冲突预警 | 只用排队的 `ctx.agents.get(id).inject()`：运行中的会话随下一步送到，空闲会话随下一轮送到。**从不唤醒空闲会话** | 3 次 | 2 次 | 否 |
-| 标准 | 克制的全部 + 回归哨兵、接力提醒 | 克制的全部 + 运行中会话的即时提醒：`agent/pre-step` 直接追加、`tools/post-execute` 的 `additionalContexts` | 3 次 | 2 次 | 否 |
+| 标准 | 克制的全部 + 回归哨兵、接力提醒 | 克制的全部 + 运行中会话的即时提醒：由下一步的 `agent/pre-step` 直接追加（工具结果引出的提醒也在下一步这样送，不用 `additionalContexts`；**已确认（用户 2026-11-30）**） | 3 次 | 2 次 | 否 |
 | 积极 | 标准的全部 + 清单对账 | 标准的全部 + 轮末闸门（`agent/turn-stopping`，**只用于「报告完成前缺少验证」**，会让本轮至少多跑一步）+ 唤醒空闲会话（`followup`，有预算，§2.11.4） | 2 次 | 3 次 | 是（有预算） |
 
 - **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题最多提醒」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
@@ -1379,7 +1379,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 编号 | 禁止项 | 检测方式 |
 |---|---|---|
 | X1 | 出现 `project_progress_report` / `project_progress_get` 字样 | 静态 |
-| X2 | 调用 `tools.register`、`systemPrompt`、`system-prompt/assemble`；`followup(` / `steer(` / `.inject(` / `additionalContexts` / `agent/pre-step` / `tools/post-execute` / `agent/turn-stopping` 出现在 `src/remind/deliver.js` 以外；任何文件里出现 `send(` 配 `'next-turn'`；`steer(` 出现在任何地方（新方向只允许 `inject` 与积极档的 `followup`） | 静态 |
+| X2 | 调用 `tools.register`、`systemPrompt`、`system-prompt/assemble`；`followup(` / `steer(` / `.inject(` / `agent/pre-step` / `tools/post-execute` / `agent/turn-stopping` 出现在 `src/remind/deliver.js` 以外；`additionalContexts` 出现在任何文件（2026-11-30 起，含 `deliver.js`）；任何文件里出现 `send(` 配 `'next-turn'`；`steer(` 出现在任何地方（新方向只允许 `inject` 与积极档的 `followup`） | 静态 |
 | X3 | `session/prompt` 出现在 `src/dispatch.js` 以外的文件 | 静态 |
 | X4 | 界面文案含 `0 Token`、`零 Token`、`Token`（设置页说明键除外）、`tight`、`critical`、`紧`、`危`、`自动状态机`、`本日省`、`已省`、`倒计时` | 静态（词典）+ 运行时（DOM 文本） |
 | X5 | `#7dd3fc` / `#38bdf8` 出现在 `.slate-glyph.is-success` 以外；任何其他蓝色、绿色色值 | 静态（CSS）+ 运行时（computed color 扫描主体） |
