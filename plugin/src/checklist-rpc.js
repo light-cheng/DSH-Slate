@@ -276,8 +276,8 @@ export function createChecklistEndpoints(engine, base = {}) {
       }
       // `send` (default): queue for the session. M8's queue (`inject`) when present,
       // otherwise a queued prompt that the session takes after its current turn.
-      if (typeof engine.remind?.queueText === 'function') await engine.remind.queueText(payload.sessionId, text);
-      else await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text, targetSessionId: payload.sessionId });
+      const queued = typeof engine.remind?.queueText === 'function' ? await engine.remind.queueText(payload.sessionId, text) : false;
+      if (!queued) await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text, targetSessionId: payload.sessionId });
       await markShown();
       return { delivery: 'queued', sessionId: payload.sessionId };
     },

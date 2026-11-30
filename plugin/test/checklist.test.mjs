@@ -466,6 +466,7 @@ test('RPC askChecklist: fixed text (zh / en by session language), idle → promp
         assert.deepEqual(busy.value, { delivery: 'board' });
         assert.equal(host.state.invokes.length, n, 'board: nothing sent');
       } else if (action === 'send') {
+        // No agent for session-b in this process: falls back to a queued prompt.
         assert.equal(busy.value.delivery, 'queued');
         const req = host.state.invokes.filter((r) => r.method === 'prompt').at(-1).args.request;
         assert.deepEqual([req.sessionId, req.mode, req.content[0].text], ['session-b', 'queue', ASK_TEXT.zh.create]);
@@ -541,4 +542,24 @@ test('X19: only src/store.js writes files; checklist code has no fs write calls'
   await walk(src);
   assert.deepEqual(offenders, []);
   assert.ok((await stat(new URL('../src/checklist.js', import.meta.url))).isFile());
+});
+
+test('RPC askChecklist (M12): busy + send with the agent in this process → one queued inject() notice, no prompt (§2.12.5)', async () => {
+  await withProject(async ({ rpc, repo, pid, engine, host, b }) => {
+    await writeFile(join(repo, 'PROGRESS.md'), '# Progress\nnothing yet\n');
+    await engine.reconciler.run();
+    const injected = [];
+    const agent = { status: 'running', inject: (m) => injected.push(m), followup: () => assert.fail('never wakes') };
+    // The fake ctx reads services from a closed-over map; give it an `agents` service.
+    const get = host.ctx.get;
+    host.ctx.get = (name) => (name === 'agents' ? { get: (id) => (id === 'session-b' ? agent : undefined) } : get(name));
+    engine.tracker.handleEvent(b, ev.turnStart());
+    const n = host.state.invokes.length;
+    const busy = await rpc('askChecklist', { projectId: pid, sessionId: 'session-b', kind: 'create', locale: 'zh' });
+    assert.deepEqual(busy.value, { delivery: 'queued', sessionId: 'session-b' });
+    assert.equal(host.state.invokes.length, n, 'no session/prompt');
+    assert.equal(injected.length, 1);
+    const m = injected[0];
+    assert.deepEqual([m.role, m.source.kind, m.source.form, m.source.summary, m.content[0].text], ['user', 'dsh-slate', 'notice', 'Slate · 进度清单', ASK_TEXT.zh.create]);
+  }, { settings: { otherSessionAction: 'send' } });
 });
