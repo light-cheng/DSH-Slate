@@ -346,6 +346,8 @@ test('AC-22 budgets: live events p99 < 1 ms, reconcile CPU median ≤ 30 ms at 2
     }
     const workspaces = ws.map((path, k) => ({ id: `w${k}`, path, sessionIds: ids.filter((_, i) => i % ws.length === k) }));
     const host = fakeHost({ workspaces, list });
+    globalThis.gc?.();
+    const rssBefore = process.memoryUsage().rss;
     const engine = engineFor(host, home);
     engine.reconciler.stats.decodes = 0;
     // Cold start: drain the backlog the way the scheduler does (back-to-back cycles).
@@ -356,6 +358,12 @@ test('AC-22 budgets: live events p99 < 1 ms, reconcile CPU median ≤ 30 ms at 2
     console.log(`[AC-22] 500-session cold start ${coldMs} ms (budget ${perfBudget(2000)} ms)`);
     assert.ok(coldMs <= perfBudget(2000), `500-session cold start took ${coldMs} ms`);
     assert.equal(engine.reconciler.stats.decodes, 500);
+    // Host memory (§5.5): the whole engine after a 500-session cold start, measured in-process
+    // (the test's own fixture buffers count against it too, so this is an upper bound).
+    globalThis.gc?.();
+    const rssMiB = (process.memoryUsage().rss - rssBefore) / 1048576;
+    console.log(`[AC-22] RSS increase after the 500-session cold start ${rssMiB.toFixed(1)} MiB (budget 80 MiB)`);
+    assert.ok(rssMiB <= 80, `RSS increase ${rssMiB.toFixed(1)} MiB`);
 
     const snap = engine.hub.current();
     const bytes = Buffer.byteLength(JSON.stringify(snap));

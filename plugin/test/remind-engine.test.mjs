@@ -482,3 +482,30 @@ test('turn diff (M12 live finding): a diff that arrives after the turn keeps the
     await h.close();
   }
 });
+
+test('performance (M12, AC-22): a turn end that raises a reminder is judged in < 0.5 ms, synchronously', async () => {
+  const h = await remindHost();
+  try {
+    const samples = [];
+    for (let i = 0; i < 60; i += 1) {
+      const s = h.session(`session-p${i}`, { title: `P${i}` });
+      await turn(h, s, [() => s.bash('npm test', 0)], { user: 'fix it' });
+      h.advance(MIN);
+      s.turnStart();
+      await s.edit(`src/f${i}.js`);
+      await s.bash('npm run lint', 0);
+      // Only the event dispatch is timed: the judging runs inside it (no await, no I/O).
+      const t0 = process.hrtime.bigint();
+      s.emit({ type: 'turn/end', data: { turn: s.turn, reason: { kind: 'completed' } } });
+      samples.push(Number(process.hrtime.bigint() - t0) / 1e6);
+      s.agent.status = 'idle';
+    }
+    assert.equal(byKind(h, 'stale').length, 60, 'every timed turn end raised its reminder');
+    const warm = samples.slice(10).sort((a, b) => a - b);
+    const p50 = warm[Math.floor(warm.length / 2)];
+    console.log(`[AC-22] triggering turn end: p50 ${p50.toFixed(3)} ms, max ${warm.at(-1).toFixed(3)} ms`);
+    assert.ok(p50 < (process.env.CI ? 1 : 0.5), `triggering judgement p50 ${p50.toFixed(3)} ms`);
+  } finally {
+    await h.close();
+  }
+});
