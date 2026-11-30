@@ -67,7 +67,7 @@ Any one of these works. The board keeps showing session status and checks either
 **This project**, from top to bottom:
 
 1. **Come-back summary** (after you have been away, below).
-2. **Project card:** project name, branch and session count, then the progress checklist (below). With DSH-Mem0's project background service, one line of project background follows.
+2. **Project card:** project name, branch and session count, then the progress checklist (below). A line of project background will follow once DSH-Mem0 offers its project-background interface (not in Mem0 0.5.0 yet).
 3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or an unanswered reminder marked `↑`). Click a chip to open that session's full row and act on it right there (Inbox, below).
 4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Conflicts → Sent to "Fix login"`.
 5. **Slate reminders (N):** the reminder log, with `{u} unanswered · {e} escalated` beside the title.
@@ -158,7 +158,7 @@ In DSH, **Plugins → Slate**:
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
 | Works with | Show context usage (DSH-Strata) | on / off, shown only with Strata | on |
-| | Show project background (DSH-Mem0) / Offer to save finished sessions to memory | on / off, shown only when Mem0 offers them | on |
+| | Show project background (DSH-Mem0) / Offer to save finished sessions to memory | on / off; available once DSH-Mem0 offers its project-background interface, hidden until then | on |
 
 Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
 
@@ -169,7 +169,7 @@ Both are optional; Slate on its own is fully usable.
 | Installed | What changes in Slate |
 |---|---|
 | [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Hand-offs** need Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
-| [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project names follow the same rules as the Mem0 project chip. Project background on the project card and **Save to memory** on finished sessions appear only when Mem0 offers its project-background service. |
+| [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project names follow the same rules as the Mem0 project chip. Project background on the project card and **Save to memory** on finished sessions become available once DSH-Mem0 offers its project-background interface (Mem0 0.5.0 does not yet); until then nothing about them is shown. |
 | Neither | Those parts do not appear; there are no empty placeholders. |
 
 ## Install

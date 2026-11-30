@@ -860,7 +860,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
               h('span', { className: 'sl-rl-arrow', 'aria-hidden': 'true' }, '→'),
               h('span', { className: 'sl-rl-resp', 'data-tone': resp.tone }, resp.tone === 'escalated' ? '↑ ' : resp.tone === 'none' ? '○ ' : '', resp.text)
             ),
-            h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-who' }, title), e.summary ? h('span', { className: 'sl-rl-sum' }, ` · ${e.summary}`) : null)
+            h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-who' }, title), e.summary ? h('span', { className: 'sl-rl-sum' }, `\u00a0· ${e.summary}`) : null)
           )
         );
       }

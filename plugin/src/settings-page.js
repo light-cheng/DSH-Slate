@@ -494,9 +494,9 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     }
     if (caps.mem0Context) {
       interop.push(h(SlateToggle, { key: 'bg', label: t('settings.showProjectBackground'), checked: draft.showProjectBackground, disabled: !writable, onChange: set('showProjectBackground') }));
-    } else {
-      interop.push(h('p', { key: 'no-mem0', className: 'slate-hint' }, t('settings.noMem0')));
     }
+    // No `mem0Context` v1 (Mem0 ≤ 0.5.0): show nothing. A "not detected" line reads as
+    // "Mem0 isn't installed" to users who have it (user 2026-12-01).
     if (caps.mem0Milestone) {
       interop.push(h(SlateToggle, { key: 'mem', label: t('settings.offerSaveToMemory'), checked: draft.offerSaveToMemory, disabled: !writable, onChange: set('offerSaveToMemory') }));
     }

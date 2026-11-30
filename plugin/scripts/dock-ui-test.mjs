@@ -291,7 +291,8 @@ async function main() {
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'back at the defaults: nothing to save');
       note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
-      assert.ok(text.includes('DSH-Strata not detected') && text.includes('DSH-Mem0 project background service not detected'), 'interop grey lines');
+      assert.ok(text.includes("Install DSH-Strata to show each session's context usage here."), 'interop: Strata hint says what it adds');
+      assert.ok(!/DSH-Mem0|project background|not detected/i.test(text), 'interop: no Mem0 line without mem0Context (user 2026-12-01)');
       assert.ok(text.includes('On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.'));
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'Save disabled without changes');
       // X11 runtime: header is two lines of text, no hero / gradient / icon / key names / version / width

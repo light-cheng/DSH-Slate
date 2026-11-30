@@ -10,6 +10,7 @@ import {
   sbBranch,
   sbCanDispatch,
   sbCanFix,
+  sbBackground,
   sbCanSaveToMemory,
   sbCompactCommand,
   sbCurrentView,
@@ -230,4 +231,13 @@ test('reminder log time column: HH:mm today, MM-DD on another day', () => {
   assert.equal(sbFormatLogTime(new Date(Date.parse('2026-11-30T08:05:00')).toISOString(), now), '08:05');
   assert.equal(sbFormatLogTime(new Date(Date.parse('2026-11-29T23:12:00')).toISOString(), now), '11-29');
   assert.equal(sbFormatLogTime('', now), '');
+});
+
+test('project background (§4.2.3, user 2026-12-01): hidden without mem0Context even when a background is present', () => {
+  const project = { background: { text: '网店前端：商品、购物车与结算。', items: 3 } };
+  assert.equal(sbBackground(project, { capabilities: { mem0Context: false } }), null);
+  assert.equal(sbBackground(project, { capabilities: {} }), null);
+  assert.equal(sbBackground(project, {}), null);
+  assert.equal(sbBackground(project, { capabilities: { mem0Context: true }, settings: { showProjectBackground: false } }), null);
+  assert.deepEqual(sbBackground(project, { capabilities: { mem0Context: true } }), { text: '网店前端：商品、购物车与结算。', items: 3 });
 });
