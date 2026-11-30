@@ -1,0 +1,11 @@
+{
+  "name": "dsh-slate-e2e-strata-v2-mock",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Test-only stand-in for DSH-Strata's proposed strataBudget v2 lines() (SPEC §3.2.1, T13 / AC-35). Installed only into temporary profiles. Registers no tools, prompts or UI.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": { ".": "./index.js", "./package.json": "./package.json" },
+  "engines": { "dsh": ">=0.2.1-rc.5 <0.3.0" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

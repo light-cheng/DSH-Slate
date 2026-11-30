@@ -638,3 +638,52 @@ test('deliverer: a deferred hand-over without a done callback still runs', async
   while (timers.length) timers.shift()();
   assert.deepEqual(agent.got.map((n) => n.id), ['n1']);
 });
+
+// SPEC §2.4.1 / §2.11.3, confirmed by the user 2026-11-30 (T12): a tool result never carries a
+// reminder; the next step's pre-step appends it, stepping aside for another plugin's notice.
+async function loopToNextStep(h, s, { strata = false } = {}) {
+  s.turnStart();
+  s.user('x');
+  await s.step();
+  for (const g of ['a', 'b']) {
+    await s.bash(`npm test -- ${g}`, 1);
+    await s.step();
+  }
+  // The third failure raises the loop reminder on the tool result.
+  const post = await s.bash('npm test -- c', 1);
+  return { post, next: await s.step({ strata }) };
+}
+
+test('T12 (standard): the tool result carries nothing; with no other notice the reminder arrives at the very next step', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+    const { post, next } = await loopToNextStep(h, s);
+    assert.equal(post?.additionalContexts, undefined, 'no additionalContexts on the tool result');
+    assert.equal(next.slate.length, 1, 'same timing as before: the step right after the tool result');
+    assert.equal(next.plugin.length, 1);
+    assert.equal(byKind(h, 'loop').length, 1);
+    s.turnEnd();
+  } finally {
+    await h.close();
+  }
+});
+
+test('T12 (standard): Strata speaks in the step after the tool result → Slate waits one step, never 2 plugin notices in a step', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+    const { post, next } = await loopToNextStep(h, s, { strata: true });
+    assert.equal(post?.additionalContexts, undefined);
+    assert.equal(next.slate.length, 0, 'Strata has this step');
+    assert.equal(next.plugin.length, 1);
+    const after = await s.step();
+    assert.equal(after.slate.length, 1, 'Slate goes one step later');
+    assert.equal(after.plugin.length, 1);
+    const again = await s.step();
+    assert.equal(again.slate.length, 0, 'delivered once');
+    s.turnEnd();
+  } finally {
+    await h.close();
+  }
+});

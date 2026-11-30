@@ -8,20 +8,27 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
-### v0.2.0 — Session status across projects *(not released yet: local commits only, waiting for the owner's own test and go-ahead)*
+### v0.2.0 — Work status across sessions, with short reminders *(not released yet: waiting for the owner's own test and go-ahead)*
 
-A rewrite. Slate no longer asks the model to report progress; it watches sessions from the host side and makes no model calls.
+A rewrite. Slate no longer asks the model to report progress; it watches sessions from the host side. It adds nothing to any request unless a session runs into a problem, and then only one short reminder.
 
-- **Removed:** the `project_progress_report` / `project_progress_get` tools, the `dsh-slate:project-progress` system-prompt section, the task / check / issue board, Quick Init and the passive "unlinked checks" list. Slate now adds nothing to the system prompt, tools or conversation.
-- **Projects tab:** *This project* (your goal and acceptance criteria, sessions that need you, the project's other sessions) and *All* (Needs you / Running / Recently done across projects). Two-line rows with the most relevant line for each state; details with checks and full output, changed files, to-dos and context folds; **Fix in new session** and **Send to this session…**; the list holds still while the pointer is over it.
-- **Live and periodic updates:** sessions in this process update within a second from host events (approval, question, error, turn end, tool results, to-dos, file changes). Every session on the machine, including other processes and `dsh headless`, is reconciled every 60 s by default from the session list, projcache and multi-frame zstd session logs, only while a window is visible.
-- **Session states:** running, needs approval, needs an answer, error, failing check, interrupted, done, idle, with guards against false alarms (retried requests, user stops, masked exit codes, probe commands, a failure fixed later in the same turn).
-- **Projects:** grouped with the same rules as DSH-Mem0 (git origin, then the shared git directory, then the folder); worktrees merge; home and the default workspace go under *No project*.
-- **Status bar** next to the composer (`conversation.composer.dock`), with an 8-second notice, a hover card with a recent list, and a one-time ice-blue flash when a session finishes.
-- **Settings page** (Plugins → Slate): refresh interval, how long done sessions stay, status-bar options and the Strata context display; saved changes apply without a restart.
+- **Removed:** the `project_progress_report` / `project_progress_get` tools, the `dsh-slate:project-progress` system-prompt section, the task / check / issue board, Quick Init, the passive "unlinked checks" list and the editable project goal. Slate registers no tools, adds no system-prompt section and puts nothing into the runtime context.
+- **Zero tokens when nothing is wrong:** with no reminder due, requests to the model are byte-for-byte the same as without Slate, and Slate never calls a model itself.
+- **Reminders to the working model:** seven kinds (stale check, missing check, going in circles, possible conflict, possible regression, hand-off, checklist), judged only from what Slate observed: checks, file changes, session states and context levels. Each is one message appended to the end of the session (about 120 tokens at most, starting with "[Slate auto-reminder, not from the user]"), so the prompt cache prefix stays intact. Guardrails: facts only, one reminder per cause, at most 2 (3 on Active), then escalated to *Needs you* with `↑`; at most one plugin reminder per step, stepping aside for DSH-Strata's notices; reminders that no longer apply are dropped; Slate never edits files or acts for the model. Pending reminders survive a host restart and are re-delivered when the session comes back.
+- **Reminder levels:** Off, Light (default), Standard, Active, plus Custom per kind; a master switch; `DSH_SLATE_REMINDERS=off|restrained|standard|active` overrides the setting. *When another session has a problem*: Board only, Send to that session (default) or Start a new session (only after you click **Start a new session to take over**).
+- **Hand-off reminder** uses DSH-Strata's fold lines (`strataBudget` v2 `lines()`) only. Until a Strata release provides them, this reminder is hidden everywhere and cannot be turned on.
+- **Projects tab, This project as a board:** come-back summary → project card with the progress checklist → *Needs you* tags → Running → Slate reminders log → Recently done. Two-line session rows, plus a third line with the latest reminder; details with checks and full output, changed files, to-dos and context folds; the list holds still while the pointer is over it. *All* lists every project in *Needs attention* / *Running* / *Recently done*.
+- **Progress checklist:** read-only, checkboxes only, from the file you choose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the project root or `docs/`, optionally one section. Shows checked / total with a thin bar, the window around the next item, **Show all**, and **New session** to dispatch an open item. Three one-time hints when there is no file, no checkboxes or no checkboxes in the chosen section, with *Ask the model to create PROGRESS.md* / *make a checklist*, *Choose file* and *Don't show again*.
+- **In-place approvals and answers:** *Needs you* rows offer **Allow once** / **Reject** and question answers through the DSH client, pinned to DSH 0.2.2-rc.5; any other version, a session in another process, or an unexpected shape falls back to **Open session**. Slate never answers approvals on its own.
+- **Resume and take over:** **Resume** on an interrupted session sends a fixed request to pick up where it stopped; **Fix in new session** on a failing one; **Send to this session…** on an idle or finished one.
+- **Come-back summary:** after every window has been hidden for 30 minutes, a banner with time away, sessions done (and verified), failing / errors in red, waiting for you, checklist progress and reminders; the reminder log splits into "Since you left" and "Earlier". Can be switched off.
+- **Status bar:** short statuses including `{n} unanswered`, an 8-second full sentence, a hover card with a recent list. Icon colors: foreground at rest, red on errors and failing checks, ice blue for 8 seconds when a session finishes, never yellow. Motion "D": a running sweep, a nudge on a new error, a lift and hollow node while something waits for you, a stretch on done; color only with *reduce motion*, 0 frames when idle.
+- **Settings page** (Plugins → Slate): *Remind the model* (switch, the four-step level bar, Custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore hints), *Refresh*, *Status bar*, *Works with*, *Earlier records*. Saved changes apply within a second, without a restart.
+- **Live and periodic updates:** sessions in this process update within a second from host events; every session on the machine, including other processes and `dsh headless`, is reconciled every 60 s by default from the session list, projcache and multi-frame zstd session logs, only while a window is visible. States: running, needs approval, needs an answer, error, failing check, interrupted, done, idle, with guards against false alarms.
+- **Projects:** grouped with the same rules as DSH-Mem0; worktrees merge; home and the default workspace go under *No project*.
 - **DSH-Strata and DSH-Mem0:** optional. With Strata, other sessions' context use from 65% and fold topics; project names match the Mem0 chip. Missing plugins leave no placeholders.
-- **Upgrade from 0.1.2:** goals and acceptance criteria are migrated once per project into the new `v3` state; the old files stay byte-for-byte unchanged and can be copied as Markdown from the settings page.
-- **Communication:** authenticated RPC and SSE under `api/dsh-slate/*`, one stream per window shared by the tab and the status bar, relative paths that work under a `/dsh/` reverse-proxy sub-path, secrets masked before anything is kept in memory, no absolute paths in snapshots.
+- **Upgrade from 0.1.2:** goals and acceptance criteria are kept once per project as a read-only record (no longer shown on the board); the old files stay byte-for-byte unchanged, and *Earlier records* copies old goals and task records as Markdown.
+- **Communication:** authenticated RPC and SSE under `api/dsh-slate/*`, one stream per window, relative paths that work under a `/dsh/` sub-path, secrets masked, no absolute paths in snapshots or reminders.
 
 ### v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 
@@ -53,20 +60,27 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
 
-### v0.2.0 — 按项目看全部会话的状态 *（尚未发布：仅本地提交，等待用户亲测并下令）*
+### v0.2.0 — 跨会话的工作状态与短提醒 *（尚未发布：等待用户亲测并下令）*
 
-整体重写。Slate 不再让模型汇报进度，而是从宿主侧观察会话，不调用模型。
+整体重写。Slate 不再让模型汇报进度，而是从宿主侧观察会话。只有会话出了问题时才往请求里加一条短提醒，其余时候什么都不加。
 
-- **移除：**`project_progress_report` / `project_progress_get` 工具、`dsh-slate:project-progress` 系统提示段、任务 / 检查 / 问题看板、快速初始化和被动「未关联检查」列表。Slate 不再往系统提示词、工具列表或对话里加任何内容。
-- **「项目」Tab：**「当前项目」（你的目标与验收标准、需要你处理的会话、本项目其他会话）和「全部」（跨项目的需介入 / 运行中 / 近期完成）。每行两行字，按状态显示最要紧的一句；详情里有检查记录与完整输出、改动文件、待办和上下文折叠；支持「新建会话修复」和「发给这个会话…」；鼠标悬停时列表保持不动。
-- **实时与定时更新：**本进程内的会话由宿主事件（审批、提问、报错、轮次结束、工具结果、待办、文件改动）在 1 秒内更新。本机全部会话（包括其他进程和 `dsh headless`）默认每 60 秒依据会话列表、projcache 和多帧 zstd 会话日志核对一次，且只在有窗口可见时进行。
-- **会话状态：**运行中、待审批、待回答、报错、测试未通过、中断、已完成、空闲，并防误报（请求重试、用户中止、掩盖退出码、探测类命令、同一轮内先失败后修好）。
-- **项目：**与 DSH-Mem0 同一规则归并（git origin → 共享 git 目录 → 文件夹）；worktree 合并；主目录和默认工作区归入「未归属项目」。
-- **底部栏**（`conversation.composer.dock`）：新提示停留 8 秒、悬停浮窗带「最近」列表、会话完成时图标闪一次冰蓝。
-- **设置页**（插件 → Slate）：刷新频率、近期完成保留时长、底部栏选项和 Strata 上下文显示；保存后无需重启即生效。
+- **移除：**`project_progress_report` / `project_progress_get` 工具、`dsh-slate:project-progress` 系统提示段、任务 / 检查 / 问题看板、快速初始化、被动「未关联检查」列表和可编辑的项目目标。Slate 不注册工具，不加系统提示段，不往 runtime context 放东西。
+- **没有问题时 0 Token：**没有提醒要发时，发给模型的请求与不装 Slate 时逐字节相同；Slate 自己从不调用模型。
+- **提醒正在工作的模型：**七种提醒（验证过期、验证缺口、原地打转、冲突预警、回归哨兵、接力提醒、清单对账），只依据 Slate 观察到的事实：验证记录、文件改动、会话状态和上下文水位。每条是追加在会话末尾的一条消息（约 120 token 以内，开头写明「【Slate 自动提醒，不是用户发的】」），提示词缓存前缀不变。护栏：只说事实；同一原因只提醒一次，最多 2 次（积极档 3 次），之后升级到「需要确认」并标 `↑`；每步最多一条插件提醒，避让 DSH-Strata 的提示；不再成立的提醒会被撤下；Slate 从不改文件、不替模型动手。待发的提醒在宿主重启后、会话恢复时补发。
+- **提醒强度：**关闭、克制（默认）、标准、积极，另可按种类自定义；有总开关；环境变量 `DSH_SLATE_REMINDERS=off|restrained|standard|active` 覆盖设置。「其他会话出问题时」：只标在项目板、发给那个会话（默认）、开新会话接手（只在你点了「开新会话接手」后才开）。
+- **接力提醒**只用 DSH-Strata 的折叠线（`strataBudget` v2 `lines()`）。在 Strata 提供之前，这一项在所有地方都隐藏，也无法开启。
+- **「项目」Tab，当前项目改为监控台：**回来摘要 → 带进度清单的项目卡 →「需要确认」标签 → 运行中 → Slate 提醒记录 → 近期完成。会话行两行，有提醒时第三行显示最新一条；详情里有验证记录与完整输出、改动文件、待办和上下文折叠；鼠标悬停时列表保持不动。「全部」按「需介入 / 运行中 / 近期完成」列出所有项目。
+- **进度清单：**只读，只认复选框，取你指定的文件，或项目根目录 / `docs/` 下的 `MAINTENANCE.md`、`PROGRESS.md`、`SPEC.md`，可只看某一节。显示已勾 / 总数和细进度条、下一项附近的窗口、「展开全部」，未勾条目可「派发新会话」。找不到文件、没有复选框、指定小节没有复选框时，各显示一次提示，附「让模型新建 PROGRESS.md」/「让模型整理成清单」「指定文件」「不再提示」。
+- **就地审批与回答：**「需要确认」里的会话行提供「允许一次」/「拒绝」和提问作答，经 DSH 客户端完成，固定在 DSH 0.2.2-rc.5；其他版本、其他进程里的会话或形状不符时退回「打开会话」。Slate 从不自己应答审批。
+- **续跑与接手：**中断的会话可「续跑」（发一段固定要求，接着做完）；未通过的会话可「新建会话修复」；空闲或已完成的会话可「派发到此会话…」。
+- **回来摘要：**所有窗口不可见 30 分钟后再回来，顶部横幅显示离开时长、完成数（含已验证）、红色的未通过 / 报错、等你处理、清单进度和提醒数；提醒记录分成「你离开后」和「更早」两段。可在设置里关闭。
+- **底部栏：**短句新增 `{n} 未回应`，新情况显示 8 秒完整句，悬停浮窗带「最近」列表。图标配色：平时前景色，报错或未通过时红色，会话完成后 8 秒冰蓝，从不用黄色。动效 D：运行时扫光、新报错时撞一下、等你处理时节点升起并变空心、完成时轨道延伸；减少动态效果时只变色，空闲时 0 帧。
+- **设置页**（插件 → Slate）：「提醒模型」（开关、4 档强度条、自定义、其他会话出问题时）、「项目板」（回来摘要、手动指定的清单文件、恢复清单提示）、「刷新」「底部栏」「联动」「旧版记录」。保存后 1 秒内生效，不用重启。
+- **实时与定时更新：**本进程内的会话由宿主事件在 1 秒内更新；本机全部会话（包括其他进程和 `dsh headless`）默认每 60 秒依据会话列表、projcache 和多帧 zstd 会话日志核对一次，且只在有窗口可见时进行。状态：运行中、待审批、待回答、报错、测试未通过、中断、已完成、空闲，并防误报。
+- **项目：**与 DSH-Mem0 同一规则归并；worktree 合并；主目录和默认工作区归入「未归属项目」。
 - **DSH-Strata 与 DSH-Mem0：**均为可选。有 Strata 时显示其他会话 65% 以上的上下文用量和折叠主题；项目名与 Mem0 chip 一致。缺插件时不留占位。
-- **从 0.1.2 升级：**目标和验收标准按项目迁移一次到新的 `v3` 状态；旧文件逐字节不变，可在设置页复制为 Markdown。
-- **通信：**`api/dsh-slate/*` 下的已鉴权 RPC 与 SSE，每个窗口一条连接（Tab 与底部栏共用），相对路径兼容 `/dsh/` 反代子路径，密钥在进入内存前遮盖，快照不含绝对路径。
+- **从 0.1.2 升级：**目标和验收标准按项目保留一份只读记录（不再在项目板显示）；旧文件逐字节不变，「旧版记录」可把旧目标和旧任务复制为 Markdown。
+- **通信：**`api/dsh-slate/*` 下的已鉴权 RPC 与 SSE，每个窗口一条连接，相对路径兼容 `/dsh/` 子路径，密钥已遮盖，快照与提醒里不含绝对路径。
 
 ### v0.1.2 — 兼容 `ops_bash` 证据核验与 Windows 命令匹配
 

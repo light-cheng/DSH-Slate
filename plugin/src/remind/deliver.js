@@ -3,7 +3,8 @@
  *
  * This is the ONLY file that registers the reminder host hooks and calls the agent inbox
  * (gate X2): `agent/pre-step` (prepend: outermost, runs after every inner listener),
- * `tools/post-execute` (`additionalContexts`, next step), `agent/turn-stopping` (active-level
+ * `tools/post-execute` (bookkeeping only: the host's file path; nothing is delivered there,
+ * the next step's pre-step appends what is due), `agent/turn-stopping` (active-level
  * gate for a missing check) and `agent/created` (re-inject after a restart, P23).
  * Allowed inbox calls: queued `inject` and, on the active level within the wake budget,
  * `followup`. Waking with the other inbox call, and `send` with the next-turn target, are
@@ -153,10 +154,8 @@ export function mountReminderHooks(ctx, engine) {
     try {
       const sid = sessionIdOf(exec?.agent);
       if (!sid) return out;
-      const notice = engine.onToolExecuted(sid, exec, out && typeof out === 'object' && 'value' in out ? out : result);
-      if (!notice) return out;
-      const base = out && typeof out === 'object' ? out : {};
-      return { ...base, additionalContexts: [...(Array.isArray(base.additionalContexts) ? base.additionalContexts : []), notice] };
+      engine.onToolExecuted(sid, exec, out && typeof out === 'object' && 'value' in out ? out : result);
+      return out;
     } catch {
       return out;
     }

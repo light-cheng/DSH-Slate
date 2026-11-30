@@ -6,7 +6,7 @@
 //       anywhere: the waking inbox call `steer(` and `send(` with the next-turn target;
 //       outside src/remind/deliver.js: `followup(`, an inbox `.inject(` (cordis dependency
 //       injection `.inject([...])` and slot injection `.inject('name', …)` are not inbox calls),
-//       `additionalContexts`, and the three step hooks.
+//       and the three step hooks. Anywhere (2026-11-30): `additionalContexts`.
 // X18 - a Host listener on the approval request event (it would answer for the user).
 // X20 - Strata's internal services or fold-line reader.
 
@@ -20,11 +20,13 @@ const X2_ANYWHERE = [
   [/system-prompt\/assemble/, 'system-prompt/assemble'],
   [/\bsteer\(/, 'steer('],
   [/\bsend\([^)\n]*['"`]next-turn['"`]/, "send(…'next-turn')"],
+  // 2026-11-30 (SPEC §2.4.1): reminders reach a step only through the pre-step decision, where
+  // they step aside for another plugin's notice; tool results carry none.
+  [/additionalContexts/, 'additionalContexts'],
 ];
 const X2_OUTSIDE_DELIVER = [
   [/\bfollowup\(/, 'followup('],
   [/\.inject\(\s*(?![[\]'"`\s])/, 'inbox .inject('],
-  [/additionalContexts/, 'additionalContexts'],
   [/agent\/pre-step/, 'agent/pre-step'],
   [/tools\/post-execute/, 'tools/post-execute'],
   [/agent\/turn-stopping/, 'agent/turn-stopping'],

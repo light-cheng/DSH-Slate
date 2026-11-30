@@ -434,9 +434,48 @@ async function main() {
       assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
+      // The two M10 interactions confirmed by the user (2026-11-30, SPEC §4.9.4), in the draft
+      // only (nothing is saved): master switch off → the controls below dim and lock; level Off →
+      // the custom area keeps one line. REVIEW_SHOTS_DIR (optional) keeps a screenshot of each.
+      if (colorScheme === 'light') {
+        const dir = process.env.REVIEW_SHOTS_DIR || '';
+        if (dir) await mkdir(dir, { recursive: true });
+        const remind = sp.locator('[data-slate-remind]');
+        await remind.getByRole('switch').first().click();
+        await page.waitForTimeout(400);
+        assert.equal(await remind.getAttribute('data-off'), 'true', 'switch off: card marked off');
+        assert.equal(await sp.locator('.slate-steps').getAttribute('aria-disabled'), 'true', 'switch off: level bar locked');
+        if (dir) await shootSettings(page, sp, join(dir, 'review-1-remind-switch-off-zh-light.png'), '[data-slate-remind]');
+        await remind.getByRole('switch').first().click();
+        await page.waitForTimeout(300);
+        assert.notEqual(await sp.locator('.slate-steps').getAttribute('aria-disabled'), 'true', 'switch back on: bar editable');
+        await sp.locator('.slate-step[data-level=off]').click();
+        await page.waitForFunction(() => document.querySelector('.slate-step[data-level=off]')?.dataset.st === 'current');
+        await page.waitForTimeout(900);
+        const toggle = sp.locator('[data-slate-custom-toggle]');
+        if (await toggle.count()) await toggle.click().catch(() => {});
+        await page.waitForTimeout(400);
+        const custom = sp.locator('[data-slate-custom]');
+        assert.equal(await custom.getByRole('switch').count(), 0, 'level Off: no per-kind switches');
+        assert.equal((await custom.innerText()).trim(), '「关闭」档不提醒模型；选一个档后才能逐项调整。', 'level Off: the custom area keeps one line');
+        if (dir) await shootSettings(page, sp, join(dir, 'review-2-level-off-zh-light.png'), '[data-slate-remind]');
+        note('M10 confirmed interactions (2026-11-30): switch off dims and locks the card; Off leaves one line in Custom', dir || 'no screenshots');
+      }
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
+    // README_SHOTS_DIR (optional): the reminder card with the level bar, zh light and en dark.
+    if (process.env.README_SHOTS_DIR) {
+      const dir = process.env.README_SHOTS_DIR;
+      await mkdir(dir, { recursive: true });
+      for (const [locale, colorScheme, name] of [['zh', 'light', '10-settings-strength-zh-light.png'], ['en', 'dark', '11-settings-strength-en-dark.png']]) {
+        const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
+        const sp = await openSettings(page);
+        await shootSettings(page, sp, join(dir, name), '[data-slate-remind]');
+        await page.context().close();
+      }
+      note('README settings shots', dir);
+    }
 
     // ================================================================ AC-18: DSH_SLATE_REMINDERS override (UI half)
     // The Host half (reading the variable into settings.remind.envOverride) is M8's; here the page
@@ -706,6 +745,9 @@ const M10_INIT = `(() => {
 })();`;
 
 let synthRevision = 90_000;
+/** Plain titles: the state crops double as README screenshots. */
+const M10_TITLES = { a: 'Fix login', b: 'Refactor cart', c: 'Update docs', d: 'Add search', e: 'Clean up tests' };
+
 /** A snapshot of synthetic sessions (all "other" sessions for the composer under test). */
 function synth(list, settings = {}) {
   const base = JSON.parse(JSON.stringify(fixture));
@@ -718,7 +760,7 @@ function synth(list, settings = {}) {
     sessions: list.map(([id, state, extra = {}]) => {
       const at = extra.fresh ? new Date().toISOString() : old;
       const { fresh, ...rest } = extra;
-      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: `M10 ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
+      return { id: `ses_m10${id}`, projectId: base.projects[0].projectId, title: M10_TITLES[id] || `Session ${id}`, state, stateAt: at, lastActivityAt: at, live: true, doneAt: state === 'done' ? at : null, ratio: null, ...rest };
     }),
   };
 }
@@ -877,7 +919,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   await emit(synth([['a', 'approval', { fresh: true }], ['b', 'running']]));
   await text('1 to approve');
   // The error notice from before no longer holds (a moved on): the approval gets its 8 s.
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a needs approval', null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login needs approval', null, { timeout: 2000 });
   if (!reduce) {
     await page.waitForFunction(() => document.querySelector('.slate-dock .slate-glyph')?.dataset.motion === 'raise');
     await page.waitForTimeout(600);
@@ -905,7 +947,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   // Unanswered reminder (escalation mark): short line, raise, hollow node.
   await emit(synth([['a', 'running', { escalated: true }], ['b', 'running']]));
   await text('1 unanswered');
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a ignored a reminder', null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login ignored a reminder', null, { timeout: 2000 });
   await expectMotion('raise', 1500);
   l = await look();
   assert.equal(l.color, ref.fg);
@@ -919,7 +961,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   // Done: extend 620 ms, ice blue with the glow until flashUntil (8 s).
   const tDone = Date.now();
   await emit(synth([['a', 'done', { fresh: true }], ['b', 'running']]));
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · M10 a is done', null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login is done', null, { timeout: 2000 });
   timings.extend = await expectMotion('extend', 620);
   l = await look();
   assert.equal(l.color, ice, `${tag}: done is ice blue`);

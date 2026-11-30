@@ -40,12 +40,12 @@ url: https://github.com/light-cheng/DSH-Slate/tree/main/plugin
 name: light-cheng/DSH-Slate
 category: workflow
 description:
-  en: "Session status across your DSH workspaces, grouped by project: what needs you, what is running, what just finished. Right-sidebar Projects tab and a status-bar line; no model calls, no tools, nothing added to the prompt. Works with DSH-Strata and DSH-Mem0."
-  zh: "按项目归并查看本机各工作区的 DSH 会话状态：哪些需要你、哪些在运行、哪些刚完成。右侧栏「项目」Tab 与底部栏一行短句；不调用模型、不注册工具、不改提示词。可与 DSH-Strata、DSH-Mem0 联动。"
+  en: "Work status across your DSH sessions, grouped by project: what needs you, what is running, what just finished, and the project's progress checklist. Zero tokens when nothing is wrong; when a working session hits a problem (stale or missing checks, repeated failures, two sessions editing one file), one short reminder. Four reminder levels, off with one switch. Works with DSH-Strata and DSH-Mem0."
+  zh: "按项目查看 DSH 各会话的工作状态：哪些需要你、哪些在运行、哪些刚完成，以及项目的进度清单。没有问题时 0 Token；正在工作的会话出问题时（验证过期或缺失、反复失败、两个会话改同一个文件）只追加一条短提醒。4 档提醒强度，一处即可关闭。可与 DSH-Strata、DSH-Mem0 联动。"
 icon: https://raw.githubusercontent.com/light-cheng/DSH-Slate/main/plugin/icon.png
 ```
 
 Notes verified against `dshmarket` and `awesome-dsh-plugin`:
 - Using `/tree/main/plugin` in `url` sets `subpath = "plugin"` (filename slug `light-cheng__DSH-Slate--plugin.yml`) so `dshmarket` resolves `plugin/package.json`, `plugin/screenshots.json`, and `repository.directory = "plugin"`.
-- `screenshots.json` is kept in sync at both repository root (`plugin/assets/screenshots/...`) and `plugin/screenshots.json` (`assets/screenshots/...`) with 6 PNGs (`<= MAX_SCREENSHOTS = 6`), taken from a fresh `scripts/e2e-020.mjs` run.
+- `screenshots.json` is kept in sync at both repository root (`plugin/assets/screenshots/...`) and `plugin/screenshots.json` (`assets/screenshots/...`) with 6 PNGs (`<= MAX_SCREENSHOTS = 6`): the board in Chinese light and English dark, the reminder log, the come-back summary, the status-bar icon states and the reminder level bar. They are generated from test fixtures (no real paths or personal data); the full set of 11, including both themes and languages and the checklist hints, is shown in the README.
 - Because npm publishing ships `@lightcheng/dsh-slate`, users can install directly via `dsh plugin --profile desktop add @lightcheng/dsh-slate` or from DSH Plugin Marketplace.

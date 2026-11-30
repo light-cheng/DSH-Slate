@@ -9,59 +9,182 @@
   </picture>
 </p>
 
-DeepSeek Harness（DSH）的会话状态面板，按项目归并：哪些会话需要你、哪些在运行、哪些刚完成。界面在右侧栏「项目」Tab，以及输入框旁的一行灰字。
+DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按项目归并，告诉你哪些需要你、哪些在运行、哪些刚完成。正在工作的会话出了 Slate 看得见的问题（测试通过后又改了代码、改完没验证就要收尾、同一条验证反复失败、两个会话在改同一个文件），它会往那个会话追加一条短提醒。
+
+界面在右侧栏「项目」Tab、输入框旁的一行灰字，以及它的设置页。
 
 仓库：<https://github.com/light-cheng/DSH-Slate> · npm：[`@lightcheng/dsh-slate`](https://www.npmjs.com/package/@lightcheng/dsh-slate)
 
-Slate 不调用模型。它不注册工具，不往系统提示词或对话里加任何内容，因此不影响前缀缓存。它只读取宿主事件和本机已有的会话记录。
+## Token：没有问题就不花
 
-## 显示什么
+- **没有问题，0 Token。** Slate 自己不调用模型，不注册工具，不往系统提示词或对话里加任何内容。没有要说的事时，DSH 发给模型的内容装不装 Slate 完全一样。
+- **有问题，一条短提醒。** Slate 往出问题的会话末尾追加一条短消息，最多约 120 token。第一行固定是 `【Slate 自动提醒，不是用户发的】`，接着说清它看到的事实（哪条命令、什么时候、哪个文件、哪个会话），再给一句建议。之前的消息原样不动，前缀缓存照常命中。
+- **有上限。** 每一步最多一条 Slate 提醒；DSH-Strata 刚追加了自己的提醒时，Slate 顺延一步。同一个问题只提醒一次，没有回应时有限次地再提醒，到上限就不再发，转给你处理：会话进入项目板的「需要确认」，带 `↑`。
+- **Slate 从不自己动手。** 它不改文件、不调工具、不审批、不回滚、不替模型勾清单。你点的按钮（新建会话修复、从清单派发新会话、续跑、开新会话接手）在目标会话里执行，用的是那个会话的 Token。
 
-- **当前项目：**你设定的目标与验收标准（按项目保存，可就地编辑）、需要你处理的会话，以及本项目的其他会话（运行中、近期完成、空闲）。
-- **全部：**所有项目的会话，分成「需介入」「运行中」「近期完成」三组。
-- **每个会话两行：**标题，以及眼下最要紧的一句：待审批的命令、待回答的问题、报错、未通过的检查（`exit 1 · npm test`）、当前待办、上下文折叠或最近进展。
-- **详情：**最近的检查记录和完整输出（可复制，最多 64 KiB，密钥已遮盖）、改动文件、待办和折叠。测试未通过的会话可以「新建会话修复」；空闲或已完成的会话可以「发给这个会话…」。点击会话会打开它，并保持「项目」Tab 打开。
-- **底部栏：**一句短状态，例如 `1 待审批`、`2 运行中`。新提示停留 8 秒后收进悬停浮窗的「最近」列表；你看着的时候有会话完成，图标会闪一下冰蓝。
+## 提醒强度
 
-所有工作区的会话都在其中，包括其他 DSH 进程和 `dsh headless` 跑的会话。同一仓库的多个 worktree 算一个项目，命名方式与 DSH-Mem0 的项目 chip 相同。在用户主目录或 DSH 默认工作区里的会话归入「未归属项目」。机器维护的会话（如 `[dsh-mem0:delegated review]`）、子代理、空白草稿和已归档会话不显示。
+在设置页顶部的强度条上选。档名以强度条上显示的为准。
 
-![This project, English, light](plugin/assets/screenshots/01-project-en-light.png)
+| 档 | 提醒哪些 | 怎么送达 |
+|---|---|---|
+| **关闭** | 不提醒，问题只在项目板显示 | — |
+| **克制**（默认） | 验证过期、验证缺口、原地打转、冲突预警 | 排队，随会话的下一步或下一轮送到；从不唤醒空闲会话。同一问题最多提醒 2 次 |
+| **标准** | 克制的全部，加回归哨兵、接力提醒 | 运行中的会话即时提醒。最多 2 次 |
+| **积极** | 标准的全部，加清单对账 | 另外：报告完成前缺少验证时不让本轮结束；原地打转 2 次就提醒（其他档 3 次）；最多 3 次；可在限额内唤醒空闲会话（每个会话 6 小时最多 1 次，全局每小时最多 3 次） |
+| **自定义** | 逐项开关每种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题最多提醒」（1 / 2 / 3 次） | 跟随起点那一档。与某一档完全相同时自动回到该档 |
 
-![All, with a failing session's details, English, dark](plugin/assets/screenshots/02-all-en-dark.png)
+七种提醒：
 
-![当前项目，中文，浅色](plugin/assets/screenshots/03-project-zh-light.png)
+| 提醒 | 什么时候 |
+|---|---|
+| 验证过期 | 验证通过后又改了代码，还在用改动前的结果 |
+| 验证缺口 | 改了代码，没跑验证就要结束 |
+| 原地打转 | 同一条验证换了参数仍失败，或连续几轮都失败（完全相同的命令重复，交给 DSH 自带的重复提醒） |
+| 冲突预警 | 同项目的另一个会话在 30 分钟内也改了同一个文件 |
+| 回归哨兵 | 别的会话里 24 小时内通过的验证，这里失败了 |
+| 接力提醒 | 上下文快到 DSH-Strata 的折叠线时，提醒写交接 |
+| 清单对账 | 验证通过收尾、但没动清单文件时，提醒勾选清单 |
 
-![全部，中文，深色](plugin/assets/screenshots/04-all-zh-dark.png)
+**接力提醒需要 DSH-Strata 提供每个会话的折叠线**（`strataBudget` 第 2 版的 `lines()`）。没有它时，接力提醒在各处都隐藏：自定义里不出现，标准、积极档的说明里不列，也不会发出。其余六种不依赖 Strata。
 
-![底部栏悬停浮窗](plugin/assets/screenshots/05-dock-card-en-light.png)
+提醒的语言跟随该会话最近一条用户消息。只有本 DSH 窗口里打开的会话能收到提醒。**其他会话出问题时**（出问题时没在运行的会话）怎么办由你选：**只标在项目板**、**发给那个会话**（默认，排队随它下一轮送到）或 **开新会话接手**（Slate 只在「需要确认」里给一个按钮，你点了才开）。
 
-![设置页，中文，浅色](plugin/assets/screenshots/06-settings-zh-light.png)
+### 关闭提醒
 
-## 如何保持最新
+下面任一种都可以。关闭后项目板照常显示会话状态和验证记录。
 
-- 本 DSH 进程内会话的审批、提问、报错和轮次结束，1 秒内更新。
-- 全部会话默认每 60 秒核对一次（可选 10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动），只在有 DSH 窗口处于前台时进行。刷新按钮会立即核对。
-- 「未通过的检查」指真实的测试或构建命令以非零退出码结束。掩盖退出码的命令（`npm test || true`）或失败的 `ls` 不算。
-- 不会向模型发送任何内容，也没有打开它的开关。
+1. 在提醒强度条上选 **关闭**。
+2. 关掉该卡片上的 **提醒模型** 开关。效果等同「关闭」档，但保留你选的档和自定义，重新打开即恢复。
+3. 用环境变量 `DSH_SLATE_REMINDERS=off` 启动 DSH。该变量还接受 `restrained`（克制）、`standard`、`active`，会覆盖设置页；此时设置页显示「已被环境变量 DSH_SLATE_REMINDERS 覆盖」，强度条只读。
+
+## 「项目」Tab
+
+![「项目」Tab 当前项目监控台（中文浅色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/01-board-zh-light.png)
+
+![「项目」Tab 当前项目监控台（中文深色）：带进度清单的项目卡、需要确认标签行、运行中、Slate 提醒记录和近期完成](plugin/assets/screenshots/02-board-zh-dark.png)
+
+![Projects tab, This project board in English light mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/03-board-en-light.png)
+
+![Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you chips, Running, Slate reminders and Recently done](plugin/assets/screenshots/04-board-en-dark.png)
+
+**当前项目**从上到下：
+
+1. **回来摘要**（离开一段时间后出现，见下文）。
+2. **项目卡：**项目名、分支和会话数，下面是进度清单（见下文）。有 DSH-Mem0 的项目背景服务时，再加一行项目背景。
+3. **需要确认 (N)：**每个需要你的会话一个标签（报错、测试未通过、待审批、待回答、上次运行未结束，或带 `↑` 的提醒未回应）。点标签展开该会话的完整行，就地处理（见下文「待办收件箱」）。
+4. **运行中 (N)：**正在运行的会话，每行下面挂最新一条 Slate 提醒，例如 `Slate · 冲突预警 → 已发给「修复登录」`。
+5. **Slate 提醒记录 (N)：**提醒记录，标题右侧显示 `{u} 未回应 · {e} 已升级`。
+6. **近期完成 N：**一行标题，点开显示各行。
+
+**全部**把所有项目的会话分成 **需介入**、**运行中**、**近期完成** 三组，每行前面带项目名。
+
+每个会话两行：标题（带分支、上下文用量和时间），以及眼下最要紧的一句：待审批的命令、报错、未通过的检查（`exit 1 · npm test`）、`上次运行未结束`、最近一次验证（`55/55 PASS · npm test`）、当前待办或最近进展。有 Slate 提醒时再加一行最新的那条。点开一行看详情：**验证记录**及完整输出（可复制，最多 64 KiB，密钥已遮盖）、改动文件、待办、阶段和该会话最近 5 条提醒，以及 **打开会话**、**新建会话修复**（报错或未通过时）、**派发到此会话…**（空闲或已完成时）、**续跑**（中断时）。鼠标悬停时列表保持不动。
+
+所有工作区的会话都在其中，包括其他 DSH 进程和 `dsh headless` 跑的会话。同一仓库的多个 worktree 算一个项目，命名方式与 DSH-Mem0 的项目 chip 相同。在用户主目录或 DSH 默认工作区里的会话归入「未归属项目」。机器维护的会话、子代理、空白草稿和已归档会话不显示，空闲会话也不显示。
+
+### 进度清单
+
+项目卡读取项目的进度清单：写成 `- [ ]`（未做）或 `- [x]`（已做）的行，其他格式一律不算。Slate 在项目根目录和 `docs/` 下按这个顺序找：你指定的文件 → `MAINTENANCE.md` → `PROGRESS.md` → `SPEC.md`，也可以只看其中一节。Slate 只读这个文件，从不写它。
+
+项目卡显示 5 项的窗口：**下一项** 之前最近完成的 2 项，加上从下一项起的 3 个未完成项，前后有 `前 10 项已完成` / `还有 15 项未完成`，**展开全部** 可看全部。文件名旁边是计数，例如 `12/30`，配一条细线。这条细线只按复选框计数；Slate 任何地方都不显示项目总完成度百分比。鼠标移到未完成项上会出现 **派发新会话**：展开一个可编辑的首句（「完成 {file} 第 {n} 项……」），点 **派发** 就开一个新会话去做。
+
+没有可用的清单时，项目卡改显示一行淡色提示，每个项目每种只提示一次：
+
+![进度清单的三种提示（中文浅色）：没有找到进度清单、文件里没有复选框、指定的小节里没有复选框](plugin/assets/screenshots/05-checklist-hints-zh-light.png)
+
+| 提示 | 按钮 |
+|---|---|
+| 没有找到进度清单（找过项目根目录和 docs/ 下的 MAINTENANCE.md、PROGRESS.md、SPEC.md） | **让模型新建 PROGRESS.md** · **指定文件** · **不再提示** |
+| {file} 里没有复选框（只认 `- [ ]` / `- [x]`） | **让模型整理成清单** · **指定文件** · **不再提示** |
+| {file} › 「{section}」里没有复选框 | **重新指定** · **不再提示** |
+
+「让模型……」会给侧栏所在的会话发一段固定要求（原有内容一字不改，只在顶部加一节清单）。那个会话在忙时，按「其他会话出问题时」的设置决定是排队、等你再点，还是交给新会话。设置页的 **恢复所有清单提示** 可以把关掉的提示找回来。
+
+### Slate 提醒记录
+
+![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/06-reminder-log-en-light.png)
+
+每条显示时间、种类和后续：`已重跑，通过 ✓`、`已补跑，通过 ✓`、`已修复，通过 ✓`、`已停手`、`已写交接 ✓`、`已勾选 ✓`、`已失效`、`未回应`，或 `提醒未回应（2 次）→ 已升级给你`。第二行是会话标题和 Slate 看到的事实。点一条跳到那个会话。记录保留 7 天（每个项目最多 200 条）。提醒关闭时只显示一行说明。
+
+### 待办收件箱：就地审批与回答
+
+在 **需要确认** 里点开标签，不用切换会话就能处理：
+
+| 会话 | 显示 | 按钮 |
+|---|---|---|
+| 待审批 | `待审批：<工具名>` 和命令 | **允许一次** · **拒绝** · **打开会话** |
+| 待回答 | 问题和选项 | **提交** · **跳过** · **打开会话**（需要自由输入或超过 3 个问题时：**打开会话回答**） |
+| 报错 / 未通过 | 报错信息或失败的命令 | **新建会话修复** · **打开会话** |
+| 上次运行未结束 | — | **续跑** · **打开会话** |
+| 提醒未回应 | 最新一条提醒和已提醒次数 | **打开会话** · **开新会话接手**（选了该选项时） |
+
+就地审批与回答只在 **DSH 0.2.2-rc.5** 上启用，这是实测过的版本；新的 DSH 版本要在它上面重新实测通过后，才会在后续版本里开放。其他 DSH 版本，以及在其他 DSH 进程或 `dsh headless` 里的会话，标签只提供 **打开会话**。始终由你点击；Slate 从不自己审批或回答。3 秒内没有变化时，行内提示「没有生效，请打开会话处理」。
+
+**续跑** 给中断的会话发一段固定要求：先看看做到哪一步，再把没做完的做完，做完跑相关验证。
+
+### 回来摘要
+
+![回来摘要（中文浅色）：你离开了多久，以及完成、未通过、等你处理、清单变化和提醒条数](plugin/assets/screenshots/07-away-summary-zh-light.png)
+
+所有 DSH 窗口都在后台 30 分钟以上后，你回来时项目板顶部会出现一条横幅：`你离开了 2 小时`，下面一行 `完成 3（2 个已验证）· ✕ 1 未通过 · 1 等你处理 · 清单 9 → 12 · 提醒 4 条（1 未回应）`。只显示非零的部分，只有未通过和报错用红色。横幅显示期间，提醒记录分成 **你离开后** 和 **更早** 两段。点 **知道了**（`✕`）关闭，直到下次离开再回来。可以用 **回来时显示摘要** 关掉它。
+
+## 底部栏
+
+![Status bar next to the composer in light mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/08-dock-states-light.png)
+
+![Status bar next to the composer in dark mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/09-dock-states-dark.png)
+
+输入框旁，Slate 用一句短状态说明你的其他会话：`1 报错`、`1 待审批`、`1 待回答`、`1 未通过`、`1 中断`、`1 未回应`、`2 运行` 或 `待命`。有新情况时显示完整句 8 秒（`Slate · 修复登录 测试未通过`、`Slate · 修复登录 提醒未回应`），然后收进悬停浮窗。悬停浮窗列出最近的提示、需要你的会话、运行中 / 近期完成的数量，以及 **打开面板** 和 **设置**。
+
+图标是三条轨道加一个节点，与 DSH-Mem0、DSH-Strata 同一色系：
+
+- **颜色：**待命、运行、等你处理时是前景色（黑 / 白随主题）；其他会话有报错或测试未通过时一直是红色；会话完成后冰蓝 8 秒。不用黄色。
+- **动效：**有会话在运行时，一道光沿中间的轨道扫过。出现新报错时，节点向左撞两下。出现新的待审批、待回答、中断或提醒未回应时，节点升起，之后保持空心，直到处理完。会话完成时，中轨一直伸到节点。问题清除时，三条轨道依次波动一下。系统设置为减少动效时不播放动画，颜色和空心节点照常。
+
+## 设置
+
+![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/10-settings-strength-zh-light.png)
+
+![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/11-settings-strength-en-dark.png)
+
+在 DSH 里打开 **插件 → Slate**：
+
+| 卡片 | 设置 | 取值 | 默认 |
+|---|---|---|---|
+| 提醒模型 | 提醒模型（开关） | 开 / 关 | 开 |
+| | 提醒强度 | 关闭 / 克制 / 标准 / 积极，另可自定义 | 克制 |
+| | 其他会话出问题时 | 只标在项目板 / 发给那个会话 / 开新会话接手 | 发给那个会话 |
+| 项目板 | 回来时显示摘要 | 开 / 关 | 开 |
+| | 进度清单 | 各项目手动指定的文件，可「清除」；「恢复所有清单提示」 | — |
+| 刷新 | 刷新频率 | 10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动 | 60 秒 |
+| | 近期完成保留 | 2 小时 / 24 小时 / 3 天 | 24 小时 |
+| 底部栏 | 在底部栏显示 | 开 / 关 | 开 |
+| | 底部栏显示详情 | 开 / 关 | 关 |
+| 联动 | 显示上下文用量（DSH-Strata） | 开 / 关，装了 Strata 才显示 | 开 |
+| | 显示项目背景（DSH-Mem0）/ 允许把完成的会话存入记忆 | 开 / 关，Mem0 提供相应服务时才显示 | 开 |
+| 旧版记录 | 复制为 Markdown | 有 0.1.x 记录时才显示 | — |
+
+强度条下方有一行说明，写明所选档会做什么。点 **保存** 后生效，无需重启。**恢复默认** 会再确认一次。
 
 ## 与 DSH-Strata、DSH-Mem0 联动
 
-两者都是可选的；只装 Slate 也完整可用。
+两者都是可选的，只装 Slate 也完整可用。
 
-| 已安装 | Slate 里的变化 |
+| 已安装 | Slate 多了什么 |
 |---|---|
-| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | 其他活跃会话的上下文用量达到 65%（琥珀色）、75%（红色）时显示在该行。上下文折叠出现在详情里（只显示主题，不显示摘要正文）。 |
-| [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | 项目身份使用同一套规则（vendor 的 `project-scope.js`），项目名与 Mem0 项目 chip 一致。项目背景和「存入记忆」在后续版本提供。 |
-| 都没装 | 相应部分不出现，不留空白占位。 |
+| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | 其他会话的行显示上下文用量，65% 起为琥珀色、75% 起为红色；上下文折叠作为「阶段」出现在详情里。提醒长度用 Strata 的计数器核算。Strata 刚追加了自己的提醒时，Slate 顺延一步。**接力提醒**需要 Strata 的每会话折叠线（`strataBudget` 第 2 版）；没有时这一项隐藏。 |
+| [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | 项目名与 Mem0 的项目 chip 规则相同。项目卡上的项目背景和已完成会话的 **存入记忆**，只在 Mem0 提供项目背景服务时出现。 |
+| 都没装 | 这些部分直接不出现，没有空白占位。 |
 
 ## 安装
 
 | DSH 运行方式 | 命令 |
 |---|---|
-| 桌面应用 | `dsh plugin --profile desktop add @lightcheng/dsh-slate` |
+| 桌面版 | `dsh plugin --profile desktop add @lightcheng/dsh-slate` |
 | `dsh web` | `dsh plugin --profile web add @lightcheng/dsh-slate` |
 
-试用本地构建时请安装 tarball：
+试用本地构建时，安装打包好的 tarball：
 
 ```sh
 cd plugin
@@ -69,64 +192,48 @@ npm pack
 dsh plugin --profile web add ./lightcheng-dsh-slate-0.2.0.tgz
 ```
 
-用 `link:` 安装时，设置页的 schema 加载不到（可选 peer `@deepseek-ai/schemastery` 无法从链接目录解析），设置会退回默认值。请用 tarball 或 npm 包。
+用 `link:` 方式安装时，设置页读不到配置 schema（可选依赖 `@deepseek-ai/schemastery` 无法从链接目录解析），设置会回退为默认值。请用 tarball 或 npm 包。
 
-`dsh` 不在 `PATH` 里时：macOS 用 `"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"`，Windows 用 `"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"`。需要 DSH `0.2.2-rc.5` 及以上。安装后重启 DSH。在反向代理的子路径（如 `/dsh/`）下运行时，启动 `dsh web` 要带 `--trusted-host <代理主机:端口>`。
+`dsh` 不在 `PATH` 里时：macOS 用 `"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"`，Windows 用 `"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"`。在 DSH `0.2.2-rc.5` 上开发和测试。安装后重启 DSH。在反向代理的子路径（如 `/dsh/`）下使用时，用 `--trusted-host <代理主机:端口>` 启动 `dsh web`。
 
-**看不到 Tab？**确认装进了你在用的 Profile（桌面应用是 `desktop`，`dsh web` 是 `web`），`~/.dsh/profiles/<profile>/package.json` 里有 `@lightcheng/dsh-slate`，然后重启 DSH 并展开右侧栏。
-
-## 设置
-
-在 DSH 的「插件 → Slate」：
-
-| 设置 | 取值 | 默认 |
-|---|---|---|
-| 刷新频率 | 10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动 | 60 秒 |
-| 近期完成保留 | 2 小时 / 24 小时 / 3 天 | 24 小时 |
-| 在底部栏显示 | 开 / 关 | 开 |
-| 底部栏显示详情 | 开 / 关 | 关 |
-| 显示上下文用量（DSH-Strata） | 开 / 关，装了 Strata 才出现 | 开 |
-
-点「保存」后生效，无需重启。「恢复默认」会再确认一次。
+**看不到 Tab？** 确认装进了你实际运行的 profile（桌面版是 `desktop`，`dsh web` 是 `web`），该 profile 的 `package.json` 里有 `@lightcheng/dsh-slate`，然后重启 DSH 并打开右侧栏。
 
 ## 从 0.1.x 升级
 
-0.2.0 移除了 `project_progress_*` 工具、系统提示词段和任务看板。Slate 第一次见到某个项目时，会把你在 0.1.x 手填的目标和验收标准复制到新的状态里（标记为来自旧版）。`$DSH_HOME/storages/dsh-slate/projects/` 下的旧文件不会被改动，在「插件 → Slate → 旧版记录」里可以把任意一份复制为 Markdown（不含本机路径）。
+0.1.x 让模型汇报进度，0.2.0 不再这样做：Slate 从 DSH 一侧观察会话，项目板上原来的目标由你项目文件里的进度清单取代。你手填的目标和验收标准会只读保留，**插件 → Slate → 旧版记录** 可以把它们和旧的任务记录一起复制为 Markdown，不含本机路径。旧文件不会被改动。
 
 ## 工作原理
 
 ```text
-DSH 宿主（本进程）                            其他进程 / 更早的会话
-  session/event（审批、轮次、工具）             会话列表 · projcache · 会话日志（zstd）
-            │ 实时，< 1 秒                                  │ 每 60 秒核对（仅前台窗口）
+本 DSH 进程                                    其他进程 / 以前的会话
+  会话事件（审批、轮次、验证）                    会话列表 · 会话缓存 · 会话日志
+            │ 实时，< 1 秒                                  │ 每 60 秒核对（只在有窗口可见时）
             └──────────────┬────────────────────────────────┘
                            ▼
-              会话索引 → 状态机 → 项目身份（与 Mem0 同一规则）
-                           │
-                           ▼
-              快照（≤ 64 KiB，不含路径）── SSE api/dsh-slate/events ─┐
-              RPC api/dsh-slate/rpc（目标、详情、输出、修复、派发）──┤
-                                                                     ▼
-                                「项目」Tab · 底部栏 · 设置页（每个窗口一条连接）
+          会话 → 状态 → 项目（与 Mem0 同一规则）→ 进度清单（只读）
+                           │                                  │
+                           ▼                                  ▼
+          项目板、底部栏、设置页                      提醒判定 → 一条短提醒
+          （每个窗口一条连接，不含路径）               追加到会话，或只标在项目板
 ```
 
-状态存放在 `$DSH_HOME/storages/dsh-slate/v3/`（按项目保存的目标、项目名索引和会话缓存）。RPC 与 SSE 走 DSH 已鉴权的 `/api` 路由，未认证请求返回 401。
+状态保存在 `$DSH_HOME/storages/dsh-slate/v3/`（各项目的清单设置、提醒记录与待发队列、项目名索引和会话缓存）。项目板和底部栏经 DSH 已登录的 `/api` 路由通信。
 
 ## 开发
 
 ```sh
 cd plugin
 npm run build            # src/ → lib/client.js
-npm run verify           # 构建、i18n 键集一致、门禁 X1–X15（静态部分）、单元测试
-npm run test:ui-stress   # 真实 DSH web 上的无头 Chromium：360/420/600 px × 中/英 × 浅/深
-node scripts/dock-ui-test.mjs   # 临时 DSH 上的底部栏与设置页
-node scripts/e2e-020.mjs        # 临时 DSH_HOME 上的实机验收（会调用模型）
-node scripts/trio-020.mjs       # 与 DSH-Strata、DSH-Mem0 的联合测试（会调用模型）
+npm run verify           # 构建、i18n 键一致性、静态门禁、单元测试
+npm run test:ui-stress   # 在真实 DSH web 上跑无头 Chromium：360/420/600 px × 中/英 × 浅/深
+node scripts/dock-ui-test.mjs   # 在临时 DSH 上测底部栏和设置页
+node scripts/e2e-020.mjs        # 在临时 DSH_HOME 上做实机验收（会调用模型）
+node scripts/trio-020.mjs       # 与 DSH-Strata、DSH-Mem0 联合测试（会调用模型）
 npm pack --dry-run
 ```
 
-浏览器脚本需要 Playwright：在 `plugin/` 里安装，或用 `PLAYWRIGHT_ENTRY` 指向 `playwright/index.mjs`。实机脚本在 `.test-runtime/` 下新建临时 `DSH_HOME`、`HOME` 和 Profile，绑定 `127.0.0.1` 随机端口，结束后全部删除，不碰 `~/.dsh`。最新结果见 [TESTING.md](TESTING.md)，需求见 [SPEC.md](SPEC.md)，发版见 [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md)。
+浏览器脚本需要 Playwright：装在 `plugin/` 下，或把 `PLAYWRIGHT_ENTRY` 指向某个 `playwright/index.mjs`。实机脚本会在 `.test-runtime/` 下创建临时 `DSH_HOME`、`HOME` 和 profile，绑定 `127.0.0.1` 的随机端口，结束后全部删除，不会碰你自己的 DSH profile。最新测试结果见 [TESTING.md](TESTING.md)，需求见 [SPEC.md](SPEC.md)，发布见 [RELEASE.md](RELEASE.md) 和 [MARKETPLACE.md](MARKETPLACE.md)。
 
-## 许可证
+## 许可
 
 [MIT](LICENSE)

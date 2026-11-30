@@ -235,13 +235,14 @@ export function responseText(code, lang = 'en', n = 0) {
  * `form: 'notice'`, with the one-line summary the conversation shows as a folded row.
  * Built in plain JS and frozen; the id lets Slate recognise delivery later.
  */
-export function buildNotice({ id, kind, text, lang = 'en' }) {
+export function buildNotice({ id, kind, text, lang = 'en', summary }) {
   const L = lang === 'zh' ? 'zh' : 'en';
+  const folded = typeof summary === 'string' && summary ? summary : `Slate · ${KIND_NAMES[L][kind] || kind}`;
   const msg = {
     id: typeof id === 'string' && id ? id : randomUUID(),
     role: 'user',
     content: [{ type: 'text', text: String(text) }],
-    source: { kind: NOTICE_SOURCE_KIND, form: NOTICE_FORM, summary: `Slate · ${KIND_NAMES[L][kind] || kind}` },
+    source: { kind: NOTICE_SOURCE_KIND, form: NOTICE_FORM, summary: folded },
   };
   Object.freeze(msg.content[0]);
   Object.freeze(msg.content);

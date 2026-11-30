@@ -9,29 +9,51 @@
   </picture>
 </p>
 
-DeepSeek Harness（DSH）的会话状态面板，按项目归并：哪些会话需要你、哪些在运行、哪些刚完成。界面在右侧栏「项目」Tab，以及输入框旁的一行灰字。
+按项目查看 DeepSeek Harness（DSH）各会话的工作状态：哪些会话需要你、哪些在运行、哪些刚完成，以及项目的进度清单做到了哪一项。正在工作的会话出现 Slate 看得到的问题时，Slate 会给那个会话留一条短提醒。界面在右侧栏「项目」Tab、输入框旁的一行短句，以及设置页。
 
-Slate 不调用模型。它不注册工具，不往系统提示词或对话里加任何内容，只读取宿主事件和本机的会话记录。
+## Token：没有问题时 0 Token，有问题时一条短提醒
 
-## 显示什么
+- **没有问题，什么都不加。** 不注册工具，不加系统提示段，不往 runtime context 放东西，Slate 自己也从不调用模型。监控本身 0 Token。
+- **有问题，只追加一条短提醒**到那个会话末尾：约 120 token 以内，开头写明「【Slate 自动提醒，不是用户发的】」，只说事实，加一句可选建议。已缓存的提示词前缀不变；每一步最多一条插件提醒。
+- **有上限：** 同一问题最多提醒 2 次（「积极」档 3 次），之后转到项目板的「需要确认」并标上 `↑`。
+- **不动手：** Slate 从不改文件、不调工具、不替你审批、不替模型勾清单。所有会开一轮的操作都要你点了才发生。
 
-- **当前项目：**你设定的目标与验收标准（按项目保存，可就地编辑）、需要你处理的会话，以及本项目的其他会话（运行中、近期完成、空闲）。
-- **全部：**所有项目的会话，分成「需介入」「运行中」「近期完成」三组。
-- **每个会话两行：**标题，以及眼下最要紧的一句：待审批的命令、待回答的问题、报错、未通过的检查（`exit 1 · npm test`）、当前待办、上下文折叠或最近进展。
-- **详情：**最近的检查记录和完整输出（可复制，最多 64 KiB，密钥已遮盖）、改动文件、待办和折叠。测试未通过的会话可以「新建会话修复」；空闲或已完成的会话可以「发给这个会话…」。
-- **底部栏：**一句短状态，例如 `1 待审批`、`2 运行中`。新提示停留 8 秒后收进悬停浮窗的「最近」列表；你看着的时候有会话完成，图标会闪一下冰蓝。
+## 提醒强度
 
-所有工作区的会话都在其中，包括其他 DSH 进程和 `dsh headless` 跑的会话。同一仓库的多个 worktree 算一个项目，命名方式与 DSH-Mem0 的项目 chip 相同。在用户主目录或 DSH 默认工作区里的会话归入「未归属项目」。
+| 档 | 提醒哪些 |
+|---|---|
+| **关闭** | 不提醒，问题只在项目板显示 |
+| **克制**（默认） | 验证过期、验证缺口、原地打转、冲突预警；排队送达，不唤醒空闲会话 |
+| **标准** | 克制的全部，加回归哨兵、接力提醒；运行中的会话即时提醒 |
+| **积极** | 标准的全部，加清单对账；报告完成前缺少验证时本轮至少多跑一步；可在限额内唤醒空闲会话；同一问题最多 3 次 |
 
-## 如何保持最新
+「自定义」可逐项开关每种提醒。接力提醒需要支持折叠线的 DSH-Strata 版本（`strataBudget` v2 `lines()`），没有时整项隐藏。
 
-- 本 DSH 进程内会话的审批、提问、报错和轮次结束，1 秒内更新。
-- 全部会话默认每 60 秒核对一次（可选 10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动），只在有 DSH 窗口处于前台时进行。刷新按钮会立即核对。
-- 不会向模型发送任何内容，也没有打开它的开关。
+**怎么关闭提醒：** 在 **插件 → Slate** 把「提醒强度」设为 **关闭**；或关掉「提醒模型」开关（所选的档会保留）；或用 `DSH_SLATE_REMINDERS=off` 启动 DSH（覆盖设置页）。无论哪种，项目板照常显示各会话的状态。
+
+## 能看到什么
+
+- **当前项目：** 离开 30 分钟以上回来时的回来摘要；项目卡和进度清单（只读，只认复选框，取你指定的文件，或项目根目录 / `docs/` 下的 `MAINTENANCE.md`、`PROGRESS.md`、`SPEC.md`），未勾条目可「派发新会话」；「需要确认」标签，点开是完整的会话行，可「允许一次」/「拒绝」、作答、「新建会话修复」、「续跑」或「打开会话」（就地审批与回答在 DSH `0.2.2-rc.5` 上开启，其他情况只给「打开会话」）；运行中；Slate 提醒记录；近期完成。
+- **全部：** 所有项目的会话，分成「需介入」「运行中」「近期完成」。
+- **底部栏：** 一行短句，例如 `1 待审批`、`2 运行`；报错或测试未通过时图标变红，会话完成后 8 秒为冰蓝，有会话运行时轻微动起来（开启「减少动态效果」时不动）。
+
+![当前项目监控台，中文浅色](assets/screenshots/01-board-zh-light.png)
+
+![当前项目监控台，英文深色](assets/screenshots/04-board-en-dark.png)
+
+![Slate 提醒记录：不同回应和一条已升级给你的提醒](assets/screenshots/06-reminder-log-en-light.png)
+
+![回来摘要横幅](assets/screenshots/07-away-summary-zh-light.png)
+
+![底部栏图标各状态，浅色](assets/screenshots/08-dock-states-light.png)
+
+![设置页的 4 档提醒强度条，中文浅色](assets/screenshots/10-settings-strength-zh-light.png)
+
+更多截图（中英文、浅深色、清单的三种提示）见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图数据来自测试夹具。
 
 ## 与 DSH-Strata、DSH-Mem0 联动
 
-两者都是可选的。装了 [DSH-Strata](https://github.com/light-cheng/dsh-strata) 时，其他活跃会话的上下文用量达到 65%（琥珀色）和 75%（红色）会显示在该行，上下文折叠会出现在详情里。项目名与 [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) 的规则一致。缺任何一个时，相应部分直接不出现。
+两者都是可选的。装了 [DSH-Strata](https://github.com/light-cheng/dsh-strata) 时，其他活跃会话的行上显示上下文用量（65% 起琥珀色，75% 起红色）；Strata 在同一步有提示时，Slate 的提醒顺延到下一步。项目名与 [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) 用同一规则。缺任何一个时，对应部分完全不出现。
 
 ## 安装
 
@@ -40,16 +62,16 @@ Slate 不调用模型。它不注册工具，不往系统提示词或对话里�
 | 桌面应用 | `dsh plugin --profile desktop add @lightcheng/dsh-slate` |
 | `dsh web` | `dsh plugin --profile web add @lightcheng/dsh-slate` |
 
-试用本地构建时请安装 tarball（在 `plugin/` 里执行 `npm pack`，再 `dsh plugin --profile <名字> add ./lightcheng-dsh-slate-<版本>.tgz`）。用 `link:` 安装时设置页的 schema 加载不到，设置会退回默认值。
+试用本地构建时安装 tarball（在 `plugin/` 里 `npm pack`，再 `dsh plugin --profile <名称> add ./lightcheng-dsh-slate-<版本>.tgz`）。`link:` 方式安装时设置页加载不到 schema，设置会回退为默认值。
 
-`dsh` 不在 `PATH` 里时：macOS 用 `"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"`，Windows 用 `"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"`。需要 DSH `0.2.2-rc.5` 及以上。安装后重启 DSH。
+如果 `dsh` 不在 `PATH` 中：macOS 为 `"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"`，Windows 为 `"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"`。需要 DSH `0.2.2-rc.5` 或更高版本，安装后重启 DSH。
 
 ## 设置
 
-在 DSH 的「插件 → Slate」：刷新频率、已完成会话在「近期完成」里保留多久、底部栏及其详情、Strata 上下文用量显示。点「保存」后生效，无需重启。
+在 DSH 的 **插件 → Slate**：「提醒模型」（开关、提醒强度、自定义、其他会话出问题时）、「项目板」（回来摘要、手动指定的清单文件、恢复清单提示）、「刷新」、「底部栏」、「联动」和「旧版记录」。点「保存」后生效，不用重启。
 
 ## 从 0.1.x 升级
 
-0.2.0 移除了 `project_progress_*` 工具和任务看板。你手填的目标和验收标准会按项目迁移一次。`storages/dsh-slate/projects/` 下的旧文件原样保留，在「插件 → Slate → 旧版记录」里可以把任意一份复制为 Markdown。
+0.2.0 不再有汇报进度的工具、任务看板和可编辑的项目目标，进度清单取代了目标。你原来填的目标和验收标准作为只读记录保留，`storages/dsh-slate/projects/` 下的旧文件不会被改动，**插件 → Slate →「旧版记录」**可以把它们复制为 Markdown。
 
 源码、问题反馈与更新说明：<https://github.com/light-cheng/DSH-Slate> · [MIT](https://github.com/light-cheng/DSH-Slate/blob/main/LICENSE)

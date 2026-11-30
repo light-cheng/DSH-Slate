@@ -19,10 +19,15 @@ test('X2: steer( and send(…next-turn) are caught anywhere, even in deliver.js'
 });
 
 test('X2: inbox calls and step hooks outside deliver.js are caught; inside it they are allowed', () => {
-  for (const text of ['agent.followup(n)', 'agent.inject(notice)', 'return { additionalContexts: [n] }', "ctx.on('agent/pre-step', f, true)", "ctx.on('tools/post-execute', f)", "ctx.on('agent/turn-stopping', f)"]) {
+  for (const text of ['agent.followup(n)', 'agent.inject(notice)', "ctx.on('agent/pre-step', f, true)", "ctx.on('tools/post-execute', f)", "ctx.on('agent/turn-stopping', f)"]) {
     assert.ok(probe(text).length > 0, `caught: ${text}`);
     assert.deepEqual(probe(text, DELIVER_FILE), [], `allowed in deliver.js: ${text}`);
   }
+});
+
+test('X2 (2026-11-30, SPEC §2.4.1): additionalContexts is caught everywhere, deliver.js included', () => {
+  assert.ok(probe('return { additionalContexts: [n] }').length > 0);
+  assert.ok(probe('return { additionalContexts: [n] }', DELIVER_FILE).length > 0);
 });
 
 test('X2: cordis dependency and slot injection are not inbox calls', () => {

@@ -614,11 +614,144 @@ async function auditView(page, label, { view, currentId }) {
   return r;
 }
 
+
+/* ------------------------------------------------------------------ README showcase (--readme-shots) */
+
+/**
+ * A small, plain project for the README screenshots: one web shop, a 14-item checklist, sessions
+ * in every board section and a reminder log with the different outcomes. Titles follow the
+ * page language. Fixture data only; no real paths or names.
+ */
+function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision = 1 }) {
+  const t = (zh, en) => (locale === 'zh' ? zh : en);
+  const iso = (agoMs) => new Date(now - agoMs).toISOString();
+  const MIN = 60_000;
+  const HOUR = 3_600_000;
+  const pid = 'p5c0e7a91b2d34f60';
+  const texts = [
+    ['搭建项目', 'Set up the project'], ['登录页', 'Login page'], ['商品列表', 'Product list'], ['商品详情页', 'Product detail page'],
+    ['购物车', 'Cart'], ['含税合计', 'Cart totals with tax'], ['结算表单', 'Checkout form'], ['订单历史', 'Order history'],
+    ['订单历史分页', 'Order history pagination'], ['优惠码', 'Coupon codes'], ['搜索', 'Search'], ['邮件回执', 'Email receipts'],
+    ['管理后台', 'Admin dashboard'], ['发布 1.0', 'Release 1.0'],
+  ];
+  const items = texts.map(([zh, en], i) => ({ index: i + 1, text: t(zh, en), done: i < 9, dispatched: i === 10 }));
+  const checklist = ckField(items);
+  const entry = (sessionId, agoMin, kind, delivery, responseCode, summary, extra = {}) => ({
+    at: iso(agoMin * MIN), sessionId, causeId: `c${sessionId}${kind}`.padEnd(17, '0').slice(0, 17), kind, delivery, attempt: 1, summary,
+    response: responseCode ? (responseCode === 'escalated' ? 'escalated' : responseCode === 'none' ? 'none' : 'ok') : 'pending',
+    responseCode: responseCode || undefined, responseText: '', ...extra,
+  });
+  const log = [
+    entry(currentId, 3, 'stale', 'delivered', 'rerun-pass', t('改了 src/cart.js，之前 npm test 的 24/24 PASS 已过期', 'Changed src/cart.js after npm test passed (24/24)')),
+    entry('ses_fail', 9, 'gap', 'delivered', 'escalated', t('改了 src/totals.js 后没有跑验证', 'Changed src/totals.js and ran no check afterwards'), { attempt: 2 }),
+    entry('ses_search', 14, 'conflict', 'sent', null, t('src/search.js 4 分钟前被「添加优惠码」改过', 'src/search.js was changed by "Add coupon codes" 4 minutes ago')),
+    entry('ses_date', 38, 'loop', 'delivered', 'stopped', t('npm test -- dates 换了 3 种参数仍失败', 'npm test -- dates failed 3 times with different arguments')),
+    entry('ses_hist', 72, 'gap', 'delivered', 'check-pass', t('改了 src/history.js 后没有跑验证', 'Changed src/history.js and ran no check afterwards')),
+    entry('ses_hist', 130, 'regress', 'delivered', 'fixed', t('npm test 在「升级依赖」里通过过，这里失败', 'npm test passed in "Bump dependencies", fails here')),
+    entry('ses_deps', 190, 'stale', 'delivered', 'none', t('改了 package.json，之前 npm run build 的结果已过期', 'Changed package.json after npm run build passed')),
+  ];
+  const latest = (sid) => log.find((e) => e.sessionId === sid) || null;
+  const sessions = [];
+  const add = (id, state, agoMs, title, line2, extra = {}) => sessions.push({
+    id, projectId: pid, title, branch: extra.branch ?? null, state, stateAt: iso(agoMs), lastActivityAt: iso(agoMs), live: true, line2,
+    doneAt: state === 'done' ? iso(agoMs) : null, milestoneSaved: false, escalated: false, verified: state === 'done', takenOverBy: null,
+    reminder: latest(id), ...extra,
+  });
+  add(currentId, 'running', 20_000, t('添加优惠码', 'Add coupon codes'), { kind: 'todo', text: t('todo 2/4 · 结算时校验优惠码', 'todo 2/4 · Validate the code at checkout') }, { branch: 'feat/coupons', ratio: 0.42 });
+  add('ses_appr', 'approval', 2 * MIN, t('修复登录跳转', 'Fix login redirect'), { kind: 'approval', text: 'git push origin fix/login-redirect' });
+  add('ses_fail', 'failing', 6 * MIN, t('重构购物车合计', 'Refactor cart totals'), { kind: 'failing', text: 'exit 1 · npm test' }, { escalated: true, escalatedAt: iso(5 * MIN) });
+  add('ses_q', 'question', 11 * MIN, t('选一个图表库', 'Pick a chart library'), { kind: 'question', text: t('用 Chart.js 还是 ECharts？', 'Chart.js or ECharts?') });
+  add('ses_search', 'running', 40_000, t('加快搜索', 'Speed up search'), { kind: 'progress', text: t('给商品名加索引，再对比查询耗时。', 'Adding an index on product names, then comparing query times.') }, { ratio: 0.71 });
+  add('ses_readme', 'running', 90_000, t('更新 README', 'Update README'), { kind: 'todo', text: t('todo 1/3 · 补安装说明', 'todo 1/3 · Install section') });
+  add('ses_hist', 'done', 45 * MIN, t('订单历史分页', 'Order history pagination'), { kind: 'evidence', text: '42/42 PASS · npm test' });
+  add('ses_date', 'done', 70 * MIN, t('修正日期格式', 'Fix date format'), { kind: 'evidence', text: '18/18 PASS · npm test -- dates' });
+  add('ses_deps', 'done', 3 * HOUR, t('升级依赖', 'Bump dependencies'), { kind: 'evidence', text: 'npm run build' }, { verified: false });
+  add('ses_idle', 'idle', 5 * HOUR, t('看看日志', 'Look at the logs'), { kind: 'none', text: '' });
+  for (const sx of sessions) if (typeof sx.ratio === 'number') sx.ratioAt = iso(2 * MIN);
+  const counts = { attention: 0, running: 0, done: 0 };
+  for (const sx of sessions) {
+    if (['error', 'approval', 'question', 'failing', 'interrupted'].includes(sx.state) || sx.escalated) counts.attention++;
+    else if (sx.state === 'running') counts.running++;
+    else if (sx.state === 'done') counts.done++;
+  }
+  return {
+    v: 3,
+    revision,
+    reconciledAt: iso(40_000),
+    eventAt: iso(5_000),
+    settings: {
+      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true,
+      remind: { enabled: true, level: 'standard', custom: false, envOverride: null, types: { stale: true, gap: true, loop: true, conflict: true, regress: true, relay: false, recon: false }, loopThreshold: 3, maxRepeats: 2 },
+      otherSessionAction: 'send',
+      awaySummary: true,
+    },
+    capabilities: { strata: true, strataLines: false, mem0Context: true, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
+    projects: [{
+      projectId: pid, name: 'shop-web', kind: 'git', revision: 3,
+      background: { text: t('网店前端：商品、购物车与结算。', 'Web shop front end: products, cart and checkout.'), items: 3 },
+      counts, branch: 'main', sessionCount: sessions.length, checklist, reminderLog: log,
+    }],
+    sessions,
+  };
+}
+
+/** The README screenshots (SPEC FR-22) for one locale × theme. Hints are cropped one by one and stacked later. */
+async function readmeShots({ page, root, push, settle, setWidth, setView, locale, theme, currentId, dir, revision }) {
+  const combo = `${locale}-${theme}`;
+  const snap = () => buildShowcaseSnapshot({ currentId, locale, revision: ++revision.n });
+  const panel = page.locator('.slate-root').first();
+  await setWidth(420);
+  await setView('current');
+  await push(snap());
+  await settle();
+  await page.waitForTimeout(400);
+  const boardName = { 'zh-light': '01-board-zh-light.png', 'zh-dark': '02-board-zh-dark.png', 'en-light': '03-board-en-light.png', 'en-dark': '04-board-en-dark.png' }[combo];
+  await panel.screenshot({ path: join(dir, boardName) });
+  if (combo === 'en-light') {
+    await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, '06-reminder-log-en-light.png') });
+  }
+  if (combo === 'zh-light') {
+    const hints = [
+      { status: 'nofile', file: null, section: null, manual: false, hint: 'nofile' },
+      { status: 'nobox', file: 'SPEC.md', section: null, manual: false, hint: 'nobox' },
+      { status: 'nosection', file: 'PROGRESS.md', section: '里程碑', manual: true, hint: 'nosection' },
+    ];
+    for (const [i, hnt] of hints.entries()) {
+      const sx = snap();
+      sx.projects[0].checklist = { done: 0, total: 0, next: null, window: [], truncated: false, ...hnt };
+      sx.projects[0].revision += i + 1;
+      await push(sx);
+      await settle();
+      const card = root.locator('[data-section="project"]');
+      await card.locator(`[data-hint="${hnt.hint}"]`).waitFor({ state: 'visible', timeout: 3000 });
+      await card.screenshot({ path: join(dir, `hint-${i + 1}-${hnt.hint}.png`) });
+    }
+    // Come-back summary: away 2 h, checklist 7 → 9 while away.
+    const sx = snap();
+    await push(sx);
+    const nowMs = Date.now();
+    await page.evaluate((st) => {
+      localStorage.setItem('dsh-slate:away', JSON.stringify(st));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'dsh-slate:away' }));
+    }, { v: 1, windows: {}, last: { since: nowMs - 2 * 3_600_000 - 60_000, until: nowMs - 60_000, checklist: { [sx.projects[0].projectId]: 7 }, dismissed: false } });
+    await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
+    await settle();
+    const a = await root.locator('.sl-away').boundingBox();
+    const c = await root.locator('[data-section="project"]').boundingBox();
+    const p = await panel.boundingBox();
+    await page.screenshot({ path: join(dir, '07-away-summary-zh-light.png'), clip: { x: p.x, y: a.y - 8, width: p.width, height: c.y + c.height - a.y + 16 } });
+    await page.evaluate(() => localStorage.removeItem('dsh-slate:away'));
+  }
+}
+
 /* ------------------------------------------------------------------ main */
 
 async function main() {
   const keepShotsArg = process.argv.find((a) => a.startsWith('--keep-screenshots='));
   const keepShotsDir = keepShotsArg ? resolve(keepShotsArg.split('=')[1]) : '';
+  // --readme-shots=<dir>: only take the README screenshots from the showcase fixture (no matrix).
+  const readmeArg = process.argv.find((a) => a.startsWith('--readme-shots='));
+  const readmeDir = readmeArg ? resolve(readmeArg.split('=')[1]) : '';
   const preSnapshot = snapshotExistingDsh();
   const tmpBase = join(REPO_ROOT, '.tmp');
   await mkdir(tmpBase, { recursive: true });
@@ -654,7 +787,7 @@ async function main() {
       for (const locale of ['zh', 'en']) {
         const combo = `${locale}-${theme}`;
         console.log(`[ui-stress] ${combo}`);
-        const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, colorScheme: theme, permissions: ['clipboard-read', 'clipboard-write'] });
+        const context = await browser.newContext({ viewport: { width: 1600, height: readmeDir ? 1180 : 1000 }, deviceScaleFactor: readmeDir ? 2 : 1, colorScheme: theme, permissions: ['clipboard-read', 'clipboard-write'] });
         const page = await context.newPage();
         page.on('pageerror', (err) => errors.push(`[${combo}] pageerror ${err}`));
         page.on('crash', () => console.error(`[${combo}] page crashed`));
@@ -738,6 +871,13 @@ async function main() {
         await settle();
         await push(base());
         await root.locator('.sl-row').first().waitFor({ state: 'visible', timeout: 10000 });
+        if (readmeDir) {
+          await mkdir(readmeDir, { recursive: true });
+          await readmeShots({ page, root, push, settle, setWidth, setView, locale, theme, currentId, dir: readmeDir, revision: { n: revision + 100 } });
+          pass(`${combo}: README screenshots (showcase fixture)`);
+          await context.close();
+          continue;
+        }
 
         // ---- matrix: widths × views
         for (const width of [360, 420, 600]) {
@@ -1245,6 +1385,23 @@ async function main() {
         await apInbox.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await apInbox.getAttribute('data-inbox-mode'), 'jump', 'nothing answerable in this Client: jump only');
         assert.deepEqual(await apInbox.locator('.sl-ib-actions button').allTextContents(), [t('打开会话', 'Open session')]);
+        // REVIEW_SHOTS_DIR (optional): an approval while the host version is not in
+        // INBOX_VERIFIED_HOSTS → "Open session" only (zh light).
+        if (process.env.REVIEW_SHOTS_DIR && combo === 'zh-light') {
+          const rv = structuredClone(ibSnap);
+          rv.capabilities.hostVersion = '0.2.3';
+          await push(rv);
+          await page.waitForTimeout(300);
+          const rvInbox = root.locator('.sl-inbox[data-inbox-for="ses_appr0"]');
+          if (!(await rvInbox.isVisible())) await chip('ses_appr0').click();
+          await rvInbox.waitFor({ state: 'visible', timeout: 3000 });
+          assert.deepEqual(await rvInbox.locator('.sl-ib-actions button').allTextContents(), ['打开会话'], 'unverified host version: jump only');
+          await mkdir(process.env.REVIEW_SHOTS_DIR, { recursive: true });
+          await panel.screenshot({ path: join(process.env.REVIEW_SHOTS_DIR, 'review-3-inbox-unverified-host-zh-light.png') });
+          await push(ibSnap);
+          await page.waitForTimeout(300);
+          if (!(await apInbox.isVisible())) await chip('ses_appr0').click();
+        }
         await chip('ses_int0').click();
         const intInbox = root.locator('.sl-inbox[data-inbox-for="ses_int0"]');
         await intInbox.waitFor({ state: 'visible', timeout: 3000 });
@@ -1277,6 +1434,15 @@ async function main() {
         await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
         if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
         assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0);
+        // Confirmed (user 2026-11-30): with "spawn" but the session not in this DSH window → no take-over button.
+        const elsewhereSnap = structuredClone(ibSnap);
+        elsewhereSnap.revision = ++revision;
+        elsewhereSnap.sessions.find((x) => x.id === 'ses_fail0').live = false;
+        await push(elsewhereSnap);
+        await settle();
+        if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
+        await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0, 'not in this window: no take-over');
         await chip('ses_fail0').click();
         pass(`${combo}: inbox — jump-only approval, Resume on interrupted, take over only with the spawn setting and only on click`);
 

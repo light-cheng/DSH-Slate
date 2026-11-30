@@ -250,7 +250,7 @@
 | 钩子 | 注册方式 | 用途 |
 |---|---|---|
 | `agent/pre-step` | `ctx.on('agent/pre-step', async (p, next) => …, true)`（第三个参数 `true` = prepend，最外层先执行） | 先 `await next()` 拿到其他插件的决定；本步已有其他插件的 `notice`（特征 `source.kind === 'strata' && form === 'notice'`）时，Slate 本步不发，改用 `inject()` 顺延到下一步；否则在 `messages` 末尾追加 Slate 的提醒（标准档及以上，或领取已排队的提醒）。P21、P26 |
-| `tools/post-execute` | `ctx.on('tools/post-execute', async (exec, res, next) => ({ ...(await next()), additionalContexts: [notice] }))` | 与刚返回的工具结果直接相关的即时提醒（原地打转、回归哨兵），在下一步送达。标准档及以上。同时读 `write` / `edit` 结果里的规范化绝对 `path`（转成项目相对路径后才存）。P21、P25 |
+| `tools/post-execute` | `ctx.on('tools/post-execute', async (exec, res, next) => await next())`，原样返回 | **只记账，不投递（已确认（用户 2026-11-30））**：读 `write` / `edit` 结果里的规范化绝对 `path`（转成项目相对路径后才存）。工具结果引出的提醒（原地打转、回归哨兵等）只进待发队列、记为「下一步送」，由下一步的 `agent/pre-step` 追加，走 §2.11.2 第 9 条的避让，所以「每步最多一条插件提醒」对所有种类都成立；送达时机与原来的 `additionalContexts` 相同（都是下一步）。不使用 `additionalContexts`（门禁 X2）。P21、P25 |
 | `agent/turn-stopping` | `ctx.on('agent/turn-stopping', ({ agent }) => agent.inject(notice))` | **轮末闸门**，只用于「报告完成前缺少验证」（验证缺口），只在积极档。会让本轮至少多跑一步（探针：模型多做了 5 步） |
 | `agent/created` | `ctx.on('agent/created', …)` | 会话被恢复时，把 Slate 持久待发队列里属于它的提醒重新 `inject()`（宿主关停时排队的 inject 会丢，P23） |
 
@@ -603,7 +603,7 @@ ${DSH_HOME}/storages/dsh-slate/
 |---|---|---|---|---|---|
 | 关闭 | 无 | 不判定、不提醒、不写提醒记录；项目板照常显示会话状态与验证记录 | — | — | 否 |
 | **克制（默认）** | 验证过期、验证缺口、原地打转、冲突预警 | 只用排队的 `ctx.agents.get(id).inject()`：运行中的会话随下一步送到，空闲会话随下一轮送到。**从不唤醒空闲会话** | 3 次 | 2 次 | 否 |
-| 标准 | 克制的全部 + 回归哨兵、接力提醒 | 克制的全部 + 运行中会话的即时提醒：`agent/pre-step` 直接追加、`tools/post-execute` 的 `additionalContexts` | 3 次 | 2 次 | 否 |
+| 标准 | 克制的全部 + 回归哨兵、接力提醒 | 克制的全部 + 运行中会话的即时提醒：由下一步的 `agent/pre-step` 直接追加（工具结果引出的提醒也在下一步这样送，不用 `additionalContexts`；**已确认（用户 2026-11-30）**） | 3 次 | 2 次 | 否 |
 | 积极 | 标准的全部 + 清单对账 | 标准的全部 + 轮末闸门（`agent/turn-stopping`，**只用于「报告完成前缺少验证」**，会让本轮至少多跑一步）+ 唤醒空闲会话（`followup`，有预算，§2.11.4） | 2 次 | 3 次 | 是（有预算） |
 
 - **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题最多提醒」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
@@ -721,6 +721,8 @@ ${DSH_HOME}/storages/dsh-slate/
   1. 标题行：`你离开了 {时长}`（`N 分钟` / `N 小时` / `N 天`）；
   2. 汇总行：`完成 {n}（{k} 个已验证）` · `✕ {m} 未通过` / `! {e} 报错`（只有这两项用红色）· `{w} 等你处理` · `清单 {a} → {b}` · `提醒 {r} 条（{u} 未回应）`。
   - 「已验证」= 会话完成时最后一条证据为 `passed`，且之后没有代码改动。
+  - **已确认（用户 2026-11-30）**：「等你处理」算的是**当前**所有需要你的会话（`approval` / `question` / `interrupted` / 提醒未回应），不限离开期间才进入这些状态的。
+  - **已确认（用户 2026-11-30）**：离开期间完成、之后又被升级（提醒未回应）的会话，只算进「完成」，不再算进「等你处理」。
   - `当前项目` 视图只算本项目；`全部` 视图算全部项目，不显示清单。
 - 全部由 Client 从快照计算（`doneAt`、`stateAt`、提醒记录的 `at`、清单计数），不新增 RPC。
 - 右上角 `✕`（`aria-label`「知道了」）关闭，直到下次离开再回来。这是收起横幅，不是对会话「标为已看」，不受 X9 限制。
@@ -998,10 +1000,11 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 | `question` / 方案审阅 | 每个问题的标题与选项（单选为按钮组，多选为勾选框） | `提交` · `跳过` · `打开会话`。问题带自由输入、或超过 3 个问题时只给 `打开会话回答` |
 | `error` / `failing` | 报错信息或失败命令与摘要 | `新建会话修复`（条件同 §4.4）· `打开会话` |
 | `interrupted` | `上次运行未结束` | `续跑`（§4.4 中断续跑）· `打开会话` |
-| 升级标记 | 最新一条提醒的原文摘要与次数 | `打开会话` · `开新会话接手`（「其他会话出问题时」设为开新会话接手时） |
+| 升级标记 | 最新一条提醒的原文摘要与次数 | `打开会话` · `开新会话接手`（「其他会话出问题时」设为开新会话接手、且该会话运行在当前 DSH 窗口时；**已确认（用户 2026-11-30）**） |
 
 - 实现：Client 在 `inject` 里加 `uiSession`，读 `ctx.uiSession.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction`（P29）。`kind: 'approval'` 调 `.answer('allowed-once' | 'rejected')`；`kind: 'question' | 'plan-review'` 调 `.answer({ answers: [{ id, selected }] })` 或 `.dismiss()`。只在 `answerable === true` 时显示作答按钮。
 - **契约风险**：这些是宿主 UI 包的公开类，不是有文档的插件契约。`src/inbox.js` 做适配层：按宿主版本固定（`engines.dsh` 范围内，以 `0.2.2-rc.5` 的形状为基线），读取时校验形状；形状不符、没有 `uiSession`、会话不在本宿主（其他进程 / Headless）、`answerable` 不为真时，一律只显示 `打开会话`。适配层有单元测试（形状夹具）与实机测试（AC-33）。
+- **版本固定，已确认（用户 2026-11-30）**：就地审批与回答只在 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS` 列出的宿主版本上开启（目前只有 `0.2.2-rc.5`）；其他版本一律只显示 `打开会话`。宿主升级后的放开流程：先在新版本上用 `scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进列表，这个改动单独开一个 PR。
 - 点击后按钮禁用并显示「处理中…」；`approval/decided` 或挂起消失后会话行自然更新；3 秒内没有变化就地显示「没有生效，请打开会话处理」。
 - **禁止** Host 侧注册 `approval/request` 应答者（它会绕过用户，门禁 X18）。
 
@@ -1302,6 +1305,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 自定义 | **自定义**（基于{档}）：{开启的种类}· 原地打转 {n} 次 · 最多 {m} 次。 | **Custom** (from {level}): {types} · circles after {n} · at most {m}. |
 
 - 没有 `strataBudget` v2 时，说明与自定义列表里不出现「接力提醒」。
+- **已确认（用户 2026-11-30）**：「提醒模型」总开关关闭时，卡片下方的控件（强度条、说明、自定义、「其他会话出问题时」）变灰并且不可操作（强度条 `aria-disabled`），所选的档与自定义保留，重新打开即恢复。
+- **已确认（用户 2026-11-30）**：强度选「关闭」档时，「自定义」展开后只剩一行灰字「「关闭」档不提醒模型；选一个档后才能逐项调整。」/「Off sends no reminders; pick a level to adjust each kind.」，不显示逐项开关。
 - 逐项开关的一行灰字：
 
 | 种类 | zh | en |
@@ -1374,7 +1379,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 编号 | 禁止项 | 检测方式 |
 |---|---|---|
 | X1 | 出现 `project_progress_report` / `project_progress_get` 字样 | 静态 |
-| X2 | 调用 `tools.register`、`systemPrompt`、`system-prompt/assemble`；`followup(` / `steer(` / `.inject(` / `additionalContexts` / `agent/pre-step` / `tools/post-execute` / `agent/turn-stopping` 出现在 `src/remind/deliver.js` 以外；任何文件里出现 `send(` 配 `'next-turn'`；`steer(` 出现在任何地方（新方向只允许 `inject` 与积极档的 `followup`） | 静态 |
+| X2 | 调用 `tools.register`、`systemPrompt`、`system-prompt/assemble`；`followup(` / `steer(` / `.inject(` / `agent/pre-step` / `tools/post-execute` / `agent/turn-stopping` 出现在 `src/remind/deliver.js` 以外；`additionalContexts` 出现在任何文件（2026-11-30 起，含 `deliver.js`）；任何文件里出现 `send(` 配 `'next-turn'`；`steer(` 出现在任何地方（新方向只允许 `inject` 与积极档的 `followup`） | 静态 |
 | X3 | `session/prompt` 出现在 `src/dispatch.js` 以外的文件 | 静态 |
 | X4 | 界面文案含 `0 Token`、`零 Token`、`Token`（设置页说明键除外）、`tight`、`critical`、`紧`、`危`、`自动状态机`、`本日省`、`已省`、`倒计时` | 静态（词典）+ 运行时（DOM 文本） |
 | X5 | `#7dd3fc` / `#38bdf8` 出现在 `.slate-glyph.is-success` 以外；任何其他蓝色、绿色色值 | 静态（CSS）+ 运行时（computed color 扫描主体） |
@@ -1584,7 +1589,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | AC-12 | 悬停冻结 | 悬停期间连续推送 5 份快照：列表 DOM 序列化不变；离开后 150ms 内应用最新一份；Dock 在此期间照常更新 | FR-11, FR-15 |
 | AC-13 | 水位 | 其他会话 ratio 为 0.60 / 0.68 / 0.80 时：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
 | AC-14 | 导航 | 点击会话行、需介入行、Dock 悬停卡条目，都能打开目标会话且侧栏保持在「项目」Tab；已归档会话就地提示，不跳到空主界面 | FR-12 |
-| AC-15 | 派发与修复 | 点击 `failing` 会话的「新建会话修复」：真实创建新会话，提示词带失败命令与摘要（已脱敏），不含 `project_progress`；向一个 `idle` 会话派发后，它进入 `running` | FR-13 |
+| AC-15 | 派发与修复 | 点击 `failing` 会话的「新建会话修复」：真实创建新会话，提示词带失败命令与摘要（已脱敏），不含 `project_progress`；向一个空闲或已完成的会话派发后，它进入 `running`（P4 看板上只有已完成的会话可见，§7.2 第 11 条；主控对齐 §7.2 第 11 条（2026-11-30）） | FR-13 |
 | AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注（宿主单条 bash 结果上限约 49 KB，实机触发不到，由单元测试覆盖）；跨会话的 `evidenceId` 和伪造 id 都被拒绝 | FR-14 |
 | AC-17 | Dock | 短句表全部用例（含「未回应」）符合 §4.8.1；字数单元测试全过；`dockDetails` 默认关闭，平时只显示短句；新增审批时驻留 8 秒，悬停时暂停，结束后该提示出现在悬停卡「最近」列表（最新在前、≤5 条、被替换的提示仍保留、重载后清空、旧事件不写入）；打开 `dockDetails` 后底部栏一直显示完整句；设置页说明与 Strata 逐字一致；连续 2 次取不到快照时显示 `状态不可用`。配色与动效见 AC-30、AC-31 | FR-15 |
 | AC-18 | 设置页 | 字段与默认值符合 §4.9.2（含提醒模型、项目板两张新卡，卡片顺序正确）；页首与操作行符合 §4.9.1；点「保存」后 ≤ 1 秒生效（定时器间隔与提醒档可断言），不重启；与默认值或档预设相同的字段发 `unset`；没有 hero、内部键名和宽度项；4 档设置条符合 §4.9.4（当前档实心圆 + 中心小空心点 + 浅光晕，「默认」在「克制」下方，方向键可切换，减少动效时直接跳转）；设置 `DSH_SLATE_REMINDERS=off` 后强度条只读并显示覆盖说明 | FR-16 |

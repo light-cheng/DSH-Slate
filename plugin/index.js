@@ -11,6 +11,7 @@ import { buildSnapshotBody, createSnapshotHub, titleOf } from './src/snapshot.js
 import { createRootResolver } from './src/files.js';
 import { createReminderEngine } from './src/remind/engine.js';
 import { createDeliverer, mountReminderHooks } from './src/remind/deliver.js';
+import { buildNotice } from './src/remind/text.js';
 import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
@@ -328,7 +329,15 @@ export function createSlateEngine(ctx, options) {
       dispatch,
       effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
       getSettings,
-      remind: options.remind,
+      // §2.12.5: a busy current session with "send to that session" gets the checklist
+      // request as a queued inject() (one notice, next step); false = not in this process.
+      remind: options.remind || {
+        queueText: (sessionId, text) => {
+          const lang = /[\u4e00-\u9fff]/.test(text) ? 'zh' : 'en';
+          const summary = lang === 'zh' ? 'Slate · 进度清单' : 'Slate · Progress checklist';
+          return deliverer.queue(sessionId, buildNotice({ kind: 'checklist', text, lang, summary }));
+        },
+      },
     }, baseEndpoints),
   };
 

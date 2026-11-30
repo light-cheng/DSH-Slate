@@ -2,54 +2,33 @@
   "meta": {
     "model": "workbuddy/deepseek-v4.1-flash",
     "host": "DSH 0.2.2-rc.5",
-    "startedAt": "2026-11-28T17:54:51.785Z",
+    "startedAt": "2026-11-30T10:37:08.000Z",
     "profileHashesBefore": {
-      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
       "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
     },
     "tarball": "lightcheng-dsh-slate-0.2.0.tgz",
-    "errors-en-light": [],
-    "errors-en-dark": [],
-    "errors-zh-light": [],
-    "errors-zh-dark": [],
-    "screenshots": [
-      "slate-en-light-project.png",
-      "slate-en-light-all.png",
-      "slate-en-dock-card.png",
-      "slate-en-light-settings.png",
-      "slate-en-dark-project.png",
-      "slate-en-dark-all.png",
-      "slate-en-dark-settings.png",
-      "slate-zh-light-project.png",
-      "slate-zh-light-all.png",
-      "slate-zh-dock-card.png",
-      "slate-zh-light-settings.png",
-      "slate-zh-dark-project.png",
-      "slate-zh-dark-all.png",
-      "slate-zh-dark-settings.png"
-    ],
     "slateErrorsMainPage": [],
     "hostOutputErrors": [],
     "upgradeRunRemoved": true,
     "runRemoved": true,
     "profileHashesAfter": {
-      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
+      "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
       "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
     },
     "realProfilesUnchanged": true,
-    "finishedAt": "2026-11-28T18:15:57.499Z",
-    "composition": {
-      "full run": [
-        "2026-11-28T17:54:51.785Z",
-        "2026-11-28T18:15:57.499Z"
+    "finishedAt": "2026-11-30T10:54:41.392Z",
+    "m12Rerun": {
+      "phases": [
+        "AC-02",
+        "AC-08",
+        "AC-15"
       ],
-      "AC-15 from targeted rerun": "2026-11-28T18:21:03.085Z",
-      "AC-08 from confirmation rerun after fix a8a0509": "2026-11-28T18:37:53.563Z",
-      "AC-03 from revised rerun": "2026-11-29T02:03:11.961Z"
-    },
-    "profileHashesAfterAllRuns": {
-      "desktop": "994aa3d0f0a57fd97f81928d953a8f7dcce82af427bac3d2d726417abffa79cc",
-      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+      "why": "AC-15 first run targeted an idle session that the P4 board does not show (SPEC §7.2 #11); script changed to a finished session (8b962f1). Those three phases come from the rerun.",
+      "rerunStartedAt": "2026-11-30T10:56:09.095Z",
+      "rerunFinishedAt": "2026-11-30T10:57:27.978Z",
+      "rerunProfilesUnchanged": true,
+      "firstRunAC15": "FAIL: locator.click timeout on the idle session row"
     }
   },
   "results": {
@@ -100,19 +79,19 @@
           "esCount": 1
         },
         "desktopProtocol": "not covered: dsh-app:// needs the Desktop app; the web runs cover http:"
-      },
-      "note": "Web part passes; Desktop dsh-app:// part pending, tested by the master on the Desktop profile."
+      }
     },
     "AC-02": {
       "status": "PASS",
-      "detail": "trail running → approval → running → failing; max SSE lag 251 ms",
+      "detail": "trail running → approval → running → failing; max SSE lag 253 ms",
       "evidence": {
-        "sessionId": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05",
+        "sessionId": "session-33a65ae8-a1d0-4376-b9e1-412cc53bdd92",
+        "hostTurnEndedAfterLoopMs": 721,
         "approvalsClicked": 1,
         "trail": [
           {
             "state": "running",
-            "lagMs": 251,
+            "lagMs": 253,
             "line2": {
               "kind": "none",
               "text": ""
@@ -120,10 +99,10 @@
           },
           {
             "state": "approval",
-            "lagMs": 245,
+            "lagMs": 243,
             "line2": {
               "kind": "approval",
-              "text": "touch ../outside-approved.txt"
+              "text": "touch ../outside-approved.txt && ls -la ../outside-approved.txt"
             }
           },
           {
@@ -131,34 +110,34 @@
             "lagMs": 251,
             "line2": {
               "kind": "progress",
-              "text": "I'll touch the file outside the workspace (needs your approval), then run `npm test` once."
+              "text": "I'll create a file outside the workspace (needs approval), run the test suite, then report back."
             }
           },
           {
             "state": "failing",
-            "lagMs": 215,
+            "lagMs": 211,
             "line2": {
               "kind": "failing",
               "text": "exit 1 · npm test"
             }
           }
         ],
-        "maxLagMs": 251
+        "maxLagMs": 253
       }
     },
     "AC-16": {
-      "status": "PASS",
-      "detail": "memory true/true, copy 998 chars, forged → slate/evidence-not-found, cross-session → slate/evidence-not-found, cold after restart true; >64 KiB: not reachable live (DSH caps the tool result at 49953 B), unit-tested",
+      "status": "PARTIAL",
+      "detail": "memory true/true, copy 1069 chars, forged → slate/evidence-not-found, cross-session → slate/evidence-not-found, cold after restart true; >64 KiB: not reachable live (DSH caps the tool result at 49953 B), unit-tested",
       "evidence": {
         "memory": {
           "ok": true,
-          "bytes": 1020,
+          "bytes": 1091,
           "truncated": false,
           "hasTestName": true,
           "secretRedacted": true
         },
         "uiShown": true,
-        "copied": 998,
+        "copied": 1069,
         "forged": "slate/evidence-not-found",
         "crossSession": "slate/evidence-not-found",
         "big": {
@@ -173,30 +152,29 @@
           "hasTestName": true,
           "secretRedacted": true
         }
-      },
-      "note": "Ruling 2026-11-29: the host caps one bash result at ~49 KB; 64 KiB truncation is covered by unit tests."
+      }
     },
     "AC-14": {
       "status": "PASS",
       "detail": "row → true, attention → true, dock → true, archived notice \"This session is archived and cannot be opened\"",
       "evidence": {
         "rowOpen": {
-          "mounted": "session-363c8469-0d80-4d0f-b33f-f364f9e5655e",
+          "mounted": "session-177aa8d8-2730-4b70-986a-b3b32d6937a8",
           "tabVisible": true,
           "notice": []
         },
         "attentionOpen": {
-          "mounted": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05",
+          "mounted": "session-d2218bdb-cc3d-4ccf-958b-5ef2efb34b85",
           "tabVisible": true
         },
         "dockOpen": {
-          "before": "session-363c8469-0d80-4d0f-b33f-f364f9e5655e",
-          "mounted": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05",
+          "before": "session-177aa8d8-2730-4b70-986a-b3b32d6937a8",
+          "mounted": "session-d2218bdb-cc3d-4ccf-958b-5ef2efb34b85",
           "tabVisible": true
         },
         "archived": {
           "notice": "This session is archived and cannot be opened",
-          "mounted": "session-fd526aa8-8c97-444b-a396-2a1862c8bf05"
+          "mounted": "session-d2218bdb-cc3d-4ccf-958b-5ef2efb34b85"
         }
       }
     },
@@ -205,7 +183,7 @@
       "detail": "retry3:ok, userAbort:ok, orTrue:ok, lsFail:ok, failThenPass:ok",
       "evidence": {
         "retry3": {
-          "sessionId": "session-180eaa83-1a81-4639-9234-2c127b7f9419",
+          "sessionId": "session-e460a015-e4b3-43ce-8f5c-a07e6e84c491",
           "state": "done",
           "trail": [
             "running",
@@ -215,7 +193,7 @@
           "injected": 3
         },
         "userAbort": {
-          "sessionId": "session-e661fbf2-5b63-4032-a429-c8307393b2fa",
+          "sessionId": "session-231dbec5-7683-488a-a4ba-3e1bf4d88351",
           "state": "idle",
           "trail": [
             "running",
@@ -225,7 +203,7 @@
           "injected": 0
         },
         "orTrue": {
-          "sessionId": "session-d6b88a27-7423-498c-9472-26602812376f",
+          "sessionId": "session-82fc91bc-2e38-4c09-b5fa-3907cc5c1906",
           "state": "done",
           "trail": [
             "running",
@@ -235,7 +213,7 @@
           "injected": 0
         },
         "lsFail": {
-          "sessionId": "session-9c46a8ac-e8fe-4119-bfb0-634f5298f868",
+          "sessionId": "session-44aa647f-24c2-42dd-9259-d13251792377",
           "state": "done",
           "trail": [
             "running",
@@ -245,7 +223,7 @@
           "injected": 0
         },
         "failThenPass": {
-          "sessionId": "session-2a785a0c-65b9-4779-91bb-43a8c9e2f666",
+          "sessionId": "session-acedeb73-6c72-4a36-83ea-5f5b5bba9e66",
           "state": "done",
           "trail": [
             "running",
@@ -261,8 +239,7 @@
           "lsFail": true,
           "failThenPass": true
         }
-      },
-      "note": "In this run the model wrapped npm test as `npm test 2>&1; echo \"[exit code: $?]\"`; that is masked and (after fix a8a0509) ignored in both directions, so the session ends done with no recorded check. The recorded fail-then-pass path is unit-tested (state-machine.test)."
+      }
     },
     "AC-06": {
       "status": "PASS",
@@ -278,52 +255,55 @@
     },
     "AC-03": {
       "status": "PASS",
-      "detail": "headless done seen 2787 ms after exit (period 10 s); SIGKILL → interrupted 127968 ms after the last event (limit 2 min + 10 s), 126441 ms after the kill",
+      "detail": "headless done seen 4692 ms after exit (period 10 s); SIGKILL → interrupted 125692 ms after the last event (limit 2 min + 10 s period + 15 s tolerance), 124169 ms after the kill",
       "evidence": {
         "headlessDone": {
-          "sid": "session-f5760768-f188-484e-a9a4-3ae58d69431b",
+          "sid": "session-45b1f288-be75-41dc-9e3c-c0d415eb0e2d",
           "code": 0,
           "state": "done",
-          "msAfterExit": 2787
+          "msAfterExit": 4692
         },
         "killed": {
-          "sid": "session-94d768a1-c858-4c37-aa66-fdd7a137b2cc",
+          "sid": "session-9c8e0d98-5f84-459f-8a5a-dd10c9d4527c",
           "killed": true,
           "sig": "SIGKILL",
           "state": "interrupted",
-          "msAfterKill": 126441,
-          "msAfterLastEvent": 127968,
-          "limitMs": 130000
+          "msAfterKill": 124169,
+          "msAfterLastEvent": 125692,
+          "limitMs": 145000
         }
-      },
-      "note": "Revised AC-03 (2026-11-29): interrupted within 2 min + one reconcile period of the last event. This run asserted 130 s; the script now allows 145 s (120 s + 10 s period + 15 s tolerance)."
+      }
     },
     "AC-04": {
       "status": "PASS",
-      "detail": "visible 2 reconciles/24 s; hidden 60 s: 0 timed reconciles, live session updated; shown → reconcile in 97 ms; manual applied in 8 ms, 0 reconciles/25 s",
+      "detail": "visible 2 reconciles/24 s; hidden 60 s: 0 timed reconciles, live session updated; shown → reconcile in 97 ms; manual applied in 3 ms, 0 reconciles/25 s",
       "evidence": {
         "visibleReconcilesIn24s": 2,
         "hiddenTimedReconciles": 0,
         "hiddenLiveSessionInSnapshot": true,
         "reconcileAfterShowMs": 97,
-        "manualAppliedMs": 8,
+        "manualAppliedMs": 3,
         "manualReconcilesIn25s": 0
       }
     },
     "AC-15": {
       "status": "PASS",
-      "detail": "fix → new session created; prompt has command true, redacted true, no project_progress true; dispatch → running true",
+      "detail": "fix → new session created; prompt has command true, redacted true, no project_progress true; dispatch to a done session → running true",
       "evidence": {
-        "fixSession": "session-270532d9-e2b0-4fda-bda5-30d199321e3e",
+        "fixSession": "session-ec1fdb5b-566b-4ada-9381-bf435c309ddc",
         "tabVisibleAfterFix": true,
         "requestsSinceFix": 2,
-        "promptHead": "请在当前工作区定位并修复这条失败的验证命令：`npm test`。  ## 现场 - 失败命令：`npm test` - 退出码：1 - 错误摘要：debug token=[REDACTED] ✖ cart total adds prices (0.853292ms) ℹ tests 1 ... [stderr] npm notice run test npm notice run node --test [exit code: 1]  ## 失败输出节选 ``` debug token=[REDACTED] ✖ cart total adds prices (0.853292ms) ℹ te",
+        "promptHead": "请在当前工作区定位并修复这条失败的验证命令：`npm test`。  ## 现场 - 失败命令：`npm test` - 退出码：1 - 错误摘要：debug token=[REDACTED] ✖ cart total adds prices (0.904917ms) ℹ tests 1 ... [stderr] npm notice run test npm notice run node --test [exit code: 1]  ## 失败输出节选 ``` debug token=[REDACTED] ✖ cart total adds prices (0.904917ms) ℹ te",
         "prompt": {
           "hasCommand": true,
           "hasSummary": true,
           "noProjectProgress": true,
           "secretRedacted": true,
-          "chars": 4388
+          "chars": 4601
+        },
+        "dispatchTarget": {
+          "sessionId": "session-82fc91bc-2e38-4c09-b5fa-3907cc5c1906",
+          "state": "done"
         },
         "dispatchRunning": true
       }
@@ -343,13 +323,8 @@
           }
         },
         "activationWarnings": false,
-        "snapshotGoal": {
-          "text": "Ship the 0.2 upgrade safely",
-          "criteria": [
-            "Goal migrates",
-            "Old file untouched"
-          ]
-        },
+        "snapshotHasGoal": false,
+        "setGoalCode": "slate/unknown-endpoint",
         "v3Goal": {
           "text": "Ship the 0.2 upgrade safely",
           "criteria": [
@@ -357,7 +332,7 @@
             "Old file untouched"
           ],
           "source": "legacy",
-          "updatedAt": "2026-11-28T18:15:53.489Z"
+          "updatedAt": "2026-11-30T10:54:37.342Z"
         },
         "v1Unchanged": true,
         "listLegacy": [
@@ -370,7 +345,8 @@
             "folder": "local-v2-folder",
             "tasks": 0,
             "issues": 0
-          }
+          },
+          {}
         ],
         "export": {
           "chars": 382,
@@ -384,6 +360,12 @@
           "noAbsolutePath": true
         },
         "v2Readable": true,
+        "goalExport": {
+          "listed": true,
+          "hasGoal": true,
+          "criteria": 2,
+          "noAbsolutePath": true
+        },
         "slateErrors": []
       }
     }

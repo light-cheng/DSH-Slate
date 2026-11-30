@@ -210,6 +210,11 @@ export function createSnapshotHub(deps) {
   let currentKey = '';
   let dirty = true;
   let timer = null;
+  // Revision last delivered to subscribers. A `current()` call (getSnapshot RPC,
+  // refresh) may rebuild and bump the revision between a change and the
+  // coalesced push; comparing against the pushed revision keeps that change
+  // from being swallowed for every SSE window.
+  let pushedRevision = 0;
   const stats = { builds: 0, pushes: 0 };
 
   function rebuild() {
@@ -234,9 +239,9 @@ export function createSnapshotHub(deps) {
 
   function flush() {
     timer = null;
-    const before = current?.revision;
-    const snap = rebuild();
-    if (!snap || snap.revision === before) return;
+    const snap = dirty || !current ? rebuild() : current;
+    if (!snap || snap.revision === pushedRevision) return;
+    pushedRevision = snap.revision;
     stats.pushes += 1;
     for (const fn of [...listeners]) {
       try {

@@ -1,0 +1,149 @@
+{
+  "startedAt": "2026-11-30T10:57:55.098Z",
+  "model": "workbuddy/deepseek-v4.1-flash",
+  "host": "DSH 0.2.2-rc.5",
+  "profileHashesBefore": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "checks": {
+    "T13 v1 hidden": {
+      "status": "PASS",
+      "detail": "real Strata (v1) installed: strata true, strataLines false, relay in the standard level's types false",
+      "evidence": {
+        "strata": true,
+        "strataLines": false,
+        "relayType": false,
+        "level": "standard"
+      }
+    },
+    "T11": {
+      "status": "PASS",
+      "detail": "reminder stale/sent; previous request is a byte-identical prefix of the next: true; added 4 (assistant,user,user,user), Slate notices 1, Strata notices 0; system prompt (Mem0 section) same true; tools (Strata layer) same true",
+      "evidence": {
+        "systemSha": [
+          "68c0bbe2095eadd8501a5c69cb5a48f59ca7f161c0eb2971573cb4fb24a15605",
+          "68c0bbe2095eadd8501a5c69cb5a48f59ca7f161c0eb2971573cb4fb24a15605"
+        ],
+        "toolsSha": [
+          "9ec0c1e3ad1e408f6a87e3ea48ccd27707a05f06fee53d7ad9ecb8405508ed80",
+          "9ec0c1e3ad1e408f6a87e3ea48ccd27707a05f06fee53d7ad9ecb8405508ed80"
+        ]
+      }
+    },
+    "T12": {
+      "status": "PASS",
+      "detail": "10 requests; first Strata notice in request #4, first Slate notice in #6; most plugin notices added in one request: 1; Slate entries stale/delivered, stale/delivered",
+      "evidence": {
+        "steps": [
+          {
+            "i": 0,
+            "slate": 0,
+            "strata": 0
+          },
+          {
+            "i": 1,
+            "slate": 0,
+            "strata": 0
+          },
+          {
+            "i": 2,
+            "slate": 0,
+            "strata": 0
+          },
+          {
+            "i": 3,
+            "slate": 0,
+            "strata": 1
+          },
+          {
+            "i": 4,
+            "slate": 0,
+            "strata": 0
+          },
+          {
+            "i": 5,
+            "slate": 1,
+            "strata": 0
+          },
+          {
+            "i": 6,
+            "slate": 0,
+            "strata": 1
+          },
+          {
+            "i": 7,
+            "slate": 0,
+            "strata": 0
+          },
+          {
+            "i": 8,
+            "slate": 0,
+            "strata": 0
+          },
+          {
+            "i": 9,
+            "slate": 0,
+            "strata": 0
+          }
+        ]
+      }
+    },
+    "T13 v2 stand-in": {
+      "status": "PASS",
+      "detail": "strataLines true, relay type on (standard) true; ratio 0.30 < line 0.85: 0 relay; ratio 0.90: 1 relay cause, 2 entries (delivered/escalated, delivered/pending), notice in that turn's requests true; lines() throws: 0 relay, snapshot ok true; lines() null: 0, snapshot ok true; Slate browser errors 0",
+      "evidence": {
+        "caps": {
+          "strataLines": true,
+          "relayType": true
+        },
+        "relays": [
+          {
+            "at": "2026-11-30T10:58:59.525Z",
+            "sessionId": "session-ec68f0a1-3a7e-482b-ac6d-7bd43f96f74a",
+            "kind": "relay",
+            "causeId": "c8e9469d37e3d6343",
+            "summary": "Context near the fold line, asked for a hand-off",
+            "attempt": 2,
+            "delivery": "delivered",
+            "response": "escalated",
+            "responseText": "No response (2×) → passed to you",
+            "responseCode": "escalated"
+          },
+          {
+            "at": "2026-11-30T10:58:54.887Z",
+            "sessionId": "session-ec68f0a1-3a7e-482b-ac6d-7bd43f96f74a",
+            "kind": "relay",
+            "causeId": "c8e9469d37e3d6343",
+            "summary": "Context near the fold line, asked for a hand-off",
+            "attempt": 1,
+            "delivery": "delivered",
+            "response": "pending",
+            "responseText": ""
+          }
+        ],
+        "bad": {
+          "throw": {
+            "relays": 0,
+            "snapshotOk": true
+          },
+          "null": {
+            "relays": 0,
+            "snapshotOk": true
+          }
+        }
+      }
+    }
+  },
+  "siblingHeads": {
+    "strata": "741acd4",
+    "mem0": "6b9d5bf"
+  },
+  "profileHashesAfter": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "profilesUnchanged": true,
+  "runDirRemoved": true,
+  "finishedAt": "2026-11-30T10:59:17.253Z"
+}

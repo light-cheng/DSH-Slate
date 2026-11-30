@@ -1,0 +1,98 @@
+{
+  "startedAt": "2026-11-30T10:26:10.006Z",
+  "model": "workbuddy/deepseek-v4.1-flash",
+  "host": "DSH 0.2.2-rc.5",
+  "profileHashesBefore": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "checks": {
+    "host-version": {
+      "status": "PASS",
+      "detail": "capabilities.hostVersion read by the Host in the real server process: \"0.2.2-rc.5\"",
+      "evidence": {}
+    },
+    "AC-33 allow once": {
+      "status": "PASS",
+      "detail": "browser on another session (yes); chip row showed \"待审批：bash\" with buttons [\"允许一次\",\"拒绝\",\"打开会话\"]; click → approval/decided outcome allowed-once 23 ms later (event time in the session log; ≤ 1000), request gone from the Client after 28 ms; the command ran (file created: true); session then done",
+      "evidence": {
+        "label": "待审批：bash",
+        "reason": "escalate sandbox to danger-full-access: The user explicitly asked to create ../outside-allowed.txt, which lies outside the workspace sandbox; this command needs",
+        "buttons": [
+          "允许一次",
+          "拒绝",
+          "打开会话"
+        ],
+        "decided": {
+          "ms": 23,
+          "clientMs": 28,
+          "outcome": "allowed-once",
+          "finalState": "done",
+          "logEvents": 35,
+          "decidedKeys": [
+            "type",
+            "seq",
+            "time",
+            "data"
+          ]
+        }
+      }
+    },
+    "AC-33 reject": {
+      "status": "PASS",
+      "detail": "click \"Reject\" → approval/decided outcome rejected 28 ms later; Client saw it go after 46 ms; the command did not run (file created: false); session then done",
+      "evidence": {
+        "decided": {
+          "ms": 28,
+          "clientMs": 46,
+          "outcome": "rejected",
+          "finalState": "done",
+          "logEvents": 26,
+          "decidedKeys": [
+            "type",
+            "seq",
+            "time",
+            "data"
+          ]
+        },
+        "browserErrors": []
+      }
+    },
+    "AC-33 question": {
+      "status": "PASS",
+      "detail": "options [\"Red\",\"Blue\"]; Submit disabled until a pick (true); tool result: {\"answers\":[{\"id\":\"color\",\"selected\":[\"Blue\"]}]}; session then done",
+      "evidence": {
+        "toolResult": "{\"answers\":[{\"id\":\"color\",\"selected\":[\"Blue\"]}]}",
+        "lastAssistant": ""
+      }
+    },
+    "AC-34 resume": {
+      "status": "PASS",
+      "detail": "SIGKILL of the server mid-run → interrupted 65 s after the kill; inbox buttons [\"续跑\",\"打开会话\"]; click \"续跑\" → session ran again (306 ms) and the model request carries the fixed request: true",
+      "evidence": {
+        "buttons": [
+          "续跑",
+          "打开会话"
+        ],
+        "requests": 2
+      }
+    },
+    "AC-34 away banner (live)": {
+      "status": "PASS",
+      "detail": "hidden → (31 min) → visible: banner \"你离开了 31 分钟\" / \"完成 4 · 1 等你处理\"; ✕ closes it: true",
+      "evidence": {
+        "title": "你离开了 31 分钟",
+        "sum": "完成 4 · 1 等你处理"
+      }
+    }
+  },
+  "lightPageHiddenAfterDark": false,
+  "browserErrors": [],
+  "profileHashesAfter": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "profilesUnchanged": true,
+  "runDirRemoved": true,
+  "finishedAt": "2026-11-30T10:31:53.783Z"
+}
