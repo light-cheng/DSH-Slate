@@ -1,0 +1,126 @@
+// SPEC §2.11.2 rules 1–3, §2.11.7, gate X16, §3.6.1 M1 (FR-24): every template × zh / en ×
+// longest placeholders stays ≤ 120 tokens (Strata countTokens and the fallback estimate),
+// starts with the fixed declaration, carries no absolute path, is redacted, and has no
+// preference-like wording. The notice shape is `role: user`, `dsh-slate`, `notice`.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import {
+  buildNotice, DECLARATION, detectLang, fallbackTokens, hasAbsolutePath, KIND_NAMES, noticeOwner,
+  REMINDER_MAX_TOKENS, renderReminder, renderSummary, RESPONSE_TEXTS, responseText, TEMPLATES, tokenCounter,
+} from '../src/remind/text.js';
+import { REMIND_KINDS } from '../src/settings.js';
+
+const LONG = 'x'.repeat(400);
+const longest = {
+  cmd: `npm run test:integration -- --grep "${'very long filter '.repeat(20)}" --reporter spec`,
+  runner: `pnpm run ${'a'.repeat(300)}`,
+  time: Date.UTC(2026, 10, 29, 23, 59),
+  files: Array.from({ length: 12 }, (_, i) => `packages/module-${i}/src/${'deep/'.repeat(12)}file-${i}-${LONG.slice(0, 60)}.ts`),
+  file: `docs/${'nested/'.repeat(30)}PROGRESS.md`,
+  other: `「${'超长的会话标题'.repeat(40)}」`,
+  n: 999,
+};
+// Strata's counter is stricter than chars/3 for CJK; a 2-chars-per-token stand-in forces more cutting.
+const strict = tokenCounter((t) => Math.ceil(Array.from(t).length / 2));
+const PREFERENCE = /用户希望|用户想要|总是|以后都|以后每次|the user (?:wants|prefers|likes)|\balways\b|from now on|in the future/i;
+
+test('X16: every template × zh / en × longest placeholders ≤ 120 tokens, declaration first', () => {
+  for (const lang of ['zh', 'en']) {
+    for (const kind of REMIND_KINDS) {
+      for (const [label, count] of [['fallback', fallbackTokens], ['strict', strict]]) {
+        const text = renderReminder(kind, longest, lang, count);
+        assert.ok(count(text) <= REMINDER_MAX_TOKENS, `${lang}/${kind}/${label}: ${count(text)} tokens`);
+        assert.equal(text.split('\n')[0], DECLARATION[lang], `${lang}/${kind}: first line is the declaration`);
+        assert.equal(hasAbsolutePath(text), false, `${lang}/${kind}: no absolute path`);
+      }
+      const plain = renderReminder(kind, { cmd: 'npm test', runner: 'npm test', time: Date.now(), files: ['src/a.js'], file: 'PROGRESS.md', other: 'Docs', n: 3 }, lang);
+      assert.ok(plain.length > DECLARATION[lang].length + 10, 'normal placeholders keep the whole sentence');
+      assert.equal(plain.includes('…'), false, `${lang}/${kind}: short placeholders are not cut`);
+    }
+  }
+});
+
+test('absolute paths in placeholders never reach the text; secrets are redacted', () => {
+  const abs = { cmd: 'npm test --token=ghp_abcdefghijklmnopqrstuvwxyz0123456789', files: ['/etc/passwd', `${homedir()}/secret/a.js`, 'C:\\Users\\me\\b.js'], file: '/tmp/x.md', other: '/Users/me/work', runner: 'sk-abcdefghijklmnopqrstuvwxyz012345' };
+  for (const lang of ['zh', 'en']) {
+    for (const kind of REMIND_KINDS) {
+      const text = renderReminder(kind, abs, lang);
+      assert.equal(hasAbsolutePath(text), false, `${lang}/${kind}: ${text}`);
+      assert.equal(/ghp_[A-Za-z0-9]{20}|sk-[A-Za-z0-9]{20}/.test(text), false, `${lang}/${kind}: redacted`);
+      const summary = renderSummary(kind, abs, lang);
+      assert.ok(Array.from(summary).length <= 80, 'summary ≤ 80');
+      assert.equal(hasAbsolutePath(summary), false);
+    }
+  }
+  assert.equal(hasAbsolutePath('see /etc/hosts'), true, 'the detector itself fires');
+  assert.equal(hasAbsolutePath('see src/a.js'), false);
+});
+
+test('M1: no preference-like wording, no orders to delete / revert / push, no internal terms (the SPEC kind name 清单对账 aside)', () => {
+  const all = [...Object.values(TEMPLATES.zh), ...Object.values(TEMPLATES.en), ...Object.values(RESPONSE_TEXTS.zh), ...Object.values(RESPONSE_TEXTS.en)];
+  for (const t of all) {
+    assert.equal(PREFERENCE.test(t), false, t);
+    assert.equal(/删除|回滚|推送|\b(?:delete|revert|push)\b/i.test(t), false, t);
+    assert.equal(/状态机|快照|证据|snapshot|reconcil|causeId|escalat/i.test(t), false, t);
+  }
+});
+
+test('templates match §2.11.7 word for word (zh / en)', () => {
+  assert.equal(TEMPLATES.zh.stale, '验证过期：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。');
+  assert.equal(TEMPLATES.en.gap, 'Missing check: this turn changed {files} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.');
+  assert.equal(TEMPLATES.zh.recon, '清单对账：这一轮验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。');
+  assert.deepEqual(Object.keys(TEMPLATES.zh).sort(), [...REMIND_KINDS].sort());
+  assert.deepEqual(Object.keys(TEMPLATES.en).sort(), [...REMIND_KINDS].sort());
+  assert.equal(DECLARATION.zh, '【Slate 自动提醒，不是用户发的】');
+  assert.equal(DECLARATION.en, '[Slate auto-reminder, not from the user]');
+});
+
+test('file lists: at most 3 shown, the rest as "等 N 个文件" / "and N more"', () => {
+  const files = ['a.js', 'b.js', 'c.js', 'd.js', 'e.js'];
+  assert.match(renderReminder('gap', { files }, 'zh'), /a\.js、b\.js、c\.js 等 5 个文件/);
+  assert.match(renderReminder('gap', { files }, 'en'), /a\.js, b\.js, c\.js and 2 more/);
+});
+
+test('notice shape (P21): role user, source.kind dsh-slate, form notice, one-line summary; frozen', () => {
+  const n = buildNotice({ kind: 'stale', text: 'x', lang: 'zh' });
+  assert.equal(n.role, 'user');
+  assert.deepEqual(n.source, { kind: 'dsh-slate', form: 'notice', summary: `Slate · ${KIND_NAMES.zh.stale}` });
+  assert.deepEqual(n.content, [{ type: 'text', text: 'x' }]);
+  assert.equal(typeof n.id, 'string');
+  assert.ok(Object.isFrozen(n) && Object.isFrozen(n.source) && Object.isFrozen(n.content));
+  assert.equal(buildNotice({ kind: 'gap', text: 'y', lang: 'en' }).source.summary, 'Slate · Missing check');
+  assert.equal(noticeOwner(n), 'slate');
+  assert.equal(noticeOwner({ source: { kind: 'strata', form: 'notice' } }), 'other');
+  assert.equal(noticeOwner({ source: { kind: 'user' } }), null);
+});
+
+test('language follows the latest user message: any CJK → zh, else en (§2.11.7)', () => {
+  assert.equal(detectLang('修一下 cart'), 'zh');
+  assert.equal(detectLang('fix the cart'), 'en');
+  assert.equal(detectLang(''), 'en');
+  assert.equal(responseText('escalated', 'zh', 2), '提醒未回应（2 次）→ 已升级给你');
+  assert.equal(responseText('rerun-pass', 'zh'), '已重跑，通过 ✓');
+  assert.equal(responseText('check-pass', 'zh'), '已补跑，通过 ✓');
+  assert.equal(responseText('fixed', 'zh'), '已修复，通过 ✓');
+  assert.equal(responseText('stopped', 'zh'), '已停手');
+  assert.equal(responseText('handoff', 'zh'), '已写交接 ✓');
+  assert.equal(responseText('ticked', 'zh'), '已勾选 ✓');
+});
+
+test('a throwing or odd Strata counter falls back to ceil(chars / 3)', () => {
+  assert.equal(tokenCounter(() => { throw new Error('x'); })('abcdef'), 2);
+  assert.equal(tokenCounter(() => NaN)('abcdefg'), 3);
+  assert.equal(tokenCounter(null)('abc'), 1);
+  assert.equal(tokenCounter(() => 7)('whatever'), 7);
+});
+
+test('client dictionaries carry the same kind names and result texts as the Host (remind.kind.* / remind.response.<code>)', async () => {
+  const zh = (await import('../src/i18n/zh.js')).default;
+  const en = (await import('../src/i18n/en.js')).default;
+  for (const [lang, dict] of [['zh', zh], ['en', en]]) {
+    for (const [code, text] of Object.entries(RESPONSE_TEXTS[lang])) assert.equal(dict[`remind.response.${code}`], text, `${lang} ${code}`);
+    for (const [kind, name] of Object.entries(KIND_NAMES[lang])) assert.equal(dict[`remind.kind.${kind}`], name, `${lang} ${kind}`);
+    for (const d of ['queued', 'delivered', 'board', 'sent', 'spawned', 'expired']) assert.ok(dict[`remind.delivery.${d}`], `${lang} delivery ${d}`);
+  }
+});

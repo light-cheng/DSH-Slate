@@ -1,6 +1,8 @@
 // SPEC §2.2 / §6.3.1 / AC-01 (unit part): Slate registers no tools, no system-prompt
 // sections, no system-prompt/assemble listener and no runtime context; without a
-// `connection` service it mounts nothing.
+// `connection` service it mounts nothing. New direction (M8): the reminder hooks mount
+// with the connection, and without a trigger they return exactly what `next()` returned;
+// only a trigger appends, and only one notice; level "off" appends nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -30,11 +32,12 @@ function spyCtx({ withConnection }) {
     effects: 0,
   };
   const make = () => ({
+    calls,
     tools: { register() { calls.toolsRegister += 1; return () => {}; } },
     systemPrompt: new Proxy({}, { get(_t, key) { calls.systemPromptAny += 1; return () => { if (key === 'section') calls.systemPromptSection += 1; return () => {}; }; } }),
     runtimeContext: new Proxy({}, { get() { calls.runtimeContext += 1; return () => () => {}; } }),
     agent: { followup() { calls.followup += 1; } },
-    on(name) { calls.on.push(name); return () => {}; },
+    on(name, _fn, prepend) { calls.on.push(prepend === true ? `${name}:prepend` : name); return () => {}; },
     effect(fn) { calls.effects += 1; return fn(); },
     get(name) {
       if (name === 'typertGateway') return { invoke: async (req) => { if (req?.method === 'prompt') calls.sessionPrompt += 1; return {}; } };
@@ -76,7 +79,7 @@ test('Headless (no connection): nothing is mounted, nothing touches tools / prom
   assert.equal(calls.sessionPrompt, 0);
 });
 
-test('With connection: only RPC + SSE routes mount; 0 tools.register, 0 systemPrompt, 0 system-prompt/assemble', () => {
+test('With connection: RPC + SSE routes and the four reminder hooks mount; 0 tools.register, 0 systemPrompt, 0 system-prompt/assemble', () => {
   const { ctx, calls } = spyCtx({ withConnection: true });
   const plugin = new DshSlate(ctx, { refreshSeconds: 30, dockDetails: true });
   assert.deepEqual(calls.fetchRegister.sort(), ['/api/dsh-slate/events', '/api/dsh-slate/rpc']);
@@ -87,8 +90,10 @@ test('With connection: only RPC + SSE routes mount; 0 tools.register, 0 systemPr
   assert.equal(calls.followup, 0);
   assert.equal(calls.sessionPrompt, 0);
   assert.equal(calls.on.includes('system-prompt/assemble'), false);
-  // Host events only: settings hot reload and the optional Strata fold event (SPEC §3.2).
-  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed']);
+  // Settings hot reload, the optional Strata fold event (SPEC §3.2) and the reminder hooks
+  // (§2.4.1): pre-step is prepended (outermost, sees Strata's decision first).
+  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute', 'agent/turn-stopping', 'agent/created']);
+  assert.equal(calls.on.some((n) => n.startsWith('approval/request')), false, 'X18: no Host approval responder');
   plugin.engine?.dispose();
   assert.equal(plugin.settings.refreshSeconds, 30);
   assert.equal(plugin.settings.dockDetails, true);
@@ -122,7 +127,8 @@ test('cordis.patch.yml config defaults equal DEFAULT_SETTINGS', async () => {
   }
 });
 
-test('static: no tool names, tool / prompt registration or followups anywhere in Host or Client code', async () => {
+test('static: no tool names; X2 (new) / X18 / X20 hold in Host and Client code', async () => {
+  const { checkRemindGates } = await import('../scripts/remind-gates.mjs');
   const files = ['index.js'];
   for (const dir of ['src', 'lib']) {
     const walk = async (rel) => {
@@ -134,10 +140,98 @@ test('static: no tool names, tool / prompt registration or followups anywhere in
     };
     await walk(dir);
   }
+  const sources = [];
   for (const rel of files) {
     const text = await readFile(join(ROOT, rel), 'utf8');
     assert.equal(/project_progress_(?:report|get)/.test(text), false, `${rel}: X1`);
-    assert.equal(/tools\.register|systemPrompt|system-prompt\/assemble|agent\.followup/.test(text), false, `${rel}: X2`);
+    sources.push([rel, text]);
+  }
+  assert.deepEqual(checkRemindGates(sources), []);
+});
+
+// ---- M8: the reminder hooks are a pass-through until something is wrong (AC-01 unit part) ----
+import { remindHost } from './helpers/remind-host.mjs';
+
+async function cleanTurn(h, s) {
+  s.turnStart();
+  s.user('Fix the cart total');
+  const steps = [await s.step()];
+  await s.edit('src/cart.js');
+  steps.push(await s.step());
+  await s.bash('npm test', 0, '12/12 passed');
+  steps.push(await s.step());
+  s.turnEnd();
+  return steps;
+}
+
+test('no trigger: pre-step / post-execute return exactly next()\'s result; 0 inject, 0 followup', async () => {
+  const h = await remindHost();
+  try {
+    const s = h.session('session-a');
+    const other = h.session('session-b');
+    other.turnStart();
+    await other.edit('src/unrelated.js');
+    await other.bash('npm run build', 0);
+    other.turnEnd();
+    const steps = await cleanTurn(h, s);
+    for (const st of steps) {
+      assert.equal(st.unchanged, true, 'decision object returned as is');
+      assert.equal(st.slate.length, 0);
+    }
+    const post = await s.postExecute({ name: 'bash', callId: 'x' }, { value: { kind: 'bash', exitCode: 0 }, isError: false });
+    assert.equal(post, null, 'post-execute result returned as is');
+    assert.equal(s.agent.inbox.length + s.agent.woke.length + other.agent.inbox.length, 0);
+    assert.equal(h.reminders.stats.reminded, 0);
+    assert.equal(h.log().length, 0);
+    assert.equal(h.calls.steer + h.calls.send, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('trigger: exactly one notice is appended, at the end, with the declaration first', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+    s.turnStart();
+    s.user('Fix the cart total');
+    await s.step();
+    await s.edit('src/cart.js');
+    await s.step();
+    s.turnEnd();
+    // gap reminder sent to the (now idle) session: queued, delivered with its next turn
+    assert.equal(s.agent.inbox.length, 1);
+    assert.equal(s.agent.woke.length, 0, 'standard never wakes an idle session');
+    s.turnStart();
+    const st = await s.step();
+    assert.equal(st.slate.length, 1);
+    assert.equal(st.decision.messages.at(-1).source.kind, 'dsh-slate');
+    assert.equal(st.decision.messages.at(-1).source.form, 'notice');
+    assert.match(st.decision.messages.at(-1).content[0].text, /^\[Slate auto-reminder, not from the user\]\n/);
+    assert.equal(h.calls.steer + h.calls.send, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('level off (setting, switch or DSH_SLATE_REMINDERS=off): a triggering script appends nothing', async () => {
+  for (const opts of [{ settings: { remindLevel: 'off' } }, { settings: { remindEnabled: false } }, { env: { DSH_SLATE_REMINDERS: 'off' } }]) {
+    const h = await remindHost(opts);
+    try {
+      const s = h.session('session-a');
+      s.turnStart();
+      const a = await s.step();
+      await s.edit('src/cart.js');
+      s.turnEnd();
+      s.turnStart();
+      const b = await s.step();
+      assert.equal(a.unchanged && b.unchanged, true, JSON.stringify(opts));
+      assert.equal(s.agent.inbox.length + s.agent.woke.length, 0);
+      assert.equal(h.log().length, 0, 'off writes no reminder log');
+      assert.equal(h.snapshot().settings.remind.enabled, false);
+    } finally {
+      await h.close();
+    }
   }
 });
 
@@ -187,7 +281,19 @@ test('config: lib/config.js schema has the patch defaults, the allowed choices, 
   const live = (raw) => unwrapConfig(Config(raw));
   const ref = Config({});
   assert.equal(typeof ref.get, 'function', 'volatile: the plugin receives a live reference, re-read on loader/volatile-update');
-  assert.deepEqual({ ...live({}) }, { ...DEFAULT_SETTINGS }, 'empty config resolves to the defaults');
+  const { resolveSettings } = await import('../src/settings.js');
+  assert.deepEqual(resolveSettings(live({})), { ...DEFAULT_SETTINGS }, 'empty config resolves to the defaults');
+  const raw = live({});
+  for (const key of Object.keys(DEFAULT_SETTINGS)) assert.equal(raw[key], DEFAULT_SETTINGS[key], `schema default for ${key}`);
+  assert.equal(raw.remindLoopThreshold, undefined, 'custom keys have no default (follow the level)');
+  assert.equal(raw.remindMaxRepeats, undefined);
+  assert.equal(Object.keys(raw.remindTypes || {}).length, 0);
+  for (const level of ['off', 'restrained', 'standard', 'active']) assert.equal(live({ remindLevel: level }).remindLevel, level);
+  for (const action of ['board', 'send', 'spawn']) assert.equal(live({ otherSessionAction: action }).otherSessionAction, action);
+  assert.throws(() => live({ remindLevel: 'loud' }));
+  assert.throws(() => live({ otherSessionAction: 'fork' }));
+  assert.throws(() => live({ remindLoopThreshold: 5 }));
+  assert.equal(live({ remindTypes: { gap: false } }).remindTypes.gap, false);
   for (const value of REFRESH_SECONDS_CHOICES) assert.equal(live({ refreshSeconds: value }).refreshSeconds, value);
   for (const value of RECENT_DONE_HOURS_CHOICES) assert.equal(live({ recentDoneHours: value }).recentDoneHours, value);
   assert.throws(() => live({ refreshSeconds: 7 }), 'refreshSeconds outside the choices is rejected');

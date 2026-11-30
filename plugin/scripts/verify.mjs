@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zh from '../src/i18n/zh.js';
 import en from '../src/i18n/en.js';
+import { checkRemindGates } from './remind-gates.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -108,8 +109,7 @@ const gateFailures = [];
 for (const [rel, text] of gateSources) {
   // X1: retired tool names
   if (/project_progress_(?:report|get)/.test(text)) gateFailures.push(`X1 ${rel}: retired tool name`);
-  // X2: tool / system-prompt registration, prompt assembly hooks, followups
-  if (/tools\.register|systemPrompt|system-prompt\/assemble|agent\.followup/.test(text)) gateFailures.push(`X2 ${rel}: tools / systemPrompt / assemble / followup`);
+  // X2: see the M8 block below (scripts/remind-gates.mjs)
   // X3: session/prompt only in src/dispatch.js (the built client must not contain it either)
   if (text.includes('session/prompt') && relative('.', rel) !== join('src', 'dispatch.js')) gateFailures.push(`X3 ${rel}: session/prompt outside src/dispatch.js`);
   // X6: word-break: break-all
@@ -133,6 +133,13 @@ for (const [label, key, value] of x4Entries) {
   if (/Token/i.test(value) && !X4_TOKEN_ALLOWED_KEYS.has(key)) gateFailures.push(`X4 ${label}: mentions Token`);
 }
 assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFailures.join('\n')}`);
+
+// ---- M8 block: SPEC §4.12 static gates X2 (new), X18, X20 (same file scope as above).
+// X16 and X21 are unit tests (test/remind-text.test.mjs, test/remind-deliver.test.mjs).
+{
+  const m8Failures = checkRemindGates(gateSources);
+  assert.deepEqual(m8Failures, [], `SPEC §4.12 static gates (M8: X2/X18/X20) failed:\n${m8Failures.join('\n')}`);
+}
 
 // ---- M3 block: SPEC §4.12 static gates X5 / X7 / X8 (same file scope as above).
 {
@@ -295,4 +302,4 @@ execFileSync(
   }
 );
 
-console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M4 X10/X11-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);
+console.log(`[dsh-slate verify] build, syntax, i18n (${zhKeys.length} keys), gates X1/X2/X3/X4-dict/X5/X6/X7/X8 + M8 X2/X18/X20 + M4 X10/X11-static + host CSS variables over ${gateFiles.length} files, and ${testFiles.length} test suites PASSED`);

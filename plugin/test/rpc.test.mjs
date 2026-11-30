@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEmptySnapshot, createRpcDispatcher, registerRpc, RPC_PATH, SSE_PATH } from '../src/rpc.js';
-import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { DEFAULT_SETTINGS, snapshotSettings } from '../src/settings.js';
 import { canonicalizeWorkspacePath, createSlateStore, workspaceKey } from '../src/store.js';
 // A made-up key, split so the source never holds a complete token shape.
 const FAKE_SK = 'sk-' + 'abcdefghijklmnop1234';
@@ -40,7 +40,7 @@ test('placeholder getSnapshot matches the §5.3 / snapshot-v3.json shape with no
     assert.equal(snap.v, fixture.v);
     assert.deepEqual(Object.keys(snap.settings).sort(), Object.keys(fixture.settings).sort());
     assert.deepEqual(Object.keys(snap.capabilities).sort(), Object.keys(fixture.capabilities).sort());
-    assert.deepEqual(snap.settings, DEFAULT_SETTINGS);
+    assert.deepEqual(snap.settings, snapshotSettings(DEFAULT_SETTINGS));
     assert.deepEqual(snap.projects, []);
     assert.deepEqual(snap.sessions, []);
     assert.deepEqual(createEmptySnapshot({ settings: { refreshSeconds: 10 } }).settings.refreshSeconds, 10);

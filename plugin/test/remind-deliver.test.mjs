@@ -1,0 +1,640 @@
+// SPEC §2.11.2 – §2.11.6 (FR-24 – FR-27; AC-26, AC-27, AC-28, AC-29 unit parts; X21):
+// escalation and its release, the level × delivery matrix, one plugin notice per step with
+// Strata first, cross-session delivery (queue / wake budget / board / take-over), the
+// persistent queue and the restore re-inject (P23), the reminder RPCs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { remindHost, PROJECT, strataNotice } from './helpers/remind-host.mjs';
+import { createSlateEngine } from '../index.js';
+import { DEFAULT_SETTINGS, effectiveRemind } from '../src/settings.js';
+
+const MIN = 60 * 1000;
+const byKind = (h, kind) => h.log().filter((e) => e.kind === kind);
+
+async function turn(h, s, actions = [], { user } = {}) {
+  s.turnStart();
+  if (user) s.user(user);
+  const steps = [await s.step()];
+  for (const act of actions) {
+    await act();
+    h.advance(1000);
+    steps.push(await s.step());
+  }
+  s.turnEnd();
+  return steps;
+}
+
+/** A stale cause that stays unanswered: pass once, then keep changing code without rerunning. */
+async function staleSession(h, id = 'session-a', title = 'Cart') {
+  const s = h.session(id, { title });
+  await turn(h, s, [() => s.bash('npm test', 0)], { user: '修购物车' });
+  return s;
+}
+const unansweredTurn = (h, s, file = 'src/cart.js') => turn(h, s, [() => s.edit(file), () => s.bash('npm run lint', 0)]);
+
+test('AC-26 restrained: remind, remind once more at the next judging point, then escalate (↑, attention, sort); a user message releases it', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    const idle = h.session('session-idle', { title: 'Idle' });
+    idle.emit({ type: 'turn/start', data: { turn: 1 } });
+    idle.emit({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+    await unansweredTurn(h, s);
+    assert.equal(byKind(h, 'stale').length, 1);
+    await unansweredTurn(h, s);
+    assert.equal(byKind(h, 'stale').length, 2, 'second reminder at the next judging point');
+    assert.equal(byKind(h, 'stale')[0].attempt, 2);
+    await unansweredTurn(h, s);
+    assert.equal(byKind(h, 'stale').length, 2, 'third judging point: no third reminder');
+    const latest = byKind(h, 'stale')[0];
+    assert.equal(latest.response, 'escalated');
+    assert.equal(latest.responseText, '提醒未回应（2 次）→ 已升级给你');
+    let snap = h.snapshot();
+    let row = snap.sessions.find((x) => x.id === s.id);
+    assert.equal(row.escalated, true);
+    assert.equal(row.state, 'done');
+    assert.equal(snap.projects.find((p) => p.projectId === PROJECT).counts.attention, 1, 'escalated counts as attention whatever its state');
+    assert.equal(snap.projects.find((p) => p.projectId === PROJECT).counts.done, 1, 'only the plain done session counts as done');
+    assert.equal(snap.sessions[0].id, s.id, 'escalated done sorts before plain done / idle');
+    await unansweredTurn(h, s);
+    assert.equal(byKind(h, 'stale').length, 2, 'escalated causes are never reminded again');
+    s.turnStart();
+    s.user('好的，我来看');
+    snap = h.snapshot();
+    row = snap.sessions.find((x) => x.id === s.id);
+    assert.equal(row.escalated, false, 'a user message releases the escalation');
+  } finally {
+    await h.close();
+  }
+});
+
+test('escalation is also released when the cause resolves, and by archiving (sweep)', async () => {
+  const h = await remindHost({ settings: { remindMaxRepeats: 1 } });
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    await unansweredTurn(h, s);
+    assert.equal(s.rec.escalated, true, 'custom max 1: escalated at the 2nd judging point');
+    await turn(h, s, [() => s.bash('npm test', 0)]);
+    assert.equal(s.rec.escalated, false, 'resolved');
+    const t = await staleSession(h, 'session-t');
+    await unansweredTurn(h, t);
+    await unansweredTurn(h, t);
+    assert.equal(t.rec.escalated, true);
+    t.rec.hidden = true;
+    h.reminders.sweep();
+    assert.equal(t.rec.escalated, false, 'archived');
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-27 restrained: only the 4 kinds; every delivery goes through inject, never a wake', async () => {
+  const h = await remindHost();
+  try {
+    const b = h.session('session-b', { title: 'Release' });
+    await turn(h, b, [() => b.bash('npm test', 0)], { user: 'x' });
+    const s = await staleSession(h);
+    await turn(h, s, [() => s.edit('src/cart.js'), () => s.bash('npm test', 1)]);
+    for (let i = 0; i < 3; i += 1) await turn(h, s, [() => s.edit('src/x.js'), () => s.bash(`npm test -- ${i}`, 1)]);
+    const kinds = new Set(h.log().map((e) => e.kind));
+    for (const k of kinds) assert.ok(['stale', 'gap', 'loop', 'conflict'].includes(k), `restrained never has ${k}`);
+    assert.equal(s.agent.woke.length + b.agent.woke.length, 0);
+    assert.equal(h.calls.steer + h.calls.send, 0);
+    assert.ok(h.reminders.stats.reminded > 0);
+    assert.equal(h.engine.deliverer.stats.followup, 0);
+    assert.ok(h.engine.deliverer.stats.inject > 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-27 standard: a running session gets its reminder in the same step (no inbox); idle ones are queued, not woken', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+    s.turnStart();
+    s.user('x');
+    await s.step();
+    for (const g of ['a', 'b']) {
+      await s.bash(`npm test -- ${g}`, 1);
+      await s.step();
+    }
+    await s.bash('npm test -- c', 1);
+    const st = await s.step();
+    assert.equal(st.slate.length, 1, 'immediate');
+    assert.equal(s.agent.inbox.length, 0);
+    s.turnEnd();
+    const idle = h.session('session-i');
+    await turn(h, idle, [() => idle.edit('src/a.js')], { user: 'x' });
+    assert.equal(idle.agent.inbox.length, 1, 'idle: queued');
+    assert.equal(idle.agent.woke.length, 0, 'standard never wakes');
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn gate keeps the turn going, wakes within budget', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'active' } });
+  try {
+    const r = effectiveRemind({ ...DEFAULT_SETTINGS, remindLevel: 'active' });
+    assert.equal(r.loopThreshold, 2);
+    assert.equal(r.maxRepeats, 3);
+    const s = h.session('session-a');
+    s.turnStart();
+    s.user('x');
+    await s.step();
+    await s.bash('npm test -- a', 1);
+    await s.step();
+    await s.bash('npm test -- b', 1);
+    assert.equal(byKind(h, 'loop').length, 1, 'two failures are enough');
+    await s.step();
+    h.advance(1000);
+    await s.edit('src/a.js');
+    const gated = s.turnStopping();
+    assert.equal(gated.length, 1, 'gate: a missing check injects before the turn may end');
+    assert.match(gated[0].content[0].text, /Missing check/);
+    assert.equal(s.turnStopping().length, 0, 'not twice at once (2 steps apart)');
+    const st = await s.step();
+    assert.equal(st.slate.length, 1, 'the gate notice is claimed by the next step');
+    s.turnEnd();
+    const idle = h.session('session-i');
+    await turn(h, idle, [() => idle.edit('src/b.js')], { user: 'x' });
+    assert.equal(idle.agent.woke.length, 1, 'active wakes an idle session (budget 1 per 6 h)');
+    await turn(h, idle, [() => idle.edit('src/c.js')]);
+    assert.equal(idle.agent.woke.length, 1, 'over the per-session budget → queued instead');
+    assert.ok(idle.agent.inbox.length >= 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test('wake budget: at most 3 wakes per hour across sessions', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'active' } });
+  try {
+    const woke = [];
+    for (let i = 0; i < 5; i += 1) {
+      const s = h.session(`session-${i}`);
+      await turn(h, s, [() => s.edit(`src/f${i}.js`)], { user: 'x' });
+      woke.push(s.agent.woke.length);
+    }
+    assert.deepEqual(woke, [1, 1, 1, 0, 0]);
+    h.advance(61 * MIN);
+    const late = h.session('session-late');
+    await turn(h, late, [() => late.edit('src/late.js')], { user: 'x' });
+    assert.equal(late.agent.woke.length, 1, 'the global window rolls');
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-27 custom: single kinds switch off; equal to the preset reads as the level', async () => {
+  const h = await remindHost({ settings: { remindTypes: { gap: false } } });
+  try {
+    const s = h.session('session-a');
+    await turn(h, s, [() => s.edit('src/a.js')], { user: 'x' });
+    assert.equal(byKind(h, 'gap').length, 0);
+    assert.equal(h.snapshot().settings.remind.custom, true);
+    h.setSettings({ remindTypes: { gap: true, stale: true } });
+    assert.equal(h.snapshot().settings.remind.custom, false, 'same as the preset → back to the level');
+    assert.equal(effectiveRemind({ ...DEFAULT_SETTINGS, remindLoopThreshold: 3, remindMaxRepeats: 2 }).custom, false);
+    assert.equal(effectiveRemind({ ...DEFAULT_SETTINGS, remindLoopThreshold: 4 }).custom, true);
+    assert.equal(effectiveRemind({ ...DEFAULT_SETTINGS, remindEnabled: false, remindLevel: 'active' }).chosenLevel, 'active', 'switch off keeps the chosen level');
+    assert.equal(effectiveRemind({ ...DEFAULT_SETTINGS }, { env: { DSH_SLATE_REMINDERS: 'standard' } }).level, 'standard');
+    assert.equal(effectiveRemind({ ...DEFAULT_SETTINGS }, { env: { DSH_SLATE_REMINDERS: 'standard' } }).envOverride, 'standard');
+    assert.equal(effectiveRemind({ ...DEFAULT_SETTINGS }, { env: { DSH_SLATE_REMINDERS: 'loud' } }).envOverride, null);
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-28 / X21: Strata speaks in a step → Slate moves to the next step; never 2 plugin notices in a step', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+    s.turnStart();
+    s.user('x');
+    await s.step();
+    for (const g of ['a', 'b', 'c']) {
+      await s.bash(`npm test -- ${g}`, 1);
+      if (g !== 'c') await s.step();
+    }
+    const withStrata = await s.step({ strata: true });
+    assert.equal(withStrata.slate.length, 0, 'Strata has this step');
+    assert.equal(withStrata.plugin.length, 1);
+    assert.equal(s.agent.inbox.length, 0, 'standard: still in Slate\'s own queue');
+    const next = await s.step();
+    assert.equal(next.slate.length, 1, 'Slate in the next step');
+    // queued (restrained) reminders claimed in a Strata step are moved out as well
+    const h2 = await remindHost();
+    try {
+      const r = await staleSession(h2);
+      await unansweredTurn(h2, r);
+      assert.equal(r.agent.inbox.length, 1);
+      r.turnStart();
+      const a = await r.step({ strata: true });
+      assert.equal(a.slate.length, 0);
+      assert.equal(a.plugin.length, 1);
+      assert.equal(r.agent.inbox.length, 1, 're-injected for the next step');
+      const b = await r.step();
+      assert.equal(b.slate.length, 1);
+    } finally {
+      await h2.close();
+    }
+    // many steps with Strata on and off: at most one plugin notice each
+    for (let i = 0; i < 12; i += 1) {
+      await s.edit(`src/f${i}.js`);
+      const st = await s.step({ strata: i % 3 === 0 });
+      assert.ok(st.plugin.length <= 1, `step ${i}: ${st.plugin.length} plugin notices`);
+    }
+    // any other plugin's notice counts (fallback for a changed Strata marker, S2 / M3)
+    const other = await s.step({ inner: [{ id: 'm', role: 'user', content: [{ type: 'text', text: 'x' }], source: { kind: 'dsh-mem0', form: 'notice', summary: 'x' } }] });
+    assert.ok(other.slate.length === 0 || other.plugin.length === 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test('Slate itself: several queued reminders still arrive one per step, by priority', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await turn(h, s, [() => s.bash('npm test', 0), () => s.edit('src/cart.js')]);
+    assert.equal(h.log().length, 2, 'gap and stale both hold');
+    s.turnStart();
+    const first = await s.step();
+    assert.equal(first.slate.length, 1);
+    assert.match(first.slate[0].content[0].text, /验证缺口/);
+    const second = await s.step();
+    assert.equal(second.slate.length, 1);
+    assert.match(second.slate[0].content[0].text, /验证过期/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('rule 10: a queued reminder whose cause cleared before it was claimed is dropped and logged as expired', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    assert.equal(s.agent.inbox.length, 1);
+    // Answered before the next step claims it (e.g. a check in another tool call path).
+    s.turnStart();
+    await s.bash('npm test', 0);
+    const st = await s.step();
+    assert.equal(st.slate.length, 0, 'removed from the step');
+    const e = byKind(h, 'stale')[0];
+    assert.equal(e.delivery, 'expired');
+    assert.equal(e.response, 'ok');
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-29 send (default): an idle session gets inject() only — no wake, nothing runs; delivered with its next turn', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    assert.equal(s.agent.inbox.length, 1);
+    assert.equal(s.agent.status, 'idle', 'still idle: no model request');
+    assert.equal(s.agent.woke.length, 0);
+    assert.equal(byKind(h, 'stale')[0].delivery, 'sent');
+    s.turnStart();
+    s.user('继续');
+    const st = await s.step();
+    assert.equal(st.slate.length, 1);
+    assert.match(st.slate[0].content[0].text, /^【Slate 自动提醒，不是用户发的】/, 'Chinese session → Chinese reminder');
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-29 board: nothing is delivered, the log says "board", attempts still count and escalate', async () => {
+  const h = await remindHost({ settings: { otherSessionAction: 'board' } });
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    await unansweredTurn(h, s);
+    await unansweredTurn(h, s);
+    assert.equal(s.agent.inbox.length + s.agent.woke.length, 0);
+    assert.deepEqual(byKind(h, 'stale').map((e) => e.delivery), ['board', 'board']);
+    assert.equal(s.rec.escalated, true);
+  } finally {
+    await h.close();
+  }
+});
+
+test('AC-29 take-over: create + queued prompt + rename "接手：<title>", never fork; brief has no absolute path; lineage written', async () => {
+  const h = await remindHost({ settings: { otherSessionAction: 'spawn' } });
+  try {
+    const s = await staleSession(h, 'session-a', 'Cart total');
+    await unansweredTurn(h, s);
+    const entry = byKind(h, 'stale')[0];
+    assert.equal(entry.delivery, 'board', 'spawn: Slate never starts a session by itself');
+    assert.equal(h.calls.gateway.length, 0);
+    const res = await h.engine.endpoints.spawnTakeover({ sessionId: s.id, causeId: entry.causeId });
+    assert.match(res.sessionId, /^session-new-/);
+    assert.deepEqual(h.calls.gateway.map((c) => c.method), ['create', 'prompt', 'rename']);
+    assert.equal(h.calls.gateway.some((c) => c.method === 'fork'), false);
+    const prompt = h.calls.gateway[1].args.request;
+    assert.equal(prompt.mode, 'queue');
+    assert.match(prompt.requestId, /^slate-takeover-/);
+    const brief = prompt.content[0].text;
+    assert.match(brief, /Cart total/);
+    assert.match(brief, /先确认现状再继续/);
+    assert.equal(brief.includes(h.repo), false, 'no absolute path');
+    assert.equal(h.calls.gateway[2].args.request.title, '接手：Cart total');
+    assert.equal(byKind(h, 'stale')[0].delivery, 'spawned');
+    assert.equal(h.snapshot().sessions.find((x) => x.id === s.id).takenOverBy, res.sessionId);
+    await h.reminders.flush();
+    const lineage = JSON.parse(await readFile(join(h.dir, 'dsh-home', 'storages', 'dsh-slate', 'v3', 'state', 'remind', 'lineage.json'), 'utf8'));
+    assert.deepEqual(lineage.edges.map((e) => [e.parent, e.child, e.kind]), [[s.id, res.sessionId, 'takeover']]);
+  } finally {
+    await h.close();
+  }
+});
+
+test('spawnTakeover is refused for an unknown cause, a cause that is neither escalated nor under "spawn", and bad ids', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    const entry = byKind(h, 'stale')[0];
+    const rpc = h.engine.endpoints;
+    await assert.rejects(rpc.spawnTakeover({ sessionId: s.id, causeId: entry.causeId }), { code: 'slate/cause-not-found' });
+    await assert.rejects(rpc.spawnTakeover({ sessionId: s.id, causeId: 'nope' }), { code: 'slate/invalid-params' });
+    await assert.rejects(rpc.spawnTakeover({ sessionId: 'session-x', causeId: entry.causeId }), { code: 'slate/session-not-found' });
+    await unansweredTurn(h, s);
+    await unansweredTurn(h, s);
+    assert.equal(s.rec.escalated, true);
+    const ok = await rpc.spawnTakeover({ sessionId: s.id, causeId: entry.causeId });
+    assert.ok(ok.sessionId, 'escalated causes may be handed over under any setting');
+  } finally {
+    await h.close();
+  }
+});
+
+test('getReminderLog: newest first, paged by `before`, validated', async () => {
+  const h = await remindHost({ settings: { otherSessionAction: 'board' } });
+  try {
+    for (let i = 0; i < 6; i += 1) {
+      const s = h.session(`session-${i}`);
+      await turn(h, s, [() => s.edit(`src/f${i}.js`)], { user: 'x' });
+      h.advance(MIN);
+    }
+    const rpc = h.engine.endpoints;
+    const first = rpc.getReminderLog({ projectId: PROJECT, limit: 4 });
+    assert.equal(first.entries.length, 4);
+    assert.equal(first.more, true);
+    assert.ok(first.entries[0].at > first.entries[1].at);
+    const rest = rpc.getReminderLog({ projectId: PROJECT, before: first.entries.at(-1).at, limit: 4 });
+    assert.equal(rest.entries.length, 2);
+    assert.equal(rest.more, false);
+    assert.throws(() => rpc.getReminderLog({ projectId: '../etc' }), { code: 'slate/invalid-project' });
+    assert.throws(() => rpc.getReminderLog({ projectId: PROJECT, limit: 1000 }), { code: 'slate/invalid-params' });
+    assert.throws(() => rpc.getReminderLog({ projectId: PROJECT, before: 'yesterday' }), { code: 'slate/invalid-params' });
+    const snap = h.snapshot();
+    assert.equal(snap.projects.find((p) => p.projectId === PROJECT).reminderLog.length, 6);
+    assert.equal(snap.sessions.find((x) => x.id === 'session-3').reminder.kind, 'gap');
+  } finally {
+    await h.close();
+  }
+});
+
+test('P23: the persistent queue survives a restart and is re-injected when the session is restored (agent/created)', async () => {
+  const h = await remindHost();
+  const dshHome = join(h.dir, 'dsh-home');
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    const id = s.agent.inbox[0].id;
+    await h.reminders.flush();
+    const disk = JSON.parse(await readFile(join(dshHome, 'storages', 'dsh-slate', 'v3', 'state', 'remind', 'pending.json'), 'utf8'));
+    assert.equal(disk.sessions[s.id][0].id, id);
+    assert.equal(disk.sessions[s.id][0].state, 'injected');
+    // "restart": a new engine on the same DSH_HOME; the host lost its inbox.
+    const hooks = new Map();
+    const agent = { id: s.id, session: { id: s.id }, inbox: [], inject(n) { this.inbox.push(n); } };
+    const ctx = { get: (n) => (n === 'agents' ? { get: (sid) => (sid === s.id ? agent : undefined) } : undefined), on: (name, fn) => { hooks.set(name, fn); return () => {}; } };
+    const engine2 = createSlateEngine(ctx, { getSettings: () => DEFAULT_SETTINGS, dshHome, env: {} });
+    engine2.mountHooks(ctx);
+    await engine2.reminders.load();
+    hooks.get('agent/created')({ agent, source: 'restore' });
+    assert.equal(agent.inbox.length, 1);
+    assert.equal(agent.inbox[0].id, id, 'same id: delivery is recognised by it');
+    assert.match(agent.inbox[0].content[0].text, /Stale check|验证过期/);
+    hooks.get('agent/created')({ agent, source: 'restore' });
+    assert.equal(agent.inbox.length, 2, 'every restore hands it over again until it is delivered');
+    engine2.dispose();
+    await engine2.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('a corrupt pending.json or log file never breaks the engine', async () => {
+  const h = await remindHost();
+  try {
+    const dir = join(h.dir, 'dsh-home', 'storages', 'dsh-slate', 'v3', 'state', 'remind');
+    await mkdir(join(dir, 'log'), { recursive: true });
+    await writeFile(join(dir, 'pending.json'), '{ not json');
+    await writeFile(join(dir, 'log', `${PROJECT}.jsonl`), '{"id":"x","at":1}\n{torn\n');
+    await h.reminders.load();
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    await h.reminders.flush();
+    const disk = JSON.parse(await readFile(join(dir, 'pending.json'), 'utf8'));
+    assert.ok(disk.sessions[s.id]);
+  } finally {
+    await h.close();
+  }
+});
+
+test('never steer, never send(next-turn): across every scenario above the agent spies stay at 0', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'active' } });
+  try {
+    const s = await staleSession(h);
+    for (let i = 0; i < 4; i += 1) await unansweredTurn(h, s);
+    assert.equal(h.calls.steer, 0);
+    assert.equal(h.calls.send, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('after a restart the board keeps the escalation (from the log) and the take-over link (from lineage.json)', async () => {
+  const h = await remindHost({ settings: { otherSessionAction: 'spawn' } });
+  const dshHome = join(h.dir, 'dsh-home');
+  try {
+    const s = await staleSession(h);
+    for (let i = 0; i < 3; i += 1) await unansweredTurn(h, s);
+    assert.equal(s.rec.escalated, true);
+    const causeId = byKind(h, 'stale')[0].causeId;
+    const res = await h.engine.endpoints.spawnTakeover({ sessionId: s.id, causeId });
+    await h.reminders.flush();
+    const ctx = { get: () => undefined, on: () => () => {} };
+    const engine2 = createSlateEngine(ctx, { getSettings: () => DEFAULT_SETTINGS, dshHome, env: {} });
+    engine2.mountHooks(ctx);
+    await engine2.reminders.load();
+    const rec = engine2.index.ensure(s.id);
+    Object.assign(rec, { projectId: PROJECT, listTitle: 'Cart', state: 'done', doneAt: h.now, lastEventAt: h.now });
+    engine2.hub.markDirty();
+    const row = engine2.hub.current().sessions.find((x) => x.id === s.id);
+    assert.equal(row.escalated, true);
+    assert.equal(row.takenOverBy, res.sessionId);
+    assert.equal(row.reminder.response, 'escalated');
+    engine2.dispose();
+  } finally {
+    await h.close();
+  }
+});
+
+test('deliverer: a finishing turn (agent still running, inbox calls throw) is handed over once the agent is idle', async () => {
+  const { createDeliverer, IDLE_WAIT_MS, IDLE_POLL_MS } = await import('../src/remind/deliver.js');
+  const timers = [];
+  const agent = {
+    status: 'running',
+    got: [],
+    inject(n) {
+      if (this.status !== 'idle') throw new Error('agent is busy');
+      this.got.push(n);
+    },
+  };
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn) => timers.push(fn) });
+  let outcome = null;
+  assert.equal(d.queue('s', { id: 'n1' }, { whenIdle: true, done: (ok) => (outcome = ok) }), true, 'scheduled');
+  assert.equal(agent.got.length, 0);
+  timers.shift()();
+  assert.equal(agent.got.length, 0, 'still running: wait');
+  agent.status = 'idle';
+  timers.shift()();
+  assert.deepEqual(agent.got.map((n) => n.id), ['n1']);
+  assert.equal(outcome, true);
+  // a synchronous call while running fails cleanly (reported, not thrown)
+  agent.status = 'running';
+  assert.equal(d.queue('s', { id: 'n2' }), false);
+  assert.equal(d.stats.failed, 1);
+  // gives up after IDLE_WAIT_MS and tries once
+  let late = null;
+  d.queue('s', { id: 'n3' }, { whenIdle: true, done: (ok) => (late = ok) });
+  for (let i = 0; i <= IDLE_WAIT_MS / IDLE_POLL_MS + 1 && timers.length; i += 1) timers.shift()();
+  assert.equal(late, false, 'still busy after the wait: reported as failed, the entry goes back to queued');
+});
+
+
+// ---- AC-29 restart (P23) races found on the live host ----
+async function restartedEngine(h, { agentAlive = true } = {}) {
+  const timers = [];
+  const hooks = new Map();
+  const agents = new Map();
+  const ctx = {
+    get: (n) => (n === 'agents' ? { get: (sid) => agents.get(sid) } : undefined),
+    on: (name, fn) => {
+      hooks.set(name, fn);
+      return () => {};
+    },
+  };
+  const engine = createSlateEngine(ctx, { getSettings: () => DEFAULT_SETTINGS, dshHome: join(h.dir, 'dsh-home'), env: {}, setTimer: (fn) => timers.push(fn), defer: (fn) => fn() });
+  engine.mountHooks(ctx);
+  const agentFor = (sid) => {
+    const a = { id: sid, session: { id: sid }, status: 'idle', inbox: [], inject(n) { this.inbox.push(n); } };
+    if (agentAlive) agents.set(sid, a);
+    return a;
+  };
+  const drain = () => {
+    while (timers.length) timers.shift()();
+  };
+  return { engine, hooks, agentFor, drain, agents };
+}
+
+test('restart: a reminder delivered before the session\'s project is known still moves the log to delivered', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    const id = s.agent.inbox[0].id;
+    await h.reminders.flush();
+    const r = await restartedEngine(h);
+    await r.engine.reminders.load();
+    const agent = r.agentFor(s.id);
+    r.hooks.get('agent/created')({ agent });
+    assert.equal(agent.inbox[0].id, id);
+    // The tracker sees the session before identity resolves: no projectId yet.
+    const ev = (type, data) => r.engine.tracker.handleEvent(agent.session, { type, seq: 0, time: Date.now(), data });
+    ev('turn/start', { turn: 9 });
+    assert.equal(r.engine.index.get(s.id).projectId, '');
+    ev('user/message', agent.inbox[0]);
+    const entry = r.engine.reminders.projectLog(PROJECT, 10).find((e) => e.sessionId === s.id);
+    assert.equal(entry.delivery, 'delivered');
+    r.engine.dispose();
+    await r.engine.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('restart: a session restored before the queue was read gets its reminder once the read ends (once per step)', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    const id = s.agent.inbox[0].id;
+    await h.reminders.flush();
+    const r = await restartedEngine(h);
+    const agent = r.agentFor(s.id);
+    r.hooks.get('agent/created')({ agent });
+    assert.equal(agent.inbox.length, 0, 'restored before the read: nothing to hand over yet');
+    await r.engine.reminders.load();
+    r.drain();
+    assert.deepEqual(agent.inbox.map((n) => n.id), [id], 'handed over when the read ends');
+    r.hooks.get('agent/created')({ agent });
+    assert.equal(agent.inbox.length, 2, 'a second restore hands the same id over again');
+    const rec = r.engine.index.ensure(s.id);
+    Object.assign(rec, { projectId: PROJECT, live: true, turnOpen: true, cwd: h.repo });
+    const claimed = agent.inbox.splice(0);
+    const plan = r.engine.reminders.planStep(s.id, agent.session, claimed);
+    const out = plan.messages || claimed;
+    assert.equal(out.filter((m) => m.id === id).length, 1, 'the step carries it once');
+    assert.equal(plan.reinject.length, 0, 'the duplicate is dropped, not re-queued');
+    r.engine.dispose();
+    await r.engine.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('restart: a reconcile that does not list the session yet keeps its queue; archived or filtered sessions drop it', async () => {
+  const h = await remindHost();
+  try {
+    const s = await staleSession(h);
+    await unansweredTurn(h, s);
+    await h.reminders.flush();
+    const r = await restartedEngine(h, { agentAlive: false });
+    await r.engine.reminders.load();
+    assert.equal(r.engine.index.get(s.id), undefined, 'not in the index after the restart');
+    r.engine.reminders.sweep();
+    assert.equal(r.engine.reminders.pending.get(s.id)?.length, 1, 'kept');
+    const rec = r.engine.index.ensure(s.id);
+    rec.hidden = true;
+    r.engine.reminders.sweep();
+    assert.equal(r.engine.reminders.pending.has(s.id), false, 'filtered → dropped');
+    r.engine.dispose();
+    await r.engine.reminders.flush();
+  } finally {
+    await h.close();
+  }
+});
+
+test('deliverer: a deferred hand-over without a done callback still runs', async () => {
+  const { createDeliverer } = await import('../src/remind/deliver.js');
+  const timers = [];
+  const agent = { status: 'idle', got: [], inject(n) { this.got.push(n); } };
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn) => timers.push(fn) });
+  d.queue('s', { id: 'n1' }, { whenIdle: true });
+  while (timers.length) timers.shift()();
+  assert.deepEqual(agent.got.map((n) => n.id), ['n1']);
+});

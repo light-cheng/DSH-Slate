@@ -9,13 +9,15 @@
  */
 
 import { compactCommandTitle } from './legacy.js';
-import { ATTENTION_STATES, STATE_PRIORITY, effectiveState } from './state-machine.js';
+import { displayRank, effectiveState, needsAttention } from './state-machine.js';
+import { snapshotSettings } from './settings.js';
 import { RATIO_SHOW_MIN } from './interop.js';
 import { UNASSIGNED_ID } from './identity.js';
 
 export const SNAPSHOT_MAX_BYTES = 64 * 1024;
 export const PUSH_COALESCE_MS = 250;
 export const DONE_KEEP_ON_TRIM = 30;
+export const REMINDER_LOG_ON_TRIM = 20;
 
 const iso = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
 
@@ -71,10 +73,12 @@ export function line2Of(rec, state) {
  *   now: number,
  *   reconciledAt: number,
  *   eventAt: number,
+ *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, takenOverBy: (id: string) => string | null },
  * }} input
  */
 export function buildSnapshotBody(input) {
   const { settings, capabilities, now } = input;
+  const reminders = input.reminders || null;
   const sessions = [];
   const counts = new Map();
   for (const rec of input.records) {
@@ -93,6 +97,11 @@ export function buildSnapshotBody(input) {
       line2: line2Of(rec, state),
       doneAt: state === 'done' ? iso(rec.doneAt) : null,
       milestoneSaved: false,
+      // Reminders (§2.11, §5.3): the escalation flag, "done and verified", take-over, latest reminder.
+      escalated: reminders ? reminders.escalated(rec) : Boolean(rec.escalated),
+      verified: reminders ? Boolean(reminders.verified(rec, state)) : false,
+      takenOverBy: (typeof rec.takenOverBy === 'string' && rec.takenOverBy) || reminders?.takenOverBy?.(rec.id) || null,
+      reminder: reminders ? reminders.sessionReminder(rec) : null,
     };
     const ratio = rec.ratio?.ratio;
     if (capabilities.strata && settings.showContextLevel && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
@@ -102,12 +111,12 @@ export function buildSnapshotBody(input) {
     }
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };
-    if (ATTENTION_STATES.has(state)) c.attention += 1;
+    if (needsAttention(state, entry.escalated)) c.attention += 1;
     else if (state === 'running') c.running += 1;
     else if (state === 'done') c.done += 1;
     counts.set(rec.projectId, c);
   }
-  sessions.sort((a, b) => (STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state]) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
+  sessions.sort((a, b) => (displayRank(a.state, a.escalated) - displayRank(b.state, b.escalated)) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
 
   for (const pid of input.extraProjectIds || []) {
     if (typeof pid === 'string' && pid && !counts.has(pid)) counts.set(pid, { attention: 0, running: 0, done: 0 });
@@ -124,6 +133,7 @@ export function buildSnapshotBody(input) {
       revision: unassigned ? 0 : (Number.isInteger(meta.revision) ? meta.revision : 0),
       background: null,
       counts: c,
+      reminderLog: reminders ? reminders.projectLog(projectId) : [],
     });
   }
   projects.sort((a, b) => (a.projectId === UNASSIGNED_ID) - (b.projectId === UNASSIGNED_ID) || (b.counts.attention - a.counts.attention) || a.name.localeCompare(b.name));
@@ -133,7 +143,7 @@ export function buildSnapshotBody(input) {
     reconciledAt: iso(input.reconciledAt),
     eventAt: iso(input.eventAt),
     truncated: false,
-    settings: { ...settings },
+    settings: snapshotSettings(settings, { strataLines: Boolean(capabilities.strataLines), remind: input.remind }),
     capabilities: { ...capabilities },
     projects,
     sessions,
@@ -146,13 +156,17 @@ function byteSize(value) {
 }
 
 /**
- * Keep the snapshot within 64 KiB (§5.3): drop `idle`, then `done` beyond 30, then cut
- * each project's session list; `truncated: true` when anything was dropped.
+ * Keep the snapshot within 64 KiB (§5.3): drop `idle`, then cut each project's
+ * `reminderLog` to 20, then `done` beyond 30, then cut each project's session list;
+ * `truncated: true` when anything was dropped.
  */
 export function trimSnapshot(body, maxBytes = SNAPSHOT_MAX_BYTES) {
   if (byteSize({ ...body, revision: 0 }) <= maxBytes) return body;
-  let sessions = body.sessions.filter((s) => s.state !== 'idle');
+  let sessions = body.sessions.filter((s) => s.state !== 'idle' || s.escalated);
   const fits = () => byteSize({ ...body, sessions, revision: 0 }) <= maxBytes;
+  if (!fits()) {
+    body = { ...body, projects: body.projects.map((p) => (Array.isArray(p.reminderLog) && p.reminderLog.length > REMINDER_LOG_ON_TRIM ? { ...p, reminderLog: p.reminderLog.slice(0, REMINDER_LOG_ON_TRIM) } : p)) };
+  }
   if (!fits()) {
     let done = 0;
     sessions = sessions.filter((s) => s.state !== 'done' || (done += 1) <= DONE_KEEP_ON_TRIM);

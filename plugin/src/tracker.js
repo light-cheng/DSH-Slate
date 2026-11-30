@@ -122,6 +122,10 @@ export function createTracker(ctx, deps) {
   const outputs = deps.outputs || createOutputRing();
   const onChange = typeof deps.onChange === 'function' ? deps.onChange : () => {};
   const onSessionSeen = typeof deps.onSessionSeen === 'function' ? deps.onSessionSeen : () => {};
+  // Reminder engine feed (§2.11): every whitelisted event after the state machine, and the
+  // per-turn diff paths (§2.8.1). Both are synchronous and never throw into the host.
+  const onEngineEvent = typeof deps.onEvent === 'function' ? deps.onEvent : null;
+  const onTurnDiff = typeof deps.onTurnDiff === 'function' ? deps.onTurnDiff : null;
   const now = deps.now || Date.now;
   const setTimer = deps.setTimer || setTimeout;
   const pairer = createShellPairer();
@@ -184,6 +188,13 @@ export function createTracker(ctx, deps) {
             .map((p) => redactLine(p, 200))
             .filter(Boolean),
         };
+        if (onTurnDiff) {
+          try {
+            onTurnDiff(rec, files.map((f) => (typeof f?.path === 'string' ? f.path : '')).filter((p) => p && !isAbsoluteAnyPlatform(p)));
+          } catch {
+            // optional
+          }
+        }
         onChange(rec, { type: 'workspace/changes', at: now() });
       } catch {
         // Changes are optional.
@@ -207,6 +218,13 @@ export function createTracker(ctx, deps) {
       }
       env.now = now();
       const changed = applyEvent(rec, event, env);
+      if (onEngineEvent) {
+        try {
+          onEngineEvent(rec, event);
+        } catch {
+          // the engine never breaks the live track
+        }
+      }
       if (type === 'turn/end') {
         const sample = samplePressure(ctx, session, env.now);
         if (sample) rec.ratio = sample;

@@ -1,0 +1,50 @@
+// SPEC §4.12 X2 (new) / X18 / X20, reverse check (AC-21 part): probe text that breaks each
+// rule is caught; the real deliver.js and ordinary cordis calls are not.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
+import { checkRemindGates, DELIVER_FILE } from '../scripts/remind-gates.mjs';
+
+const ROOT = join(import.meta.dirname, '..');
+const probe = (text, rel = join('src', 'probe.js')) => checkRemindGates([[rel, text]]);
+
+test('X2: steer( and send(…next-turn) are caught anywhere, even in deliver.js', () => {
+  assert.match(probe('agent.steer(n)').join(), /X2 .*steer\(/);
+  assert.match(probe("agent.send(n, 'next-turn', false)").join(), /next-turn/);
+  assert.match(probe('agent.steer(n)', DELIVER_FILE).join(), /steer\(/);
+  assert.match(probe('ctx.tools.register({})').join(), /tools\.register/);
+  assert.match(probe("ctx.systemPrompt.section('x')").join(), /systemPrompt/);
+  assert.match(probe("ctx.on('system-prompt/assemble', f)").join(), /assemble/);
+});
+
+test('X2: inbox calls and step hooks outside deliver.js are caught; inside it they are allowed', () => {
+  for (const text of ['agent.followup(n)', 'agent.inject(notice)', 'return { additionalContexts: [n] }', "ctx.on('agent/pre-step', f, true)", "ctx.on('tools/post-execute', f)", "ctx.on('agent/turn-stopping', f)"]) {
+    assert.ok(probe(text).length > 0, `caught: ${text}`);
+    assert.deepEqual(probe(text, DELIVER_FILE), [], `allowed in deliver.js: ${text}`);
+  }
+});
+
+test('X2: cordis dependency and slot injection are not inbox calls', () => {
+  assert.deepEqual(probe("ctx.inject(['connection'], (c) => {})"), []);
+  assert.deepEqual(probe("child.slots.inject('plugins.bundle.config', () => {})"), []);
+  assert.deepEqual(probe('connCtx.inject?.([\'sessions\'], f)'), []);
+});
+
+test('X18: a Host listener on approval/request is caught; reading the pending list is not', () => {
+  assert.match(probe("ctx.on('approval/request', (req, next) => 'allowed-once', true)").join(), /X18/);
+  assert.deepEqual(probe("if (item.event === 'approval/request') entry.approval = true;"), []);
+});
+
+test('X20: Strata internals are caught', () => {
+  assert.match(probe("ctx.get('compaction').layer").join(), /X20/);
+  assert.match(probe('x.strataLayer.y').join(), /X20/);
+  assert.match(probe('layer.foldLines(agent)').join(), /X20/);
+  assert.deepEqual(probe("ctx.get('strataBudget')"), []);
+});
+
+test('the real reminder sources pass the gates', async () => {
+  const files = ['index.js', 'src/remind/deliver.js', 'src/remind/engine.js', 'src/remind/text.js', 'src/remind/causes.js', 'src/remind/store.js', 'src/files.js', 'src/interop.js', 'src/tracker.js', 'src/dispatch.js'];
+  const sources = await Promise.all(files.map(async (rel) => [rel.split('/').join(sep), await readFile(join(ROOT, rel), 'utf8')]));
+  assert.deepEqual(checkRemindGates(sources), []);
+});

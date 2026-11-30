@@ -1,7 +1,7 @@
 /**
  * Optional sibling-plugin contracts (SPEC §3, FR-18), Phase 1.
  *
- * - `strataBudget.pressure(session)` (version 1): sampled only at `turn/end` and during
+ * - `strataBudget.pressure(session)` (version 1 or 2): sampled only at `turn/end` and during
  *   reconcile, for sessions this process holds; cached as `{ ratio, at }`. `stage` is
  *   never read (it follows Strata's own tunable lines, not Slate's fixed 65 % / 75 %).
  * - `strata/fold-landed`: validated, then only `{ foldId, tier, topic ≤60 redacted, at }`
@@ -15,7 +15,8 @@
 
 import { redactLine } from './redact.js';
 
-export const STRATA_BUDGET_VERSION = 1;
+/** Accepted `strataBudget` versions (§3.1 rule 5): v2 only adds `lines()`. */
+export const STRATA_BUDGET_VERSIONS = Object.freeze([1, 2]);
 export const MEM0_CONTEXT_VERSION = 1;
 export const RATIO_SHOW_MIN = 0.65;
 
@@ -28,11 +29,49 @@ function service(ctx, name) {
   }
 }
 
-/** The Strata budget service when it is present and speaks version 1, else null. */
+/** The Strata budget service when it is present and speaks version 1 or 2, else null. */
 export function strataBudget(ctx) {
   const svc = service(ctx, 'strataBudget');
-  if (!svc || svc.version !== STRATA_BUDGET_VERSION || typeof svc.pressure !== 'function') return null;
+  if (!svc || !STRATA_BUDGET_VERSIONS.includes(svc.version) || typeof svc.pressure !== 'function') return null;
   return svc;
+}
+
+/**
+ * The v2 service when it offers per-session fold lines (`lines(session)`, §3.2.1 proposal,
+ * pending Strata S1), else null. Without it the hand-off reminder is hidden and cannot be
+ * turned on. Slate never reads Strata's internal services for these lines (gate X20).
+ */
+export function strataLines(ctx) {
+  const svc = strataBudget(ctx);
+  return svc && svc.version === 2 && typeof svc.lines === 'function' ? svc : null;
+}
+
+/**
+ * Hand-off line from a `lines()` result. PROVISIONAL until Strata answers S1 (which line,
+ * how early): the auto-fold line `autoFoldPct`, no lead. Returns null on a bad shape.
+ */
+export const RELAY_LEAD = 0;
+export function relayLineOf(lines) {
+  const v = lines?.autoFoldPct;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? Math.max(0, v - RELAY_LEAD) : null;
+}
+
+/**
+ * One relay reading for a live session: `{ ratio, line }`, or null when Strata v2 is absent,
+ * `lines()` throws or returns null / a bad shape (that session is not judged this time).
+ */
+export function readRelay(ctx, session) {
+  const svc = strataLines(ctx);
+  if (!svc || !session) return null;
+  try {
+    const line = relayLineOf(svc.lines(session));
+    if (line === null) return null;
+    const ratio = svc.pressure(session)?.ratio;
+    if (typeof ratio !== 'number' || !Number.isFinite(ratio) || ratio < 0) return null;
+    return { ratio, line };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -87,6 +126,7 @@ export function mem0ContextAvailable(ctx) {
 export function interopCapabilities(ctx) {
   return {
     strata: Boolean(strataBudget(ctx)),
+    strataLines: Boolean(strataLines(ctx)),
     mem0Context: mem0ContextAvailable(ctx),
     mem0Milestone: false,
   };

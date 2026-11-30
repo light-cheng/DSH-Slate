@@ -259,6 +259,47 @@ export async function triggerFixSession(ctx, { workspacePath, sessionId = '', pr
 }
 
 /**
+ * Rename a session (P24, verified on 0.2.2-rc.5): `session/rename { request: { sessionId, title } }`.
+ * A failure leaves the host's own title; the dispatch still stands.
+ */
+async function renameSession(ctx, gateway, sessionId, title) {
+  const clean = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return false;
+  const peer = resolveBrowserPeer(ctx);
+  try {
+    await gateway.invoke({
+      namespace: 'session',
+      method: 'rename',
+      args: { request: { sessionId, title: clean } },
+      signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+      ...(peer ? { peer } : {}),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Take over a session (§2.11.5): a new session in the same workspace (never a fork), the
+ * Host-built brief queued as its prompt, then the title `接手：<original title>`.
+ * @param {object} ctx
+ * @param {{ workspacePath: string, sessionId?: string, prompt: string, title: string }} input
+ * @returns {Promise<{ sessionId: string, renamed: boolean }>}
+ */
+export async function triggerTakeoverSession(ctx, { workspacePath, sessionId = '', prompt, title } = {}) {
+  const gateway = requireGateway(ctx);
+  const canonical = canonicalizeWorkspacePath(workspacePath);
+  if (!canonical) throw dispatchError('slate/invalid-workspace', 'Unknown workspace');
+  const text = String(prompt || '').trim();
+  if (!text) throw dispatchError('slate/invalid-params', 'Empty prompt');
+  const created = await createSessionIn(ctx, gateway, canonical, sessionId);
+  await queuePrompt(ctx, gateway, created, text, 'slate-takeover');
+  const renamed = await renameSession(ctx, gateway, created, title);
+  return { sessionId: created, renamed };
+}
+
+/**
  * Queue a prompt into a new session, or into an existing same-workspace session.
  * @param {object} ctx
  * @param {{ workspacePath: string, sessionId?: string, prompt: string, targetSessionId?: string }} input
