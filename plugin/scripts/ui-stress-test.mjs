@@ -1434,6 +1434,15 @@ async function main() {
         await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
         if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
         assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0);
+        // Confirmed (user 2026-11-30): with "spawn" but the session not in this DSH window → no take-over button.
+        const elsewhereSnap = structuredClone(ibSnap);
+        elsewhereSnap.revision = ++revision;
+        elsewhereSnap.sessions.find((x) => x.id === 'ses_fail0').live = false;
+        await push(elsewhereSnap);
+        await settle();
+        if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
+        await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0, 'not in this window: no take-over');
         await chip('ses_fail0').click();
         pass(`${combo}: inbox — jump-only approval, Resume on interrupted, take over only with the spawn setting and only on click`);
 

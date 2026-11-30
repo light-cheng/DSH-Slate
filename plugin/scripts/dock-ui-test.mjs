@@ -434,26 +434,32 @@ async function main() {
       assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
-      // REVIEW_SHOTS_DIR (optional): the two M10 interactions the user has to decide on, in the
-      // draft only (nothing is saved): master switch off → the controls below dim; level Off →
-      // the custom area keeps one line.
-      if (process.env.REVIEW_SHOTS_DIR && colorScheme === 'light') {
-        const dir = process.env.REVIEW_SHOTS_DIR;
-        await mkdir(dir, { recursive: true });
+      // The two M10 interactions confirmed by the user (2026-11-30, SPEC §4.9.4), in the draft
+      // only (nothing is saved): master switch off → the controls below dim and lock; level Off →
+      // the custom area keeps one line. REVIEW_SHOTS_DIR (optional) keeps a screenshot of each.
+      if (colorScheme === 'light') {
+        const dir = process.env.REVIEW_SHOTS_DIR || '';
+        if (dir) await mkdir(dir, { recursive: true });
         const remind = sp.locator('[data-slate-remind]');
         await remind.getByRole('switch').first().click();
         await page.waitForTimeout(400);
-        await shootSettings(page, sp, join(dir, 'review-1-remind-switch-off-zh-light.png'), '[data-slate-remind]');
+        assert.equal(await remind.getAttribute('data-off'), 'true', 'switch off: card marked off');
+        assert.equal(await sp.locator('.slate-steps').getAttribute('aria-disabled'), 'true', 'switch off: level bar locked');
+        if (dir) await shootSettings(page, sp, join(dir, 'review-1-remind-switch-off-zh-light.png'), '[data-slate-remind]');
         await remind.getByRole('switch').first().click();
         await page.waitForTimeout(300);
+        assert.notEqual(await sp.locator('.slate-steps').getAttribute('aria-disabled'), 'true', 'switch back on: bar editable');
         await sp.locator('.slate-step[data-level=off]').click();
         await page.waitForFunction(() => document.querySelector('.slate-step[data-level=off]')?.dataset.st === 'current');
         await page.waitForTimeout(900);
         const toggle = sp.locator('[data-slate-custom-toggle]');
         if (await toggle.count()) await toggle.click().catch(() => {});
         await page.waitForTimeout(400);
-        await shootSettings(page, sp, join(dir, 'review-2-level-off-zh-light.png'), '[data-slate-remind]');
-        note('review shots (draft only, not saved)', dir);
+        const custom = sp.locator('[data-slate-custom]');
+        assert.equal(await custom.getByRole('switch').count(), 0, 'level Off: no per-kind switches');
+        assert.equal((await custom.innerText()).trim(), '「关闭」档不提醒模型；选一个档后才能逐项调整。', 'level Off: the custom area keeps one line');
+        if (dir) await shootSettings(page, sp, join(dir, 'review-2-level-off-zh-light.png'), '[data-slate-remind]');
+        note('M10 confirmed interactions (2026-11-30): switch off dims and locks the card; Off leaves one line in Custom', dir || 'no screenshots');
       }
       await page.context().close();
     }

@@ -120,3 +120,20 @@ test('checklist counts at departure come from the snapshot; unusable checklists 
   assert.deepEqual(A.awayChecklistCounts(AWAY_FIXTURE.snapshot), { p1: 12 });
   assert.deepEqual(A.awayChecklistCounts(null), {});
 });
+
+test('confirmed rules (user 2026-11-30): "waiting" counts everything that needs you now; done-then-escalated counts as done only', () => {
+  const since = SINCE;
+  const snap = {
+    sessions: [
+      // needed you before you left and still does: counted
+      { id: 'w-old', projectId: 'p1', state: 'question', stateAt: iso(since - 3 * 60 * MIN) },
+      { id: 'w-int', projectId: 'p1', state: 'interrupted', stateAt: iso(since - 10 * MIN) },
+      // finished while you were away, then escalated: done, not waiting
+      { id: 'd-esc', projectId: 'p1', state: 'done', doneAt: iso(since + 10 * MIN), stateAt: iso(since + 10 * MIN), verified: false, escalated: true },
+    ],
+    projects: [{ projectId: 'p1', checklist: null, reminderLog: [] }],
+  };
+  const s = A.awaySummary(tz, snap, { since, until: UNTIL, checklist: {}, dismissed: false }, { projectId: 'p1' });
+  assert.equal(s.waiting, 2);
+  assert.equal(s.done, 1);
+});

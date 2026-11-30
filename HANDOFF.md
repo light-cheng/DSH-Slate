@@ -96,7 +96,7 @@ Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示�
    Release 触发 `.github/workflows/release.yml`，经 npm OIDC 发布 `@lightcheng/dsh-slate@0.2.0`。发布后按 MARKETPLACE.md 更新 awesome-dsh-plugin 条目。
 4. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。
 5. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。
-6. 宿主升级后：用 `e2e-inbox.mjs` 重跑 AC-33，通过后把新版本加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`。
+6. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
 
 ## 历史版本
 
