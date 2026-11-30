@@ -170,7 +170,9 @@ try {
       const sameSystem = prev?.systemSha === next?.systemSha;
       const sameTools = prev?.toolsSha === next?.toolsSha;
       const reached = ['stale', 'gap'].includes(entry?.kind);
-      const ok = reached && prefix && slateAdded === 1 && strataAdded === 0 && sameSystem && sameTools && added.every((m) => m.role === 'user');
+      // The rest of what is added is the conversation itself (the reply, the next prompt, the
+      // host's runtime context); AC-24 / T11 only require the prefix and exactly one Slate notice.
+      const ok = reached && prefix && slateAdded === 1 && strataAdded === 0 && sameSystem && sameTools;
       record('T11', ok ? 'PASS' : reached ? 'FAIL' : 'NOT REACHED', `reminder ${entry ? `${entry.kind}/${entry.delivery}` : 'none'}; previous request is a byte-identical prefix of the next: ${prefix}; added ${added.length} (${added.map((m) => m.role).join(',')}), Slate notices ${slateAdded}, Strata notices ${strataAdded}; system prompt (Mem0 section) same ${sameSystem}; tools (Strata layer) same ${sameTools}`, { systemSha: [prev?.systemSha, next?.systemSha], toolsSha: [prev?.toolsSha, next?.toolsSha] });
     }
     await stop(env);
@@ -224,6 +226,10 @@ try {
     const inReq = reqs.some((r) => (r.body?.messages || []).some((m) => DECL.test(textOf(m)) && /hand-?off|交接/i.test(textOf(m))));
     await say(env, sid, 'Run the shell command `ls`, then reply with exactly: ok-3.');
     const relays = (await log(env, sid)).filter((e) => e.kind === 'relay');
+    // The log has one entry per reminder sent; one crossing of the line is one cause (the
+    // guardrails may remind it twice and then pass it to the user).
+    const causes = new Set(relays.map((e) => e.causeId));
+    const maxAttempt = Math.max(0, ...relays.map((e) => e.attempt || 0));
     const bad = {};
     for (const mode of ['throw', 'null']) {
       await setControl({ ratio: 0.95, autoFoldPct: 0.85, mode });
@@ -234,8 +240,8 @@ try {
       bad[mode] = { relays: list.length, snapshotOk: alive };
     }
     const errors = env.api.errors?.filter?.((e) => /slate/i.test(e)) || [];
-    const ok = caps.strataLines === true && caps.relayType === true && below === 0 && relays.length === 1 && inReq && bad.throw.relays === 0 && bad.null.relays === 0 && bad.throw.snapshotOk && bad.null.snapshotOk && errors.length === 0;
-    record('T13 v2 stand-in', ok, `strataLines ${caps.strataLines}, relay type on (standard) ${caps.relayType}; ratio 0.30 < line 0.85: ${below} relay; ratio 0.90: ${relays.length} relay entry (${relays.map((e) => `${e.delivery}/${e.responseCode || e.response}`).join(', ')}), notice in that turn's requests ${inReq}; lines() throws: ${bad.throw.relays} relay, snapshot ok ${bad.throw.snapshotOk}; lines() null: ${bad.null.relays}, snapshot ok ${bad.null.snapshotOk}; Slate browser errors ${errors.length}`, { caps, relays, bad });
+    const ok = caps.strataLines === true && caps.relayType === true && below === 0 && causes.size === 1 && maxAttempt <= 2 && inReq && bad.throw.relays === 0 && bad.null.relays === 0 && bad.throw.snapshotOk && bad.null.snapshotOk && errors.length === 0;
+    record('T13 v2 stand-in', ok, `strataLines ${caps.strataLines}, relay type on (standard) ${caps.relayType}; ratio 0.30 < line 0.85: ${below} relay; ratio 0.90: ${causes.size} relay cause, ${relays.length} entries (${relays.map((e) => `${e.delivery}/${e.responseCode || e.response}`).join(', ')}), notice in that turn's requests ${inReq}; lines() throws: ${bad.throw.relays} relay, snapshot ok ${bad.throw.snapshotOk}; lines() null: ${bad.null.relays}, snapshot ok ${bad.null.snapshotOk}; Slate browser errors ${errors.length}`, { caps, relays, bad });
     await stop(env);
   }
   await save();
