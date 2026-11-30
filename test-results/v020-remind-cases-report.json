@@ -1,0 +1,332 @@
+{
+  "startedAt": "2026-11-30T09:56:33.128Z",
+  "model": "workbuddy/deepseek-v4.1-flash",
+  "host": "DSH 0.2.2-rc.5",
+  "profileHashesBefore": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "checks": {
+    "AC-25 stale/gap + response": {
+      "status": "PASS",
+      "detail": "after edit + lint: 1 entry (stale#1/sent/pending); after npm test: stale#1/delivered/rerun-pass; notices per request ≤ 1",
+      "evidence": {
+        "first": [
+          {
+            "at": "2026-11-30T09:56:51.242Z",
+            "sessionId": "session-bcc8f83e-d798-46ee-8ee2-b33bebf421ea",
+            "kind": "stale",
+            "causeId": "cc06a1348f16738f1",
+            "summary": "Changed src/extra.js after npm test passed",
+            "attempt": 1,
+            "delivery": "sent",
+            "response": "pending",
+            "responseText": ""
+          }
+        ],
+        "after": [
+          {
+            "at": "2026-11-30T09:56:51.242Z",
+            "sessionId": "session-bcc8f83e-d798-46ee-8ee2-b33bebf421ea",
+            "kind": "stale",
+            "causeId": "cc06a1348f16738f1",
+            "summary": "Changed src/extra.js after npm test passed",
+            "attempt": 1,
+            "delivery": "delivered",
+            "response": "ok",
+            "responseText": "Rerun, passed ✓",
+            "responseCode": "rerun-pass"
+          }
+        ],
+        "modelRan": true
+      }
+    },
+    "AC-25 gap": {
+      "status": "PASS",
+      "detail": "edit without any check: gap#1/sent/pending; edit + npm test (must not trigger): 0 entries",
+      "evidence": {
+        "entries": [
+          {
+            "at": "2026-11-30T09:57:06.301Z",
+            "sessionId": "session-2636a124-c202-406f-868a-fe2f76a86301",
+            "kind": "gap",
+            "causeId": "c21953d4143fa356f",
+            "summary": "Changed src/g.js, no check afterwards",
+            "attempt": 1,
+            "delivery": "sent",
+            "response": "pending",
+            "responseText": ""
+          }
+        ],
+        "cleanEntries": []
+      }
+    },
+    "AC-25 loop": {
+      "status": "PASS",
+      "detail": "three failing runs with changed arguments: 1 loop entry; the identical command three times: 0 (host repeat-tool-reminder covers it)",
+      "evidence": {
+        "loops": [
+          {
+            "at": "2026-11-30T09:57:22.637Z",
+            "sessionId": "session-c9d9da30-ee82-4ebc-8ec2-806e7f5f8fb8",
+            "kind": "loop",
+            "causeId": "c340b0aac0ce7912b",
+            "summary": "node --test failed 3 times with new arguments",
+            "attempt": 1,
+            "delivery": "delivered",
+            "response": "pending",
+            "responseText": ""
+          }
+        ],
+        "same": []
+      }
+    },
+    "AC-25 conflict": {
+      "status": "PASS",
+      "detail": "second session wrote the file the first wrote minutes ago: conflict#1/expired/stopped",
+      "evidence": {
+        "entries": [
+          {
+            "at": "2026-11-30T09:57:51.128Z",
+            "sessionId": "session-8af49afa-9a8b-4868-a82d-e640465efb5b",
+            "kind": "conflict",
+            "causeId": "cc26d37d7b250249a",
+            "summary": "Also changed src/shared.js in \"Create shared module co…\"",
+            "attempt": 1,
+            "delivery": "expired",
+            "response": "ok",
+            "responseText": "Stopped",
+            "responseCode": "stopped"
+          }
+        ]
+      }
+    },
+    "AC-25 regress": {
+      "status": "PASS",
+      "detail": "standard: regress#1/delivered/pending; second session ended failing (exit 1 · npm test)",
+      "evidence": {
+        "standard": {
+          "entries": [
+            {
+              "at": "2026-11-30T09:58:24.942Z",
+              "sessionId": "session-c590023b-d85b-4342-aa09-306379d1ae7d",
+              "kind": "regress",
+              "causeId": "c9de6302024f1bba5",
+              "summary": "npm test passed in \"Run npm test and confirm\", fails here",
+              "attempt": 1,
+              "delivery": "delivered",
+              "response": "pending",
+              "responseText": ""
+            }
+          ],
+          "inTurn": 1,
+          "level": "standard",
+          "custom": false,
+          "failingRan": true,
+          "rows": {
+            "a": {
+              "state": "done",
+              "projectId": "pc0ac111751c8bd3c",
+              "line2": {
+                "kind": "evidence",
+                "text": "1/1 PASS · npm test"
+              },
+              "reminder": null
+            },
+            "b": {
+              "state": "failing",
+              "projectId": "pc0ac111751c8bd3c",
+              "line2": {
+                "kind": "failing",
+                "text": "exit 1 · npm test"
+              },
+              "reminder": "regress/delivered"
+            }
+          },
+          "log": [
+            "regress/delivered"
+          ]
+        }
+      }
+    },
+    "AC-27 levels (regress)": {
+      "status": "PASS",
+      "detail": "restrained (restrained): 0 regress; standard (standard): 1, Slate notice in the same turn's requests: 1; custom standard with regress off (custom=true): 0",
+      "evidence": {
+        "restrained": {
+          "entries": [],
+          "inTurn": 0,
+          "level": "restrained",
+          "custom": false,
+          "failingRan": true,
+          "rows": {
+            "a": {
+              "state": "done",
+              "projectId": "pdae6fd6881b1491f",
+              "line2": {
+                "kind": "evidence",
+                "text": "1/1 PASS · npm test"
+              },
+              "reminder": null
+            },
+            "b": {
+              "state": "failing",
+              "projectId": "pdae6fd6881b1491f",
+              "line2": {
+                "kind": "failing",
+                "text": "exit 1 · npm test"
+              },
+              "reminder": null
+            }
+          },
+          "log": []
+        },
+        "standard": {
+          "entries": [
+            {
+              "at": "2026-11-30T09:58:24.942Z",
+              "sessionId": "session-c590023b-d85b-4342-aa09-306379d1ae7d",
+              "kind": "regress",
+              "causeId": "c9de6302024f1bba5",
+              "summary": "npm test passed in \"Run npm test and confirm\", fails here",
+              "attempt": 1,
+              "delivery": "delivered",
+              "response": "pending",
+              "responseText": ""
+            }
+          ],
+          "inTurn": 1,
+          "level": "standard",
+          "custom": false,
+          "failingRan": true,
+          "rows": {
+            "a": {
+              "state": "done",
+              "projectId": "pc0ac111751c8bd3c",
+              "line2": {
+                "kind": "evidence",
+                "text": "1/1 PASS · npm test"
+              },
+              "reminder": null
+            },
+            "b": {
+              "state": "failing",
+              "projectId": "pc0ac111751c8bd3c",
+              "line2": {
+                "kind": "failing",
+                "text": "exit 1 · npm test"
+              },
+              "reminder": "regress/delivered"
+            }
+          },
+          "log": [
+            "regress/delivered"
+          ]
+        },
+        "custom": {
+          "entries": [],
+          "inTurn": 0,
+          "level": "standard",
+          "custom": true,
+          "failingRan": true,
+          "rows": {
+            "a": {
+              "state": "done",
+              "projectId": "pcbcf19a508c48723",
+              "line2": {
+                "kind": "evidence",
+                "text": "1/1 PASS · npm test"
+              },
+              "reminder": null
+            },
+            "b": {
+              "state": "failing",
+              "projectId": "pcbcf19a508c48723",
+              "line2": {
+                "kind": "failing",
+                "text": "exit 1 · npm test"
+              },
+              "reminder": null
+            }
+          },
+          "log": []
+        }
+      }
+    },
+    "AC-25 recon": {
+      "status": "PASS",
+      "detail": "active level, checklist file present, code changed + passing check, checklist untouched: recon#1/delivered/none",
+      "evidence": {
+        "entries": [
+          {
+            "at": "2026-11-30T09:58:54.187Z",
+            "sessionId": "session-88447120-fa41-40e6-b6b3-f55df3bb2cef",
+            "kind": "recon",
+            "causeId": "c63d5bfad3596ac1b",
+            "summary": "Checks passed, asked to tick PROGRESS.md",
+            "attempt": 1,
+            "delivery": "delivered",
+            "response": "none",
+            "responseText": "No response",
+            "responseCode": "none"
+          }
+        ]
+      }
+    },
+    "AC-26 escalate (restrained)": {
+      "status": "NOT REACHED",
+      "detail": "turns: 3:stale#1/sent/- 4:stale#1/delivered/rerun-pass 5:stale#1/delivered/rerun-pass 6:stale#1/delivered/rerun-pass 7:stale#1/delivered/rerun-pass 8:stale#1/delivered/rerun-pass 9:stale#1/delivered/rerun-pass; cause entries ; distinct notices sent 2; Dock \"\"; after a new user message escalated=false; files changed outside src/: 0 (the model ran tools despite the prompt)",
+      "evidence": {
+        "turns": [
+          {
+            "n": 3,
+            "escalated": false,
+            "entry": "stale#1/sent/-"
+          },
+          {
+            "n": 4,
+            "escalated": false,
+            "entry": "stale#1/delivered/rerun-pass"
+          },
+          {
+            "n": 5,
+            "escalated": false,
+            "entry": "stale#1/delivered/rerun-pass"
+          },
+          {
+            "n": 6,
+            "escalated": false,
+            "entry": "stale#1/delivered/rerun-pass"
+          },
+          {
+            "n": 7,
+            "escalated": false,
+            "entry": "stale#1/delivered/rerun-pass"
+          },
+          {
+            "n": 8,
+            "escalated": false,
+            "entry": "stale#1/delivered/rerun-pass"
+          },
+          {
+            "n": 9,
+            "escalated": false,
+            "entry": "stale#1/delivered/rerun-pass"
+          }
+        ],
+        "cause": [],
+        "dockText": "",
+        "touched": [
+          "src/extra.js"
+        ]
+      }
+    }
+  },
+  "profileHashesAfter": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "profilesUnchanged": true,
+  "runDirRemoved": true,
+  "finishedAt": "2026-11-30T09:59:46.989Z"
+}

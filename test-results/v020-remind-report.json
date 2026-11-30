@@ -1,0 +1,158 @@
+{
+  "startedAt": "2026-11-30T09:59:47.042Z",
+  "model": "workbuddy/deepseek-v4.1-flash",
+  "host": "DSH 0.2.2-rc.5",
+  "profileHashesBefore": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "checks": {
+    "AC-01 no trigger": {
+      "status": "PASS",
+      "detail": "first agent request byte-identical with / without Slate (host time + port masked); 5 requests with Slate, Slate text in them: false; reminder log entries: 0",
+      "evidence": {
+        "systemSha": [
+          "2f43f10348037177a9510e27f9a36206cd6880d4f3f91d68752c3f84645c1835",
+          "2f43f10348037177a9510e27f9a36206cd6880d4f3f91d68752c3f84645c1835"
+        ],
+        "toolsSha": [
+          "7d72e7f801f74304285db06d0ffbf6aa54db7208d02edb97fb56c4939c9a864a",
+          "7d72e7f801f74304285db06d0ffbf6aa54db7208d02edb97fb56c4939c9a864a"
+        ],
+        "requests": [
+          3,
+          5
+        ]
+      }
+    },
+    "AC-01 level off": {
+      "status": "PASS",
+      "detail": "a script that would trigger a stale check: 7 requests, Slate text in them: false; reminder log: 0; settings.remind.level=off",
+      "evidence": {}
+    },
+    "AC-29 send (idle)": {
+      "status": "PASS",
+      "detail": "stale reminder stale/sent; model requests in the 5 s after: 0; session running: false",
+      "evidence": {
+        "reminder": {
+          "at": "2026-11-30T10:00:46.412Z",
+          "sessionId": "session-be8f58c1-dc49-45e3-8b97-96cac9e73a43",
+          "kind": "stale",
+          "causeId": "ce3fe2fca240b9482",
+          "summary": "Changed src/extra.js after npm test passed",
+          "attempt": 1,
+          "delivery": "sent",
+          "response": "pending",
+          "responseText": ""
+        }
+      }
+    },
+    "AC-24": {
+      "status": "PASS",
+      "detail": "previous request is a byte-identical prefix of the next: true (system + tools same: true); added 3 messages (assistant,user,user), Slate notices: 1 at index 14 (user prompt at 15); notice costs 55 provider tokens (replay 10197 vs 10142); next request cache hit 10112/10331 (covers the notice: true); log delivery now sent",
+      "evidence": {
+        "replay": {
+          "with": {
+            "prompt": 10197,
+            "hit": 9984,
+            "miss": 213
+          },
+          "without": {
+            "prompt": 10142,
+            "hit": 9984,
+            "miss": 158
+          },
+          "after": {
+            "prompt": 10331,
+            "hit": 10112,
+            "miss": 219
+          }
+        }
+      }
+    },
+    "AC-29 restart re-inject": {
+      "status": "PASS",
+      "detail": "1/1 restarts: the queued reminder reached the first request after the restore exactly once and the log moved to delivered",
+      "evidence": {
+        "runs": [
+          {
+            "i": 0,
+            "ok": true,
+            "queued": "gap/sent",
+            "restored": 1,
+            "after": "delivered",
+            "pendingBefore": [
+              {
+                "kind": "gap",
+                "state": "injected",
+                "attempt": 1
+              }
+            ],
+            "pendingStopped": [
+              {
+                "kind": "gap",
+                "state": "injected",
+                "attempt": 1
+              }
+            ],
+            "pendingAfter": [
+              {
+                "kind": "gap",
+                "state": "delivered",
+                "attempt": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "AC-29 board": {
+      "status": "PASS",
+      "detail": "reminder stale/board; next turn carries Slate text: false",
+      "evidence": {}
+    },
+    "AC-29 spawn": {
+      "status": "PASS",
+      "detail": "delivery before the click: board; spawnTakeover ok; new session title \"Take over: Run test suite and confirm\" (expected \"Take over: Run test suite and confirm\"); brief found: true, absolute path in it: false; lineage edge: true; not a fork (no parent): true",
+      "evidence": {
+        "title": "Take over: Run test suite and confirm",
+        "briefHead": "Take over the session \"Run test suite and confirm\".\n\n## Where it stands\n- Problem: Stale check, Changed src/extra.js after npm test passed\n- Command: `npm test`\n- Files: src/extra.js\n- Last progress i"
+      }
+    },
+    "AC-29 active wake + budget": {
+      "status": "PASS",
+      "detail": "first stale check: 1 turn(s) started by the reminder itself (entry stale/delivered); a second problem within 6 h: 0 woken turn(s) (latest entry stale/sent, attempt 2)",
+      "evidence": {
+        "first": {
+          "at": "2026-11-30T10:02:33.070Z",
+          "sessionId": "session-fc1ea2d2-7586-4f69-af28-ea9f27d51a87",
+          "kind": "stale",
+          "causeId": "c26696f7773694258",
+          "summary": "Changed src/extra.js after npm test passed",
+          "attempt": 1,
+          "delivery": "delivered",
+          "response": "pending",
+          "responseText": ""
+        },
+        "latest": {
+          "at": "2026-11-30T10:02:51.534Z",
+          "sessionId": "session-fc1ea2d2-7586-4f69-af28-ea9f27d51a87",
+          "kind": "stale",
+          "causeId": "c26696f7773694258",
+          "summary": "Changed src/extra3.js, src/extra.js after npm test passed",
+          "attempt": 2,
+          "delivery": "sent",
+          "response": "pending",
+          "responseText": ""
+        }
+      }
+    }
+  },
+  "profileHashesAfter": {
+    "desktop": "12fae41fc264237bbe33e6260462ff0c1bf0bdf142baffdacba5859f089b0168",
+    "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+  },
+  "profilesUnchanged": true,
+  "runDirRemoved": true,
+  "finishedAt": "2026-11-30T10:03:00.626Z"
+}

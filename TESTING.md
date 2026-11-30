@@ -33,8 +33,8 @@ M8–M11（提醒引擎、项目板 P4 与清单、Dock 动效 D 与设置页、
 | `e2e-remind-cases.mjs`（M12 新增） | AC-25 真实会话、AC-26、AC-27 | stale、gap（含干净反例）、loop（含完全相同命令反例）、conflict、regress、AC-27 分档、recon 全 PASS；AC-26 升级 NOT REACHED（模型收到第一条提醒就照做，走不到「未回应」；升级由单测与 ui-stress 覆盖） | `test-results/v020-remind-cases-report.json` |
 | `e2e-inbox.mjs` | AC-33、AC-34 | 6 项全 PASS | `test-results/v020-inbox-report.json` |
 | `trio-020.mjs` | T1–T5、T8–T10 | 全 PASS | `test-results/v020-trio-report.json` |
-| `trio-remind.mjs`（M12 新增） | T11–T13（T13 用 `scripts/e2e-strata-v2-mock/`） | {TRIOR} | `test-results/v020-trio-remind-report.json` |
-| `e2e-020.mjs` | AC-01–04、06、08、10、14–16、19 | AC-01/02/03/04/06/08/10/14 PASS；AC-16、AC-19 PARTIAL（按 11-29 裁决）；AC-15 {AC15} | `test-results/v020-e2e-report.json` |
+| `trio-remind.mjs`（M12 新增） | T11–T13（T13 用 `scripts/e2e-strata-v2-mock/`） | T11、T12、T13 全 PASS（T12：10 个请求里每个最多新增 1 条插件提醒；这次 Strata 的 nudge 在第 4 个请求、Slate 的提醒在第 6 个，两者没有落在同一步，「同步顺延」由 M12 新增单测覆盖） | `test-results/v020-trio-remind-report.json` |
+| `e2e-020.mjs` | AC-01–04、06、08、10、14–16、19 | AC-01/02/03/04/06/08/10/14 PASS；AC-16、AC-19 PARTIAL（按 11-29 裁决）；AC-15 首跑 FAIL（脚本向 P4 不显示的 idle 会话派发），改为向已完成会话派发后重跑 AC-02/08/15 全 PASS（报告 `meta.m12Rerun` 注明） | `test-results/v020-e2e-report.json` |
 
 ### 3. 本轮修复（联调与实机中发现）
 
