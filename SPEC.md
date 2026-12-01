@@ -742,7 +742,7 @@ ${DSH_HOME}/storages/dsh-slate/
 
 1. 全部依赖都是可选的：服务每次使用时用 `ctx.get?.(name)` 取（对方可能后加载），事件用 `ctx.on(name, …)`。不放进 `inject`。
 2. 只读、同步、不做 I/O、不抛错。凡是放在渲染或对账路径上的调用，都按这个标准要求对方；Slate 自己调用时仍包一层 `try/catch`。
-3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片里没有 Strata 时的一行灰字，它说明装上 DSH-Strata 的好处。Mem0 没有 `mem0Context` v1 时（含已装 Mem0 0.5.0）设置页不显示任何 Mem0 提示，避免让人以为 Mem0 没装好（**已确认（用户 2026-12-01）**）。
+3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片：它只显示家族状态（§4.9.2），Strata、Mem0 各一行「已联动 / 已安装 / 已停用 / 未安装」加一句用途，没有开关；检测到契约服务就自动联动，没装也不影响单独使用。是否安装由宿主 `loader` 服务的插件条目判断（包名 `dsh-strata` / `dsh-mem0`，含 `@scope/` 前缀；`disabled` 为真记「已停用」），所以 Mem0 装了但没有 `mem0Context` v1（Mem0 0.5.0）时写「已安装 · 项目背景等 Mem0 更新后自动显示」，不会被读成没装。读不到 `loader` 时写「未联动」，不说「未安装」；任何情况下都不写「未检测到」（**已确认（用户 2026-12-01）**）。
 4. 不转述对方的业务数字（Strata 的「已省」、Mem0 的召回数等）。
 5. 版本守卫：服务对象的 `version` 不在约定范围内时，按「不存在」处理。`strataBudget` 的约定范围是 `version ∈ {1, 2}`（v2 只增不改，§3.2.1）；`mem0Context` 为 `version === 1`。
 6. 宿主自带的服务（`typertGateway`、`workspaceRegistry`、`workspaceChanges` 等）同样可能晚于插件 `apply` 就绪（§2.3），一律在使用时再取。
@@ -1073,7 +1073,7 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 - 不画进度条（清单细进度条的例外不适用于水位），不写 `tight` / `critical` / `紧` / `危`。
 - 显示的是最近一次采样（轮次结束或对账时）。Strata 之后整理了上下文、下一次采样低于阈值时，数字随之变化或消失。
 - `title` 与 `aria-label` 写「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`，时间是采样时刻（快照字段 `ratioAt`），格式同 §4.2「更新于」（刚刚 / N 分钟前 / HH:mm / MM-DD），明确这不是实时值。
-- 设置项 `showContextLevel` 关闭，或没有 Strata 时完全不渲染。
+- 设置项 `showContextLevel` 关闭，或没有 Strata 时完全不渲染。`showContextLevel` 只能在 `cordis.patch.yml` 里改，设置页不再有开关（**已确认（用户 2026-12-01）**）。
 
 ### 4.7 「存入记忆」入口
 
@@ -1253,10 +1253,21 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 底部栏 | 开关 | 在底部栏显示 / Show in status bar | `dockEnabled` | bool | `true` |
 | 底部栏 | 开关 | 底部栏显示详情 / Show details in the status bar | `dockDetails` | bool | `false` |
 | 底部栏 | 说明（`dockDetails` 开关下方，与 Strata、Mem0 逐字相同） | zh：打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。<br>en（同 Strata）：On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately. | — | — | — |
-| 联动 | 开关（检测到 `strataBudget` 才显示） | 显示上下文用量（DSH-Strata） | `showContextLevel` | bool | `true` |
-| 联动 | 开关（检测到 `mem0Context` v1 才显示；没有时这一项什么都不显示，**已确认（用户 2026-12-01）**） | 显示项目背景（DSH-Mem0） | `showProjectBackground` | bool | `true` |
-| 联动 | 开关（`accepts().milestone` 为真才显示） | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
-| 联动 | 灰字（只在没有 `strataBudget` 时显示，说明装上的好处；**已确认（用户 2026-12-01）**） | zh：`安装 DSH-Strata 后，可以在这里显示每个会话的上下文用量`<br>en：`Install DSH-Strata to show each session's context usage here.` | — | — | — |
+| 联动 | 只读状态行（DSH-Strata，没有开关，**已确认（用户 2026-12-01）**） | 状态取自快照 `capabilities.family.strata`，格式「状态 · 用途」：<br>已联动 · 看板显示每个会话的上下文用量 / Linked · the board shows each session's context usage<br>已安装 · 上下文用量等 Strata 更新后自动显示 / Installed · context usage appears once Strata is updated<br>已停用 · 启用后显示每个会话的上下文用量 / Turned off · turn it on to show each session's context usage<br>未安装 · 安装后显示每个会话的上下文用量 / Not installed · install it to show each session's context usage<br>未联动 · 装好新版 DSH-Strata 后自动显示每个会话的上下文用量 / Not linked · shows each session's context usage with a current DSH-Strata | — | — | — |
+| 联动 | 只读状态行（DSH-Mem0，没有开关，**已确认（用户 2026-12-01）**） | 状态取自 `capabilities.family.mem0`：<br>已联动 · 看板显示项目背景 / Linked · the board shows the project background<br>已安装 · 项目背景等 Mem0 更新后自动显示 / Installed · the project background appears once Mem0 is updated<br>已停用 · 启用后显示项目背景 / Turned off · turn it on to show the project background<br>未安装 · 安装后显示项目背景 / Not installed · install it to show the project background<br>未联动 · 装好新版 DSH-Mem0 后自动显示项目背景 / Not linked · shows the project background with a current DSH-Mem0 | — | — | — |
+| （不上界面） | — | 显示上下文用量（DSH-Strata） | `showContextLevel` | bool | `true` |
+| （不上界面） | — | 显示项目背景（DSH-Mem0） | `showProjectBackground` | bool | `true` |
+| （不上界面） | — | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
+
+「联动」卡片只展示家族状态，检测到就自动联动，没装不影响单独使用（**已确认（用户 2026-12-01）**）：
+
+```
+联动
+DSH-Strata   已联动 · 看板显示每个会话的上下文用量
+DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
+```
+
+`family` 每项取值 `linked`（契约服务在：`strataBudget` v1/v2、`mem0Context` v1）、`installed`（`loader` 里有这个包且没停用，但没有契约服务）、`disabled`（有，但停用）、`absent`（`loader` 里没有）、`unknown`（读不到 `loader`）。看板仍只按 `capabilities.strata` / `mem0Context` 加上 `showContextLevel` / `showProjectBackground` 决定显示；这三个设置项保留在 schema 和默认值里（默认 `true`），已有配置照样生效，设置页不再显示开关。`mem0Milestone`（存入记忆）本阶段恒为 `false`，不加行；以后接上时扩展 DSH-Mem0 那一行的用途说明，不加开关。
 
 卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动。「旧版记录」卡片已去掉（§2.9.4，**已确认（用户 2026-11-30）**）。「刷新」卡说明里的 `Token` 是全插件界面唯一一处提及（X4 白名单键 `settings.refreshHint`）。
 
@@ -1458,6 +1469,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
                             "loopThreshold": 3, "maxRepeats": 2 },
                 "otherSessionAction": "send", "awaySummary": true },
   "capabilities": { "strata": true, "strataLines": false, "mem0Context": false, "mem0Milestone": false,
+                    "family": { "strata": "linked", "mem0": "installed" },   // 设置页「联动」卡片（§4.9.2）
                     "coldHistory": true, "dispatch": true, "remind": true },
   "projects": [{ "projectId": "p…", "name": "dsh-slate", "kind": "git", "branch": "main", "sessionCount": 11,
                  "background": null,
@@ -1562,7 +1574,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | FR-19 | **双语**：§4.11 的约束与 §4.8 的文案表；`verify.mjs` 校验键集一致与短句字数 |
 | FR-20 | **图标**：§4.10 的 S1 图标资产与 glyph |
 | FR-21 | **防回归门禁**：§4.12 的 X1–X21 全部接入 `verify`、单元测试和 `test:ui-stress` |
-| FR-22 | **文档**：同步根目录与 `plugin/` 下的 README（双语）、`docs/plugin-page.*`、`RELEASE.md`、`TESTING.md`、`HANDOFF.md`、`MARKETPLACE.md`、截图和 `screenshots.json`；删除所有工具相关描述。新方向：README 讲清「没有问题时 0 Token、有问题时一条短提醒」、4 档强度和关闭方式。截图只放真实用户能看到的内容：项目卡不出现 Mem0「背景」行（夹具不提供 `mem0Context`，**已确认（用户 2026-12-01）**） |
+| FR-22 | **文档**：同步根目录与 `plugin/` 下的 README（双语）、`docs/plugin-page.*`、`RELEASE.md`、`TESTING.md`、`HANDOFF.md`、`MARKETPLACE.md`、截图和 `screenshots.json`；删除所有工具相关描述。新方向：README 讲清「没有问题时 0 Token、有问题时一条短提醒」、4 档强度和关闭方式。截图只放真实用户能看到的内容：项目卡不出现 Mem0「背景」行（夹具不提供 `mem0Context`，**已确认（用户 2026-12-01）**）。设置页「联动」改为家族状态展示后，README 的设置项表里「联动」写成只读状态行，不再列开关（**已确认（用户 2026-12-01）**） |
 | FR-23 | **提醒引擎**（新方向）：§2.11.1 的 7 种提醒判定，只用观察到的事实；原地打转不与宿主 `repeat-tool-reminder` 重复 |
 | FR-24 | **提醒护栏**（新方向）：§2.11.2 全部 10 条：≤ 120 token、自报身份、只说事实、原因去重、上限、升级与解除、不动手、每步一条与避让 Strata、失效清理 |
 | FR-25 | **提醒强度与投递**（新方向）：§2.11.3 的 4 档、自定义、总开关、环境变量；§2.11.4 的投递时机、持久待发队列、恢复补发、唤醒预算 |

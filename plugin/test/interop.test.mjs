@@ -1,7 +1,7 @@
 // SPEC §3 / §6.3.1: strataBudget, fold-landed and mem0Context degrade silently.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, samplePressure, strataBudget } from '../src/interop.js';
+import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, samplePressure, siblingInstall, strataBudget } from '../src/interop.js';
 import { createSessionIndex, createTracker } from '../src/tracker.js';
 
 const ctxWith = (services) => ({ get: (n) => services[n] });
@@ -71,5 +71,40 @@ test('mem0Context: absent, old, unavailable, throwing → false; Phase 1 never o
   assert.equal(mem0ContextAvailable(ctxWith({ mem0Context: { version: 1, available: () => 'yes' } })), false);
   const caps = interopCapabilities(ctxWith({ mem0Context: { version: 1, available: () => true, accepts: () => ({ milestone: true }) } }));
   assert.equal(caps.mem0Context, true);
+  assert.equal(caps.mem0Milestone, false);
+});
+
+// Settings "Works with" card (user 2026-12-01): the Host loader tells "Mem0 installed without
+// mem0Context v1" apart from "Mem0 not installed".
+const loaderOf = (entries) => ({ entries: function* () { yield* entries; } });
+const entry = (name, disabled = false) => ({ options: { id: name.replace(/^@[^/]+\//, ''), name }, disabled });
+const strataV1 = { version: 1, pressure: () => ({ ratio: 0.4 }) };
+const mem0V1 = { version: 1, available: () => true };
+
+test('siblingInstall: loader entries by package name; scoped names, disabled, missing or throwing loader', () => {
+  const loader = loaderOf([entry('@lightcheng/dsh-slate'), entry('@lightcheng/dsh-strata'), entry('dsh-mem0', true), entry('dsh-mem0')]);
+  assert.equal(siblingInstall(ctxWith({ loader }), 'dsh-strata'), 'installed', 'scoped @lightcheng/dsh-strata');
+  assert.equal(siblingInstall(ctxWith({ loader }), 'dsh-mem0'), 'installed', 'an enabled entry wins over a disabled one');
+  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([entry('dsh-mem0', true)]) }), 'dsh-mem0'), 'disabled');
+  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([entry('dsh-mem0-extra'), entry('x/dsh-mem0x')]) }), 'dsh-mem0'), 'absent', 'no prefix / suffix matches');
+  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([{}, { options: {} }, null]) }), 'dsh-mem0'), 'absent');
+  assert.equal(siblingInstall(ctxWith({}), 'dsh-mem0'), 'unknown', 'no loader service');
+  assert.equal(siblingInstall(ctxWith({ loader: { entries() { throw new Error('boom'); } } }), 'dsh-mem0'), 'unknown');
+  const throwingDisabled = { options: { name: 'dsh-mem0' }, get disabled() { throw new Error('expr'); } };
+  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([throwingDisabled]) }), 'dsh-mem0'), 'installed', 'a throwing !!js disabled expression counts as on');
+});
+
+test('capabilities.family: the four cases on the settings page, plus linked without a loader', () => {
+  const fam = (services) => interopCapabilities(ctxWith(services)).family;
+  const slate = entry('@lightcheng/dsh-slate');
+  assert.deepEqual(fam({ loader: loaderOf([slate]) }), { strata: 'absent', mem0: 'absent' }, 'neither installed');
+  assert.deepEqual(fam({ loader: loaderOf([slate, entry('@lightcheng/dsh-strata')]), strataBudget: strataV1 }), { strata: 'linked', mem0: 'absent' }, 'Strata only');
+  assert.deepEqual(fam({ loader: loaderOf([slate, entry('@lightcheng/dsh-strata'), entry('dsh-mem0')]), strataBudget: strataV1 }), { strata: 'linked', mem0: 'installed' }, 'Mem0 0.5.0: installed, no mem0Context');
+  assert.deepEqual(fam({ loader: loaderOf([slate, entry('@lightcheng/dsh-strata'), entry('dsh-mem0')]), strataBudget: strataV1, mem0Context: mem0V1 }), { strata: 'linked', mem0: 'linked' }, 'both linked');
+  assert.deepEqual(fam({ strataBudget: strataV1, mem0Context: mem0V1 }), { strata: 'linked', mem0: 'linked' }, 'a contract service is enough without the loader');
+  assert.deepEqual(fam({}), { strata: 'unknown', mem0: 'unknown' });
+  // Board flags are unchanged by the family states.
+  const caps = interopCapabilities(ctxWith({ loader: loaderOf([entry('dsh-mem0')]) }));
+  assert.equal(caps.mem0Context, false);
   assert.equal(caps.mem0Milestone, false);
 });

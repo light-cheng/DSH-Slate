@@ -6,9 +6,10 @@
  * "Save", through `form.mutate(ops, snapshot.revision)`; a field equal to its
  * default is sent as `unset`, anything else as `set`.
  *
- * Interop toggles are shown only for services the Host reports in the
- * snapshot's `capabilities`; the Client never reads `configForms` for anything
- * else (§4.9.3).
+ * The "Works with" card only shows the family status the Host reports in the
+ * snapshot's `capabilities.family` (no switches; a linked sibling is used
+ * automatically, user 2026-12-01). The Client never reads `configForms` for
+ * anything else (§4.9.3).
  */
 
 const SETTINGS_ENTRY_ID = 'dsh-slate';
@@ -380,6 +381,47 @@ function SlateSwitch({ label, checked, onChange, disabled }) {
   );
 }
 
+/** Family rows on the "Works with" card, in this order (§4.9.2). */
+const SETTINGS_FAMILY = Object.freeze([
+  { key: 'strata', name: 'DSH-Strata' },
+  { key: 'mem0', name: 'DSH-Mem0' },
+  // `mem0Milestone` (save to memory) adds no row in this phase; when it ships, it extends
+  // the DSH-Mem0 description, not a switch (user 2026-12-01).
+]);
+const SETTINGS_FAMILY_STATES = Object.freeze(['linked', 'installed', 'disabled', 'absent', 'unknown']);
+
+/**
+ * Row state from the snapshot: `capabilities.family[key]`, else (older Host) linked when the
+ * contract flag is on, otherwise unknown — never "not installed" without proof.
+ */
+function settingsFamilyState(caps, key) {
+  const reported = caps?.family?.[key];
+  if (SETTINGS_FAMILY_STATES.includes(reported)) return reported;
+  const linked = key === 'strata' ? caps?.strata === true : caps?.mem0Context === true;
+  return linked ? 'linked' : 'unknown';
+}
+
+function SlateFamilyRows({ t, caps }) {
+  return h(
+    'ul',
+    { className: 'slate-family' },
+    SETTINGS_FAMILY.map(({ key, name }) => {
+      const st = settingsFamilyState(caps, key);
+      return h(
+        'li',
+        { key, className: 'slate-family-row', 'data-slate-family': key, 'data-state': st },
+        h('span', { className: 'slate-family-name' }, name),
+        h(
+          'span',
+          { className: 'slate-family-status' },
+          h('span', { className: 'slate-family-state' }, t(`settings.family.state.${st}`)),
+          ` · ${t(`settings.family.${key}.${st}`)}`
+        )
+      );
+    })
+  );
+}
+
 function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
   const locale = useDockLocale(getLocale, subscribeLocale);
   const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
@@ -485,28 +527,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
 
   const caps = capabilities || {};
   const known = Boolean(capabilities);
-  const interop = [];
-  if (known) {
-    if (caps.strata) {
-      interop.push(h(SlateToggle, { key: 'ctx', label: t('settings.showContextLevel'), checked: draft.showContextLevel, disabled: !writable, onChange: set('showContextLevel') }));
-    } else {
-      interop.push(h('p', { key: 'no-strata', className: 'slate-hint' }, t('settings.noStrata')));
-    }
-    if (caps.mem0Context) {
-      interop.push(h(SlateToggle, { key: 'bg', label: t('settings.showProjectBackground'), checked: draft.showProjectBackground, disabled: !writable, onChange: set('showProjectBackground') }));
-    }
-    // No `mem0Context` v1 (Mem0 ≤ 0.5.0): show nothing. A "not detected" line reads as
-    // "Mem0 isn't installed" to users who have it (user 2026-12-01).
-    if (caps.mem0Milestone) {
-      interop.push(h(SlateToggle, { key: 'mem', label: t('settings.offerSaveToMemory'), checked: draft.offerSaveToMemory, disabled: !writable, onChange: set('offerSaveToMemory') }));
-    }
-  }
 
   return h(
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
-    // Card order (§4.9.2): remind → board → refresh → status bar → works with → earlier records.
+    // Card order (§4.9.2): remind → board → refresh → status bar → works with.
     h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
@@ -538,7 +564,9 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
     ),
-    known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), interop) : null,
+    // Status only (user 2026-12-01): showContextLevel / showProjectBackground stay in the
+    // config schema (default true) but have no switch here.
+    known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), h(SlateFamilyRows, { t, caps })) : null,
     h(
       'div',
       { className: 'slate-actions' },

@@ -119,15 +119,66 @@ export function mem0ContextAvailable(ctx) {
   }
 }
 
+/** Package names of the siblings in the profile (`cordis.yml` entry `name`). */
+export const SIBLING_PACKAGES = Object.freeze({ strata: 'dsh-strata', mem0: 'dsh-mem0' });
+
+/**
+ * Whether a sibling plugin is in this profile, from the Host's `loader` service (its
+ * entries carry the package name and the disabled flag). Matches `dsh-mem0` as well as
+ * a scoped `@scope/dsh-mem0`. Returns `'installed'`, `'disabled'`, `'absent'`, or
+ * `'unknown'` when the loader is missing or throws (then the settings page never says
+ * "not installed", user 2026-12-01).
+ * @param {object} ctx
+ * @param {string} pkg
+ */
+export function siblingInstall(ctx, pkg) {
+  const loader = service(ctx, 'loader');
+  if (!loader || typeof loader.entries !== 'function') return 'unknown';
+  try {
+    let found = null;
+    for (const entry of loader.entries()) {
+      const name = entry?.options?.name;
+      if (typeof name !== 'string' || (name !== pkg && !name.endsWith(`/${pkg}`))) continue;
+      let disabled = false;
+      try {
+        disabled = entry.disabled === true;
+      } catch {
+        disabled = false;
+      }
+      if (!disabled) return 'installed';
+      found = 'disabled';
+    }
+    return found || 'absent';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * One family row state for the settings page (§4.9.2 "Works with"): `'linked'` when the
+ * contract service is there, else what the profile says (`'installed'` = present and on
+ * but without the contract, e.g. Mem0 ≤ 0.5.0 has no `mem0Context` v1).
+ */
+function familyState(linked, install) {
+  return linked ? 'linked' : install;
+}
+
 /**
  * Snapshot capability flags for the sibling plugins (Phase 1: milestone is always false).
+ * `family` drives the read-only "Works with" card; `strata` / `mem0Context` drive the board.
  * @param {object} ctx
  */
 export function interopCapabilities(ctx) {
+  const strata = Boolean(strataBudget(ctx));
+  const mem0Context = mem0ContextAvailable(ctx);
   return {
-    strata: Boolean(strataBudget(ctx)),
+    strata,
     strataLines: Boolean(strataLines(ctx)),
-    mem0Context: mem0ContextAvailable(ctx),
+    mem0Context,
     mem0Milestone: false,
+    family: {
+      strata: familyState(strata, siblingInstall(ctx, SIBLING_PACKAGES.strata)),
+      mem0: familyState(mem0Context, siblingInstall(ctx, SIBLING_PACKAGES.mem0)),
+    },
   };
 }

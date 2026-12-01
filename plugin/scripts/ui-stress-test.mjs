@@ -304,7 +304,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
       otherSessionAction: 'send',
       awaySummary: true,
     },
-    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
+    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, family: { strata: strata ? 'linked' : 'absent', mem0: mem0 ? 'linked' : 'absent' }, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects,
     sessions,
   };
@@ -687,7 +687,7 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
     },
     // No `mem0Context`: Mem0 0.5.0 has no project-background interface, so the README shows
     // what real users see — no background line on the project card (user 2026-12-01).
-    capabilities: { strata: true, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
+    capabilities: { strata: true, strataLines: false, mem0Context: false, mem0Milestone: false, family: { strata: 'linked', mem0: 'installed' }, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects: [{
       projectId: pid, name: 'shop-web', kind: 'git', revision: 3,
       background: null,

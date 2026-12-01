@@ -9,6 +9,10 @@
 // - Dock scenarios use the fixture snapshot through a stand-in EventSource for
 //   `api/dsh-slate/events` only; everything else is the real Host.
 // - Screenshots (Mem0 / Strata stand-ins beside the Slate dock) go to M4_SHOTS_DIR.
+// - A stand-in `dsh-mem0` package (no services, like Mem0 0.5.0) is installed next to Slate,
+//   so the settings page's "Works with" card is checked against the real Host loader:
+//   Mem0 installed without mem0Context, Strata not installed (user 2026-12-01).
+//   INTEROP_SHOTS_DIR (optional) keeps the four family cases as screenshots.
 // - Cleanup: stops the server, deletes the runtime, and checks that
 //   ~/.dsh/profiles/{desktop,web}/package.json are unchanged (SHA-256).
 //
@@ -166,7 +170,8 @@ async function main() {
     execFileSync(process.execPath, [join(PLUGIN_ROOT, 'scripts', 'build.mjs')], { stdio: 'ignore' });
     const packOut = execFileSync('npm', ['pack', '--pack-destination', RUN_DIR, '--json'], { cwd: PLUGIN_ROOT, encoding: 'utf8' });
     const tarball = join(RUN_DIR, packOut.match(/"filename":\s*"([^"]+)"/)[1]);
-    execFileSync(DSH_BIN, ['plugin', '--profile', 'web', 'add', tarball, '@deepseek-ai/schemastery@^3.18.5'], { env: { ...process.env, DSH_HOME }, stdio: 'ignore' });
+    const mem0Tarball = await packMem0StandIn();
+    execFileSync(DSH_BIN, ['plugin', '--profile', 'web', 'add', tarball, mem0Tarball, '@deepseek-ai/schemastery@^3.18.5'], { env: { ...process.env, DSH_HOME }, stdio: 'ignore' });
     const patchPath = join(PROFILE_DIR, 'cordis.patch.yml');
     await writeFile(patchPath, PATCH, 'utf8');
     server = await startServer();
@@ -291,8 +296,15 @@ async function main() {
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'back at the defaults: nothing to save');
       note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
-      assert.ok(text.includes("Install DSH-Strata to show each session's context usage here."), 'interop: Strata hint says what it adds');
-      assert.ok(!/DSH-Mem0|project background|not detected/i.test(text), 'interop: no Mem0 line without mem0Context (user 2026-12-01)');
+      // Works with (user 2026-12-01): status only, read from the real Host loader.
+      assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: 'absent', mem0: 'installed' }, 'Host loader: stand-in dsh-mem0 found, no Strata');
+      assert.deepEqual(await familyRows(sp), [
+        ['strata', 'absent', 'DSH-Strata', "Not installed · install it to show each session's context usage"],
+        ['mem0', 'installed', 'DSH-Mem0', 'Installed · the project background appears once Mem0 is updated'],
+      ], 'interop: family rows from the live Host');
+      assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, 'interop: no switches');
+      assert.ok(!/not detected/i.test(text), 'interop: never "not detected"');
+      note('Works with (user 2026-12-01): live Host loader tells Mem0 installed (stand-in, no mem0Context) from Strata not installed; status rows, no switches');
       assert.ok(text.includes('On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.'));
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'Save disabled without changes');
       // X11 runtime: header is two lines of text, no hero / gradient / icon / key names / version / width
@@ -430,6 +442,47 @@ async function main() {
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-en-light.png'));
       await page.context().close();
     }
+    // ================================================================ Works with: the four family cases
+    {
+      const zhRows = {
+        none: [['strata', 'absent', 'DSH-Strata', '未安装 · 安装后显示每个会话的上下文用量'], ['mem0', 'absent', 'DSH-Mem0', '未安装 · 安装后显示项目背景']],
+        strataOnly: [['strata', 'linked', 'DSH-Strata', '已联动 · 看板显示每个会话的上下文用量'], ['mem0', 'absent', 'DSH-Mem0', '未安装 · 安装后显示项目背景']],
+        mem0NoContext: [['strata', 'linked', 'DSH-Strata', '已联动 · 看板显示每个会话的上下文用量'], ['mem0', 'installed', 'DSH-Mem0', '已安装 · 项目背景等 Mem0 更新后自动显示']],
+        both: [['strata', 'linked', 'DSH-Strata', '已联动 · 看板显示每个会话的上下文用量'], ['mem0', 'linked', 'DSH-Mem0', '已联动 · 看板显示项目背景']],
+      };
+      const enRows = {
+        none: [['strata', 'absent', 'DSH-Strata', "Not installed · install it to show each session's context usage"], ['mem0', 'absent', 'DSH-Mem0', 'Not installed · install it to show the project background']],
+        strataOnly: [['strata', 'linked', 'DSH-Strata', "Linked · the board shows each session's context usage"], ['mem0', 'absent', 'DSH-Mem0', 'Not installed · install it to show the project background']],
+        mem0NoContext: [['strata', 'linked', 'DSH-Strata', "Linked · the board shows each session's context usage"], ['mem0', 'installed', 'DSH-Mem0', 'Installed · the project background appears once Mem0 is updated']],
+        both: [['strata', 'linked', 'DSH-Strata', "Linked · the board shows each session's context usage"], ['mem0', 'linked', 'DSH-Mem0', 'Linked · the board shows the project background']],
+      };
+      const dir = process.env.INTEROP_SHOTS_DIR || '';
+      if (dir) await mkdir(dir, { recursive: true });
+      for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'light'], ['zh', 'dark'], ['en', 'dark']]) {
+        const page = await newPage({ colorScheme, locale, fakeSse: true, height: 2400, deviceScaleFactor: 2 });
+        const sp = await openSettings(page);
+        for (const [name, caps] of Object.entries(FAMILY_CASES)) {
+          await page.evaluate((snap) => window.__slateEmit(snap), snapshotWith((snap) => ({ ...snap, capabilities: { ...snap.capabilities, ...caps } })));
+          const want = (locale === 'zh' ? zhRows : enRows)[name];
+          await page.waitForFunction((st) => [...document.querySelectorAll('[data-slate-family]')].map((el) => el.dataset.state).join() === st, want.map((r) => r[1]).join());
+          assert.deepEqual(await familyRows(sp), want, `${locale} ${name}`);
+          assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, `${name}: no switches`);
+          const card = await sp.locator('[data-slate-interop]').evaluate((el) => {
+            const rows = [...el.querySelectorAll('[data-slate-family]')].map((r) => r.getBoundingClientRect());
+            const names = [...el.querySelectorAll('.slate-family-name')].map((n) => n.getBoundingClientRect());
+            const status = [...el.querySelectorAll('.slate-family-status')].map((n) => n.getBoundingClientRect().left);
+            return { rows: rows.length, oneLine: rows.every((r) => r.height < 24), aligned: Math.abs(status[0] - status[1]) < 0.5, gap: status[0] - names[0].right };
+          });
+          assert.deepEqual([card.rows, card.oneLine, card.aligned], [2, true, true], `${locale} ${name}: two one-line rows, statuses aligned`);
+          assert.ok(card.gap >= 8, `${locale} ${name}: name and status apart (${card.gap}px)`);
+          if (dir && colorScheme === 'light') await shootSettings(page, sp, join(dir, `after-${name}-${locale}-light.png`), '[data-slate-interop]');
+          if (dir && colorScheme === 'dark' && name === 'mem0NoContext') await shootSettings(page, sp, join(dir, `after-${name}-${locale}-dark.png`), '[data-slate-interop]');
+        }
+        await page.context().close();
+      }
+      note('Works with: four family cases (none / Strata only / Mem0 without mem0Context / both), zh + en, light + dark; one line each, statuses aligned, no switches', dir || '(no screenshots)');
+    }
+
     for (const colorScheme of ['light', 'dark']) {
       const page = await newPage({ colorScheme, locale: 'zh', height: 2400 });
       const sp = await openSettings(page);
@@ -1111,6 +1164,36 @@ async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
   await shot('9-unavailable');
   await page.unroute('**/api/dsh-slate/rpc');
   await page.context().close();
+}
+
+/** The four "Works with" cases (user 2026-12-01): board flags plus `capabilities.family`. */
+const FAMILY_CASES = {
+  none: { strata: false, strataLines: false, mem0Context: false, family: { strata: 'absent', mem0: 'absent' } },
+  strataOnly: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'absent' } },
+  mem0NoContext: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'installed' } },
+  both: { strata: true, strataLines: false, mem0Context: true, family: { strata: 'linked', mem0: 'linked' } },
+};
+
+/** `[key, state, name, status text]` per family row on the settings page. */
+function familyRows(sp) {
+  return sp.locator('[data-slate-family]').evaluateAll((els) => els.map((el) => [el.dataset.slateFamily, el.dataset.state, el.querySelector('.slate-family-name').innerText, el.querySelector('.slate-family-status').innerText]));
+}
+
+/**
+ * A stand-in for DSH-Mem0 0.5.0 as the Host sees it: package `dsh-mem0`, one profile entry,
+ * no services. Packed into RUN_DIR; nothing outside the temp DSH_HOME is touched.
+ */
+async function packMem0StandIn() {
+  const dir = join(RUN_DIR, 'mem0-stand-in');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'dsh-mem0', version: '0.5.0', type: 'module', main: './index.js', keywords: ['dsh-plugin'],
+    files: ['index.js', 'cordis.patch.yml'], engines: { dsh: '>=0.2.1-rc.5 <0.3.0' }, dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }, null, 2));
+  await writeFile(join(dir, 'index.js'), "export const name = 'dsh-mem0';\nexport function apply() {}\n");
+  await writeFile(join(dir, 'cordis.patch.yml'), '- insert:\n    - id: dsh-mem0\n      name: dsh-mem0\n');
+  const out = execFileSync('npm', ['pack', '--pack-destination', RUN_DIR, '--json'], { cwd: dir, encoding: 'utf8' });
+  return join(RUN_DIR, out.match(/"filename":\s*"([^"]+)"/)[1]);
 }
 
 /** Screenshot the settings section (or one card): wait for the interop card, scroll into view, clip by its box. */

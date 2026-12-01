@@ -123,11 +123,46 @@ test('settings page: card order, bar semantics, no bar width / svg / progress ro
   assert.match(page, /\[\.\.\.settingsSaveOps\(draft, initial\), \.\.\.remindSaveOps\(rdraft, rinitial\)\]/);
 });
 
-test('works-with card (user 2026-12-01): no Mem0 line without mem0Context; the Strata hint says what it adds', async () => {
+test('works-with card (user 2026-12-01): family status only, no switches, never "not detected"', async () => {
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
-  assert.equal(/noMem0|no-mem0/.test(page), false, 'no "Mem0 not detected" line');
-  assert.equal('settings.noMem0' in zhDict || 'settings.noMem0' in enDict, false);
-  assert.equal(tz('settings.noStrata'), '安装 DSH-Strata 后，可以在这里显示每个会话的上下文用量');
-  assert.equal(te('settings.noStrata'), "Install DSH-Strata to show each session's context usage here.");
-  assert.equal(/未检测到|not detected/i.test(tz('settings.noStrata') + te('settings.noStrata')), false);
+  for (const gone of ['settings.noStrata', 'settings.noMem0', 'settings.showContextLevel', 'settings.showProjectBackground', 'settings.offerSaveToMemory']) {
+    assert.equal(gone in zhDict || gone in enDict, false, `${gone} removed`);
+    assert.equal(page.includes(`'${gone}'`), false, `${gone} not used by the page`);
+  }
+  assert.equal(/set\('show(ContextLevel|ProjectBackground)'\)|set\('offerSaveToMemory'\)/.test(page), false, 'no interop switches on the page');
+  assert.match(page, /h\(SlateFamilyRows, \{ t, caps \}\)/);
+  const line = (tr, key, st) => `${tr(`settings.family.state.${st}`)} · ${tr(`settings.family.${key}.${st}`)}`;
+  // The four cases the user signed off (2026-12-01), zh then en.
+  const cases = {
+    none: { strata: 'absent', mem0: 'absent' },
+    strataOnly: { strata: 'linked', mem0: 'absent' },
+    mem0NoContext: { strata: 'linked', mem0: 'installed' },
+    both: { strata: 'linked', mem0: 'linked' },
+  };
+  const zh = Object.fromEntries(Object.entries(cases).map(([k, c]) => [k, [line(tz, 'strata', c.strata), line(tz, 'mem0', c.mem0)]]));
+  assert.deepEqual(zh, {
+    none: ['未安装 · 安装后显示每个会话的上下文用量', '未安装 · 安装后显示项目背景'],
+    strataOnly: ['已联动 · 看板显示每个会话的上下文用量', '未安装 · 安装后显示项目背景'],
+    mem0NoContext: ['已联动 · 看板显示每个会话的上下文用量', '已安装 · 项目背景等 Mem0 更新后自动显示'],
+    both: ['已联动 · 看板显示每个会话的上下文用量', '已联动 · 看板显示项目背景'],
+  });
+  const en = Object.fromEntries(Object.entries(cases).map(([k, c]) => [k, [line(te, 'strata', c.strata), line(te, 'mem0', c.mem0)]]));
+  assert.deepEqual(en, {
+    none: ["Not installed · install it to show each session's context usage", 'Not installed · install it to show the project background'],
+    strataOnly: ["Linked · the board shows each session's context usage", 'Not installed · install it to show the project background'],
+    mem0NoContext: ["Linked · the board shows each session's context usage", 'Installed · the project background appears once Mem0 is updated'],
+    both: ["Linked · the board shows each session's context usage", 'Linked · the board shows the project background'],
+  });
+  // Every state has copy in both languages; none of it says "not detected".
+  for (const tr of [tz, te]) {
+    for (const key of ['strata', 'mem0']) {
+      for (const st of ['linked', 'installed', 'disabled', 'absent', 'unknown']) {
+        const text = line(tr, key, st);
+        assert.equal(text.includes('settings.'), false, `${key}.${st} has copy`);
+        assert.equal(/未检测到|not detected/i.test(text), false, text);
+      }
+    }
+  }
+  // Unknown (Host loader unreadable) must not read as "not installed".
+  assert.equal(/未安装|not installed/i.test(line(tz, 'mem0', 'unknown') + line(te, 'mem0', 'unknown')), false);
 });

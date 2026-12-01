@@ -10,6 +10,16 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.0 亲测小修（二）：「联动」卡片改为家族状态展示（用户 2026-12-01，分支 `claude/interop-family-card-443321`）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 288 项全过。`interop.test` 新增宿主 `loader` 判断（带 scope 的包名、已停用、没有 / 抛错的 loader）和四种情况的 `capabilities.family`；`settings-remind.test` 核对四种情况的中英文案、旧 key 已删、页面没有开关、任何状态都不写「未检测到」 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（模拟快照的 `capabilities` 补上 `family`，看板断言不变） |
+| `node scripts/dock-ui-test.mjs` | 30 项全过。临时 profile 里另装一个假 `dsh-mem0` 包（没有任何服务，相当于 Mem0 0.5.0），真实宿主快照给出 `family = { strata: absent, mem0: installed }`，设置页显示「Not installed」/「Installed · the project background appears once Mem0 is updated」；再用模拟快照跑四种情况（中英 × 浅深），每行一行高、状态列对齐、没有开关；`~/.dsh` profile 哈希不变 |
+
+截图：`test-results/interop-family-card/`。`before-*` 是改之前（`main` `3bc893f`，同一份夹具、同一套模拟快照），`after-*` 是改之后，`compare-*` 把两者上下拼在一起。
+
 ## 去掉「旧版记录」卡片（用户 2026-11-30 决定，分支 `claude/legacy-card-case-5d6337`）
 
 | 命令 | 结果 |
