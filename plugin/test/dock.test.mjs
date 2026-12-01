@@ -341,7 +341,7 @@ test('settings page: unset / set semantics like Strata; defaults shared with the
   const edited = { ...initial, refreshSeconds: 10, dockEnabled: false };
   assert.deepEqual(settingsSaveOps({ ...edited, refreshSeconds: 60, dockEnabled: false }, edited), [{ op: 'unset', path: ['refreshSeconds'] }], 'back to default → unset');
   assert.deepEqual(settingsResetOps(), SETTINGS_KEYS.map((key) => ({ op: 'unset', path: [key] })));
-  assert.deepEqual(SETTINGS_KEYS, ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory']);
+  assert.deepEqual(SETTINGS_KEYS, ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory']);
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   assert.equal(/SETTINGS_DEFAULTS\s*=/.test(page), false, 'page uses the shared DEFAULT_SETTINGS');
   assert.match(page, /form\.mutate\(ops, snapshot\.revision\)/);

@@ -388,17 +388,12 @@ const SETTINGS_FAMILY = Object.freeze([
   // `mem0Milestone` (save to memory) adds no row in this phase; when it ships, it extends
   // the DSH-Mem0 description, not a switch (user 2026-12-01).
 ]);
-const SETTINGS_FAMILY_STATES = Object.freeze(['linked', 'installed', 'disabled', 'absent', 'unknown']);
+const SETTINGS_FAMILY_STATES = Object.freeze(['linked', 'installed', 'absent']);
 
-/**
- * Row state from the snapshot: `capabilities.family[key]`, else (older Host) linked when the
- * contract flag is on, otherwise unknown — never "not installed" without proof.
- */
+/** Row state from the snapshot's `capabilities.family[key]`; anything else reads as not installed. */
 function settingsFamilyState(caps, key) {
   const reported = caps?.family?.[key];
-  if (SETTINGS_FAMILY_STATES.includes(reported)) return reported;
-  const linked = key === 'strata' ? caps?.strata === true : caps?.mem0Context === true;
-  return linked ? 'linked' : 'unknown';
+  return SETTINGS_FAMILY_STATES.includes(reported) ? reported : 'absent';
 }
 
 function SlateFamilyRows({ t, caps }) {
@@ -564,8 +559,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
     ),
-    // Status only (user 2026-12-01): showContextLevel / showProjectBackground stay in the
-    // config schema (default true) but have no switch here.
+    // Status only, no switches (user 2026-12-01).
     known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), h(SlateFamilyRows, { t, caps })) : null,
     h(
       'div',

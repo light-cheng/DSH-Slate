@@ -316,7 +316,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|showContextLevel|showProjectBackground|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|otherSessionAction|awaySummary)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|otherSessionAction|awaySummary)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -444,18 +444,14 @@ async function main() {
     }
     // ================================================================ Works with: the four family cases
     {
-      const zhRows = {
-        none: [['strata', 'absent', 'DSH-Strata', '未安装 · 安装后显示每个会话的上下文用量'], ['mem0', 'absent', 'DSH-Mem0', '未安装 · 安装后显示项目背景']],
-        strataOnly: [['strata', 'linked', 'DSH-Strata', '已联动 · 看板显示每个会话的上下文用量'], ['mem0', 'absent', 'DSH-Mem0', '未安装 · 安装后显示项目背景']],
-        mem0NoContext: [['strata', 'linked', 'DSH-Strata', '已联动 · 看板显示每个会话的上下文用量'], ['mem0', 'installed', 'DSH-Mem0', '已安装 · 项目背景等 Mem0 更新后自动显示']],
-        both: [['strata', 'linked', 'DSH-Strata', '已联动 · 看板显示每个会话的上下文用量'], ['mem0', 'linked', 'DSH-Mem0', '已联动 · 看板显示项目背景']],
-      };
-      const enRows = {
-        none: [['strata', 'absent', 'DSH-Strata', "Not installed · install it to show each session's context usage"], ['mem0', 'absent', 'DSH-Mem0', 'Not installed · install it to show the project background']],
-        strataOnly: [['strata', 'linked', 'DSH-Strata', "Linked · the board shows each session's context usage"], ['mem0', 'absent', 'DSH-Mem0', 'Not installed · install it to show the project background']],
-        mem0NoContext: [['strata', 'linked', 'DSH-Strata', "Linked · the board shows each session's context usage"], ['mem0', 'installed', 'DSH-Mem0', 'Installed · the project background appears once Mem0 is updated']],
-        both: [['strata', 'linked', 'DSH-Strata', "Linked · the board shows each session's context usage"], ['mem0', 'linked', 'DSH-Mem0', 'Linked · the board shows the project background']],
-      };
+      const zhStrata = { absent: '未安装 · 安装后显示每个会话的上下文用量', installed: '已安装 · 上下文用量等 Strata 更新后自动显示', linked: '已联动 · 看板显示每个会话的上下文用量' };
+      const zhMem0 = { absent: '未安装 · 安装后显示项目背景', installed: '已安装 · 项目背景等 Mem0 更新后自动显示', linked: '已联动 · 看板显示项目背景' };
+      const enStrata = { absent: "Not installed · install it to show each session's context usage", installed: 'Installed · context usage appears once Strata is updated', linked: "Linked · the board shows each session's context usage" };
+      const enMem0 = { absent: 'Not installed · install it to show the project background', installed: 'Installed · the project background appears once Mem0 is updated', linked: 'Linked · the board shows the project background' };
+      const rowsFor = (locale, fam) => [
+        ['strata', fam.strata, 'DSH-Strata', (locale === 'zh' ? zhStrata : enStrata)[fam.strata]],
+        ['mem0', fam.mem0, 'DSH-Mem0', (locale === 'zh' ? zhMem0 : enMem0)[fam.mem0]],
+      ];
       const dir = process.env.INTEROP_SHOTS_DIR || '';
       if (dir) await mkdir(dir, { recursive: true });
       for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'light'], ['zh', 'dark'], ['en', 'dark']]) {
@@ -463,7 +459,7 @@ async function main() {
         const sp = await openSettings(page);
         for (const [name, caps] of Object.entries(FAMILY_CASES)) {
           await page.evaluate((snap) => window.__slateEmit(snap), snapshotWith((snap) => ({ ...snap, capabilities: { ...snap.capabilities, ...caps } })));
-          const want = (locale === 'zh' ? zhRows : enRows)[name];
+          const want = rowsFor(locale, caps.family);
           await page.waitForFunction((st) => [...document.querySelectorAll('[data-slate-family]')].map((el) => el.dataset.state).join() === st, want.map((r) => r[1]).join());
           assert.deepEqual(await familyRows(sp), want, `${locale} ${name}`);
           assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, `${name}: no switches`);
@@ -475,12 +471,11 @@ async function main() {
           });
           assert.deepEqual([card.rows, card.oneLine, card.aligned], [2, true, true], `${locale} ${name}: two one-line rows, statuses aligned`);
           assert.ok(card.gap >= 8, `${locale} ${name}: name and status apart (${card.gap}px)`);
-          if (dir && colorScheme === 'light') await shootSettings(page, sp, join(dir, `after-${name}-${locale}-light.png`), '[data-slate-interop]');
-          if (dir && colorScheme === 'dark' && name === 'mem0NoContext') await shootSettings(page, sp, join(dir, `after-${name}-${locale}-dark.png`), '[data-slate-interop]');
+          if (dir) await shootSettings(page, sp, join(dir, `after-${name}-${locale}-${colorScheme}.png`), '[data-slate-interop]');
         }
         await page.context().close();
       }
-      note('Works with: four family cases (none / Strata only / Mem0 without mem0Context / both), zh + en, light + dark; one line each, statuses aligned, no switches', dir || '(no screenshots)');
+      note('Works with: five family cases (none / Strata installed / Strata linked / Mem0 installed without mem0Context / both linked), zh + en, light + dark; one line each, statuses aligned, no switches', dir || '(no screenshots)');
     }
 
     for (const colorScheme of ['light', 'dark']) {
@@ -1166,9 +1161,13 @@ async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
   await page.context().close();
 }
 
-/** The four "Works with" cases (user 2026-12-01): board flags plus `capabilities.family`. */
+/**
+ * "Works with" cases (user 2026-12-01): board flags plus `capabilities.family`. Each sibling
+ * appears as not installed, installed (no contract) and linked; plus neither and both linked.
+ */
 const FAMILY_CASES = {
   none: { strata: false, strataLines: false, mem0Context: false, family: { strata: 'absent', mem0: 'absent' } },
+  strataInstalled: { strata: false, strataLines: false, mem0Context: false, family: { strata: 'installed', mem0: 'absent' } },
   strataOnly: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'absent' } },
   mem0NoContext: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'installed' } },
   both: { strata: true, strataLines: false, mem0Context: true, family: { strata: 'linked', mem0: 'linked' } },

@@ -113,7 +113,7 @@ export function buildSnapshotBody(input) {
     // §4.4 "Resume": a session our records call interrupted may still run in another DSH process.
     if (rec.runningElsewhere === true && !rec.live) entry.elsewhere = true;
     const ratio = rec.ratio?.ratio;
-    if (capabilities.strata && settings.showContextLevel && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
+    if (capabilities.strata && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
       entry.ratio = Math.round(ratio * 100) / 100;
       // When the ratio was sampled (turn end or reconcile): the client shows it as "read {time}".
       if (rec.ratio.at) entry.ratioAt = iso(rec.ratio.at);

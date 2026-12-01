@@ -6,8 +6,6 @@
         recentDoneHours: 24
         dockEnabled: true
         dockDetails: false
-        showContextLevel: true
-        showProjectBackground: true
         offerSaveToMemory: true
         remindEnabled: true
         remindLevel: restrained

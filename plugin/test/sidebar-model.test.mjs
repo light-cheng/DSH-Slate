@@ -123,14 +123,13 @@ test('all view: three groups, idle excluded', () => {
 });
 
 test('ratio: hidden < 0.65, warning >= 0.65, error >= 0.75, never on the current row, off without Strata', () => {
-  const opts = { currentSessionId: 'ses_cur', settings: { showContextLevel: true }, capabilities: { strata: true } };
+  const opts = { currentSessionId: 'ses_cur', capabilities: { strata: true } };
   assert.equal(sbRatio({ id: 'a', ratio: 0.6 }, opts), null);
   assert.deepEqual(sbRatio({ id: 'a', ratio: 0.68 }, opts), { pct: 68, tone: 'warning', at: null });
   assert.deepEqual(sbRatio({ id: 'a', ratio: 0.8 }, opts), { pct: 80, tone: 'error', at: null });
   assert.deepEqual(sbRatio({ id: 'a', ratio: 0.749 }, opts), { pct: 75, tone: 'warning', at: null }, 'threshold uses ratio, not the rounded number');
   assert.equal(sbRatio({ id: 'ses_cur', ratio: 0.9 }, opts), null);
   assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, capabilities: { strata: false } }), null);
-  assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, settings: { showContextLevel: false } }), null);
 });
 
 test('line 2: localized prefixes, milestone prefix normalized, empty renders a dash', () => {
@@ -238,6 +237,5 @@ test('project background (§4.2.3, user 2026-12-01): hidden without mem0Context 
   assert.equal(sbBackground(project, { capabilities: { mem0Context: false } }), null);
   assert.equal(sbBackground(project, { capabilities: {} }), null);
   assert.equal(sbBackground(project, {}), null);
-  assert.equal(sbBackground(project, { capabilities: { mem0Context: true }, settings: { showProjectBackground: false } }), null);
   assert.deepEqual(sbBackground(project, { capabilities: { mem0Context: true } }), { text: '网店前端：商品、购物车与结算。', items: 3 });
 });

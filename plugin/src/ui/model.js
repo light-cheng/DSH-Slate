@@ -149,12 +149,11 @@ export function sbLine2(t, session) {
 }
 
 /**
- * Context level (§4.6): only for other sessions, only when enabled and Strata exists,
+ * Context level (§4.6): only for other sessions, only when Strata is linked,
  * hidden below 0.65. Returns null (render nothing) or `{ pct, tone }`.
  */
 export function sbRatio(session, { currentSessionId, settings, capabilities } = {}) {
   if (!session || session.id === currentSessionId) return null;
-  if (settings && settings.showContextLevel === false) return null;
   if (capabilities && capabilities.strata === false) return null;
   const r = session.ratio;
   if (typeof r !== 'number' || !Number.isFinite(r) || r < 0.65) return null;
@@ -274,11 +273,10 @@ export function sbCanSaveToMemory(session, project, { settings, capabilities, ph
   return true;
 }
 
-/** Project background (§4.2 #4): Phase 2 only, non-empty, setting on. */
+/** Project background (§4.2 #4): Phase 2 only, non-empty, Mem0 `mem0Context` linked. */
 export function sbBackground(project, { settings, capabilities } = {}) {
   const bg = project?.background;
   if (!bg || !capabilities?.mem0Context) return null;
-  if (settings && settings.showProjectBackground === false) return null;
   const text = typeof bg === 'string' ? bg : typeof bg.text === 'string' ? bg.text : '';
   if (!text.trim()) return null;
   const items = Number.isFinite(bg.items) ? bg.items : Array.isArray(bg.items) ? bg.items.length : 1;

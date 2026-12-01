@@ -299,7 +299,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     reconciledAt: iso(90_000),
     eventAt: iso(5_000),
     settings: {
-      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true,
+      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, offerSaveToMemory: true,
       remind: { enabled: true, level: remindLevel, custom: false, envOverride: null, types, loopThreshold: 3, maxRepeats: 2 },
       otherSessionAction: 'send',
       awaySummary: true,
@@ -680,7 +680,7 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
     reconciledAt: iso(40_000),
     eventAt: iso(5_000),
     settings: {
-      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true,
+      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, offerSaveToMemory: true,
       remind: { enabled: true, level: 'standard', custom: false, envOverride: null, types: { stale: true, gap: true, loop: true, conflict: true, regress: true, relay: false, recon: false }, loopThreshold: 3, maxRepeats: 2 },
       otherSessionAction: 'send',
       awaySummary: true,

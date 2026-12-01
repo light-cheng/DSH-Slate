@@ -30,8 +30,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   recentDoneHours: 24,
   dockEnabled: true,
   dockDetails: false,
-  showContextLevel: true,
-  showProjectBackground: true,
   offerSaveToMemory: true,
   remindEnabled: true,
   remindLevel: 'restrained',
@@ -69,8 +67,6 @@ export function resolveSettings(raw) {
     recentDoneHours: pickChoice('recentDoneHours', RECENT_DONE_HOURS_CHOICES),
     dockEnabled: pickBool('dockEnabled'),
     dockDetails: pickBool('dockDetails'),
-    showContextLevel: pickBool('showContextLevel'),
-    showProjectBackground: pickBool('showProjectBackground'),
     offerSaveToMemory: pickBool('offerSaveToMemory'),
     remindEnabled: pickBool('remindEnabled'),
     remindLevel: pickChoice('remindLevel', REMIND_LEVELS),
@@ -148,8 +144,6 @@ export function snapshotSettings(settings, opts = {}) {
     recentDoneHours: s.recentDoneHours,
     dockEnabled: s.dockEnabled,
     dockDetails: s.dockDetails,
-    showContextLevel: s.showContextLevel,
-    showProjectBackground: s.showProjectBackground,
     offerSaveToMemory: s.offerSaveToMemory,
     remind,
     otherSessionAction: OTHER_SESSION_ACTIONS.includes(s.otherSessionAction) ? s.otherSessionAction : DEFAULT_SETTINGS.otherSessionAction,
@@ -161,7 +155,7 @@ export function snapshotSettings(settings, opts = {}) {
  * Keys the current settings page edits, in page order (SPEC §4.9.2). The reminder and
  * board cards (M10) extend the page; their keys are in DEFAULT_SETTINGS already.
  */
-export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory']);
+export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory']);
 
 /**
  * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's

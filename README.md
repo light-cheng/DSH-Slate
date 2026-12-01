@@ -157,7 +157,7 @@ In DSH, **Plugins → Slate**:
 | | Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
-| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, nothing to set: Linked / Installed / Turned off / Not installed, plus what it adds. Linked automatically when detected | — |
+| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, nothing to set: Not installed / Installed / Linked, plus what it adds. Linked automatically when detected | — |
 
 Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
 

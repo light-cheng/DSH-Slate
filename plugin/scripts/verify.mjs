@@ -252,7 +252,7 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
   if (/h\(\s*'img'|SlateGlyph|ICON_(?:DARK|LIGHT)_DATA_URL/.test(page)) m4Failures.push('X11 settings page: image or icon in the page');
   if (/hero|gradient/i.test(page)) m4Failures.push('X11 settings page: hero or gradient');
   if (/pkg\.version|\.version\b|rightbar|Width/i.test(page)) m4Failures.push('X11 settings page: version or width setting');
-  const settingsKeys = ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory'];
+  const settingsKeys = ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory'];
   for (const [lang, dict] of [['zh', zh], ['en', en]]) {
     for (const [key, value] of Object.entries(dict)) {
       if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;

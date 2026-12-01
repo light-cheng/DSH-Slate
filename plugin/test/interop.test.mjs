@@ -1,7 +1,7 @@
 // SPEC §3 / §6.3.1: strataBudget, fold-landed and mem0Context degrade silently.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, samplePressure, siblingInstall, strataBudget } from '../src/interop.js';
+import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, samplePressure, siblingInstalled, strataBudget } from '../src/interop.js';
 import { createSessionIndex, createTracker } from '../src/tracker.js';
 
 const ctxWith = (services) => ({ get: (n) => services[n] });
@@ -81,30 +81,31 @@ const entry = (name, disabled = false) => ({ options: { id: name.replace(/^@[^/]
 const strataV1 = { version: 1, pressure: () => ({ ratio: 0.4 }) };
 const mem0V1 = { version: 1, available: () => true };
 
-test('siblingInstall: loader entries by package name; scoped names, disabled, missing or throwing loader', () => {
+test('siblingInstalled: loader entries by package name; scoped names; disabled, missing or throwing loader count as not installed', () => {
   const loader = loaderOf([entry('@lightcheng/dsh-slate'), entry('@lightcheng/dsh-strata'), entry('dsh-mem0', true), entry('dsh-mem0')]);
-  assert.equal(siblingInstall(ctxWith({ loader }), 'dsh-strata'), 'installed', 'scoped @lightcheng/dsh-strata');
-  assert.equal(siblingInstall(ctxWith({ loader }), 'dsh-mem0'), 'installed', 'an enabled entry wins over a disabled one');
-  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([entry('dsh-mem0', true)]) }), 'dsh-mem0'), 'disabled');
-  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([entry('dsh-mem0-extra'), entry('x/dsh-mem0x')]) }), 'dsh-mem0'), 'absent', 'no prefix / suffix matches');
-  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([{}, { options: {} }, null]) }), 'dsh-mem0'), 'absent');
-  assert.equal(siblingInstall(ctxWith({}), 'dsh-mem0'), 'unknown', 'no loader service');
-  assert.equal(siblingInstall(ctxWith({ loader: { entries() { throw new Error('boom'); } } }), 'dsh-mem0'), 'unknown');
-  const throwingDisabled = { options: { name: 'dsh-mem0' }, get disabled() { throw new Error('expr'); } };
-  assert.equal(siblingInstall(ctxWith({ loader: loaderOf([throwingDisabled]) }), 'dsh-mem0'), 'installed', 'a throwing !!js disabled expression counts as on');
+  assert.equal(siblingInstalled(ctxWith({ loader }), 'dsh-strata'), true, 'scoped @lightcheng/dsh-strata');
+  assert.equal(siblingInstalled(ctxWith({ loader }), 'dsh-mem0'), true, 'an enabled entry wins over a disabled one');
+  assert.equal(siblingInstalled(ctxWith({ loader: loaderOf([entry('dsh-mem0', true)]) }), 'dsh-mem0'), false, 'turned off = not installed');
+  assert.equal(siblingInstalled(ctxWith({ loader: loaderOf([entry('dsh-mem0-extra'), entry('x/dsh-mem0x')]) }), 'dsh-mem0'), false, 'no prefix / suffix matches');
+  assert.equal(siblingInstalled(ctxWith({ loader: loaderOf([{}, { options: {} }, null]) }), 'dsh-mem0'), false);
+  assert.equal(siblingInstalled(ctxWith({}), 'dsh-mem0'), false, 'no loader service');
+  assert.equal(siblingInstalled(ctxWith({ loader: { entries() { throw new Error('boom'); } } }), 'dsh-mem0'), false);
 });
 
-test('capabilities.family: the four cases on the settings page, plus linked without a loader', () => {
+test('capabilities.family: three states per sibling (user 2026-12-01)', () => {
   const fam = (services) => interopCapabilities(ctxWith(services)).family;
   const slate = entry('@lightcheng/dsh-slate');
+  const strataPkg = entry('@lightcheng/dsh-strata');
+  const mem0Pkg = entry('dsh-mem0');
+  // Neither / both, and each sibling in each state.
   assert.deepEqual(fam({ loader: loaderOf([slate]) }), { strata: 'absent', mem0: 'absent' }, 'neither installed');
-  assert.deepEqual(fam({ loader: loaderOf([slate, entry('@lightcheng/dsh-strata')]), strataBudget: strataV1 }), { strata: 'linked', mem0: 'absent' }, 'Strata only');
-  assert.deepEqual(fam({ loader: loaderOf([slate, entry('@lightcheng/dsh-strata'), entry('dsh-mem0')]), strataBudget: strataV1 }), { strata: 'linked', mem0: 'installed' }, 'Mem0 0.5.0: installed, no mem0Context');
-  assert.deepEqual(fam({ loader: loaderOf([slate, entry('@lightcheng/dsh-strata'), entry('dsh-mem0')]), strataBudget: strataV1, mem0Context: mem0V1 }), { strata: 'linked', mem0: 'linked' }, 'both linked');
-  assert.deepEqual(fam({ strataBudget: strataV1, mem0Context: mem0V1 }), { strata: 'linked', mem0: 'linked' }, 'a contract service is enough without the loader');
-  assert.deepEqual(fam({}), { strata: 'unknown', mem0: 'unknown' });
-  // Board flags are unchanged by the family states.
-  const caps = interopCapabilities(ctxWith({ loader: loaderOf([entry('dsh-mem0')]) }));
-  assert.equal(caps.mem0Context, false);
+  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg, mem0Pkg]), strataBudget: strataV1, mem0Context: mem0V1 }), { strata: 'linked', mem0: 'linked' }, 'both linked');
+  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg]) }), { strata: 'installed', mem0: 'absent' }, 'Strata installed, no strataBudget');
+  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg]), strataBudget: strataV1 }), { strata: 'linked', mem0: 'absent' }, 'Strata linked');
+  assert.deepEqual(fam({ loader: loaderOf([slate, mem0Pkg]) }), { strata: 'absent', mem0: 'installed' }, 'Mem0 0.5.0: installed, no mem0Context');
+  assert.deepEqual(fam({ loader: loaderOf([slate, mem0Pkg]), mem0Context: mem0V1 }), { strata: 'absent', mem0: 'linked' }, 'Mem0 linked');
+  assert.deepEqual(fam({ loader: loaderOf([slate, entry('dsh-mem0', true), entry('@lightcheng/dsh-strata', true)]) }), { strata: 'absent', mem0: 'absent' }, 'turned off in DSH = not installed');
+  const caps = interopCapabilities(ctxWith({ loader: loaderOf([mem0Pkg]) }));
+  assert.equal(caps.mem0Context, false, 'board flags are unchanged by the family states');
   assert.equal(caps.mem0Milestone, false);
 });

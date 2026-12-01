@@ -123,44 +123,36 @@ export function mem0ContextAvailable(ctx) {
 export const SIBLING_PACKAGES = Object.freeze({ strata: 'dsh-strata', mem0: 'dsh-mem0' });
 
 /**
- * Whether a sibling plugin is in this profile, from the Host's `loader` service (its
- * entries carry the package name and the disabled flag). Matches `dsh-mem0` as well as
- * a scoped `@scope/dsh-mem0`. Returns `'installed'`, `'disabled'`, `'absent'`, or
- * `'unknown'` when the loader is missing or throws (then the settings page never says
- * "not installed", user 2026-12-01).
+ * Whether a sibling plugin is installed and on in this profile, from the Host's `loader`
+ * service (its entries carry the package name and the disabled flag). Matches `dsh-mem0`
+ * as well as a scoped `@scope/dsh-mem0`. A disabled entry, a missing loader or a throwing
+ * one all count as not installed.
  * @param {object} ctx
  * @param {string} pkg
  */
-export function siblingInstall(ctx, pkg) {
+export function siblingInstalled(ctx, pkg) {
   const loader = service(ctx, 'loader');
-  if (!loader || typeof loader.entries !== 'function') return 'unknown';
+  if (!loader || typeof loader.entries !== 'function') return false;
   try {
-    let found = null;
     for (const entry of loader.entries()) {
       const name = entry?.options?.name;
       if (typeof name !== 'string' || (name !== pkg && !name.endsWith(`/${pkg}`))) continue;
-      let disabled = false;
-      try {
-        disabled = entry.disabled === true;
-      } catch {
-        disabled = false;
-      }
-      if (!disabled) return 'installed';
-      found = 'disabled';
+      if (entry.disabled !== true) return true;
     }
-    return found || 'absent';
   } catch {
-    return 'unknown';
+    // Not readable: not installed.
   }
+  return false;
 }
 
 /**
- * One family row state for the settings page (§4.9.2 "Works with"): `'linked'` when the
- * contract service is there, else what the profile says (`'installed'` = present and on
- * but without the contract, e.g. Mem0 ≤ 0.5.0 has no `mem0Context` v1).
+ * One family row for the settings page (§4.9.2 "Works with", user 2026-12-01):
+ * `'linked'` when the contract service is there, `'installed'` when the loader has the
+ * package (on) but there is no contract (Mem0 0.5.0 has no `mem0Context` v1), else `'absent'`.
  */
-function familyState(linked, install) {
-  return linked ? 'linked' : install;
+function familyState(linked, installed) {
+  if (linked) return 'linked';
+  return installed ? 'installed' : 'absent';
 }
 
 /**
@@ -177,8 +169,8 @@ export function interopCapabilities(ctx) {
     mem0Context,
     mem0Milestone: false,
     family: {
-      strata: familyState(strata, siblingInstall(ctx, SIBLING_PACKAGES.strata)),
-      mem0: familyState(mem0Context, siblingInstall(ctx, SIBLING_PACKAGES.mem0)),
+      strata: familyState(strata, siblingInstalled(ctx, SIBLING_PACKAGES.strata)),
+      mem0: familyState(mem0Context, siblingInstalled(ctx, SIBLING_PACKAGES.mem0)),
     },
   };
 }

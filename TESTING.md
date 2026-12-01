@@ -14,11 +14,11 @@
 
 | 命令 | 结果 |
 |---|---|
-| `npm run verify` | 288 项全过。`interop.test` 新增宿主 `loader` 判断（带 scope 的包名、已停用、没有 / 抛错的 loader）和四种情况的 `capabilities.family`；`settings-remind.test` 核对四种情况的中英文案、旧 key 已删、页面没有开关、任何状态都不写「未检测到」 |
-| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（模拟快照的 `capabilities` 补上 `family`，看板断言不变） |
-| `node scripts/dock-ui-test.mjs` | 30 项全过。临时 profile 里另装一个假 `dsh-mem0` 包（没有任何服务，相当于 Mem0 0.5.0），真实宿主快照给出 `family = { strata: absent, mem0: installed }`，设置页显示「Not installed」/「Installed · the project background appears once Mem0 is updated」；再用模拟快照跑四种情况（中英 × 浅深），每行一行高、状态列对齐、没有开关；`~/.dsh` profile 哈希不变 |
+| `npm run verify` | 288 项全过（i18n 326 键）。`interop.test` 覆盖宿主 `loader` 判断（带 scope 的包名、停用算没装、没有 / 抛错的 loader 算没装）和两个插件各三种状态（未安装 / 已安装 / 已联动）外加都没装、都联动；`settings-remind.test` 核对六行中英文案、旧 key 和两个设置项已删、页面没有开关、不写「未检测到」；`showContextLevel` / `showProjectBackground` 删除后，看板只按 `capabilities.strata` / `mem0Context` 显示 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（模拟快照去掉两个设置项、补上 `family`，看板断言不变） |
+| `node scripts/dock-ui-test.mjs` | 30 项全过。临时 profile 里另装一个假 `dsh-mem0` 包（没有任何服务，相当于 Mem0 0.5.0），真实宿主快照给出 `family = { strata: absent, mem0: installed }`；再用模拟快照跑五种情况（都没装 / Strata 已安装 / Strata 已联动 / Mem0 已安装 / 都联动，中英 × 亮暗），每行一行高、状态列对齐、没有开关；`~/.dsh` profile 哈希不变 |
 
-截图：`test-results/interop-family-card/`。`before-*` 是改之前（`main` `3bc893f`，同一份夹具、同一套模拟快照），`after-*` 是改之后，`compare-*` 把两者上下拼在一起。
+截图：`test-results/interop-family-card/`。`after-<情况>-<语言>-<亮暗>.png` 是最终样子（五种情况 × 中英 × 亮暗，共 20 张）；`before-*` 是改之前（`main` `3bc893f`，同一份夹具、同一套模拟快照）；`compare-*` 把前后上下拼在一起（「Strata 已安装」改前与「都没装」相同，没有单独的对比图）。
 
 ## 去掉「旧版记录」卡片（用户 2026-11-30 决定，分支 `claude/legacy-card-case-5d6337`）
 
