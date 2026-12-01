@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createTranslator } from '../src/i18n/index.js';
+import zhDict from '../src/i18n/zh.js';
+import enDict from '../src/i18n/en.js';
 import * as R from '../src/settings-remind.js';
 import { REMIND_LEVELS, REMIND_KINDS, OTHER_SESSION_ACTIONS } from '../src/settings.js';
 
@@ -119,4 +121,13 @@ test('settings page: card order, bar semantics, no bar width / svg / progress ro
   assert.match(page, /ArrowLeft[\s\S]*Home: 0, End: last/);
   assert.equal(/progressbar|aria-valuenow|h\(\s*'svg'/.test(page), false);
   assert.match(page, /\[\.\.\.settingsSaveOps\(draft, initial\), \.\.\.remindSaveOps\(rdraft, rinitial\)\]/);
+});
+
+test('works-with card (user 2026-12-01): no Mem0 line without mem0Context; the Strata hint says what it adds', async () => {
+  const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
+  assert.equal(/noMem0|no-mem0/.test(page), false, 'no "Mem0 not detected" line');
+  assert.equal('settings.noMem0' in zhDict || 'settings.noMem0' in enDict, false);
+  assert.equal(tz('settings.noStrata'), '安装 DSH-Strata 后，可以在这里显示每个会话的上下文用量');
+  assert.equal(te('settings.noStrata'), "Install DSH-Strata to show each session's context usage here.");
+  assert.equal(/未检测到|not detected/i.test(tz('settings.noStrata') + te('settings.noStrata')), false);
 });

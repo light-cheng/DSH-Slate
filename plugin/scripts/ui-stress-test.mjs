@@ -685,10 +685,12 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
       otherSessionAction: 'send',
       awaySummary: true,
     },
-    capabilities: { strata: true, strataLines: false, mem0Context: true, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
+    // No `mem0Context`: Mem0 0.5.0 has no project-background interface, so the README shows
+    // what real users see — no background line on the project card (user 2026-12-01).
+    capabilities: { strata: true, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects: [{
       projectId: pid, name: 'shop-web', kind: 'git', revision: 3,
-      background: { text: t('网店前端：商品、购物车与结算。', 'Web shop front end: products, cart and checkout.'), items: 3 },
+      background: null,
       counts, branch: 'main', sessionCount: sessions.length, checklist, reminderLog: log,
     }],
     sessions,
@@ -1177,6 +1179,20 @@ async function main() {
         const entryHeights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
         assert.ok(entryHeights.every((hh) => hh >= 49 && hh <= 53), `every log entry is two lines, got ${entryHeights}`);
         assert.ok((await logSec.locator('.sl-rl-time').allTextContents()).every((x) => /^(?:\d{2}:\d{2}|\d{2}-\d{2})$/.test(x)), 'log time is HH:mm or MM-DD');
+        // "名称 · 摘要": a visible space on both sides of the dot (a plain leading space would
+        // collapse at the start of the flex item; user 2026-12-01).
+        const sepGaps = await logSec.locator('.sl-rl-l2').evaluateAll((els) => els.filter((el) => el.querySelector('.sl-rl-sum')).map((el) => {
+          const who = el.querySelector('.sl-rl-who').getBoundingClientRect();
+          const node = el.querySelector('.sl-rl-sum').firstChild;
+          const at = node.textContent.indexOf('·');
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const dot = range.getBoundingClientRect();
+          return { before: dot.left - who.right, text: el.querySelector('.sl-rl-sum').textContent };
+        }));
+        assert.ok(sepGaps.length > 0, 'some log entries have a summary');
+        for (const g of sepGaps) assert.ok(g.before >= 2 && /·[\s\u00a0]\S/.test(g.text), `log line reads "name · summary", got ${JSON.stringify(g)}`);
         assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 提醒未回应（2 次）→ 已升级给你', '↑ No response (2×) → passed to you'));
         assert.match(await logSec.locator('.sl-rl-resp[data-tone="none"]').first().textContent(), t(/^○ 未回应$/, /^○ No response$/));
         await logSec.locator('.sl-sec-head').click();
@@ -1456,7 +1472,8 @@ async function main() {
             const r = await auditView(page, `${combo}-${variant}-${view}`, { view, currentId });
             assert.equal(r.rows.some((x) => x.ratio), false, `X12 ${variant}: no level shown`);
             assert.equal(/(^|\D)0%|未安装|not installed/i.test(r.text), false, `X12 ${variant}: no placeholder`);
-            assert.equal(await root.locator('[data-section="background"]').count(), 0, 'no background without Mem0');
+            assert.equal(await root.locator('[data-section="background"], .sl-pc-bg-wrap, .sl-pc-bg').count(), 0, 'no background without Mem0');
+            assert.equal(/来自 DSH-Mem0|from DSH-Mem0/i.test(r.text), false, 'no Mem0 source tag without Mem0');
           }
         }
         await push(buildStressSnapshot({ currentId, revision: ++revision, emptyAll: true }));
