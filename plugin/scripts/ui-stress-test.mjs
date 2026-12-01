@@ -734,6 +734,7 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
       localStorage.setItem('dsh-slate:away', JSON.stringify(st));
       window.dispatchEvent(new StorageEvent('storage', { key: 'dsh-slate:away' }));
     }, { v: 1, windows: {}, last: { since: nowMs - 2 * 3_600_000 - 60_000, until: nowMs - 60_000, checklist: { [sx.projects[0].projectId]: 7 }, dismissed: false } });
+    await push(snap()); // the first snapshot after coming back gives the checklist count then
     await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
     await settle();
     const a = await root.locator('.sl-away').boundingBox();
@@ -1365,9 +1366,11 @@ async function main() {
         };
         await push(awaySnap);
         await seedAway(awayLast);
+        await push(base()); // first snapshot after coming back: checklist count then (12)
         const banner = root.locator('.sl-away');
         await banner.waitFor({ state: 'visible', timeout: 3000 });
-        const expect = awaySummary(tl, awaySnap, awayLast, { projectId: p0 });
+        await page.waitForFunction(() => /→/.test(document.querySelector('.sl-away-sum')?.textContent || ''), null, { timeout: 3000 });
+        const expect = awaySummary(tl, awaySnap, { ...awayLast, checklistBack: { [p0]: 12 } }, { projectId: p0 });
         assert.equal(await banner.locator('.sl-away-title').textContent(), t(`你离开了 ${expect.durationText}`, `You were away ${expect.durationText}`));
         const sum = await banner.locator('.sl-away-sum').textContent();
         assert.ok(expect.done > 0 && sum.includes(t(`完成 ${expect.done}`, `${expect.done} done`)), `done count in "${sum}"`);
@@ -1413,6 +1416,26 @@ async function main() {
         assert.equal(await root.locator('.sl-away').count(), 0, 'nothing happened while away: no banner');
         assert.equal(await root.locator('.sl-rl-div').count(), 0, 'nothing happened: no split');
         assert.ok(awaySnap.sessions.some((x) => ['approval', 'question', 'interrupted'].includes(x.state)), 'fixture has sessions waiting for you');
+        // Fix (user 2026-12-01): a fresh Host start — the first snapshot after coming back has no
+        // checklist yet. Nothing is recorded and nothing shows; once it loads, 9 → 12 is reported.
+        const ckLast = { ...quietLast, checklist: { [p0]: 9 } };
+        await seedAway(ckLast);
+        const unloaded = base();
+        unloaded.projects[0].checklist = null;
+        await push(unloaded);
+        await page.waitForTimeout(250);
+        assert.equal(await root.locator('.sl-away').count(), 0, 'checklist not loaded yet: no banner yet');
+        assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.checklistBack, undefined, 'not loaded: nothing recorded');
+        await push(base());
+        await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
+        const ckSum = (await root.locator('.sl-away .sl-away-sum').textContent()).trim();
+        // Only the checklist happened while away; "waiting" rides along now that the banner shows.
+        assert.ok(ckSum.endsWith(t('清单 9 → 12', 'Checklist 9 → 12')) && !/完成|未通过|报错|提醒|done|failing|error|reminder/.test(ckSum), `checklist change alone, reported once loaded: "${ckSum}"`);
+        assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.checklistBack, { [p0]: 12 });
+        await banner.locator('.sl-away-x').click();
+        await root.locator('.sl-away').waitFor({ state: 'detached', timeout: 3000 });
+        await page.mouse.move(2, 2); // leave the panel: hovering freezes the list (AC-12)
+        await page.waitForTimeout(250);
         // Rule 3: the model running on its own (no userActedAt, or one from before coming back)
         // keeps the banner; the user's first action after coming back hides it like ✕.
         await seedAway(awayLast);

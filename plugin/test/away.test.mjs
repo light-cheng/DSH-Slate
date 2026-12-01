@@ -79,7 +79,7 @@ const UNTIL = T0 + 120 * MIN;
 const after = iso(SINCE + 10 * MIN);
 const before = iso(SINCE - 10 * MIN);
 export const AWAY_FIXTURE = {
-  last: { since: SINCE, until: UNTIL, checklist: { p1: 9 }, dismissed: false },
+  last: { since: SINCE, until: UNTIL, checklist: { p1: 9 }, checklistBack: { p1: 12 }, dismissed: false },
   snapshot: {
     sessions: [
       { id: 'd1', projectId: 'p1', state: 'done', doneAt: after, stateAt: after, verified: true },
@@ -256,4 +256,38 @@ test('rule 3 signal (Host): only what the user does counts — never the model c
   send({ id: 'session-sub', header: { origin: 'subagent', parentSessionId: 'session-a' } }, 'user/message', { source: { kind: 'user' }, content: text('subtask') }, 1);
   assert.equal(acted.length, 4, 'machine / subagent messages ignored');
   tracker.dispose();
+});
+
+test('checklist after coming back (user 2026-12-01 fix): a fresh Host start sends snapshots before the checklists load', () => {
+  const left = { v: 1, windows: {}, last: { since: SINCE, until: UNTIL, checklist: { p1: 9, p2: 4 }, dismissed: false } };
+  const proj = (pid, checklist) => ({ projectId: pid, checklist, reminderLog: [] });
+  // 1st snapshot: projects listed, checklists not loaded yet → nothing recorded, nothing to show.
+  const first = { sessions: [], projects: [proj('p1', null)] };
+  const s1 = A.awayOnBackSnapshot(left, first);
+  assert.equal(s1, left, 'not loaded: not recorded (no empty result taken as done)');
+  assert.deepEqual(A.awayPendingBack(s1.last), ['p1', 'p2']);
+  assert.equal(A.awaySummary(tz, first, s1.last, { projectId: 'p1' }), null, 'waiting for the count: no banner yet');
+  // The current count is never used in its place, even when the snapshot already has one.
+  const tickedNow = { sessions: [], projects: [proj('p1', { status: 'ok', done: 15, total: 30 })] };
+  assert.equal(A.awaySummary(tz, tickedNow, s1.last, { projectId: 'p1' }), null, 'no count after coming back yet: not compared');
+  // 2nd snapshot: p1 loaded (11), p2 still loading → p1 recorded, p2 keeps waiting.
+  const second = { sessions: [], projects: [proj('p1', { status: 'ok', done: 11, total: 30 }), proj('p2', null)] };
+  const s2 = A.awayOnBackSnapshot(s1, second);
+  assert.deepEqual(s2.last.checklistBack, { p1: 11 });
+  assert.deepEqual(A.awayPendingBack(s2.last), ['p2']);
+  const shown = A.awaySummary(tz, second, s2.last, { projectId: 'p1' });
+  assert.deepEqual([shown.checklistFrom, shown.checklistTo, shown.done], [9, 11, 0], 'a → b reported once loaded');
+  // 3rd snapshot: p2 settles on a hint (no boxes) → known, without a count; p1 is not re-read.
+  const third = { sessions: [], projects: [proj('p1', { status: 'ok', done: 20, total: 30 }), proj('p2', { status: 'nobox', done: 0, total: 0 })] };
+  const s3 = A.awayOnBackSnapshot(s2, third);
+  assert.deepEqual(s3.last.checklistBack, { p1: 11, p2: null });
+  assert.deepEqual(A.awayPendingBack(s3.last), []);
+  assert.equal(A.awayOnBackSnapshot(s3, third), s3, 'all known: nothing more to record');
+  assert.equal(A.awaySummary(tz, third, s3.last, { projectId: 'p2' }), null, 'p2: no usable count, nothing else → no banner');
+  assert.deepEqual([A.awaySummary(tz, third, s3.last, { projectId: 'p1' }).checklistTo], [11], 'fixed at 11, not today\'s 20');
+  // Closed banner: stops recording.
+  const closed = A.awayDismiss(s1);
+  assert.equal(A.awayOnBackSnapshot(closed, second), closed);
+  // Stored and read back, nulls included.
+  assert.deepEqual(A.awayParse(JSON.stringify(s3)).last.checklistBack, { p1: 11, p2: null });
 });

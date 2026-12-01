@@ -402,8 +402,8 @@ function createAwayTracker({ clientId, getSnapshot, subscribeSnapshot }) {
   };
   const hidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
   const onHidden = () => write(awayOnHidden(read(), { clientId, now: Date.now(), checklist: awayChecklistCounts(getSnapshot()) }));
-  // The snapshot this window held when it came back is stale; the next one fixes the
-  // checklist count "when you came back".
+  // The snapshot this window held when it came back is stale; later ones give each project's
+  // checklist count after coming back, as each checklist loads.
   let backFrom;
   const onVisible = () => {
     const { state: next, returned } = awayOnVisible(read(), { clientId, now: Date.now() });
@@ -419,7 +419,11 @@ function createAwayTracker({ clientId, getSnapshot, subscribeSnapshot }) {
       write(awayDismiss(current));
       return;
     }
-    if (snap !== backFrom && current.last && !current.last.dismissed && !current.last.checklistBack) write(awayOnBackSnapshot(current, snap));
+    // Per project, until every project counted when you left is known (a fresh Host start
+    // sends snapshots before the checklists load).
+    if (snap === backFrom || !current.last || current.last.dismissed || !awayPendingBack(current.last).length) return;
+    const next = awayOnBackSnapshot(current, snap);
+    if (next !== current) write(next);
   };
   let offSnapshot = null;
   const onVisibility = () => (hidden() ? onHidden() : onVisible());

@@ -482,8 +482,8 @@ function createAwayTracker({ clientId, getSnapshot, subscribeSnapshot }) {
   };
   const hidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
   const onHidden = () => write(awayOnHidden(read(), { clientId, now: Date.now(), checklist: awayChecklistCounts(getSnapshot()) }));
-  // The snapshot this window held when it came back is stale; the next one fixes the
-  // checklist count "when you came back".
+  // The snapshot this window held when it came back is stale; later ones give each project's
+  // checklist count after coming back, as each checklist loads.
   let backFrom;
   const onVisible = () => {
     const { state: next, returned } = awayOnVisible(read(), { clientId, now: Date.now() });
@@ -499,7 +499,11 @@ function createAwayTracker({ clientId, getSnapshot, subscribeSnapshot }) {
       write(awayDismiss(current));
       return;
     }
-    if (snap !== backFrom && current.last && !current.last.dismissed && !current.last.checklistBack) write(awayOnBackSnapshot(current, snap));
+    // Per project, until every project counted when you left is known (a fresh Host start
+    // sends snapshots before the checklists load).
+    if (snap === backFrom || !current.last || current.last.dismissed || !awayPendingBack(current.last).length) return;
+    const next = awayOnBackSnapshot(current, snap);
+    if (next !== current) write(next);
   };
   let offSnapshot = null;
   const onVisibility = () => (hidden() ? onHidden() : onVisible());
@@ -1582,8 +1586,11 @@ async function inboxSkip(read) {
  *   is a window that closed without saying so and does not count as watching.
  * - Becoming visible: when no other window is visible and the last one hid ≥ 30 minutes ago,
  *   `last` becomes that absence (`since` = when the last window hid, `until` = now, and the
- *   checklist counts recorded then). `checklistBack` = the counts in the first snapshot after
- *   coming back. `last` stays until ✕ or the user's first action after coming back
+ *   checklist counts recorded then). `checklistBack` = each of those projects' count after coming
+ *   back, recorded project by project from the first snapshot (after the stale one this window
+ *   held) where that project's checklist has loaded: a number when its status is `ok`, null when
+ *   it settled on a hint (no file / no boxes). A project whose checklist is not loaded yet (fresh
+ *   Host start) has no key and is retried on the next snapshot. `last` stays until ✕ or the user's first action after coming back
  *   (`dismissed`, snapshot `userActedAt`), or the next absence.
  *
  * The summary itself (`awaySummary`) counts only what happened between `since` and `until`
@@ -1614,6 +1621,14 @@ function awayCleanChecklist(value) {
   return out;
 }
 
+/** `checklistBack`: a count, or null for a checklist that loaded without a usable count. */
+function awayCleanBack(value) {
+  const out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [k, v] of Object.entries(value)) if (v === null || (Number.isInteger(v) && v >= 0)) out[k] = v;
+  return out;
+}
+
 /** Parse the stored state; anything malformed reads as empty. */
 function awayParse(raw) {
   try {
@@ -1630,7 +1645,7 @@ function awayParse(raw) {
         since: l.since,
         until: l.until,
         checklist: awayCleanChecklist(l.checklist),
-        ...(l.checklistBack && typeof l.checklistBack === 'object' ? { checklistBack: awayCleanChecklist(l.checklistBack) } : {}),
+        ...(l.checklistBack && typeof l.checklistBack === 'object' ? { checklistBack: awayCleanBack(l.checklistBack) } : {}),
         dismissed: l.dismissed === true,
       }
       : null;
@@ -1699,14 +1714,33 @@ function awayDismiss(state) {
   return state.last ? { ...state, last: { ...state.last, dismissed: true } } : state;
 }
 
+/** Projects counted when you left whose count after coming back is not known yet. */
+function awayPendingBack(last) {
+  if (!last) return [];
+  const back = last.checklistBack || {};
+  return Object.keys(last.checklist || {}).filter((pid) => !Object.prototype.hasOwnProperty.call(back, pid));
+}
+
 /**
- * Record each project's checked count when coming back (the first snapshot after `until`),
- * once; the banner's checklist figure stays fixed after that.
+ * Record, project by project, the checked count after coming back (user 2026-12-01). Only
+ * projects counted when you left; only once each; a project whose checklist has not loaded
+ * in this snapshot (null, missing) waits for the next one. Stops once every project is known
+ * or the banner is closed. Returns the same object when nothing new was learned.
  */
 function awayOnBackSnapshot(state, snapshot) {
   const l = state.last;
-  if (!l || l.dismissed || l.checklistBack || !snapshot) return state;
-  return { ...state, last: { ...l, checklistBack: awayChecklistCounts(snapshot) } };
+  if (!l || l.dismissed || !snapshot) return state;
+  const pending = awayPendingBack(l);
+  if (!pending.length) return state;
+  const byId = new Map((Array.isArray(snapshot.projects) ? snapshot.projects : []).filter((p) => p && typeof p.projectId === 'string').map((p) => [p.projectId, p]));
+  const learned = {};
+  for (const pid of pending) {
+    const ck = byId.get(pid)?.checklist;
+    if (!ck || typeof ck !== 'object' || typeof ck.status !== 'string') continue;
+    learned[pid] = ck.status === 'ok' && Number.isInteger(ck.done) ? ck.done : null;
+  }
+  if (!Object.keys(learned).length) return state;
+  return { ...state, last: { ...l, checklistBack: { ...(l.checklistBack || {}), ...learned } } };
 }
 
 /**
@@ -1745,7 +1779,9 @@ const AWAY_WAITING_STATES = new Set(['approval', 'question', 'interrupted']);
  *   Host's `verified`: last check passed, no code change after it);
  * - failing / errors: sessions now `failing` / `error` whose `stateAt` is in the absence;
  * - reminders / unanswered: reminder log entries whose `at` is in the absence;
- * - checklist: this project's checked count when you left → when you came back (project view);
+ * - checklist: this project's checked count when you left → after you came back (project view;
+ *   left out while the count after coming back is still loading, so a banner with nothing else
+ *   to say waits for it);
  * - waiting: sessions that need you now (approval, question, interrupted, or escalated while
  *   not failing / error). Shown alongside, never a reason for the banner on its own.
  * Returns null when nothing happened in the absence.
@@ -1775,7 +1811,7 @@ function awaySummary(t, snapshot, last, { projectId = null } = {}) {
   let unanswered = 0;
   let checklistFrom = NaN;
   let checklistTo = NaN;
-  const back = last.checklistBack || awayChecklistCounts(snapshot);
+  const back = last.checklistBack || {};
   for (const p of Array.isArray(snapshot.projects) ? snapshot.projects : []) {
     if (!p || !inScope(p.projectId)) continue;
     for (const e of Array.isArray(p.reminderLog) ? p.reminderLog : []) {
@@ -1783,12 +1819,17 @@ function awaySummary(t, snapshot, last, { projectId = null } = {}) {
       reminders += 1;
       if (e.response === 'none') unanswered += 1;
     }
-    if (projectId !== null && Number.isInteger(back[p.projectId]) && Number.isInteger(last.checklist?.[p.projectId])) {
-      checklistFrom = last.checklist[p.projectId];
-      checklistTo = back[p.projectId];
+    if (projectId !== null && Number.isInteger(last.checklist?.[p.projectId])) {
+      // Only the count after coming back; never today's count (it may include later ticks).
+      if (Number.isInteger(back[p.projectId])) {
+        checklistFrom = last.checklist[p.projectId];
+        checklistTo = back[p.projectId];
+      }
     }
   }
   const checklistMoved = Number.isFinite(checklistFrom) && checklistTo !== checklistFrom;
+  // Nothing to report: no banner — unless this project's checklist count after coming back is
+  // still loading; then the decision waits for it (null for now, re-checked on the next snapshot).
   if (!done && !failing && !errors && !reminders && !checklistMoved) return null;
   return {
     sinceMs: since,
