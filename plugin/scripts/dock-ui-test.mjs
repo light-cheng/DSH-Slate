@@ -575,6 +575,10 @@ async function main() {
     {
       // One real session so a composer (and its dock) exists. Dummy model: no tokens.
       const page = await newPage({ fakeSse: true });
+      // §2.13 rule 3 (user 2026-12-01) on the real Host: userActedAt is null until the user acts.
+      const actedAt = async () => (await rpc(page, 'getSnapshot')).value.userActedAt;
+      assert.equal(await actedAt(), null, 'userActedAt: null before any user action');
+      const typedAt = Date.now();
       await page.locator('[contenteditable], textarea').first().click();
       await page.keyboard.type('m4 dock check');
       await page.keyboard.press('Enter');
@@ -582,6 +586,16 @@ async function main() {
       await dock.waitFor({ timeout: 20_000 });
       const sessionTitleInList = page.getByText('m4 dock check').first();
       await sessionTitleInList.waitFor();
+      let acted = null;
+      for (let i = 0; i < 40 && !acted; i += 1) {
+        acted = await actedAt();
+        if (!acted) await page.waitForTimeout(250);
+      }
+      assert.ok(acted && Date.parse(acted) >= typedAt - 1000, `userActedAt set by the message the user sent (saw ${acted})`);
+      // The (dummy) model keeps going on its own — retries, errors, turn end — without moving it.
+      await page.waitForTimeout(4000);
+      assert.equal(await actedAt(), acted, 'the model running on its own does not move userActedAt');
+      note('§2.13 rule 3 on the real Host: a composer message sets userActedAt; the model running on its own does not', acted);
       const label = () => page.locator('.slate-dock-text').innerText();
       const emit = (snap) => page.evaluate((s) => window.__slateEmit(s), snap);
 

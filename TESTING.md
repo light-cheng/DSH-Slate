@@ -20,6 +20,16 @@
 
 截图：`test-results/interop-family-card/`。`after-<情况>-<语言>-<亮暗>.png` 是最终样子（五种情况 × 中英 × 亮暗，共 20 张）；`before-*` 是改之前（`main` `3bc893f`，同一份夹具、同一套模拟快照）；`compare-*` 把前后上下拼在一起（「Strata 已安装」改前与「都没装」相同，没有单独的对比图）。
 
+## 0.2.0 亲测小修（二）：回来摘要三条规则（用户 2026-12-01，同一分支）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 294 项全过。`away.test` 新增：离开期间什么都没发生 → 不显示；只有「等你处理」→ 不显示；回来后才完成 / 未通过 / 报错 / 提醒（用户 09:27→12:46、12:49 完成的例子）→ 不计入；横幅内容固定、清单用回来时的计数；`userActedAt` 晚于回来时刻 → 收起；Host 端 `isUserAction`：模型自己跑、Slate followup / 排队、Strata notice、runtime-context、`cancelled` / `unavailable` 审批、机器维护会话和子会话都不算，用户发消息、批准 / 拒绝、回答问题算 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0。新增：离开期间没事（夹具里有待审批 / 待回答会话）→ 不出横幅、不分段；快照 `userActedAt` 早于回来时刻 → 横幅留着；晚于回来时刻 → 横幅收起，存储里记为已关闭 |
+| `node scripts/dock-ui-test.mjs` | 31 项全过。新增真实宿主检查：发消息前 `userActedAt` 为 null；在输入框发一条消息后有值；之后（假模型）自己重试、报错 4 秒，值不变。`~/.dsh` profile 哈希不变 |
+
+截图：`test-results/away-summary-fix/`。`before/` 是改之前（提交 `2f7ba3e`），`after/` 是改之后，同一个场景：离开 3 小时 39 分、期间什么都没发生，一个会话在回来 3 分钟后完成：改前出现「你离开了 3 小时 · 完成 1（1 个已验证）· 2 等你处理」，改后没有横幅。`compare-quiet-absence-*` 把前后左右拼在一起。README 的 `05-away-summary-*` 改前改后逐像素一致（展示夹具的事件都在离开期间），没有重拍。
+
 ## 去掉「旧版记录」卡片（用户 2026-11-30 决定，分支 `claude/legacy-card-case-5d6337`）
 
 | 命令 | 结果 |

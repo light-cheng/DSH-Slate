@@ -831,6 +831,8 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   const isCollapsed = collapsed.remindLog === true;
   const right = on ? t('board.remindLog.sub', { u: log.unanswered, e: log.escalated }) : '';
   // Split into "since you left" / "earlier" only while the come-back banner shows (§2.13).
+  // Same window as the banner (user 2026-12-01): entries after coming back sit on top without
+  // a heading, the absence gets "since you left", anything before it "earlier".
   const away = awayProp && awayProp.sinceMs ? awayProp : null;
   const rows = [];
   if (!isCollapsed) {
@@ -839,11 +841,12 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
       let mode = '';
       for (const [i, e] of log.entries.entries()) {
         if (away) {
-          const m = Date.parse(e.at) >= away.sinceMs ? 'away' : 'earlier';
-          if (m !== mode) {
+          const at = Date.parse(e.at);
+          const m = at > away.untilMs ? 'after' : at >= away.sinceMs ? 'away' : 'earlier';
+          if (m !== mode && m !== 'after') {
             rows.push(h('div', { key: `div-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
-            mode = m;
           }
+          mode = m;
         }
         const s = sessionsById.get(e.sessionId) || null;
         const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: e.sessionId || '' });

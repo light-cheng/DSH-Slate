@@ -15,7 +15,7 @@
  */
 
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
-import { applyEvent, applyPending, createRecord, firstSentence, TRACKED_EVENT_TYPES, MAX_CHANGE_PATHS } from './state-machine.js';
+import { applyEvent, applyPending, createRecord, firstSentence, isUserAction, TRACKED_EVENT_TYPES, MAX_CHANGE_PATHS } from './state-machine.js';
 import { createShellPairer } from './observer.js';
 import { samplePressure, normalizeFoldLanded } from './interop.js';
 import { redactBlock, redactLine } from './redact.js';
@@ -117,11 +117,22 @@ export function createOutputRing({ size = OUTPUT_RING_SIZE, maxBytes = OUTPUT_MA
  *   setTimer?: typeof setTimeout,
  * }} deps
  */
+function isSubagentSession(session) {
+  try {
+    const header = session?.header || {};
+    return header.origin === 'subagent' || Boolean(header.parentSessionId) || session?.origin === 'subagent';
+  } catch {
+    return false;
+  }
+}
+
 export function createTracker(ctx, deps) {
   const index = deps.index;
   const outputs = deps.outputs || createOutputRing();
   const onChange = typeof deps.onChange === 'function' ? deps.onChange : () => {};
   const onSessionSeen = typeof deps.onSessionSeen === 'function' ? deps.onSessionSeen : () => {};
+  // §2.13 rule 3: the user acted (live events only; subagent sessions never count).
+  const onUserAction = typeof deps.onUserAction === 'function' ? deps.onUserAction : null;
   // Reminder engine feed (§2.11): every whitelisted event after the state machine, and the
   // per-turn diff paths (§2.8.1). Both are synchronous and never throw into the host.
   const onEngineEvent = typeof deps.onEvent === 'function' ? deps.onEvent : null;
@@ -217,7 +228,15 @@ export function createTracker(ctx, deps) {
         if (cwd) rec.cwd = cwd;
       }
       env.now = now();
+      const userAct = onUserAction && !isSubagentSession(session) && isUserAction(rec, event);
       const changed = applyEvent(rec, event, env);
+      if (userAct) {
+        try {
+          onUserAction(env.now, rec);
+        } catch {
+          // never breaks the live track
+        }
+      }
       if (onEngineEvent) {
         try {
           onEngineEvent(rec, event);

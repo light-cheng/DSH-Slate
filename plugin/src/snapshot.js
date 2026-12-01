@@ -74,6 +74,7 @@ export function line2Of(rec, state) {
  *   now: number,
  *   reconciledAt: number,
  *   eventAt: number,
+ *   userActedAt?: number,
  *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, escalatedAt?: (rec: object) => number, takenOverBy: (id: string) => string | null },
  * }} input
  */
@@ -152,6 +153,7 @@ export function buildSnapshotBody(input) {
     v: 3,
     reconciledAt: iso(input.reconciledAt),
     eventAt: iso(input.eventAt),
+    userActedAt: iso(input.userActedAt),
     truncated: false,
     settings: snapshotSettings(settings, { strataLines: Boolean(capabilities.strataLines), remind: input.remind }),
     capabilities: { ...capabilities },

@@ -139,6 +139,8 @@ function randomClientId() {
 function createSnapshotFeed({ callRpc, isLiveHttp }) {
   const clientId = randomClientId();
   const listeners = new Set();
+  // Passive watchers see the same updates but never open or keep the stream (away tracker).
+  const watchers = new Set();
   let state = { snapshot: null, status: 'idle', failures: 0 };
   let source = null;
   let sseHealthy = false;
@@ -152,7 +154,7 @@ function createSnapshotFeed({ callRpc, isLiveHttp }) {
 
   const emit = (patch) => {
     state = { ...state, ...patch };
-    for (const fn of [...listeners]) {
+    for (const fn of [...listeners, ...watchers]) {
       try {
         fn();
       } catch {
@@ -324,6 +326,11 @@ function createSnapshotFeed({ callRpc, isLiveHttp }) {
         if (listeners.size === 0) stop();
       };
     },
+    /** Watch state changes without opening the stream (only while someone else subscribes). */
+    watch(listener) {
+      watchers.add(listener);
+      return () => watchers.delete(listener);
+    },
     /** One-off fetch (e.g. refresh button) without touching SSE. */
     refreshNow: () => pollOnce(),
   };
@@ -362,7 +369,7 @@ function createUiSessionHolder() {
  * M11 (§2.13): tracks this window's visibility in `localStorage('dsh-slate:away')` (helpers in
  * src/away.js) and publishes the last absence. One per window; the sidebar reads it.
  */
-function createAwayTracker({ clientId, getSnapshot }) {
+function createAwayTracker({ clientId, getSnapshot, subscribeSnapshot }) {
   const listeners = new Set();
   let started = false;
   let heartbeat = null;
@@ -395,7 +402,26 @@ function createAwayTracker({ clientId, getSnapshot }) {
   };
   const hidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
   const onHidden = () => write(awayOnHidden(read(), { clientId, now: Date.now(), checklist: awayChecklistCounts(getSnapshot()) }));
-  const onVisible = () => write(awayOnVisible(read(), { clientId, now: Date.now() }).state);
+  // The snapshot this window held when it came back is stale; the next one fixes the
+  // checklist count "when you came back".
+  let backFrom;
+  const onVisible = () => {
+    const { state: next, returned } = awayOnVisible(read(), { clientId, now: Date.now() });
+    if (returned) backFrom = getSnapshot();
+    write(next);
+  };
+  // user 2026-12-01: the user's first action after coming back hides the banner, like ✕.
+  const onSnapshot = () => {
+    const snap = getSnapshot();
+    if (!snap) return;
+    const current = read();
+    if (awayUserActed(current.last, snap)) {
+      write(awayDismiss(current));
+      return;
+    }
+    if (snap !== backFrom && current.last && !current.last.dismissed && !current.last.checklistBack) write(awayOnBackSnapshot(current, snap));
+  };
+  let offSnapshot = null;
   const onVisibility = () => (hidden() ? onHidden() : onVisible());
   const onStorage = (e) => {
     if (e && e.key !== AWAY_STORAGE_KEY) return;
@@ -411,6 +437,7 @@ function createAwayTracker({ clientId, getSnapshot }) {
       window.addEventListener('pagehide', onHidden);
       window.addEventListener('storage', onStorage);
     }
+    if (typeof subscribeSnapshot === 'function') offSnapshot = subscribeSnapshot(onSnapshot);
     heartbeat = setInterval(() => {
       if (!hidden()) write(awayHeartbeat(read(), { clientId, now: Date.now() }));
     }, AWAY_HEARTBEAT_MS);
@@ -426,6 +453,8 @@ function createAwayTracker({ clientId, getSnapshot }) {
     }
     if (heartbeat !== null) clearInterval(heartbeat);
     heartbeat = null;
+    if (offSnapshot) offSnapshot();
+    offSnapshot = null;
   };
   return {
     start,
@@ -721,7 +750,7 @@ function apply(ctx) {
   }
 
   // M11: come-back summary (§2.13).
-  const away = createAwayTracker({ clientId: feed.clientId, getSnapshot: () => feed.getState().snapshot });
+  const away = createAwayTracker({ clientId: feed.clientId, getSnapshot: () => feed.getState().snapshot, subscribeSnapshot: (fn) => feed.watch(fn) });
   ctx.effect(() => {
     away.start();
     return () => away.stop();

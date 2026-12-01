@@ -741,6 +741,37 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
     const p = await panel.boundingBox();
     await page.screenshot({ path: join(dir, `away-summary-${combo}.png`), clip: { x: p.x, y: a.y - 8, width: p.width, height: c.y + c.height - a.y + 16 } });
     await page.evaluate(() => localStorage.removeItem('dsh-slate:away'));
+    // AWAY_FIX_SHOTS_DIR (optional, user 2026-12-01): the reported case — away 3 hours with
+    // nothing happening, one session finishing 3 minutes after coming back. Screenshot only, no
+    // assertions, so the same scene can be taken on an older build for a before / after pair.
+    if (process.env.AWAY_FIX_SHOTS_DIR) {
+      const fixDir = process.env.AWAY_FIX_SHOTS_DIR;
+      await mkdir(fixDir, { recursive: true });
+      const t0 = Date.now();
+      const until = t0 - 3 * 60_000;
+      const since = until - 3 * 3_600_000 - 39 * 60_000;
+      const old = new Date(since - 40 * 60_000).toISOString();
+      const q = snap();
+      for (const x of q.sessions) {
+        x.stateAt = old;
+        if (x.doneAt) x.doneAt = old;
+      }
+      const lateDone = q.sessions.find((x) => x.state === 'done');
+      if (lateDone) lateDone.doneAt = lateDone.stateAt = new Date(t0 - 10_000).toISOString();
+      for (const e of q.projects[0].reminderLog || []) e.at = old;
+      const ck = q.projects[0].checklist && Number.isInteger(q.projects[0].checklist.done) ? q.projects[0].checklist.done : 0;
+      await push(q);
+      await page.evaluate((st) => {
+        localStorage.setItem('dsh-slate:away', JSON.stringify(st));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'dsh-slate:away' }));
+      }, { v: 1, windows: {}, last: { since, until, checklist: { [q.projects[0].projectId]: ck }, dismissed: false } });
+      await page.waitForTimeout(600);
+      await settle();
+      const pb = await panel.boundingBox();
+      const cb = await root.locator('[data-section="project"]').boundingBox();
+      await page.screenshot({ path: join(fixDir, `quiet-absence-${combo}.png`), clip: { x: pb.x, y: pb.y, width: pb.width, height: Math.min(cb.y + cb.height - pb.y + 16, 560) } });
+      await page.evaluate(() => localStorage.removeItem('dsh-slate:away'));
+    }
   }
 }
 
@@ -1372,6 +1403,31 @@ async function main() {
         assert.equal(await root.locator('.sl-away').count(), 0);
         assert.equal(await root.locator('.sl-rl-div').count(), 0, 'no split after closing');
         assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.dismissed, true);
+        // user 2026-12-01 rule 1: an absence long before anything in this snapshot → no banner,
+        // and "waiting" alone (approval / question sessions are in it) never raises one.
+        const quietLast = { since: awayNow - 30 * 24 * 3_600_000, until: awayNow - 29 * 24 * 3_600_000, checklist: { [p0]: 12 }, dismissed: false };
+        assert.equal(awaySummary(tl, awaySnap, quietLast, { projectId: p0 }), null, 'fixture: nothing in that absence');
+        await seedAway(quietLast);
+        await push(base());
+        await page.waitForTimeout(200);
+        assert.equal(await root.locator('.sl-away').count(), 0, 'nothing happened while away: no banner');
+        assert.equal(await root.locator('.sl-rl-div').count(), 0, 'nothing happened: no split');
+        assert.ok(awaySnap.sessions.some((x) => ['approval', 'question', 'interrupted'].includes(x.state)), 'fixture has sessions waiting for you');
+        // Rule 3: the model running on its own (no userActedAt, or one from before coming back)
+        // keeps the banner; the user's first action after coming back hides it like ✕.
+        await seedAway(awayLast);
+        await banner.waitFor({ state: 'visible', timeout: 3000 });
+        const modelOnly = base();
+        modelOnly.userActedAt = new Date(awayLast.until - 5 * 60_000).toISOString();
+        await push(modelOnly);
+        await page.waitForTimeout(200);
+        assert.equal(await root.locator('.sl-away').count(), 1, 'model continuing / acted before coming back: banner stays');
+        const acted = base();
+        acted.userActedAt = new Date(awayLast.until + 1000).toISOString();
+        await push(acted);
+        await root.locator('.sl-away').waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.dismissed, true, 'user acted: dismissed like ✕');
+        assert.equal(await root.locator('.sl-rl-div').count(), 0, 'no split after it hides');
         // awaySummary = false: no banner, no split, even with a fresh absence.
         await seedAway(awayLast);
         await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
@@ -1382,7 +1438,7 @@ async function main() {
         assert.equal(await root.locator('.sl-away').count(), 0, 'awaySummary off: no banner');
         assert.equal(await root.locator('.sl-rl-div').count(), 0, 'awaySummary off: no split');
         await seedAway({ ...awayLast, dismissed: true });
-        pass(`${combo}: come-back summary — numbers, red only for failing / errors, log split, ✕, All view, awaySummary off`);
+        pass(`${combo}: come-back summary — numbers, red only for failing / errors, log split, ✕, nothing happened / waiting only → none, user acts → hides, model alone → stays, All view, awaySummary off`);
 
         // Inbox: approval without a pending interaction this Client can answer → "Open session" only;
         // interrupted → Resume (fixed request through dispatchSession resume: true); escalated with the

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTranslator } from '../src/i18n/index.js';
 import * as A from '../src/away.js';
+import { createSessionIndex, createTracker } from '../src/tracker.js';
 
 const tz = createTranslator('zh');
 const te = createTranslator('en');
@@ -121,7 +122,7 @@ test('checklist counts at departure come from the snapshot; unusable checklists 
   assert.deepEqual(A.awayChecklistCounts(null), {});
 });
 
-test('confirmed rules (user 2026-11-30): "waiting" counts everything that needs you now; done-then-escalated counts as done only', () => {
+test('"waiting" (shown alongside, user 2026-12-01) counts everything that needs you now; done-then-escalated counts as done only', () => {
   const since = SINCE;
   const snap = {
     sessions: [
@@ -136,4 +137,123 @@ test('confirmed rules (user 2026-11-30): "waiting" counts everything that needs 
   const s = A.awaySummary(tz, snap, { since, until: UNTIL, checklist: {}, dismissed: false }, { projectId: 'p1' });
   assert.equal(s.waiting, 2);
   assert.equal(s.done, 1);
+});
+
+// ---- user 2026-12-01: only the absence counts; nothing happened → no banner; acting hides it.
+const later = iso(UNTIL + 3 * MIN);
+const quiet = (extra = {}) => ({
+  sessions: [{ id: 'old', projectId: 'p1', state: 'done', doneAt: before, stateAt: before, verified: true }],
+  projects: [{ projectId: 'p1', checklist: { status: 'ok', done: 9, total: 30 }, reminderLog: [{ at: before, response: 'ok' }] }],
+  ...extra,
+});
+const LAST = { since: SINCE, until: UNTIL, checklist: { p1: 9 }, dismissed: false };
+
+test('rule 1: nothing happened while away (Desktop closed and reopened) → no banner, in both views', () => {
+  assert.equal(A.awaySummary(tz, quiet(), LAST, { projectId: 'p1' }), null);
+  assert.equal(A.awaySummary(tz, quiet(), LAST, { projectId: null }), null);
+});
+
+test('rule 1: "waiting" alone never shows the banner; with a real event it rides along', () => {
+  const snap = quiet();
+  snap.sessions.push({ id: 'ask', projectId: 'p1', state: 'approval', stateAt: before }, { id: 'esc', projectId: 'p1', state: 'running', stateAt: after, escalated: true });
+  assert.equal(A.awaySummary(tz, snap, LAST, { projectId: 'p1' }), null, 'only waiting');
+  snap.sessions.push({ id: 'd', projectId: 'p1', state: 'done', doneAt: after, stateAt: after, verified: false });
+  const s = A.awaySummary(tz, snap, LAST, { projectId: 'p1' });
+  assert.deepEqual([s.done, s.waiting], [1, 2]);
+});
+
+test('rule 2: what happens after coming back never counts (the 12:46 return / 12:49 done case)', () => {
+  // User 2026-12-01: away 09:27:37 → 12:46:17, a session finished at 12:49:12.
+  const since = Date.parse('2026-12-01T01:27:37.000Z');
+  const until = Date.parse('2026-12-01T04:46:17.000Z');
+  const doneLater = iso(Date.parse('2026-12-01T04:49:12.000Z'));
+  const snap = {
+    sessions: [
+      { id: 'late', projectId: 'p1', state: 'done', doneAt: doneLater, stateAt: doneLater, verified: true },
+      { id: 'lateFail', projectId: 'p1', state: 'failing', stateAt: doneLater },
+      { id: 'lateErr', projectId: 'p1', state: 'error', stateAt: doneLater },
+    ],
+    projects: [{ projectId: 'p1', checklist: { status: 'ok', done: 9, total: 30 }, reminderLog: [{ at: doneLater, response: 'none' }] }],
+  };
+  assert.equal(A.awaySummary(tz, snap, { since, until, checklist: { p1: 9 }, dismissed: false }, { projectId: 'p1' }), null, 'nothing in the absence: no 「完成 1」');
+  assert.equal(A.awaySummary(tz, snap, { since, until, checklist: { p1: 9 }, dismissed: false }, { projectId: null }), null);
+});
+
+test('rule 2: the banner stays fixed — later events and later checklist ticks do not change it', () => {
+  const snap = quiet();
+  snap.sessions.push({ id: 'd', projectId: 'p1', state: 'done', doneAt: after, stateAt: after, verified: true });
+  const first = A.awaySummary(tz, snap, LAST, { projectId: 'p1' });
+  snap.sessions.push({ id: 'd2', projectId: 'p1', state: 'done', doneAt: later, stateAt: later, verified: true });
+  snap.projects[0].reminderLog.unshift({ at: later, response: 'none' });
+  assert.deepEqual(A.awaySummary(tz, snap, LAST, { projectId: 'p1' }), first);
+  // Checklist: counts when you left → the first snapshot after coming back.
+  let state = { v: 1, windows: {}, last: { ...LAST } };
+  state = A.awayOnBackSnapshot(state, { projects: [{ projectId: 'p1', checklist: { status: 'ok', done: 11, total: 30 } }] });
+  assert.deepEqual(state.last.checklistBack, { p1: 11 });
+  const once = A.awayOnBackSnapshot(state, { projects: [{ projectId: 'p1', checklist: { status: 'ok', done: 14, total: 30 } }] });
+  assert.equal(once, state, 'recorded once');
+  snap.projects[0].checklist.done = 14;
+  const s = A.awaySummary(tz, snap, state.last, { projectId: 'p1' });
+  assert.deepEqual([s.checklistFrom, s.checklistTo], [9, 11]);
+  // A checklist change alone is enough for the banner.
+  const ck = A.awaySummary(tz, quiet(), state.last, { projectId: 'p1' });
+  assert.deepEqual([ck.done, ck.checklistFrom, ck.checklistTo], [0, 9, 11]);
+  // Stored and read back.
+  assert.deepEqual(A.awayParse(JSON.stringify(state)).last.checklistBack, { p1: 11 });
+});
+
+test('rule 3: the user acting after coming back hides the banner like ✕; earlier or missing actions do not', () => {
+  assert.equal(A.awayUserActed(LAST, { userActedAt: later }), true);
+  assert.equal(A.awayUserActed(LAST, { userActedAt: iso(UNTIL) }), false, 'not after the return');
+  assert.equal(A.awayUserActed(LAST, { userActedAt: after }), false, 'acted while away (another device)');
+  assert.equal(A.awayUserActed(LAST, { userActedAt: null }), false);
+  assert.equal(A.awayUserActed(LAST, {}), false);
+  assert.equal(A.awayUserActed({ ...LAST, dismissed: true }, { userActedAt: later }), false, 'already closed');
+  const state = A.awayDismiss({ v: 1, windows: {}, last: { ...LAST } });
+  const snap = quiet();
+  snap.sessions.push({ id: 'd', projectId: 'p1', state: 'done', doneAt: after, stateAt: after, verified: true });
+  assert.equal(A.awaySummary(tz, snap, state.last, { projectId: 'p1' }), null);
+});
+
+test('rule 3 signal (Host): only what the user does counts — never the model continuing or a follow-up wake', () => {
+  const acted = [];
+  let clock = 1000;
+  const index = createSessionIndex();
+  const tracker = createTracker({ get: () => undefined }, { index, now: () => clock, setTimer: () => 0, onUserAction: (at) => acted.push(at) });
+  const s1 = { id: 'session-a' };
+  const send = (session, type, data, seq) => { clock += 1; tracker.handleEvent(session, { type, seq, time: clock, data }); };
+  const text = (t) => [{ type: 'text', text: t }];
+  // The model runs on its own: turn, tools, reply, retries, its own turn end.
+  send(s1, 'turn/start', { turn: 1 }, 1);
+  send(s1, 'tool/call', { callId: 'c1', name: 'bash', arguments: { command: 'npm test' } }, 2);
+  send(s1, 'tool/result', { callId: 'c1', content: 'ok' }, 3);
+  send(s1, 'assistant/message', { message: { content: text('done') } }, 4);
+  send(s1, 'turn/end', { turn: 1, reason: { kind: 'completed' } }, 5);
+  // Other plugins and Slate itself: a follow-up wake, a Strata note, a runtime-context snapshot.
+  send(s1, 'user/message', { source: { kind: 'dsh-slate' }, form: 'notice', content: text('Slate 自动提醒，不是用户发的') }, 6);
+  send(s1, 'user/message', { source: { kind: 'strata' }, form: 'notice', content: text('fold') }, 7);
+  send(s1, 'user/message', { source: { kind: 'runtime-context' }, content: text('cwd') }, 8);
+  send(s1, 'turn/start', { turn: 2 }, 9);
+  // Approvals the user did not decide.
+  send(s1, 'approval/asked', { id: 'ap1', toolName: 'bash', callId: 'c2' }, 10);
+  send(s1, 'approval/decided', { id: 'ap1', outcome: 'unavailable' }, 11);
+  send(s1, 'approval/decided', { id: 'ap1', outcome: 'cancelled' }, 12);
+  assert.deepEqual(acted, [], 'nothing the user did yet');
+  // The user: approves, answers a question, sends a message.
+  send(s1, 'approval/asked', { id: 'ap2', toolName: 'bash', callId: 'c3' }, 13);
+  send(s1, 'approval/decided', { id: 'ap2', outcome: 'allowed-once' }, 14);
+  assert.equal(acted.length, 1, 'approved');
+  send(s1, 'tool/call', { callId: 'q1', name: 'ask_user_question', arguments: { questions: [{ question: 'Which?' }] } }, 15);
+  send(s1, 'tool/result', { callId: 'q1', content: 'A' }, 16);
+  assert.equal(acted.length, 2, 'answered');
+  send(s1, 'user/message', { source: { kind: 'user' }, content: text('继续，改一下按钮') }, 17);
+  assert.equal(acted.length, 3, 'sent a message');
+  send(s1, 'approval/decided', { id: 'ap3', outcome: 'rejected' }, 18);
+  assert.equal(acted.length, 4, 'rejected counts too');
+  // Machine-maintenance and subagent sessions never count.
+  send({ id: 'session-m' }, 'user/message', { source: { kind: 'user' }, content: text('[dsh-mem0:delegated review] tidy memories') }, 1);
+  send({ id: 'session-m' }, 'user/message', { source: { kind: 'user' }, content: text('next') }, 2);
+  send({ id: 'session-sub', header: { origin: 'subagent', parentSessionId: 'session-a' } }, 'user/message', { source: { kind: 'user' }, content: text('subtask') }, 1);
+  assert.equal(acted.length, 4, 'machine / subagent messages ignored');
+  tracker.dispose();
 });

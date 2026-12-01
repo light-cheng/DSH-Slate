@@ -65,6 +65,8 @@ export function createSlateEngine(ctx, options) {
     defaultWorkspaces: () => dshDefaultWorkspaces(get('workspaceRegistry')),
   });
   let eventAt = 0;
+  // §2.13 rule 3: when the user last acted in a live session (0 = not since this Host started).
+  let userActedAt = 0;
   let hub = null;
 
   // ---- M9: progress checklist (SPEC §2.12) ----
@@ -206,6 +208,12 @@ export function createSlateEngine(ctx, options) {
     now,
     onEvent: (rec, event) => reminders.onEvent(rec, event),
     onTurnDiff: (rec, paths) => reminders.onTurnDiff(rec, paths),
+    onUserAction: (at) => {
+      if (at > userActedAt) {
+        userActedAt = at;
+        hub.markDirty();
+      }
+    },
     onChange: (rec, info) => {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
@@ -277,6 +285,7 @@ export function createSlateEngine(ctx, options) {
         now: now(),
         reconciledAt: reconciler.stats.lastReconciledAt,
         eventAt,
+        userActedAt,
         extraProjectIds: liveMountedProjects(),
         checklistFor,
       });

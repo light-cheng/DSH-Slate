@@ -4,7 +4,7 @@
  * "Away" = every window of this Client is hidden for ≥ 30 minutes; "back" = one of them is
  * shown again. Windows share `localStorage('dsh-slate:away')` (never uploaded):
  *
- *   { v: 1, windows: { [clientId]: { visible, at, checklist? } }, last: { since, until, checklist, dismissed } | null }
+ *   { v: 1, windows: { [clientId]: { visible, at, checklist? } }, last: { since, until, checklist, checklistBack?, dismissed } | null }
  *
  * - A window going hidden (or closing: `pagehide`) records `{ visible: false, at, checklist }`,
  *   where `checklist` is each project's checked count at that moment.
@@ -12,10 +12,13 @@
  *   is a window that closed without saying so and does not count as watching.
  * - Becoming visible: when no other window is visible and the last one hid ≥ 30 minutes ago,
  *   `last` becomes that absence (`since` = when the last window hid, `until` = now, and the
- *   checklist counts recorded then). `last` stays until "Got it" (`dismissed`) or the next absence.
+ *   checklist counts recorded then). `checklistBack` = the counts in the first snapshot after
+ *   coming back. `last` stays until ✕ or the user's first action after coming back
+ *   (`dismissed`, snapshot `userActedAt`), or the next absence.
  *
- * The summary itself (`awaySummary`) is computed from the snapshot: `doneAt`, `stateAt`,
- * `verified`, reminder `at`, checklist counts.
+ * The summary itself (`awaySummary`) counts only what happened between `since` and `until`
+ * (user 2026-12-01): `doneAt`, `stateAt`, reminder `at`, checklist `checklist` → `checklistBack`.
+ * Nothing happened → no banner; "waiting" alone never shows one.
  *
  * Pure helpers; concatenated into lib/client.js and imported by tests.
  */
@@ -54,7 +57,13 @@ export function awayParse(raw) {
     }
     const l = s.last;
     const last = l && awayFinite(l.since) && awayFinite(l.until) && l.until >= l.since
-      ? { since: l.since, until: l.until, checklist: awayCleanChecklist(l.checklist), dismissed: l.dismissed === true }
+      ? {
+        since: l.since,
+        until: l.until,
+        checklist: awayCleanChecklist(l.checklist),
+        ...(l.checklistBack && typeof l.checklistBack === 'object' ? { checklistBack: awayCleanChecklist(l.checklistBack) } : {}),
+        dismissed: l.dismissed === true,
+      }
       : null;
     return { v: 1, windows, last };
   } catch {
@@ -116,9 +125,30 @@ export function awayOnVisible(state, { clientId, now }) {
   return { state: next, returned };
 }
 
-/** "Got it": hide the banner until the next absence. */
+/** ✕, or the user's first action after coming back: hide the banner until the next absence. */
 export function awayDismiss(state) {
   return state.last ? { ...state, last: { ...state.last, dismissed: true } } : state;
+}
+
+/**
+ * Record each project's checked count when coming back (the first snapshot after `until`),
+ * once; the banner's checklist figure stays fixed after that.
+ */
+export function awayOnBackSnapshot(state, snapshot) {
+  const l = state.last;
+  if (!l || l.dismissed || l.checklistBack || !snapshot) return state;
+  return { ...state, last: { ...l, checklistBack: awayChecklistCounts(snapshot) } };
+}
+
+/**
+ * Whether the user acted after coming back (user 2026-12-01): the Host's `userActedAt`
+ * (a message the user sent, an approval they decided, a question they answered; never a
+ * model's own step, a follow-up wake or another plugin's note) is later than `until`.
+ */
+export function awayUserActed(last, snapshot) {
+  if (!last || last.dismissed) return false;
+  const at = awayMs(snapshot?.userActedAt);
+  return at > last.until;
 }
 
 /** `N 分钟` / `N 小时` / `N 天` (§2.13), rounded down, at least one minute. */
@@ -139,19 +169,24 @@ function awayMs(iso) {
 const AWAY_WAITING_STATES = new Set(['approval', 'question', 'interrupted']);
 
 /**
- * The banner's numbers (§2.13 content), for one project (`projectId`) or all (`null`).
- * - done / verified: sessions now `done` whose `doneAt` is after `since` (verified = the Host's
- *   `verified`: last check passed, no code change after it);
- * - failing / errors: sessions now `failing` / `error` whose `stateAt` is after `since`;
- * - waiting: sessions that need you now for another reason (approval, question, interrupted,
- *   or escalated while not failing / error), wherever they started;
- * - checklist: this project's checked count when you left → now (project view only);
- * - reminders / unanswered: reminder log entries after `since` (unanswered = response `none`).
+ * The banner's numbers (§2.13 content), for one project (`projectId`) or all (`null`). Only
+ * events between `since` and `until` count (user 2026-12-01), so what happens after coming
+ * back never changes the banner:
+ * - done / verified: sessions now `done` whose `doneAt` is in the absence (verified = the
+ *   Host's `verified`: last check passed, no code change after it);
+ * - failing / errors: sessions now `failing` / `error` whose `stateAt` is in the absence;
+ * - reminders / unanswered: reminder log entries whose `at` is in the absence;
+ * - checklist: this project's checked count when you left → when you came back (project view);
+ * - waiting: sessions that need you now (approval, question, interrupted, or escalated while
+ *   not failing / error). Shown alongside, never a reason for the banner on its own.
+ * Returns null when nothing happened in the absence.
  * @returns {null | { sinceMs, untilMs, durationText, done, verified, failing, errors, waiting, checklistFrom, checklistTo, reminders, unanswered }}
  */
 export function awaySummary(t, snapshot, last, { projectId = null } = {}) {
   if (!last || last.dismissed || !snapshot) return null;
   const since = last.since;
+  const until = last.until;
+  const during = (ms) => ms >= since && ms <= until;
   const inScope = (pid) => projectId === null || pid === projectId;
   let done = 0;
   let verified = 0;
@@ -160,33 +195,36 @@ export function awaySummary(t, snapshot, last, { projectId = null } = {}) {
   let waiting = 0;
   for (const s of Array.isArray(snapshot.sessions) ? snapshot.sessions : []) {
     if (!s || !inScope(s.projectId)) continue;
-    if (s.state === 'done' && awayMs(s.doneAt || s.stateAt) >= since) {
+    if (s.state === 'done' && during(awayMs(s.doneAt || s.stateAt))) {
       done += 1;
       if (s.verified === true) verified += 1;
-    } else if (s.state === 'failing' && awayMs(s.stateAt) >= since) failing += 1;
-    else if (s.state === 'error' && awayMs(s.stateAt) >= since) errors += 1;
+    } else if (s.state === 'failing' && during(awayMs(s.stateAt))) failing += 1;
+    else if (s.state === 'error' && during(awayMs(s.stateAt))) errors += 1;
     else if (AWAY_WAITING_STATES.has(s.state) || (s.escalated === true && s.state !== 'failing' && s.state !== 'error')) waiting += 1;
   }
   let reminders = 0;
   let unanswered = 0;
   let checklistFrom = NaN;
   let checklistTo = NaN;
+  const back = last.checklistBack || awayChecklistCounts(snapshot);
   for (const p of Array.isArray(snapshot.projects) ? snapshot.projects : []) {
     if (!p || !inScope(p.projectId)) continue;
     for (const e of Array.isArray(p.reminderLog) ? p.reminderLog : []) {
-      if (!e || awayMs(e.at) < since) continue;
+      if (!e || !during(awayMs(e.at))) continue;
       reminders += 1;
       if (e.response === 'none') unanswered += 1;
     }
-    if (projectId !== null && p.checklist && p.checklist.status === 'ok' && Number.isInteger(p.checklist.done) && Number.isInteger(last.checklist?.[p.projectId])) {
+    if (projectId !== null && Number.isInteger(back[p.projectId]) && Number.isInteger(last.checklist?.[p.projectId])) {
       checklistFrom = last.checklist[p.projectId];
-      checklistTo = p.checklist.done;
+      checklistTo = back[p.projectId];
     }
   }
+  const checklistMoved = Number.isFinite(checklistFrom) && checklistTo !== checklistFrom;
+  if (!done && !failing && !errors && !reminders && !checklistMoved) return null;
   return {
     sinceMs: since,
-    untilMs: last.until,
-    durationText: awayDurationText(t, last.until - since),
+    untilMs: until,
+    durationText: awayDurationText(t, until - since),
     done,
     verified,
     failing,

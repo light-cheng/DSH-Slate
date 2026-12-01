@@ -123,7 +123,7 @@ Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the vers
 
 ![Come-back summary in English light mode: how long you were away, then done, failing, waiting for you, checklist change and reminder count](plugin/assets/screenshots/05-away-summary-en-light.png)
 
-When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. **Got it** (`✕`) closes it until the next time you come back. You can turn it off with **Show a summary when you come back**.
+When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. It counts only what happened while you were away, and stays fixed after you are back; if nothing happened, there is no banner (sessions waiting for you do not raise it on their own). Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. It closes by itself once you send a message, approve or answer in any session, or with **Got it** (`✕`). You can turn it off with **Show a summary when you come back**.
 
 ## Status bar
 
