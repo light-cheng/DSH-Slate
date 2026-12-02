@@ -25,8 +25,8 @@
 | 命令 | 结果 |
 |---|---|
 | `npm run verify` | 300 项全过（i18n 329 键）。`sidebar-model.test` 新增 4 项：显示条件（有 / 无当前会话、当前会话在别的项目或没有项目、宿主没给输入框接口）；中英文案和实际清单文件名；只调 `captureInsertion` + `insertText`、不调 `setDraft` / `submit`；源码里不出现 `inputActions.submit / setDraft / insertQuote` |
-| `npm run test:ui-stress` | US_RESULT |
-| `node scripts/dock-ui-test.mjs` | DU_RESULT |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（新增「在此会话中修改」：按钮位置、已勾条目只有它、真实宿主输入框填入后原文保留、不发送、没有派发 RPC） |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变（没加新项，原因见下） |
 
 ui-stress 跑的是真实宿主 web 客户端，侧栏拿到的是宿主真实的 `inputActions`：悬停时「在此会话中修改」排在「派发新会话」左边，已勾条目只有它；先在输入框里打「先说一句：」再点，输入框变成「先说一句：关于 PROGRESS.md 里这一项：「修复登录态过期后快照 401」——」，原文保留、没有发送、没有任何派发 RPC。dock-ui 没有加：它不打开 Slate 侧栏，ui-stress 已在真实宿主输入框上验证了「填入不发送」。
 
