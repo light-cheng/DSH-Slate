@@ -319,6 +319,10 @@
 以下会话不进入索引：
 
 1. `session/list` 标为 `blank: true`，或 `origin === 'subagent'`；
+   - **子代理会话三处都拦（已确认（用户 2026-12-02））**：
+     - 实时事件：`session/event` 带来的会话对象，`header.origin === 'subagent'` 或带 `header.parentSession`（宿主建子代理时写进会话头，第一条事件就有）时整条跳过：不建记录、不进索引、不送提醒引擎、不采样水位、不读改动、不算用户操作。索引里已有的旧记录（来自旧版本或缓存）在它下一条事件时删掉；
+     - 对账：`session/list` 的 `origin === 'subagent'` 或带 `parentSessionId`、活跃会话的会话头是子代理、冷日志会话头是子代理，都从索引删掉；
+     - 快照兜底：标为子代理的记录不进 `sessions`，运行中、需要确认、近期完成里都不会出现。
 2. 已归档（`archivedSessionIds`）；
 3. 机器维护会话：首条 `source.kind === 'user'` 的用户消息文本以 `^\[dsh-[a-z0-9-]+:delegated\s+[a-z0-9_-]+\]` 开头，或会话标题匹配同一正则（例如 `[dsh-mem0:delegated review]`）。普通用户会话不受这条影响；
    - 首条用户消息只看 `source.kind === 'user'` 的那条，`runtime-context` 快照不算；
@@ -1594,7 +1598,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | AC-03 | 跨进程与冷会话 | 用 Headless `dsh` 在同一 `DSH_HOME` 下跑完一轮：Web 侧在一个对账周期内显示该会话为 `done`；强杀运行中的 Headless 进程后，≤ 2 分钟 + 一个对账周期内显示 `interrupted`（§2.7.2：冷读尾部有 `turn/start` 而无 `turn/end`，且最后一条事件早于 2 分钟；其他进程的会话没有可移植的存活信号） | FR-03, FR-04 |
 | AC-04 | 节律与暂停 | 周期设为 10 秒并隐藏页面 60 秒：期间定时对账次数为 0，实时事件仍在更新内存；恢复可见后 ≤ 1 秒对账一次；手动模式下没有定时器 | FR-03 |
 | AC-05 | 多帧 zstd | 用 ≥ 50 帧的日志夹具：结果与逐帧全量解码一致；追加一帧后只增量走新增部分（解码字节数可断言）；尾部截断或损坏时不崩溃，回退到最后一个完整帧；字节流中嵌入魔数巧合时不误切 | FR-04 |
-| AC-06 | 过滤 | `[dsh-mem0:delegated review]` 会话、subagent 会话、空白草稿、已归档会话都不出现；runtime-context 快照不改变任何状态 | FR-04, FR-06 |
+| AC-06 | 过滤 | `[dsh-mem0:delegated review]` 会话、subagent 会话、空白草稿、已归档会话都不出现；subagent 在运行中和结束后（运行中、近期完成）都不出现，实时事件不建记录、不触发提醒（**已确认（用户 2026-12-02）**）；runtime-context 快照不改变任何状态 | FR-04, FR-06 |
 | AC-07 | 项目身份 | 同一仓库的两个 worktree 合并为一个项目；带 origin 的仓库显示名为小写 `dsh-slate`，并与 Mem0 chip 文本逐字相等；home 目录与 `default-workspace` 的会话进入「未归属项目」；vendor 文件 sha256 与 Mem0 源文件一致 | FR-05 |
 | AC-08 | 防误报 | `llm/retry` 3 次后成功的会话不进入 `error`；用户中止进入 `idle`；`npm test \|\| true` 不产生 `failing`；`ls` 失败不产生证据；先失败后同一 runner 通过时为 `done` | FR-06, FR-08 |
 | AC-09 | 清单来源与并发 | 两个窗口同时 `setChecklistSource`：只有一个成功，另一个返回 `slate/conflict` 且界面提示；重启后设置仍在；`..`、绝对路径、软链接逃逸、非 `.md`、不存在的文件都被拒绝；文件锁与原子写的并发单元测试 ≥ 50 次全部无丢失；任何操作后项目里的文件 SHA-256 不变（Slate 只读） | FR-09 |

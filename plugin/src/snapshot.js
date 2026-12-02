@@ -84,7 +84,8 @@ export function buildSnapshotBody(input) {
   const sessions = [];
   const counts = new Map();
   for (const rec of input.records) {
-    if (!rec.projectId || rec.hidden) continue;
+    // AC-06 backstop (user 2026-12-02): a record marked as a subagent never reaches the board.
+    if (!rec.projectId || rec.hidden || rec.subagent) continue;
     const state = effectiveState(rec, now, settings.recentDoneHours);
     const lastActivity = Math.max(rec.lastEventAt || 0, rec.updatedAt || 0, rec.logMtime || 0);
     const entry = {

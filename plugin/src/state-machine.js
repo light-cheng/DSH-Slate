@@ -466,6 +466,21 @@ export function replayEvents(id, events, opts = {}) {
   return rec;
 }
 
+/**
+ * Whether a live session is a subagent (AC-06, user 2026-12-02). The Host writes
+ * `{ parentSession, origin: 'subagent' }` into the child's session header when it creates it
+ * (`dsh-subagent` childSessionMeta), so the header is there from the first event. Also
+ * accepted: `header.parentSessionId` (the `session/list` field name) and `session.origin`.
+ */
+export function isSubagentSession(session) {
+  try {
+    const header = session?.header || {};
+    return header.origin === 'subagent' || Boolean(header.parentSession) || Boolean(header.parentSessionId) || session?.origin === 'subagent';
+  } catch {
+    return false;
+  }
+}
+
 /** `approval/decided` outcomes that only a person produces (P2); `cancelled` / `unavailable` are not. */
 const USER_APPROVAL_OUTCOMES = /^(allowed|rejected)/;
 

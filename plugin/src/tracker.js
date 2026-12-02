@@ -15,7 +15,7 @@
  */
 
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
-import { applyEvent, applyPending, createRecord, firstSentence, isUserAction, TRACKED_EVENT_TYPES, MAX_CHANGE_PATHS } from './state-machine.js';
+import { applyEvent, applyPending, createRecord, firstSentence, isSubagentSession, isUserAction, TRACKED_EVENT_TYPES, MAX_CHANGE_PATHS } from './state-machine.js';
 import { createShellPairer } from './observer.js';
 import { samplePressure, normalizeFoldLanded } from './interop.js';
 import { redactBlock, redactLine } from './redact.js';
@@ -117,15 +117,6 @@ export function createOutputRing({ size = OUTPUT_RING_SIZE, maxBytes = OUTPUT_MA
  *   setTimer?: typeof setTimeout,
  * }} deps
  */
-function isSubagentSession(session) {
-  try {
-    const header = session?.header || {};
-    return header.origin === 'subagent' || Boolean(header.parentSessionId) || session?.origin === 'subagent';
-  } catch {
-    return false;
-  }
-}
-
 export function createTracker(ctx, deps) {
   const index = deps.index;
   const outputs = deps.outputs || createOutputRing();
@@ -220,6 +211,15 @@ export function createTracker(ctx, deps) {
     try {
       const id = typeof session?.id === 'string' ? session.id : '';
       if (!id || disposed) return;
+      // Subagent sessions never enter Slate (AC-06): no record, no reminder engine, no ratio
+      // sample, no changes, no onChange. A record left from before (cache) is dropped once.
+      if (isSubagentSession(session)) {
+        if (index.has(id)) {
+          index.delete(id);
+          onChange(null, { type: 'subagent/removed', at: 0 });
+        }
+        return;
+      }
       const isNew = !index.has(id);
       const rec = index.ensure(id);
       rec.live = true;
@@ -228,7 +228,7 @@ export function createTracker(ctx, deps) {
         if (cwd) rec.cwd = cwd;
       }
       env.now = now();
-      const userAct = onUserAction && !isSubagentSession(session) && isUserAction(rec, event);
+      const userAct = onUserAction && isUserAction(rec, event);
       const changed = applyEvent(rec, event, env);
       if (userAct) {
         try {
