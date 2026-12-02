@@ -6,6 +6,9 @@ import { createTranslator } from '../src/i18n/index.js';
 import zhDict from '../src/i18n/zh.js';
 import enDict from '../src/i18n/en.js';
 import {
+  sbCanEditHere,
+  sbEditHereText,
+  sbInsertIntoComposer,
   sbAllView,
   sbBranch,
   sbCanDispatch,
@@ -238,4 +241,48 @@ test('project background (§4.2.3, user 2026-12-01): hidden without mem0Context 
   assert.equal(sbBackground(project, { capabilities: {} }), null);
   assert.equal(sbBackground(project, {}), null);
   assert.deepEqual(sbBackground(project, { capabilities: { mem0Context: true } }), { text: '网店前端：商品、购物车与结算。', items: 3 });
+});
+
+// §2.12.4 "Edit in this session" (user 2026-12-02): fill the mounted session's composer, never send.
+test('edit in this session: shown only on a session of this project with the Host composer actions', () => {
+  const actions = { captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }), insertText: () => true, submit: () => { throw new Error('never send'); } };
+  const base = { currentSessionId: 'ses_a', sessionProjectId: 'p1', projectId: 'p1', inputActions: actions };
+  assert.equal(sbCanEditHere(base), true);
+  assert.equal(sbCanEditHere({ ...base, currentSessionId: '' }), false, 'no current session');
+  assert.equal(sbCanEditHere({ ...base, sessionProjectId: 'p2' }), false, 'current session is in another project');
+  assert.equal(sbCanEditHere({ ...base, sessionProjectId: '' }), false, 'current session has no project');
+  assert.equal(sbCanEditHere({ ...base, inputActions: null }), false, 'Host gave no composer (older Host)');
+  assert.equal(sbCanEditHere({ ...base, inputActions: { insertText: () => true } }), false, 'missing captureInsertion');
+  assert.equal(sbCanEditHere({}), false);
+});
+
+test('edit in this session: the text, zh and en, with the real checklist file name', () => {
+  const tz = createTranslator('zh');
+  const te = createTranslator('en');
+  assert.equal(sbEditHereText(tz, 'PROGRESS.md', '确认转靶偏心方向（口述为「偏右」）'), '关于 PROGRESS.md 里这一项：「确认转靶偏心方向（口述为「偏右」）」——');
+  assert.equal(sbEditHereText(tz, 'docs/MAINTENANCE.md', '  补上回滚步骤 '), '关于 docs/MAINTENANCE.md 里这一项：「补上回滚步骤」——');
+  assert.equal(sbEditHereText(te, 'PROGRESS.md', 'Confirm the rotor offset direction'), 'About this item in PROGRESS.md: "Confirm the rotor offset direction" — ');
+});
+
+test('edit in this session: inserts at the caret through captureInsertion + insertText; never submits', () => {
+  const calls = [];
+  const span = { start: 3, end: 3, draftRev: 7 };
+  const actions = {
+    captureInsertion: () => { calls.push('capture'); return span; },
+    insertText: (text, s) => { calls.push(['insert', text, s]); return true; },
+    setDraft: () => calls.push('setDraft'),
+    submit: () => calls.push('submit'),
+  };
+  assert.equal(sbInsertIntoComposer(actions, 'x'), true);
+  assert.deepEqual(calls, ['capture', ['insert', 'x', span]], 'no setDraft (keeps what the user typed), no submit');
+  assert.equal(sbInsertIntoComposer({ captureInsertion: () => span, insertText: () => false }, 'x'), false, 'draft changed / submitting');
+  assert.equal(sbInsertIntoComposer({ captureInsertion: () => { throw new Error('gone'); }, insertText: () => true }, 'x'), false);
+  // The page code only ever calls these two actions.
+});
+
+test('edit in this session: no Slate code sends or replaces the draft through inputActions', async () => {
+  for (const f of ['src/ui/sidebar.js', 'src/ui/model.js', 'src/client.js', 'src/dock.js']) {
+    const src = await readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+    assert.equal(/inputActions\??\.(submit|setDraft|insertQuote|persistDraft|addAttachments)\b/.test(src), false, f);
+  }
 });

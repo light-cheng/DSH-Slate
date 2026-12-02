@@ -348,6 +348,13 @@ function SbChecklistItem({ t, item, ck, next, project, ctx, dispatchOpen, setDis
   const [error, setError] = sbUseState('');
   const isNext = !item.done && item.index === next;
   const canGo = !item.done && !item.dispatched && ctx.canDispatchNew;
+  // §2.12.4 (user 2026-12-02): fill the mounted session's composer, never send. Any item,
+  // checked or not: the point is to correct what the item says.
+  const canEdit = sbCanEditHere({ currentSessionId: ctx.currentSessionId, sessionProjectId: ctx.sessionProjectId, projectId: project.projectId, inputActions: ctx.inputActions });
+  const editHere = () => {
+    setError('');
+    if (!sbInsertIntoComposer(ctx.inputActions, sbEditHereText(t, ck.file, item.text))) setError(t('checklist.editHere.busy'));
+  };
   const open = () => {
     setBrief(t('checklist.dispatch.brief', { file: ck.file || '', n: item.index, text: item.text }));
     setError('');
@@ -380,18 +387,26 @@ function SbChecklistItem({ t, item, ck, next, project, ctx, dispatchOpen, setDis
       'data-index': item.index,
       'data-done': item.done ? 'true' : 'false',
       'data-next': isNext ? 'true' : undefined,
-      tabIndex: canGo ? 0 : undefined,
+      tabIndex: canGo || canEdit ? 0 : undefined,
     },
     h('span', { className: 'sl-ck-box', 'aria-hidden': 'true' }, item.done ? SB_CHECK_SVG() : null),
     h('span', { className: 'sl-ck-text', title: item.text }, item.text),
     h('span', { className: 'sl-visually-hidden' }, item.done ? t('checklist.item.done') : t('checklist.item.open')),
     isNext ? h('span', { className: 'sl-ck-tag is-solid' }, t('checklist.next')) : null,
     item.dispatched ? h('span', { className: 'sl-ck-tag', 'data-tag': 'dispatched' }, t('checklist.dispatched')) : null,
-    canGo && dispatchOpen !== item.index
-      ? h('button', { type: 'button', className: 'sl-ck-go', 'data-action': 'ck-dispatch', onClick: open }, t('checklist.dispatch.open'))
+    (canEdit || canGo) && dispatchOpen !== item.index
+      ? h(
+        'span',
+        { className: 'sl-ck-acts' },
+        canEdit ? h('button', { type: 'button', className: 'sl-ck-edit', 'data-action': 'ck-edit-here', onClick: editHere }, t('checklist.editHere')) : null,
+        canGo ? h('button', { type: 'button', className: 'sl-ck-go', 'data-action': 'ck-dispatch', onClick: open }, t('checklist.dispatch.open')) : null
+      )
       : null
   );
-  if (dispatchOpen !== item.index) return row;
+  const editError = error && dispatchOpen !== item.index
+    ? h('li', { key: `e${item.index}`, className: 'sl-ck-dispatch', 'data-ck-edit-error': item.index }, h('div', { className: 'sl-inline-error', role: 'alert' }, error))
+    : null;
+  if (dispatchOpen !== item.index) return editError ? [row, editError] : row;
   return [
     row,
     h(
@@ -1415,7 +1430,7 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
  * hovered or focused (§4.5) and catches up 150 ms after both end.
  */
 function SlateSidebar(props) {
-  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker } = props;
+  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker, inputActions } = props;
   const currentSessionId = typeof sessionId === 'string' ? sessionId : '';
 
   const hostById = typeof useSessions === 'function' ? useSessions((s) => s?.byId) : null;
@@ -1660,6 +1675,10 @@ function SlateSidebar(props) {
       if (awayTracker && typeof awayTracker.dismiss === 'function') awayTracker.dismiss();
     },
     uiSessionHolder: uiSessionHolder || null,
+    // §2.12.4 "Edit in this session": the mounted session's project and its composer.
+    sessionProjectId:
+      (Array.isArray(snapshot?.sessions) ? snapshot.sessions.find((x) => x && x.id === currentSessionId)?.projectId : '') || resolvedProjectId || '',
+    inputActions: inputActions || null,
   };
 
   // Checklist writes (§2.12.5): the reply carries the project as the Host now sees it.

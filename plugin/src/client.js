@@ -527,6 +527,8 @@ function App(props) {
     useWorkspaces: props.useWorkspaces,
     uiSessionHolder: props.uiSessionHolder,
     away: props.away,
+    // §2.12.4 (user 2026-12-02): this session's composer, from the session-scoped tab slot.
+    inputActions: props.inputActions || null,
   });
 }
 

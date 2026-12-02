@@ -20,6 +20,18 @@
 
 截图：`test-results/interop-family-card/`。`after-<情况>-<语言>-<亮暗>.png` 是最终样子（五种情况 × 中英 × 亮暗，共 20 张）；`before-*` 是改之前（`main` `3bc893f`，同一份夹具、同一套模拟快照）；`compare-*` 把前后上下拼在一起（「Strata 已安装」改前与「都没装」相同，没有单独的对比图）。
 
+## 0.2.0 亲测小修（二）：清单条目「在此会话中修改」（用户 2026-12-02，同一分支）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 300 项全过（i18n 329 键）。`sidebar-model.test` 新增 4 项：显示条件（有 / 无当前会话、当前会话在别的项目或没有项目、宿主没给输入框接口）；中英文案和实际清单文件名；只调 `captureInsertion` + `insertText`、不调 `setDraft` / `submit`；源码里不出现 `inputActions.submit / setDraft / insertQuote` |
+| `npm run test:ui-stress` | US_RESULT |
+| `node scripts/dock-ui-test.mjs` | DU_RESULT |
+
+ui-stress 跑的是真实宿主 web 客户端，侧栏拿到的是宿主真实的 `inputActions`：悬停时「在此会话中修改」排在「派发新会话」左边，已勾条目只有它；先在输入框里打「先说一句：」再点，输入框变成「先说一句：关于 PROGRESS.md 里这一项：「修复登录态过期后快照 401」——」，原文保留、没有发送、没有任何派发 RPC。dock-ui 没有加：它不打开 Slate 侧栏，ui-stress 已在真实宿主输入框上验证了「填入不发送」。
+
+截图：`test-results/checklist-send-current/`（README 展示夹具 shop-web）。`before/hover-*` 是改之前（提交 `7405278`），`after/hover-*` 是悬停时的两个按钮，`after/filled-*` 是点了之后的输入框，`compare-*` 拼在一起；中英 × 亮暗。
+
 ## 0.2.0 亲测小修（二）：回来摘要三条规则（用户 2026-12-01，同一分支）
 
 | 命令 | 结果 |

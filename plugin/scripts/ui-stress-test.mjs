@@ -709,6 +709,33 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
   await page.waitForTimeout(400);
   // Every scene in both languages, so each README shows only its own language (file names carry -zh- / -en-).
   await panel.screenshot({ path: join(dir, `board-${combo}.png`) });
+  // EDIT_HERE_SHOTS_DIR (optional, user 2026-12-02): the checklist item hover row and, when
+  // the build has it, the composer after "在此会话中修改". Screenshots only, no assertions, so
+  // an older build gives the "before" pair.
+  if (process.env.EDIT_HERE_SHOTS_DIR) {
+    const ehDir = process.env.EDIT_HERE_SHOTS_DIR;
+    await mkdir(ehDir, { recursive: true });
+    await push(snap());
+    await settle();
+    const card = root.locator('[data-section="project"]');
+    const item = card.locator('.sl-ck-item[data-next="true"]').first();
+    await item.hover();
+    await page.waitForTimeout(300);
+    const cb = await card.boundingBox();
+    await page.screenshot({ path: join(ehDir, `hover-${combo}.png`), clip: { x: cb.x - 8, y: cb.y - 8, width: cb.width + 16, height: cb.height + 16 } });
+    const edit = item.locator('[data-action="ck-edit-here"]');
+    if (await edit.count()) {
+      await edit.click();
+      await page.waitForTimeout(300);
+      const composer = page.locator('[contenteditable="true"]').last();
+      const comp = await composer.boundingBox();
+      if (comp) await page.screenshot({ path: join(ehDir, `filled-${combo}.png`), clip: { x: comp.x - 12, y: comp.y - 12, width: Math.min(comp.width + 24, 900), height: comp.height + 24 } });
+      await composer.click();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+      await page.keyboard.press('Backspace');
+    }
+    await page.mouse.move(2, 2);
+  }
   if (theme === 'light') {
     await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, `reminder-log-${combo}.png`) });
     const hints = [
@@ -1053,6 +1080,46 @@ async function main() {
         await auditView(page, `${combo}-ck-all`, { view: 'current', currentId });
         await ckBox.locator('[data-action="ck-all"]').click();
         assert.equal(await ckBox.locator('.sl-ck-item').count(), 5, 'collapse back to the window');
+        // §2.12.4 (user 2026-12-02): "在此会话中修改" on the real Host composer — filled, not sent.
+        const composer = page.locator('[contenteditable="true"]').last();
+        const composerText = () => composer.evaluate((el) => el.innerText.replace(/\u00a0/g, ' ').trim());
+        for (const [idx, text] of [['12', '订单历史分页'], ['14', '修复登录态过期后快照 401']]) {
+          const it = ckBox.locator(`.sl-ck-item[data-index="${idx}"]`);
+          await it.hover();
+          await page.waitForTimeout(220);
+          const acts = await it.locator('.sl-ck-acts button').evaluateAll((els) => els.map((e) => [e.dataset.action, e.textContent, Math.round(e.getBoundingClientRect().left)]));
+          assert.equal(acts[0]?.[0], 'ck-edit-here', `item ${idx}: "edit here" first`);
+          assert.equal(acts[0][1], t('在此会话中修改', 'Edit in this session'));
+          if (idx === '14') assert.ok(acts[1]?.[0] === 'ck-dispatch' && acts[0][2] < acts[1][2], 'left of "派发新会话"');
+          else assert.equal(acts.length, 1, 'checked item: only "edit here"');
+          assert.equal(await it.locator('.sl-ck-acts').evaluate((el) => getComputedStyle(el).opacity), '1', 'shows on hover');
+        }
+        await composer.click();
+        await page.keyboard.type(t('先说一句：', 'First: '));
+        rpc.calls.length = 0;
+        await ckBox.locator('.sl-ck-item[data-index="14"]').hover();
+        await page.waitForTimeout(220);
+        await ckBox.locator('.sl-ck-item[data-index="14"] [data-action="ck-edit-here"]').click();
+        await page.waitForTimeout(300);
+        const filled = t('关于 PROGRESS.md 里这一项：「修复登录态过期后快照 401」——', 'About this item in PROGRESS.md: "修复登录态过期后快照 401" —');
+        assert.equal(await composerText(), `${t('先说一句：', 'First:')}${t('', ' ')}${filled}`.trim(), 'filled at the caret, what the user typed is kept');
+        assert.deepEqual(rpc.calls.filter((c) => /dispatch|prompt|send/i.test(c.endpoint)), [], 'nothing sent, no Slate dispatch');
+        assert.equal(await page.locator('[data-ck-edit-error]').count(), 0);
+        // CHECKLIST_EDIT_SHOTS_DIR (optional): hover and filled-composer screenshots.
+        if (process.env.CHECKLIST_EDIT_SHOTS_DIR) {
+          await ckBox.locator('.sl-ck-item[data-index="14"]').hover();
+          await page.waitForTimeout(220);
+          const shotDir = process.env.CHECKLIST_EDIT_SHOTS_DIR;
+          await mkdir(shotDir, { recursive: true });
+          const cb = await ckBox.boundingBox();
+          const comp = await composer.boundingBox();
+          await page.screenshot({ path: join(shotDir, `after-hover-${combo}.png`), clip: { x: cb.x - 8, y: cb.y - 8, width: cb.width + 16, height: cb.height + 16 } });
+          if (comp) await page.screenshot({ path: join(shotDir, `after-filled-${combo}.png`), clip: { x: comp.x - 12, y: comp.y - 12, width: Math.min(comp.width + 24, 900), height: comp.height + 24 } });
+        }
+        await composer.click();
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+        await page.keyboard.press('Backspace');
+        assert.equal(await composerText(), '', 'composer cleared for the next checks');
         // Hover an unchecked item → "派发新会话" → prefilled first message → dispatchSession.
         const item14 = ckBox.locator('.sl-ck-item[data-index="14"]');
         await item14.hover();

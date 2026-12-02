@@ -1055,11 +1055,26 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   color: var(--dsw-alias-bg-layer-1, #ffffff);
 }
 
-.sl-ck-go {
+.sl-ck-acts {
   position: absolute;
   right: 4px;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+.sl-ck-item:hover .sl-ck-acts,
+.sl-ck-item:focus-within .sl-ck-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sl-ck-go,
+.sl-ck-edit {
   border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);
   border-radius: 6px;
   background: var(--dsw-alias-bg-layer-1, #ffffff);
@@ -1069,18 +1084,10 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   line-height: 20px;
   white-space: nowrap;
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s;
 }
 
-.sl-ck-item:hover .sl-ck-go,
-.sl-ck-item:focus-within .sl-ck-go {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.sl-ck-go:hover {
+.sl-ck-go:hover,
+.sl-ck-edit:hover {
   background: var(--dsw-alias-bg-layer-3, #ebebeb);
 }
 
@@ -1584,7 +1591,7 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   }
 
   .sl-more-btn,
-  .sl-ck-go {
+  .sl-ck-acts {
     transition: none;
   }
 }

@@ -493,3 +493,33 @@ export function sbReminderLog(project) {
     escalated: list.filter((e) => e.response === 'escalated').length,
   };
 }
+
+/**
+ * "Edit in this session" on a checklist item (§2.12.4, user 2026-12-02): only while the
+ * sidebar is mounted on a session of this very project, and only when the Host hands this
+ * tab the session's composer (`inputActions` of the `sidebar.right.pane.tab` slot) with the
+ * two methods used: `captureInsertion()` and `insertText(text, span)`. Slate never sends.
+ * @param {{ currentSessionId?: string, sessionProjectId?: string, projectId?: string, inputActions?: object }} o
+ */
+export function sbCanEditHere({ currentSessionId, sessionProjectId, projectId, inputActions } = {}) {
+  if (!currentSessionId || !projectId || sessionProjectId !== projectId) return false;
+  return Boolean(inputActions && typeof inputActions.captureInsertion === 'function' && typeof inputActions.insertText === 'function');
+}
+
+/** The text put into the composer: `关于 <file> 里这一项：「<item>」——` (the user finishes it). */
+export function sbEditHereText(t, file, text) {
+  return t('checklist.editHere.text', { file: String(file || ''), text: String(text || '').trim() });
+}
+
+/**
+ * Put `text` into the session's composer at the caret, without sending. Returns true when the
+ * Host took it (false: the draft is being submitted, changed in between, or the call threw).
+ */
+export function sbInsertIntoComposer(inputActions, text) {
+  try {
+    const span = inputActions.captureInsertion();
+    return inputActions.insertText(text, span) === true;
+  } catch {
+    return false;
+  }
+}

@@ -33,7 +33,7 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 
 ## What you see
 
-- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items; *Needs you* tags that open into full rows with **Allow once** / **Reject**, answers, **Fix in new session**, **Resume** or **Open session** (approving and answering in place on DSH `0.2.2-rc.5`, otherwise **Open session** only); running sessions; the Slate reminders log; recently done.
+- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items and **Edit in this session** on any item (fills the current session's message box, never sends); *Needs you* tags that open into full rows with **Allow once** / **Reject**, answers, **Fix in new session**, **Resume** or **Open session** (approving and answering in place on DSH `0.2.2-rc.5`, otherwise **Open session** only); running sessions; the Slate reminders log; recently done.
 - **All:** every project's sessions in *Needs attention*, *Running* and *Recently done*.
 - **Status bar:** a short status such as `1 to approve` or `2 running`; the icon turns red on errors and failing checks, ice blue for 8 seconds when a session finishes, and moves gently while sessions run (no animation with *reduce motion*).
 
