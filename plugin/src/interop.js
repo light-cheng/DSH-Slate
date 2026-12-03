@@ -3,7 +3,8 @@
  *
  * - `strataBudget.pressure(session)` (version 1 or 2): sampled only at `turn/end` and during
  *   reconcile, for sessions this process holds; cached as `{ ratio, at }`. `stage` is
- *   never read (it follows Strata's own tunable lines, not Slate's fixed 65 % / 75 %).
+ *   never read (it ignores the window size). With v2, the same sample also reads
+ *   `lines(session)` for the board thresholds `{ showMin, redMin }` (S5, §4.6).
  * - `strata/fold-landed`: validated, then only `{ foldId, tier, topic ≤60 redacted, at }`
  *   is kept. `summary` is never stored.
  * - `mem0Context`: Phase 2. Phase 1 only reports whether a v1 service is present; no
@@ -37,8 +38,8 @@ export function strataBudget(ctx) {
 }
 
 /**
- * The v2 service when it offers per-session fold lines (`lines(session)`, §3.2.1 proposal,
- * pending Strata S1), else null. Without it the hand-off reminder is hidden and cannot be
+ * The v2 service when it offers per-session fold lines (`lines(session)`, §3.2.1, agreed
+ * with Strata 2026-12-03, S1), else null. Without it the hand-off reminder is hidden and cannot be
  * turned on. Slate never reads Strata's internal services for these lines (gate X20).
  */
 export function strataLines(ctx) {
@@ -47,13 +48,32 @@ export function strataLines(ctx) {
 }
 
 /**
- * Hand-off line from a `lines()` result. PROVISIONAL until Strata answers S1 (which line,
- * how early): the auto-fold line `autoFoldPct`, no lead. Returns null on a bad shape.
+ * Hand-off line from a `lines()` result: `max(0, autoFoldPct − 0.05)`, decided by the Strata
+ * master on 2026-12-03 (S1). `autoFoldPct` is already lowered for small windows by Strata and
+ * shares its denominator with `pressure(session).ratio`. Returns null on a bad shape.
  */
-export const RELAY_LEAD = 0;
+export const RELAY_LEAD = 0.05;
+function fraction(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
+}
 export function relayLineOf(lines) {
-  const v = lines?.autoFoldPct;
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? Math.max(0, v - RELAY_LEAD) : null;
+  const v = fraction(lines?.autoFoldPct);
+  return v === null ? null : Math.max(0, Math.round((v - RELAY_LEAD) * 1e6) / 1e6);
+}
+
+/** Board fallback thresholds (§4.6, user 2026-12-01) when a session carries no `lines()`. */
+export const RATIO_RED_MIN = 0.75;
+
+/**
+ * Board thresholds from a `lines()` result (S5, §4.6): show from the hand-off line, red from
+ * the forced auto-fold line `autoFoldForcePct`. Returns `{ showMin, redMin }` or null on a
+ * bad shape (then the board keeps the fixed 0.65 / 0.75).
+ */
+export function ratioLinesOf(lines) {
+  const showMin = relayLineOf(lines);
+  const redMin = fraction(lines?.autoFoldForcePct);
+  if (showMin === null || redMin === null || redMin < showMin) return null;
+  return { showMin, redMin };
 }
 
 /**
@@ -75,7 +95,9 @@ export function readRelay(ctx, session) {
 }
 
 /**
- * Sample the context ratio of a live session. Returns `{ ratio, at }` or null.
+ * Sample the context ratio of a live session. Returns `{ ratio, at }`, plus
+ * `{ showMin, redMin }` board thresholds when Strata v2 `lines()` gives a good shape, or null.
+ * A throwing or malformed `lines()` only drops the thresholds; the ratio is still kept.
  * @param {object} ctx
  * @param {object} session live session object
  * @param {number} [now]
@@ -83,14 +105,24 @@ export function readRelay(ctx, session) {
 export function samplePressure(ctx, session, now = Date.now()) {
   const svc = strataBudget(ctx);
   if (!svc || !session) return null;
+  let sample;
   try {
     const p = svc.pressure(session);
     const ratio = p?.ratio;
     if (typeof ratio !== 'number' || !Number.isFinite(ratio) || ratio < 0) return null;
-    return { ratio: Math.min(ratio, 10), at: now };
+    sample = { ratio: Math.min(ratio, 10), at: now };
   } catch {
     return null;
   }
+  if (svc.version === 2 && typeof svc.lines === 'function') {
+    try {
+      const th = ratioLinesOf(svc.lines(session));
+      if (th) Object.assign(sample, th);
+    } catch {
+      // no thresholds this time: the board falls back to 0.65 / 0.75
+    }
+  }
+  return sample;
 }
 
 /**

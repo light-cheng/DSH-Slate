@@ -456,6 +456,35 @@ test('subagents (AC-06): live events make no record, never reach the reminder en
   const body = buildSnapshotBody({ records: [rec('session-main'), rec('session-c', { subagent: true }), rec('session-r', { subagent: true, state: 'running', turnOpen: true })], projects: new Map([['p1', { name: 'x', kind: 'git' }]]), settings: { ...DEFAULT_SETTINGS }, capabilities: {}, now: Date.now(), reconciledAt: 0, eventAt: 0 });
   assert.deepEqual(body.sessions.map((s) => s.id), ['session-main']);
 
+  // S5 (§4.6): snapshot ratio gate follows the sample's Strata v2 thresholds, else 0.65 / 0.75.
+  {
+    const now = Date.now();
+    const build = (records, capabilities = { strata: true }) => buildSnapshotBody({ records, projects: new Map([['p1', { name: 'x', kind: 'git' }]]), settings: { ...DEFAULT_SETTINGS }, capabilities, now, reconciledAt: 0, eventAt: 0 });
+    const r = (id, ratio, extra) => rec(id, { ratio: { ratio, at: now, ...ratio && extra } });
+    const byId = (b) => Object.fromEntries(b.sessions.map((s) => [s.id, s]));
+    const s = byId(build([
+      r('session-v2-shown', 0.46, { showMin: 0.45, redMin: 0.6 }),
+      r('session-v2-hidden', 0.44, { showMin: 0.45, redMin: 0.6 }),
+      r('session-small', 0.031, { showMin: 0, redMin: 0.0312 }),
+      r('session-v1', 0.5),
+      r('session-v1-high', 0.7),
+      r('session-bad', 0.7, { showMin: 0.8, redMin: 0.5 }),
+      rec('session-cold', { live: false, ratio: { ratio: 0.9, at: now, showMin: 0.45, redMin: 0.6 } }),
+    ]));
+    assert.equal(s['session-v2-shown'].ratio, 0.46);
+    assert.equal(s['session-v2-shown'].ratioShowMin, 0.45);
+    assert.equal(s['session-v2-shown'].ratioRedMin, 0.6);
+    assert.equal('ratio' in s['session-v2-hidden'], false);
+    assert.deepEqual([s['session-small'].ratioShowMin, s['session-small'].ratioRedMin], [0, 0.03], 'thresholds rounded like ratio');
+    assert.equal('ratio' in s['session-v1'], false, 'no lines: fixed 0.65');
+    assert.equal(s['session-v1-high'].ratio, 0.7);
+    assert.equal('ratioShowMin' in s['session-v1-high'], false, 'no threshold fields without lines');
+    assert.equal(s['session-bad'].ratio, 0.7);
+    assert.equal('ratioShowMin' in s['session-bad'], false, 'inconsistent pair falls back');
+    assert.equal('ratio' in s['session-cold'], false, 'only live sessions');
+    assert.equal('ratio' in byId(build([r('session-x', 0.9, { showMin: 0.45, redMin: 0.6 })], {}))['session-x'], false, 'no Strata');
+  }
+
   // Reconcile: a stale subagent record (live child in the Host, or marked by `session/list`) goes.
   await withHome(async (home) => {
     const repo = join(home, 'repos', 'Sub');

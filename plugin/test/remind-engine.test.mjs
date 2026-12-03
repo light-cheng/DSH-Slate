@@ -315,9 +315,9 @@ test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 a
     s.user('x');
     await s.step();
     assert.equal(byKind(h, 'relay').length, 0, 'below the line');
-    ratio = 0.52;
+    ratio = 0.46;
     const st = await s.step();
-    assert.equal(byKind(h, 'relay').length, 1, 'at the line');
+    assert.equal(byKind(h, 'relay').length, 1, 'at the line: autoFoldPct 0.5 − 0.05 (S1)');
     assert.equal(st.slate.length, 1, 'standard: judged at step start and appended to that same step');
     assert.match(st.slate[0].content[0].text, /Time to write a hand-off/);
     await s.edit('HANDOFF.md');

@@ -11,7 +11,7 @@
 import { compactCommandTitle } from './legacy.js';
 import { displayRank, effectiveState, needsAttention } from './state-machine.js';
 import { snapshotSettings } from './settings.js';
-import { RATIO_SHOW_MIN } from './interop.js';
+import { RATIO_SHOW_MIN, RATIO_RED_MIN } from './interop.js';
 import { UNASSIGNED_ID } from './identity.js';
 
 export const SNAPSHOT_MAX_BYTES = 64 * 1024;
@@ -61,6 +61,20 @@ export function line2Of(rec, state) {
   const fold = rec.folds[rec.folds.length - 1];
   if (fold?.topic) return { kind: 'milestone', text: fold.topic };
   return { kind: 'none', text: '' };
+}
+
+/**
+ * Board thresholds carried by a pressure sample (`samplePressure`): `{ showMin, redMin,
+ * fromLines }`, rounded to two decimals like the published `ratio` so the client's check on
+ * the rounded ratio agrees with this one. A missing or inconsistent pair falls back to
+ * 0.65 / 0.75.
+ */
+export function ratioThresholds(sample) {
+  const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+  if (ok(sample?.showMin) && ok(sample?.redMin) && sample.redMin >= sample.showMin) {
+    return { showMin: Math.round(sample.showMin * 100) / 100, redMin: Math.round(sample.redMin * 100) / 100, fromLines: true };
+  }
+  return { showMin: RATIO_SHOW_MIN, redMin: RATIO_RED_MIN, fromLines: false };
 }
 
 /**
@@ -115,10 +129,17 @@ export function buildSnapshotBody(input) {
     // §4.4 "Resume": a session our records call interrupted may still run in another DSH process.
     if (rec.runningElsewhere === true && !rec.live) entry.elsewhere = true;
     const ratio = rec.ratio?.ratio;
-    if (capabilities.strata && rec.live && typeof ratio === 'number' && ratio >= RATIO_SHOW_MIN) {
+    // §4.6 thresholds: this session's Strata v2 lines when the sample carried them, else the
+    // fixed 0.65 / 0.75 (Strata v1, `lines()` failed, or a record without them).
+    const th = ratioThresholds(rec.ratio);
+    if (capabilities.strata && rec.live && typeof ratio === 'number' && ratio >= th.showMin) {
       entry.ratio = Math.round(ratio * 100) / 100;
       // When the ratio was sampled (turn end or reconcile): the client shows it as "read {time}".
       if (rec.ratio.at) entry.ratioAt = iso(rec.ratio.at);
+      if (th.fromLines) {
+        entry.ratioShowMin = th.showMin;
+        entry.ratioRedMin = th.redMin;
+      }
     }
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };

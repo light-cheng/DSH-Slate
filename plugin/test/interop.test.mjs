@@ -1,7 +1,7 @@
 // SPEC §3 / §6.3.1: strataBudget, fold-landed and mem0Context degrade silently.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, samplePressure, siblingInstalled, strataBudget } from '../src/interop.js';
+import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, ratioLinesOf, readRelay, relayLineOf, RELAY_LEAD, samplePressure, siblingInstalled, strataBudget } from '../src/interop.js';
 import { createSessionIndex, createTracker } from '../src/tracker.js';
 
 const ctxWith = (services) => ({ get: (n) => services[n] });
@@ -22,6 +22,40 @@ test('strataBudget: missing, wrong version, throwing or bad shapes count as abse
   assert.deepEqual(ok, { ratio: 0.68, at: 42 });
   assert.equal(interopCapabilities(ctxWith({ strataBudget: { version: 1, pressure: () => ({}) } })).strata, true);
   assert.equal(interopCapabilities(ctxWith({})).strata, false);
+});
+
+// S1 (Strata master 2026-12-03): hand-off line = max(0, autoFoldPct − 0.05).
+const LINES = { autoFoldPct: 0.5, autoFoldForcePct: 0.6, forcePct: 0.75, nudgeStage: true, clamped: false };
+test('S1 relay line: autoFoldPct − 0.05, floored at 0; nudgeStage false is fine; bad shapes → null', () => {
+  assert.equal(RELAY_LEAD, 0.05);
+  assert.equal(relayLineOf(LINES), 0.45);
+  assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.03, autoFoldForcePct: 0.03, clamped: true }), 0, 'lowered by a small window → 0');
+  assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.6, autoFoldForcePct: 0.6, nudgeStage: false }), 0.55, 'no nudge stage: same rule');
+  for (const bad of [null, undefined, 'x', {}, { autoFoldPct: '0.5' }, { autoFoldPct: 0 }, { autoFoldPct: -0.1 }, { autoFoldPct: 1.2 }, { autoFoldPct: NaN }, { autoFoldPct: Infinity }]) {
+    assert.equal(relayLineOf(bad), null, JSON.stringify(bad));
+  }
+  let ratio = 0.46;
+  const ctx = ctxWith({ strataBudget: { version: 2, pressure: () => ({ ratio }), lines: () => LINES } });
+  assert.deepEqual(readRelay(ctx, session), { ratio: 0.46, line: 0.45 });
+  ratio = 0.44;
+  assert.deepEqual(readRelay(ctx, session), { ratio: 0.44, line: 0.45 });
+  assert.equal(readRelay(ctxWith({ strataBudget: { version: 2, pressure: () => ({ ratio }), lines: () => ({ autoFoldPct: 'x' }) } }), session), null);
+});
+
+// S5 (§4.6): with v2 the pressure sample also carries this session's board thresholds.
+test('S5 board thresholds: lines() → { showMin, redMin }; v1, throwing or bad lines() keep the ratio without them', () => {
+  assert.deepEqual(ratioLinesOf(LINES), { showMin: 0.45, redMin: 0.6 });
+  assert.deepEqual(ratioLinesOf({ ...LINES, autoFoldPct: 0.03, autoFoldForcePct: 0.04, clamped: true }), { showMin: 0, redMin: 0.04 }, 'small window');
+  assert.deepEqual(ratioLinesOf({ ...LINES, autoFoldPct: 0.6, autoFoldForcePct: 0.6, nudgeStage: false }), { showMin: 0.55, redMin: 0.6 });
+  for (const bad of [null, {}, { autoFoldPct: 0.5 }, { autoFoldPct: 0.5, autoFoldForcePct: 'x' }, { autoFoldPct: 0.5, autoFoldForcePct: 1.5 }, { autoFoldPct: 0.9, autoFoldForcePct: 0.3 }]) {
+    assert.equal(ratioLinesOf(bad), null, JSON.stringify(bad));
+  }
+  const v2 = (lines) => ctxWith({ strataBudget: { version: 2, pressure: () => ({ ratio: 0.5 }), lines } });
+  assert.deepEqual(samplePressure(v2(() => LINES), session, 7), { ratio: 0.5, at: 7, showMin: 0.45, redMin: 0.6 });
+  assert.deepEqual(samplePressure(v2(() => { throw new Error('boom'); }), session, 7), { ratio: 0.5, at: 7 }, 'lines() throws → ratio kept, fixed thresholds');
+  assert.deepEqual(samplePressure(v2(() => null), session, 7), { ratio: 0.5, at: 7 });
+  assert.deepEqual(samplePressure(v2(() => ({ autoFoldPct: 0.9, autoFoldForcePct: 0.3 })), session, 7), { ratio: 0.5, at: 7 });
+  assert.deepEqual(samplePressure(ctxWith({ strataBudget: { version: 1, pressure: () => ({ ratio: 0.5 }), lines: () => LINES } }), session, 7), { ratio: 0.5, at: 7 }, 'v1 never reads lines()');
 });
 
 test('pressure is sampled at turn/end only, never at render, and stage is ignored', () => {

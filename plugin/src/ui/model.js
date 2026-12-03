@@ -148,17 +148,33 @@ export function sbLine2(t, session) {
   return { text: '—', empty: true };
 }
 
+/** Fixed board thresholds (§4.6, user 2026-12-01) for sessions without Strata v2 lines. */
+export const SB_RATIO_SHOW_MIN = 0.65;
+export const SB_RATIO_RED_MIN = 0.75;
+
+function sbFraction(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
+}
+
 /**
- * Context level (§4.6): only for other sessions, only when Strata is linked,
- * hidden below 0.65. Returns null (render nothing) or `{ pct, tone }`.
+ * Context level (§4.6): only for other sessions, only when Strata is linked. Shown from
+ * `ratioShowMin`, red from `ratioRedMin` (this session's Strata v2 lines) when the snapshot
+ * carries a consistent pair, else hidden below 0.65 and red from 0.75.
+ * Returns null (render nothing) or `{ pct, tone, at }`.
  */
 export function sbRatio(session, { currentSessionId, settings, capabilities } = {}) {
   if (!session || session.id === currentSessionId) return null;
   if (capabilities && capabilities.strata === false) return null;
   const r = session.ratio;
-  if (typeof r !== 'number' || !Number.isFinite(r) || r < 0.65) return null;
+  let showMin = sbFraction(session.ratioShowMin);
+  let redMin = sbFraction(session.ratioRedMin);
+  if (showMin === null || redMin === null || redMin < showMin) {
+    showMin = SB_RATIO_SHOW_MIN;
+    redMin = SB_RATIO_RED_MIN;
+  }
+  if (typeof r !== 'number' || !Number.isFinite(r) || r < 0 || r < showMin) return null;
   const at = typeof session.ratioAt === 'string' && session.ratioAt ? session.ratioAt : null;
-  return { pct: Math.round(r * 100), tone: r >= 0.75 ? 'error' : 'warning', at };
+  return { pct: Math.round(r * 100), tone: r >= redMin ? 'error' : 'warning', at };
 }
 
 /** Branch label: hidden for main / master / detached / empty (§4.3). */

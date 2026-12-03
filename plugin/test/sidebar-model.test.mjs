@@ -198,6 +198,27 @@ test('ratio: hidden < 0.65, warning >= 0.65, error >= 0.75, never on the current
   assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, capabilities: { strata: false } }), null);
 });
 
+// S5 (§4.6): Strata v2 lines carried in the snapshot move the thresholds; the badge stays the same.
+test('ratio with Strata v2 thresholds: show from ratioShowMin, red from ratioRedMin; bad or missing pair → 0.65 / 0.75', () => {
+  const opts = { currentSessionId: 'ses_cur', capabilities: { strata: true } };
+  const v2 = { ratioShowMin: 0.45, ratioRedMin: 0.6 };
+  assert.equal(sbRatio({ id: 'a', ratio: 0.44, ...v2 }, opts), null);
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.45, ...v2 }, opts), { pct: 45, tone: 'warning', at: null });
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.6, ...v2 }, opts), { pct: 60, tone: 'error', at: null }, 'red line');
+  // Small window: Strata lowered the lines; the hand-off line floors at 0.
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.02, ratioShowMin: 0, ratioRedMin: 0.04 }, opts), { pct: 2, tone: 'warning', at: null });
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.05, ratioShowMin: 0, ratioRedMin: 0.04 }, opts), { pct: 5, tone: 'error', at: null });
+  // Same rules as before for the current row and without Strata.
+  assert.equal(sbRatio({ id: 'ses_cur', ratio: 0.9, ...v2 }, opts), null);
+  assert.equal(sbRatio({ id: 'a', ratio: 0.9, ...v2 }, { ...opts, capabilities: { strata: false } }), null);
+  // No thresholds (other process, cold, Strata v1, lines() failed) or a bad pair → fixed 0.65 / 0.75.
+  for (const bad of [{}, { ratioShowMin: 0.45 }, { ratioShowMin: 'x', ratioRedMin: 0.6 }, { ratioShowMin: 0.7, ratioRedMin: 0.5 }, { ratioShowMin: -1, ratioRedMin: 0.6 }, { ratioShowMin: 0.45, ratioRedMin: 2 }]) {
+    assert.equal(sbRatio({ id: 'a', ratio: 0.5, ...bad }, opts), null, JSON.stringify(bad));
+    assert.deepEqual(sbRatio({ id: 'a', ratio: 0.7, ...bad }, opts), { pct: 70, tone: 'warning', at: null }, JSON.stringify(bad));
+    assert.deepEqual(sbRatio({ id: 'a', ratio: 0.75, ...bad }, opts), { pct: 75, tone: 'error', at: null }, JSON.stringify(bad));
+  }
+});
+
 test('line 2: localized prefixes, milestone prefix normalized, empty renders a dash', () => {
   assert.equal(sbLine2(zh, { state: 'approval', line2: { kind: 'approval', text: 'npm publish' } }).text, '待审批：npm publish');
   assert.equal(sbLine2(en, { state: 'error', line2: { kind: 'error', text: 'boom' } }).text, 'Error: boom');

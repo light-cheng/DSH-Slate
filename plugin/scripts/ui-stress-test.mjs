@@ -259,6 +259,9 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     add(mk('ses_lvl060', p0, 'done', 40 * 60_000, { title: 'Level 0.60 session', ratio: 0.6 }));
     add(mk('ses_lvl068', p0, 'done', 41 * 60_000, { title: 'Level 0.68 session', ratio: 0.68 }));
     add(mk('ses_lvl080', p0, 'running', 42 * 60_000, { title: 'Level 0.80 session', ratio: 0.8, reminder: remind(1, 10 * 60_000, '同一段 keyframes 第 3 次改回去') }));
+    // S5 (§4.6): Strata v2 lines in the snapshot move the thresholds; same badge, same tones.
+    add(mk('ses_lvl046v2', p0, 'done', 43 * 60_000, { title: 'Level 0.46 session (Strata v2 lines)', ratio: 0.46, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
+    add(mk('ses_lvl061v2', p0, 'done', 44 * 60_000, { title: 'Level 0.61 session (Strata v2 lines)', ratio: 0.61, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
     add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true }));
     add(mk('ses_appr0', p0, 'approval', 2 * 60_000, { title: '修复 Desktop 协议下 SSE 断连', ratio: 0.68 }));
     add(mk('ses_esc0', p0, 'done', 25 * 60_000, { title: '更新 README 截图', escalated: true, reminder: remind(3, 26 * 60_000, '说「截图已更新」，但没跑 e2e') }));
@@ -994,6 +997,10 @@ async function main() {
               assert.equal(byId.ses_lvl068?.ratioTone, 'warning', 'AC-13 0.68 warning');
               assert.equal(byId.ses_lvl080?.ratio, '80%', 'AC-13 0.80 shown');
               assert.equal(byId.ses_lvl080?.ratioTone, 'error', 'AC-13 0.80 error');
+              assert.equal(byId.ses_lvl046v2?.ratio, '46%', 'S5 0.46 shown from the v2 line 0.45');
+              assert.equal(byId.ses_lvl046v2?.ratioTone, 'warning', 'S5 0.46 warning');
+              assert.equal(byId.ses_lvl061v2?.ratio, '61%', 'S5 0.61 shown');
+              assert.equal(byId.ses_lvl061v2?.ratioTone, 'error', 'S5 0.61 error from the v2 red line 0.60');
               assert.ok(r.rows.filter((x) => x.section === 'attention').every((x) => x.attention), 'needs-you rows carry the 2px bar');
               assert.equal(byId.ses_esc0?.section, 'attention', 'escalated done session is in needs-you');
               assert.equal(r.checklist, null, 'All has no checklist');
