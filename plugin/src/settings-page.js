@@ -116,35 +116,36 @@ function SlateWakeFields({ t, rdraft, setR, disabled }) {
       'div',
       { className: 'slate-wake-row' },
       h('span', { className: 'slate-label' }, t('settings.wake.spacing')),
-      // One sentence with three numbers (user 2026-12-03): step 0 keeps the gap fixed.
       h(
         'div',
-        { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-spacing': 'true' },
-        h('span', null, t('settings.wake.first')),
-        num('remindWakeFirstMinutes', 'first'),
-        h('span', null, t('settings.wake.then')),
-        num('remindWakeStepMinutes', 'step'),
-        h('span', null, t('settings.wake.upTo')),
-        num('remindWakeMaxHours', 'hours'),
-        h('span', null, t('settings.wake.hours'))
-      )
-    ),
-    h(
-      'div',
-      { className: 'slate-wake-row' },
-      h('span', { className: 'slate-label' }, t('settings.wake.max')),
-      h(
-        'div',
-        { className: 'slate-inline' },
-        h(SlateNumber, {
-          testid: 'max',
-          value: rdraft.remindWakeMax,
-          unit: t('settings.wake.times'),
-          parse: (text) => remindWakeNumber('remindWakeMax', text),
-          onChange: (n) => setR({ ...rdraft, remindWakeMax: n }),
-          disabled,
-        }),
-        h('span', { className: 'slate-hint' }, t('settings.wake.maxHint'))
+        { className: 'slate-wake-lines' },
+        // One sentence with three numbers (user 2026-12-03): step 0 keeps the gap fixed.
+        h(
+          'div',
+          { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-spacing': 'true' },
+          h('span', null, t('settings.wake.first')),
+          num('remindWakeFirstMinutes', 'first'),
+          h('span', null, t('settings.wake.then')),
+          num('remindWakeStepMinutes', 'step'),
+          h('span', null, t('settings.wake.upTo')),
+          num('remindWakeMaxHours', 'hours'),
+          h('span', null, t('settings.wake.hours'))
+        ),
+        // Right under the spacing, in the same group (user 2026-12-03): one sentence, so it
+        // does not read as a second "at most" beside the per-problem limit.
+        h(
+          'div',
+          { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-max': 'true' },
+          h('span', null, t('settings.wake.max')),
+          h(SlateNumber, {
+            testid: 'max',
+            value: rdraft.remindWakeMax,
+            unit: t('settings.wake.maxUnit'),
+            parse: (text) => remindWakeNumber('remindWakeMax', text),
+            onChange: (n) => setR({ ...rdraft, remindWakeMax: n }),
+            disabled,
+          })
+        )
       )
     )
   );

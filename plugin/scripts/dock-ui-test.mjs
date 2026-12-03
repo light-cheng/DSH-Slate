@@ -266,7 +266,7 @@ async function main() {
       assert.equal(await sp.locator('[data-slate-wake] select').count(), 0, 'no drop-down');
       assert.equal((await sp.locator('[data-slate-wake-spacing]').innerText()).replace(/\s+/g, ' ').trim(), 'After the first, wait minutes, then more minutes each time, up to hours');
       assert.deepEqual([await sp.locator('[data-slate-number=first]').inputValue(), await sp.locator('[data-slate-number=step]').inputValue(), await sp.locator('[data-slate-number=hours]').inputValue(), await sp.locator('[data-slate-number=max]').inputValue()], ['30', '30', '6', '5']);
-      assert.match(await sp.locator('[data-slate-wake]').innerText(), /Wake a session at most\s+times\s+Counted again after you write to it|Wake a session at most[\s\S]*times[\s\S]*Counted again after you write to it/);
+      assert.equal((await sp.locator('[data-slate-wake-max]').innerText()).replace(/\s+/g, ' ').trim(), 'Wake the same session at most times; resets when you message it');
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-wake-en-light.png'), '[data-slate-remind]');
       // The walk: fill moves with grains; 340 + 180 × 3 ms for Active → Off is not checked to the ms here.
       const tWalk = Date.now();
@@ -297,6 +297,7 @@ async function main() {
       await sp.getByRole('switch', { name: 'Time to tick the checklist' }).click();
       assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): changed after testing; changed, not tested; going in circles; same file as another session; tests failing again · circles after 2 · at most 3\.$/);
       assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
+      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['Move a problem to the board after reminding it']);
       await sp.locator('[data-slate-back-to-preset]').click();
       assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Active: /);
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-custom-en-light.png'), '[data-slate-remind]');
@@ -522,6 +523,12 @@ async function main() {
       }
       assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。');
       assert.equal((await sp.locator('[data-slate-wake-spacing]').innerText()).replace(/\s+/g, ''), '第一次后隔分钟，之后每次多隔分钟，最长小时');
+      // User 2026-12-03: the wake count sits in the spacing group; the per-problem limit says where it goes.
+      assert.equal((await sp.locator('[data-slate-wake-max]').innerText()).replace(/\s+/g, ''), '同一会话最多叫醒次，你给它发消息后重新计');
+      await sp.locator('[data-slate-custom-toggle]').click();
+      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['同一问题提醒几次后，转到项目板']);
+      await shootSettings(page, sp, join(SHOTS_DIR, `settings-custom-zh-${colorScheme}.png`), '[data-slate-remind]');
+      await sp.locator('[data-slate-custom-toggle]').click();
       await sp.locator('.slate-step[data-level=standard]').click();
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
       await page.waitForTimeout(900);

@@ -619,7 +619,7 @@ ${DSH_HOME}/storages/dsh-slate/
 | **标准（默认，用户 2026-12-03）** | 克制的全部 + 该勾清单了、该写交接了（需 `strataBudget` v2） | 克制的全部（收尾前拦截加上 recon）+ 运行中会话的即时提醒：由下一步的 `agent/pre-step` 直接追加（工具结果引出的提醒也在下一步这样送，不用 `additionalContexts`；**已确认（用户 2026-11-30）**）。从不唤醒 | 3 次 | 2 次 | 否 |
 | 积极 | 标准的全部 | 标准的全部 + 叫醒已停下的会话（`followup`，按会话的间隔与次数、全局每小时 6 次，§2.11.4） | 2 次 | 3 次 | 是（有间隔与上限） |
 
-- **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题最多提醒」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
+- **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题提醒几次后，转到项目板」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
 - **该写交接了**在没有 `strataBudget` v2 时：逐项开关隐藏；标准档说明写「（需要装 Strata）」。
 - 用户已保存的档不动；没保存过的（`remindLevel` 未设置）从 2026-12-03 起按标准档。
 - **总开关**：设置项 `remindEnabled`（默认开）。关掉等同「关闭」档，但保留用户选的档与自定义，重新打开即恢复。
@@ -1266,9 +1266,9 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 提醒模型（新方向，排第一张卡） | 开关（卡片标题行右侧） | 提醒模型 / Remind the model | `remindEnabled` | bool | `true` |
 | 提醒模型 | 4 档设置条（§4.9.4） | 提醒强度 / Reminder level | `remindLevel` | `off` `restrained` `standard` `active`，显示为 `关闭 / 克制 / 标准 / 积极`（`Off / Light / Standard / Active`），「默认」写在「标准」下方 | `standard`（用户 2026-12-03） |
 | 提醒模型 | 一行说明（随档变化，§4.9.4） | 见 §4.9.4 | — | — | — |
-| 提醒模型 | 叫醒设置（**只在选中积极档时显示**，用户 2026-12-03） | 一行提示：⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。/ ⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.<br>「叫醒间隔 / Time between wakes」一行三个数字（用户 2026-12-03，没有下拉框）：第一次后隔 [30] 分钟，之后每次多隔 [30] 分钟，最长 [6] 小时 / After the first, wait [30] minutes, then [30] more minutes each time, up to [6] hours<br>「每个会话最多叫醒 [5] 次 / Wake a session at most [5] times」+ 灰字「你给它发消息后重新计 / Counted again after you write to it」 | `remindWakeFirstMinutes`、`remindWakeStepMinutes`、`remindWakeMaxHours`、`remindWakeMax` | 5–720、0–720、1–24、1–50 整数 | `30`、`30`、`6`、`5` |
+| 提醒模型 | 叫醒设置（**只在选中积极档时显示**，用户 2026-12-03） | 一行提示：⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。/ ⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.<br>「叫醒间隔 / Time between wakes」一行三个数字（用户 2026-12-03，没有下拉框）：第一次后隔 [30] 分钟，之后每次多隔 [30] 分钟，最长 [6] 小时 / After the first, wait [30] minutes, then [30] more minutes each time, up to [6] hours<br>紧接在叫醒间隔下面、同一组（用户 2026-12-03）：「同一会话最多叫醒 [5] 次，你给它发消息后重新计 / Wake the same session at most [5] times; resets when you message it」 | `remindWakeFirstMinutes`、`remindWakeStepMinutes`、`remindWakeMaxHours`、`remindWakeMax` | 5–720、0–720、1–24、1–50 整数 | `30`、`30`、`6`、`5` |
 | 提醒模型 | 灰字说明 | zh：Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍未回应，就转到项目板「需要确认」。没有问题时什么都不加。<br>en：When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem is still unanswered after the limit, it moves to "Needs you" on the board. Nothing is added when there is no problem. | — | — | — |
-| 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题最多提醒」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
+| 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题提醒几次后，转到项目板 / Move a problem to the board after reminding it」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
 | 提醒模型 | 分段按钮（3 段） | 其他会话出问题时 / When another session has a problem：`只标在项目板` / `发给那个会话` / `开新会话接手`（`Board only` / `Send to that session` / `Start a new session`），默认项后加「（默认）」 | `otherSessionAction` | `board` `send` `spawn` | `send` |
 | 提醒模型 | 分段下方一行说明（随选项变化） | 只标在项目板：不打扰那个会话，只在项目板和提醒记录里标出来。<br>发给那个会话：排队发给出问题的会话，随它下一轮送到；只有「积极」档会唤醒空闲会话。<br>开新会话接手：新开一个会话，带上问题和交接接手。<br>三项都只对本窗口里的活跃会话生效，其他会话只标在项目板。 | — | — | — |
 | 提醒模型 | 灰字（被环境变量覆盖时） | 已被环境变量 DSH_SLATE_REMINDERS 覆盖 | — | — | — |

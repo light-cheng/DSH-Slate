@@ -145,4 +145,5 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter:
 .slate-number-input { width: 64px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 5px 8px; }
 .slate-number-input:disabled { opacity: .5; }
 .slate-wake-sentence { gap: 6px; }
+.slate-wake-lines { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .slate-wake-sentence .slate-number-input { width: 52px; }

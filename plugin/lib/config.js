@@ -29,10 +29,10 @@ export const Config = z.object({
   remindWakeFirstMinutes: z.natural().min(REMIND_WAKE_FIRST_RANGE[0]).max(REMIND_WAKE_FIRST_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeFirstMinutes).description('Active level: minutes between the first and second wake (5-720)'),
   remindWakeStepMinutes: z.natural().min(REMIND_WAKE_STEP_RANGE[0]).max(REMIND_WAKE_STEP_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeStepMinutes).description('Active level: extra minutes added to each later gap (0-720; 0 = fixed)'),
   remindWakeMaxHours: z.natural().min(REMIND_WAKE_HOURS_RANGE[0]).max(REMIND_WAKE_HOURS_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeMaxHours).description('Active level: longest gap between two wakes, in hours (1-24)'),
-  remindWakeMax: z.natural().min(REMIND_WAKE_MAX_RANGE[0]).max(REMIND_WAKE_MAX_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeMax).description('Active level: wakes per session at most (1-50)'),
+  remindWakeMax: z.natural().min(REMIND_WAKE_MAX_RANGE[0]).max(REMIND_WAKE_MAX_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeMax).description('Active level: wake the same session at most this many times (1-50)'),
   remindTypes: remindTypes.description('Custom: turn single reminder kinds on or off (unset = follow the level)'),
   remindLoopThreshold: optionalChoice(REMIND_LOOP_THRESHOLD_CHOICES).description('Custom: failures before "going in circles" (unset = follow the level)'),
-  remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: reminders per problem (unset = follow the level)'),
+  remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: move a problem to the board after reminding it this many times (unset = follow the level)'),
 }).i18n({
   zh: {
     refreshSeconds: '刷新频率：10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动（0）。立即生效。',
@@ -47,10 +47,10 @@ export const Config = z.object({
     remindWakeFirstMinutes: '积极档：第一次叫醒后隔几分钟才能再叫醒（5–720）。',
     remindWakeStepMinutes: '积极档：之后每次多隔几分钟（0–720，填 0 就是固定间隔）。',
     remindWakeMaxHours: '积极档：两次叫醒最长隔几小时（1–24）。',
-    remindWakeMax: '积极档每个会话最多叫醒几次（1–50），你给它发消息后重新计。',
+    remindWakeMax: '积极档：同一会话最多叫醒几次（1–50），你给它发消息后重新计。',
     remindTypes: '自定义：逐项开关 7 种提醒（不设置时跟随所选档）。',
     remindLoopThreshold: '自定义：原地打转，同一处失败几次算（不设置时跟随所选档）。',
-    remindMaxRepeats: '自定义：同一问题最多提醒几次（不设置时跟随所选档）。',
+    remindMaxRepeats: '自定义：同一问题提醒几次后，转到项目板（不设置时跟随所选档）。',
   },
   en: {
     refreshSeconds: 'Refresh: 10 s / 30 s / 60 s / 5 min / manual (0). Applies immediately.',
@@ -65,9 +65,9 @@ export const Config = z.object({
     remindWakeFirstMinutes: 'Active level: minutes after the first wake before the next one (5-720).',
     remindWakeStepMinutes: 'Active level: extra minutes added each time after that (0-720; 0 keeps the gap fixed).',
     remindWakeMaxHours: 'Active level: longest gap between two wakes, in hours (1-24).',
-    remindWakeMax: 'Active level, wakes per session at most (1-50); counted again after you write to it.',
+    remindWakeMax: 'Active level: wake the same session at most this many times (1-50); resets when you message it.',
     remindTypes: 'Custom: turn each of the 7 reminder kinds on or off (unset follows the level).',
     remindLoopThreshold: 'Custom: failures before "going in circles" (unset follows the level).',
-    remindMaxRepeats: 'Custom: reminders per problem at most (unset follows the level).',
+    remindMaxRepeats: 'Custom: move a problem to the board after reminding it this many times (unset follows the level).',
   },
 }).volatile();
