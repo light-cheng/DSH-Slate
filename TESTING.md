@@ -10,6 +10,18 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.0 亲测小修（二）：提醒档位重排、收尾前拦截、积极档叫醒设置、日志补记、改用 agent/status 投递（用户 2026-12-03，同一分支）
+
+起因：Windows 积极档实机日志，11:55「验证缺口」唤醒用掉了这个会话 6 小时内唯一一次额度，11:58 的「清单对账」排到 13:30、13:43 的「验证过期」排到次日 08:41 才送到。
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 315 项全过（i18n 336 键，31 个测试套件）。新增 `remind-gate.test` 12 项：档位内容与默认标准（已保存的档不动）；克制 / 标准 / 积极三档收尾前拦截按 gap > stale > recon 一步一条、每个原因每轮一次、拦过放行且本轮 `turn/end` 兜底不重复；关闭档不拦；被拦后不理的原因下一轮再提醒、到上限升级；「这一轮」/「上一轮」中英措辞，7 个模板只经 `{turn}` 出现这个词；叫醒逐步拉长（30 → 60 分钟）、固定 10 分钟、每会话 5 次、用户发消息清零；叫醒设置键的取值范围、默认相同发 unset、只在积极档显示；日志 `route`（gate / immediate / queue / board / wake）、`wake`（woken / budget-skipped / idle-timeout）、`wait: idle-timeout`，jsonl 里同样有；Windows 时间线回归（11:55 gap 叫醒，11:58 recon 和 13:43 stale 都在各自那一轮收尾前拦截时送到，不用叫醒）。`remind-deliver.test` 改写：全局每小时 6 次（`global-cap` 写进日志）；idle 时投递、只认本会话 id（别的会话和同 id 子代理的 idle 不算）、`followup` 走 `setTimeout(0)` 且调用前再确认 idle、源码里没有 `queueMicrotask` 和 `IDLE_POLL_MS`；60 秒超时兜底（运行中的会话改成 inject）；会话销毁时清掉等待。`zero-token.test`（AC-01）：钩子列表多了 `agent/status` / `agent/disposed` / `session/disposed`（global），仍然 0 工具、0 提示词 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（看板里的提醒行改用新名称「改了没测」） |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变。改动的断言：「默认」在「标准」下方，默认说明为标准档原文；标准、关闭、克制档不显示叫醒设置，积极档显示提示、下拉（两项）、次数 5，选固定才出现分钟框；真实宿主上保存「积极 + 固定 15 分钟 + 8 次」1 秒内进快照 `settings.remind.wake`，恢复默认后全部 unset 回到标准；自定义列表用新名称 |
+
+截图（主控过目用）放在共享笔记目录 `remind-levels-shots/`：`settings-level-{restrained,standard,active}-zh-{light,dark}.png`、`settings-wake-en-light.png`（积极 + 固定间隔）。
+
 ## 0.2.0 亲测小修（二）：「联动」卡片改为家族状态展示（用户 2026-12-01，分支 `claude/interop-family-card-443321`）
 
 | 命令 | 结果 |
