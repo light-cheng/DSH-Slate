@@ -121,7 +121,7 @@ test('language follows the latest user message: any CJK → zh, else en (§2.11.
   assert.equal(detectLang('修一下 cart'), 'zh');
   assert.equal(detectLang('fix the cart'), 'en');
   assert.equal(detectLang(''), 'en');
-  assert.equal(responseText('escalated', 'zh', 2), '提醒未回应（2 次）→ 已升级给你');
+  assert.equal(responseText('escalated', 'zh', 2), '提醒 2 次没回应 → 转给你了');
   assert.equal(responseText('rerun-pass', 'zh'), '已重跑，通过 ✓');
   assert.equal(responseText('check-pass', 'zh'), '已补跑，通过 ✓');
   assert.equal(responseText('fixed', 'zh'), '已修复，通过 ✓');

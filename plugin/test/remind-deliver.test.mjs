@@ -50,7 +50,7 @@ test('AC-26 restrained: remind, remind once more at the next judging point, then
     assert.equal(byKind(h, 'stale').length, 2, 'third judging point: no third reminder');
     const latest = byKind(h, 'stale')[0];
     assert.equal(latest.response, 'escalated');
-    assert.equal(latest.responseText, '提醒未回应（2 次）→ 已升级给你');
+    assert.equal(latest.responseText, '提醒 2 次没回应 → 转给你了');
     let snap = h.snapshot();
     let row = snap.sessions.find((x) => x.id === s.id);
     assert.equal(row.escalated, true);

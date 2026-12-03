@@ -480,7 +480,7 @@ export function sbReminderLine(t, session, settings, now = Date.now(), titleOf =
   return { kind: sbReminderKind(t, r.kind), resp, title: [clock, summary].filter(Boolean).join(' ') };
 }
 
-/** Reminder log entries (newest first, ≤ 50) and the `{u} 未回应 · {e} 已升级` counts. */
+/** Reminder log entries (newest first, ≤ 50) and the raw unanswered / escalated counts. */
 export function sbReminderLog(project) {
   const list = (Array.isArray(project?.reminderLog) ? project.reminderLog : [])
     .filter((e) => e && typeof e === 'object')
@@ -491,6 +491,113 @@ export function sbReminderLog(project) {
     entries: list,
     unanswered: list.filter((e) => e.response === 'none').length,
     escalated: list.filter((e) => e.response === 'escalated').length,
+  };
+}
+
+/*
+ * The thing a reminder is about (a file, a command), read back from its board summary with
+ * the same templates the engine fills (src/remind/text.js SUMMARIES; user 2026-12-03). Only
+ * the placeholder in `[]` is captured; `null` when the summary does not match (clipped, or
+ * written by another version), and the row then shows the summary itself.
+ */
+const SB_SUBJECT_TEMPLATES = {
+  stale: ['改了 [files]，还在用改动前 {cmd} 的通过结果', 'Changed [files] after {cmd} passed'],
+  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards'],
+  loop: ['[runner] 换了参数仍失败 {n} 次', '[runner] failed {n} times with new arguments'],
+  conflict: ['和「{other}」同时改了 [file]', 'Also changed [file] in "{other}"'],
+  regress: ['[runner] 在「{other}」通过，这里失败', '[runner] passed in "{other}", fails here'],
+  recon: ['验证通过，提醒勾选 [file]', 'Checks passed, asked to tick [file]'],
+};
+const sbReEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SB_SUBJECT_RE = Object.fromEntries(
+  Object.entries(SB_SUBJECT_TEMPLATES).map(([kind, list]) => [
+    kind,
+    list.map((tpl) => new RegExp(`^${tpl.split(/(\[[a-z]+\]|\{[a-z]+\})/).map((part) => (/^\[/.test(part) ? '(.+?)' : /^\{/.test(part) ? '.*?' : sbReEscape(part))).join('')}$`)),
+  ])
+);
+
+/** What a reminder is about, or '' (relay has none). Falls back to the summary. */
+export function sbReminderSubject(entry) {
+  const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : '';
+  if (entry?.kind === 'relay') return '';
+  for (const re of SB_SUBJECT_RE[entry?.kind] || []) {
+    const m = re.exec(summary);
+    if (m && m[1]) return m[1];
+  }
+  return summary;
+}
+
+/**
+ * Board status of one problem (user 2026-12-03): only three wordings.
+ * - `handed`: reminded up to the limit with no response, now the user's ("转给你了");
+ * - `waiting`: reminded, no answer yet;
+ * - `handled`: answered, or it no longer holds (a response came in, the reminder lapsed).
+ */
+export function sbReminderStatus(entry) {
+  if (entry?.response === 'escalated') return 'handed';
+  if (entry?.response === 'pending' || !entry?.response) return entry?.delivery === 'expired' ? 'handled' : 'waiting';
+  return 'handled';
+}
+
+/** Reminder times `10:50 / 11:20 / 13:30`; a date goes in front only when the day changes and it is not today. */
+export function sbReminderTimes(entries, now = Date.now()) {
+  const out = [];
+  let lastDay = '';
+  const today = new Date(now).toDateString();
+  for (const e of entries) {
+    const ms = toMs(e.at);
+    if (!ms) continue;
+    const d = new Date(ms);
+    const day = d.toDateString();
+    const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    out.push(day !== lastDay && day !== today ? `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}` : hm);
+    lastDay = day;
+  }
+  return out.join(' / ');
+}
+
+/**
+ * The reminder log as one row per problem (user 2026-12-03): entries of the same cause in the
+ * same session (the engine's `causeId`, i.e. session + kind + the key it uses to tell "the same
+ * problem"; older entries without one fall back to session + kind + summary) fold into one
+ * group, oldest first inside it. A cause that was answered or handed over and later comes back
+ * starts a new group. Groups are newest first; `forYou` / `waiting` count groups.
+ */
+export function sbReminderGroups(project) {
+  const asc = sbReminderLog(project).entries.slice().reverse();
+  const open = new Map();
+  const groups = [];
+  for (const e of asc) {
+    const key = `${e.sessionId || ''}\u0000${typeof e.causeId === 'string' && e.causeId ? e.causeId : `${e.kind || ''}\u0000${e.summary || ''}`}`;
+    let g = open.get(key);
+    if (!g || g.closed) {
+      g = { key: `${key}@${e.at}`, entries: [], closed: false };
+      open.set(key, g);
+      groups.push(g);
+    }
+    g.entries.push(e);
+    g.closed = sbReminderStatus(e) !== 'waiting';
+  }
+  const out = groups.map((g) => {
+    const latest = g.entries[g.entries.length - 1];
+    const attempt = Number.isInteger(latest.attempt) ? latest.attempt : 0;
+    return {
+      key: g.key,
+      entries: g.entries,
+      latest,
+      sessionId: latest.sessionId || '',
+      kind: latest.kind,
+      subject: sbReminderSubject(latest),
+      status: sbReminderStatus(latest),
+      count: Math.max(g.entries.length, attempt),
+      at: latest.at,
+    };
+  });
+  out.sort((a, b) => toMs(b.at) - toMs(a.at));
+  return {
+    groups: out,
+    forYou: out.filter((g) => g.status === 'handed').length,
+    waiting: out.filter((g) => g.status === 'waiting').length,
   };
 }
 

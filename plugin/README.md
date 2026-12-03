@@ -15,7 +15,7 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 
 - **Nothing wrong, nothing added.** No tools, no system-prompt section, nothing in the runtime context, and Slate never calls a model. Watching costs 0 tokens.
 - **Something wrong, one short reminder** appended to the end of that session: at most about 120 tokens, starting with `[Slate auto-reminder, not from the user]`, facts plus one optional suggestion. The cached prompt prefix stays intact, and there is at most one plugin reminder per step.
-- **Bounded:** the same problem is reminded at most 2 times (3 on Active); after that it moves to *Needs you* on the board, marked `↑`.
+- **Bounded:** the same problem is reminded at most 2 times (3 on Active); after that it is handed to you: the session shows under *Needs you* on the board, marked `↑`.
 - **Hands off:** Slate never edits files, runs tools, approves anything or ticks your checklist. Anything that starts a turn happens only when you click it.
 
 ## Reminder levels
@@ -41,7 +41,7 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 
 ![This project board, English, dark](assets/screenshots/02-board-en-dark.png)
 
-![Slate reminders log with different outcomes and one reminder passed to you, English, light](assets/screenshots/04-reminder-log-en-light.png)
+![Slate reminders log with different outcomes and one problem handed to you, English, light](assets/screenshots/04-reminder-log-en-light.png)
 
 ![Come-back summary banner, English, light](assets/screenshots/05-away-summary-en-light.png)
 

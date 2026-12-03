@@ -619,7 +619,7 @@ ${DSH_HOME}/storages/dsh-slate/
 | **标准（默认，用户 2026-12-03）** | 克制的全部 + 该勾清单了、该写交接了（需 `strataBudget` v2） | 克制的全部（收尾前拦截加上 recon）+ 运行中会话的即时提醒：由下一步的 `agent/pre-step` 直接追加（工具结果引出的提醒也在下一步这样送，不用 `additionalContexts`；**已确认（用户 2026-11-30）**）。从不唤醒 | 3 次 | 2 次 | 否 |
 | 积极 | 标准的全部 | 标准的全部 + 叫醒已停下的会话（`followup`，按会话的间隔与次数、全局每小时 6 次，§2.11.4） | 2 次 | 3 次 | 是（有间隔与上限） |
 
-- **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题提醒几次后，转到项目板」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
+- **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题提醒几次后，转给你」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
 - **该写交接了**在没有 `strataBudget` v2 时：逐项开关隐藏；标准档说明写「（需要装 Strata）」。
 - 用户已保存的档不动；没保存过的（`remindLevel` 未设置）从 2026-12-03 起按标准档。
 - **总开关**：设置项 `remindEnabled`（默认开）。关掉等同「关闭」档，但保留用户选的档与自定义，重新打开即恢复。
@@ -935,7 +935,7 @@ ctx.emit('slate/milestone-accepted', {
 - 不使用绿色。主体不使用任何蓝色。`#7dd3fc` 和 `#38bdf8` **只能**出现在 `.slate-glyph.is-success` 选择器里。
 - 项目板：红色只用于 `error` / `failing`、回来摘要里的「未通过 / 报错」数字和 ≥75% 的水位；黄色（warning）只用于 `approval` / `question` / `interrupted` 和 ≥65% 的水位。
 - **Dock 不用黄色**：只有前景色、冰蓝、红三色（§4.8.2）。
-- 「提醒未回应」/ 升级标记、「下一项」标签、提醒记录里的「已升级给你」一律用石墨（`label-primary` 粗体加 `↑`），不用红黄。
+- 「提醒未回应」/ 升级标记、「下一项」标签、提醒记录里的「转给你了」一律用石墨（`label-primary` 粗体加 `↑`），不用红黄。
 - 状态必须同时有文字或图形，不能只靠颜色区分。
 - 字号：会话标题 14px；第 2 行、提醒行、时间、辅助信息 12px；清单条目 13px；Dock 11px（与 Strata 相同）。
 - 首次打开时请求一次 420px 栏宽。之后不覆盖用户的拖动，也没有宽度设置项。
@@ -982,12 +982,15 @@ DSH-Slate   main · 11 个会话                                     ② 项目�
 ◐ 项目板改版                               slate-board  刚刚
   todo 3/6 · 写 P2 清单为脊布局
   Slate · 改了同一文件 → 已发给「修复登录」
-Slate 提醒记录 (6)                         2 未回应 · 1 已升级 ▾  ⑤ 提醒记录
+Slate 提醒记录 (6)                   1 件要你看 · 0 件在等回应 ▾  ⑤ 提醒记录
 ──────────── 你离开后（2 小时） ────────────
-14:32  测过又改 → 已重跑，通过 ✓
-       提醒引擎：测过又改 · 改了 store.js，还在引用改动前的…
+测过又改  store.js
+已处理                                                    ▸ 展开
+提醒引擎 · 14:32
 ──────────────────── 更早 ────────────────────
-12:20  改了没测 → ○ 未回应
+改了没测  delete-qdrant-collection.ps1
+↑ 提醒 3 次没回应 → 转给你了                              ▸ 展开
+Mem0 AI 排查 · 10:50 / 11:20 / 13:30
 近期完成 3   状态机迁移表补测 · project-scope 重拷 · …           ⑥ 近期完成
 ```
 
@@ -1001,8 +1004,9 @@ Slate 提醒记录 (6)                         2 未回应 · 1 已升级 ▾  �
    - 点标签展开该会话的完整行（§4.3，含提醒行）到标签行下方，同一时刻只展开一个；再点收起。展开行左侧有 2px 竖条，颜色按 §2.7.1（升级标记且状态不属于需介入时用 `label-primary`）。报错原因、待审批命令、待回答的问题都要点开才看到。
    - 展开行的就地操作见 §4.2.4。没有需介入会话时整段隐藏。
 4. **运行中 (N)**：本项目 `running` 且不在需要确认里的会话，完整行（§4.3），每行下面挂一行最新的 Slate 提醒（§4.3 提醒行）。没有时整段隐藏。
-5. **Slate 提醒记录 (N)**：可折叠（默认展开，状态记在 `localStorage`），标题右侧 tertiary `{u} 未回应 · {e} 已升级`。
-   - 每条两行：`HH:mm  种类 → 回应`（回应为「未回应」时前加 `○`，「已升级给你」前加 `↑` 并加粗）/ `会话标题 · 摘要`（12px tertiary，单行省略）。最新在前，最多显示 50 条。
+5. **Slate 提醒记录 (N)**：可折叠（默认展开，状态记在 `localStorage`），标题右侧 tertiary `{e} 件要你看 · {u} 件在等回应`（按问题计，不按条数；用户 2026-12-03）。
+   - **一个问题一行**（用户 2026-12-03）：同一会话、同一种提醒、同一对象（引擎认定「同一问题」的 `causeId`；旧记录没有时用会话 + 种类 + 摘要）的多次提醒合成一行；已处理或已转给你之后同一原因再出现，另起一行。只改显示，不改提醒逻辑和存储。
+   - 每行三行：① `种类  对象`（对象从摘要里取文件或命令，取不到就显示摘要；「该写交接了」没有对象）；② 状态，只有三种说法：`已提醒，等回应`、`已处理`（已解决或已经不再成立）、`提醒 N 次没回应 → 转给你了`（前加 `↑` 并加粗）；③ `会话标题 · 每次提醒的时间`（`时:分`，不是今天的在日期变化处加 `MM-DD`）。右侧「▸ 展开」列出每次提醒：第几次、时间、摘要和当时的回应或送达情况。最新的问题在前，最多取最近 50 条记录。
    - 回来摘要显示期间分为「你离开后（{时长}）」和「更早」两段（区间同 §2.13，回来之后的新记录在最上面、不加标题），分段线是两侧细线中间灰字（11px）。回来摘要不显示时不分段。
    - 强度为「关闭」时只显示一行灰字「模型提醒已关闭，问题只在项目板显示（设置 › 提醒强度）。」。
    - 点某条跳到对应会话（FR-12）。
@@ -1267,8 +1271,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 提醒模型 | 4 档设置条（§4.9.4） | 提醒强度 / Reminder level | `remindLevel` | `off` `restrained` `standard` `active`，显示为 `关闭 / 克制 / 标准 / 积极`（`Off / Light / Standard / Active`），「默认」写在「标准」下方 | `standard`（用户 2026-12-03） |
 | 提醒模型 | 一行说明（随档变化，§4.9.4） | 见 §4.9.4 | — | — | — |
 | 提醒模型 | 叫醒设置（**只在选中积极档时显示**，用户 2026-12-03） | 一行提示：⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。/ ⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.<br>「叫醒间隔 / Time between wakes」一行三个数字（用户 2026-12-03，没有下拉框）：第一次后隔 [30] 分钟，之后每次多隔 [30] 分钟，最长 [6] 小时 / After the first, wait [30] minutes, then [30] more minutes each time, up to [6] hours<br>紧接在叫醒间隔下面、同一组（用户 2026-12-03）：「同一会话最多叫醒 [5] 次，你给它发消息后重新计 / Wake the same session at most [5] times; resets when you message it」 | `remindWakeFirstMinutes`、`remindWakeStepMinutes`、`remindWakeMaxHours`、`remindWakeMax` | 5–720、0–720、1–24、1–50 整数 | `30`、`30`、`6`、`5` |
-| 提醒模型 | 灰字说明 | zh：Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍未回应，就转到项目板「需要确认」。没有问题时什么都不加。<br>en：When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem is still unanswered after the limit, it moves to "Needs you" on the board. Nothing is added when there is no problem. | — | — | — |
-| 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题提醒几次后，转到项目板 / Move a problem to the board after reminding it」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
+| 提醒模型 | 灰字说明 | zh：Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍没回应，就转给你：会话出现在项目板「需要确认」里，带 ↑。没有问题时什么都不加。<br>en：When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem still has no response after the limit, it is handed to you: the session shows under "Needs you" on the board, marked ↑. Nothing is added when there is no problem. | — | — | — |
+| 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题提醒几次后，转给你 / Hand a problem to you after reminding it」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
 | 提醒模型 | 分段按钮（3 段） | 其他会话出问题时 / When another session has a problem：`只标在项目板` / `发给那个会话` / `开新会话接手`（`Board only` / `Send to that session` / `Start a new session`），默认项后加「（默认）」 | `otherSessionAction` | `board` `send` `spawn` | `send` |
 | 提醒模型 | 分段下方一行说明（随选项变化） | 只标在项目板：不打扰那个会话，只在项目板和提醒记录里标出来。<br>发给那个会话：排队发给出问题的会话，随它下一轮送到；只有「积极」档会唤醒空闲会话。<br>开新会话接手：新开一个会话，带上问题和交接接手。<br>三项都只对本窗口里的活跃会话生效，其他会话只标在项目板。 | — | — | — |
 | 提醒模型 | 灰字（被环境变量覆盖时） | 已被环境变量 DSH_SLATE_REMINDERS 覆盖 | — | — | — |

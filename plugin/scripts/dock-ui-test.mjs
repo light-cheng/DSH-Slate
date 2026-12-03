@@ -297,7 +297,7 @@ async function main() {
       await sp.getByRole('switch', { name: 'Time to tick the checklist' }).click();
       assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): changed after testing; changed, not tested; going in circles; same file as another session; tests failing again · circles after 2 · at most 3\.$/);
       assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
-      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['Move a problem to the board after reminding it']);
+      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['Hand a problem to you after reminding it']);
       await sp.locator('[data-slate-back-to-preset]').click();
       assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Active: /);
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-custom-en-light.png'), '[data-slate-remind]');
@@ -526,7 +526,7 @@ async function main() {
       // User 2026-12-03: the wake count sits in the spacing group; the per-problem limit says where it goes.
       assert.equal((await sp.locator('[data-slate-wake-max]').innerText()).replace(/\s+/g, ''), '同一会话最多叫醒次，你给它发消息后重新计');
       await sp.locator('[data-slate-custom-toggle]').click();
-      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['同一问题提醒几次后，转到项目板']);
+      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['同一问题提醒几次后，转给你']);
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-custom-zh-${colorScheme}.png`), '[data-slate-remind]');
       await sp.locator('[data-slate-custom-toggle]').click();
       await sp.locator('.slate-step[data-level=standard]').click();

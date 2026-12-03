@@ -29,6 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPlaywright } from './playwright-entry.mjs';
 import { awaySummary } from '../src/away.js';
+import { sbReminderGroups } from '../src/ui/model.js';
 import { createTranslator } from '../src/i18n/index.js';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -195,6 +196,7 @@ const REMIND_RESPONSES = [
   { kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓' },
   { kind: 'loop', delivery: 'delivered', response: 'none', responseCode: 'none', responseText: '未回应' },
   { kind: 'conflict', delivery: 'sent', response: 'pending', responseText: '' },
+  // Old wording on purpose: the board reads the code, not the stored text (user 2026-12-03).
   { kind: 'gap', delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（2 次）→ 已升级给你' },
   { kind: 'gap', delivery: 'delivered', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' },
   { kind: 'regress', delivery: 'queued', response: 'pending', responseText: '' },
@@ -279,6 +281,10 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     for (const s of sessions) if (s.reminder) s.reminder = { ...s.reminder, sessionId: s.id };
     const log = sessions.filter((s) => s.projectId === p0 && s.reminder).map((s) => ({ ...s.reminder }));
     for (let i = 0; i < 12; i++) log.push({ sessionId: `ses_p0_${i * 3}`, ...remind(i + 2, (5 + i) * 3_600_000, `更早的提醒 ${i}`), attempt: 2 });
+    // ses_fail0 was reminded 3 times about the same cause before it was handed over: one row (user 2026-12-03).
+    const failLast = log.find((e) => e.sessionId === 'ses_fail0');
+    failLast.attempt = 3;
+    for (const [k, ago] of [[1, 9 * 60_000], [2, 8 * 60_000]]) log.push({ ...failLast, at: iso(ago), attempt: k, delivery: 'delivered', response: 'pending', responseCode: undefined, responseText: '' });
     projects[0].reminderLog = log.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 50);
   } else {
     add(mk(currentId, p0, 'idle', 20_000, { title: 'Only idle sessions here' }));
@@ -527,7 +533,7 @@ async function auditView(page, label, { view, currentId }) {
       chromeText: (() => {
         const clone = root.cloneNode(true);
         clone
-          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-l2, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
+          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-subj, .sl-rl-l3, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
           .forEach((el) => el.remove());
         // §4.11 #6: "Slate" only in the reminder-log title and the reminder line prefix.
         clone.querySelectorAll('.sl-remind-pre').forEach((el) => el.remove());
@@ -641,13 +647,14 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
     responseCode: responseCode || undefined, responseText: '', ...extra,
   });
   const log = [
-    entry(currentId, 3, 'stale', 'delivered', 'rerun-pass', t('改了 src/cart.js，之前 npm test 的 24/24 PASS 已过期', 'Changed src/cart.js after npm test passed (24/24)')),
-    entry('ses_fail', 9, 'gap', 'delivered', 'escalated', t('改了 src/totals.js 后没有跑验证', 'Changed src/totals.js and ran no check afterwards'), { attempt: 2 }),
-    entry('ses_search', 14, 'conflict', 'sent', null, t('src/search.js 4 分钟前被「添加优惠码」改过', 'src/search.js was changed by "Add coupon codes" 4 minutes ago')),
-    entry('ses_date', 38, 'loop', 'delivered', 'stopped', t('npm test -- dates 换了 3 种参数仍失败', 'npm test -- dates failed 3 times with different arguments')),
-    entry('ses_hist', 72, 'gap', 'delivered', 'check-pass', t('改了 src/history.js 后没有跑验证', 'Changed src/history.js and ran no check afterwards')),
-    entry('ses_hist', 130, 'regress', 'delivered', 'fixed', t('npm test 在「升级依赖」里通过过，这里失败', 'npm test passed in "Bump dependencies", fails here')),
-    entry('ses_deps', 190, 'stale', 'delivered', 'none', t('改了 package.json，之前 npm run build 的结果已过期', 'Changed package.json after npm run build passed')),
+    entry(currentId, 3, 'stale', 'delivered', 'rerun-pass', t('改了 src/cart.js，还在用改动前 npm test 的通过结果', 'Changed src/cart.js after npm test passed')),
+    entry('ses_fail', 9, 'gap', 'delivered', 'escalated', t('改了 src/totals.js，之后没有跑验证', 'Changed src/totals.js, no check afterwards'), { attempt: 2 }),
+    entry('ses_fail', 31, 'gap', 'delivered', null, t('改了 src/totals.js，之后没有跑验证', 'Changed src/totals.js, no check afterwards')),
+    entry('ses_search', 14, 'conflict', 'sent', null, t('和「添加优惠码」同时改了 src/search.js', 'Also changed src/search.js in "Add coupon codes"')),
+    entry('ses_date', 38, 'loop', 'delivered', 'stopped', t('npm test -- dates 换了参数仍失败 3 次', 'npm test -- dates failed 3 times with new arguments')),
+    entry('ses_hist', 72, 'gap', 'delivered', 'check-pass', t('改了 src/history.js，之后没有跑验证', 'Changed src/history.js, no check afterwards')),
+    entry('ses_hist', 130, 'regress', 'delivered', 'fixed', t('npm test 在「升级依赖」通过，这里失败', 'npm test passed in "Bump dependencies", fails here')),
+    entry('ses_deps', 190, 'stale', 'delivered', 'none', t('改了 package.json，还在用改动前 npm run build 的通过结果', 'Changed package.json after npm run build passed')),
   ];
   const latest = (sid) => log.find((e) => e.sessionId === sid) || null;
   const sessions = [];
@@ -737,6 +744,19 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
   }
   if (theme === 'light') {
     await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, `reminder-log-${combo}.png`) });
+    // REMIND_LOG_SHOTS_DIR (optional, user 2026-12-03): the log with the handed-over problem opened.
+    if (process.env.REMIND_LOG_SHOTS_DIR) {
+      const rlDir = process.env.REMIND_LOG_SHOTS_DIR;
+      await mkdir(rlDir, { recursive: true });
+      const logSec = root.locator('[data-section="remind-log"]');
+      await logSec.screenshot({ path: join(rlDir, `board-reminder-log-${combo}.png`) });
+      const more = logSec.locator('.sl-rl[data-status="handed"] .sl-rl-more').first();
+      await more.click();
+      await page.waitForTimeout(200);
+      await logSec.screenshot({ path: join(rlDir, `board-reminder-log-open-${combo}.png`) });
+      await more.click();
+      await page.mouse.move(2, 2);
+    }
     const hints = [
       { status: 'nofile', file: null, section: null, manual: false, hint: 'nofile' },
       { status: 'nobox', file: 'SPEC.md', section: null, manual: false, hint: 'nobox' },
@@ -1245,7 +1265,7 @@ async function main() {
         await openRow.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
         assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
-        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 改了没测 → ↑ 提醒未回应（2 次）→ 已升级给你$/, /^Slate · Changed, not tested → ↑ No response \(2×\) → passed to you$/));
+        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 改了没测 → ↑ 提醒 2 次没回应 → 转给你了$/, /^Slate · Changed, not tested → ↑ Reminded 2×, no response → handed to you$/));
         await chip('ses_esc0').click();
         assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
         const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');
@@ -1264,35 +1284,52 @@ async function main() {
         assert.equal(await root.locator('.sl-chip-open').count(), 0, 'clicking again closes it');
         pass(`${combo}: needs-you chips — ↑ on escalated, one open at a time, reason and reminder line only when open`);
 
-        // ---- reminder log: counts, two-line entries, collapse stored; off level; done line
+        // ---- reminder log: one row per problem (user 2026-12-03), counts, expand, collapse stored; off level; done line
         await settle();
         const logSec = root.locator('[data-section="remind-log"]');
         const snap0 = base();
         const log0 = snap0.projects[0].reminderLog;
-        assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${log0.length})`, `Slate reminders (${log0.length})`));
-        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${log0.filter((e) => e.response === 'none').length} 未回应 · ${log0.filter((e) => e.response === 'escalated').length} 已升级`, `${log0.filter((e) => e.response === 'none').length} unanswered · ${log0.filter((e) => e.response === 'escalated').length} escalated`));
-        assert.equal(await logSec.locator('.sl-rl').count(), log0.length);
-        const firstEntry = await logSec.locator('.sl-rl').first().evaluate((el) => ({ h: el.getBoundingClientRect().height, l2: el.querySelector('.sl-rl-l2').textContent }));
-        assert.ok(firstEntry.h >= 49 && firstEntry.h <= 53, `entries are two lines (20 + 18 + padding), got ${firstEntry.h}`);
+        const g0 = sbReminderGroups(snap0.projects[0]);
+        assert.ok(g0.groups.length < log0.length, 'fixture: some reminders fold together');
+        assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${g0.groups.length})`, `Slate reminders (${g0.groups.length})`));
+        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${g0.forYou} 件要你看 · ${g0.waiting} 件在等回应`, `${g0.forYou} for you · ${g0.waiting} waiting for a response`));
+        assert.equal(await logSec.locator('.sl-rl').count(), g0.groups.length);
         const entryHeights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
-        assert.ok(entryHeights.every((hh) => hh >= 49 && hh <= 53), `every log entry is two lines, got ${entryHeights}`);
-        assert.ok((await logSec.locator('.sl-rl-time').allTextContents()).every((x) => /^(?:\d{2}:\d{2}|\d{2}-\d{2})$/.test(x)), 'log time is HH:mm or MM-DD');
-        // "名称 · 摘要": a visible space on both sides of the dot (a plain leading space would
-        // collapse at the start of the flex item; user 2026-12-01).
-        const sepGaps = await logSec.locator('.sl-rl-l2').evaluateAll((els) => els.filter((el) => el.querySelector('.sl-rl-sum')).map((el) => {
+        assert.ok(entryHeights.every((hh) => hh >= 67 && hh <= 71), `every problem is three lines (20 + 18 + 18 + padding), got ${entryHeights}`);
+        // Only the three wordings on the status line.
+        const statuses = await logSec.locator('.sl-rl-resp').allTextContents();
+        const statusRe = t(/^(?:已提醒，等回应|已处理|↑ 提醒 \d+ 次没回应 → 转给你了)$/, /^(?:Reminded, waiting for a response|Handled|↑ Reminded \d+×, no response → handed to you)$/);
+        for (const x of statuses) assert.match(x, statusRe);
+        // ses_fail0: 3 reminders → 1 row, "handed to you", three times on line 3.
+        const logFailRow = logSec.locator('.sl-rl[data-session-id="ses_fail0"]');
+        assert.equal(await logFailRow.count(), 1, '3 reminders of one problem: one row');
+        assert.equal(await logFailRow.getAttribute('data-count'), '3');
+        assert.equal(await logFailRow.locator('.sl-rl-kind').textContent(), t('改了没测', 'Changed, not tested'));
+        assert.equal(await logFailRow.locator('.sl-rl-resp').textContent(), t('↑ 提醒 3 次没回应 → 转给你了', '↑ Reminded 3×, no response → handed to you'));
+        assert.match(await logFailRow.locator('.sl-rl-times').textContent(), /^\u00a0· \d{2}:\d{2} \/ \d{2}:\d{2} \/ \d{2}:\d{2}$/);
+        // "名称 · 时间": a visible space on both sides of the dot (user 2026-12-01).
+        const sepGaps = await logSec.locator('.sl-rl-l3').evaluateAll((els) => els.map((el) => {
           const who = el.querySelector('.sl-rl-who').getBoundingClientRect();
-          const node = el.querySelector('.sl-rl-sum').firstChild;
+          const node = el.querySelector('.sl-rl-times').firstChild;
           const at = node.textContent.indexOf('·');
           const range = document.createRange();
           range.setStart(node, at);
           range.setEnd(node, at + 1);
           const dot = range.getBoundingClientRect();
-          return { before: dot.left - who.right, text: el.querySelector('.sl-rl-sum').textContent };
+          return { before: dot.left - who.right, text: el.querySelector('.sl-rl-times').textContent };
         }));
-        assert.ok(sepGaps.length > 0, 'some log entries have a summary');
-        for (const g of sepGaps) assert.ok(g.before >= 2 && /·[\s\u00a0]\S/.test(g.text), `log line reads "name · summary", got ${JSON.stringify(g)}`);
-        assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 提醒未回应（2 次）→ 已升级给你', '↑ No response (2×) → passed to you'));
-        assert.match(await logSec.locator('.sl-rl-resp[data-tone="none"]').first().textContent(), t(/^○ 未回应$/, /^○ No response$/));
+        for (const g of sepGaps) assert.ok(g.before >= 2 && /·[\s\u00a0]\S/.test(g.text), `line 3 reads "name · times", got ${JSON.stringify(g)}`);
+        // Expand: every reminder of the problem with its full summary; collapse again.
+        await logFailRow.locator('.sl-rl-more').click();
+        assert.equal(await logFailRow.locator('.sl-rl-more').getAttribute('aria-expanded'), 'true');
+        assert.equal(await logFailRow.locator('.sl-rl-one').count(), 3);
+        assert.deepEqual(await logFailRow.locator('.sl-rl-one-head').allTextContents().then((xs) => xs.map((x) => x.replace(/\u00a0· .*$/, ''))), t(['第 1 次', '第 2 次', '第 3 次'], ['Reminder 1', 'Reminder 2', 'Reminder 3']));
+        assert.equal(await logFailRow.locator('.sl-rl-one-sum').first().textContent(), 'npm test -- auth 一直失败，两次提醒没有回应');
+        await auditView(page, `${combo}-log-open`, { view: 'current', currentId });
+        await logFailRow.locator('.sl-rl-more').click();
+        assert.equal(await logFailRow.locator('.sl-rl-one').count(), 0);
+        // Clicking the row (not the toggle) still opens the session.
+        assert.equal(await logFailRow.locator('.sl-rl-main').count(), 1);
         await logSec.locator('.sl-sec-head').click();
         assert.equal(await logSec.locator('.sl-rl').count(), 0);
         assert.match(await page.evaluate(() => localStorage.getItem('dsh-slate:collapsed')), /"remindLog":true/);

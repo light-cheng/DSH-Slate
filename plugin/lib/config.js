@@ -32,7 +32,7 @@ export const Config = z.object({
   remindWakeMax: z.natural().min(REMIND_WAKE_MAX_RANGE[0]).max(REMIND_WAKE_MAX_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeMax).description('Active level: wake the same session at most this many times (1-50)'),
   remindTypes: remindTypes.description('Custom: turn single reminder kinds on or off (unset = follow the level)'),
   remindLoopThreshold: optionalChoice(REMIND_LOOP_THRESHOLD_CHOICES).description('Custom: failures before "going in circles" (unset = follow the level)'),
-  remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: move a problem to the board after reminding it this many times (unset = follow the level)'),
+  remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: hand a problem to you after reminding it this many times (unset = follow the level)'),
 }).i18n({
   zh: {
     refreshSeconds: '刷新频率：10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动（0）。立即生效。',
@@ -50,7 +50,7 @@ export const Config = z.object({
     remindWakeMax: '积极档：同一会话最多叫醒几次（1–50），你给它发消息后重新计。',
     remindTypes: '自定义：逐项开关 7 种提醒（不设置时跟随所选档）。',
     remindLoopThreshold: '自定义：原地打转，同一处失败几次算（不设置时跟随所选档）。',
-    remindMaxRepeats: '自定义：同一问题提醒几次后，转到项目板（不设置时跟随所选档）。',
+    remindMaxRepeats: '自定义：同一问题提醒几次后，转给你（不设置时跟随所选档）。',
   },
   en: {
     refreshSeconds: 'Refresh: 10 s / 30 s / 60 s / 5 min / manual (0). Applies immediately.',
@@ -68,6 +68,6 @@ export const Config = z.object({
     remindWakeMax: 'Active level: wake the same session at most this many times (1-50); resets when you message it.',
     remindTypes: 'Custom: turn each of the 7 reminder kinds on or off (unset follows the level).',
     remindLoopThreshold: 'Custom: failures before "going in circles" (unset follows the level).',
-    remindMaxRepeats: 'Custom: move a problem to the board after reminding it this many times (unset follows the level).',
+    remindMaxRepeats: 'Custom: hand a problem to you after reminding it this many times (unset follows the level).',
   },
 }).volatile();

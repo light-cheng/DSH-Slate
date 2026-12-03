@@ -29,6 +29,9 @@ import {
   sbChecklistRatio,
   sbReminderLine,
   sbReminderLog,
+  sbReminderGroups,
+  sbReminderSubject,
+  sbReminderTimes,
   sbFormatLogTime,
   sbRemindOn,
 } from '../src/ui/model.js';
@@ -92,7 +95,7 @@ test('reminder line (§4.3): newest only, response / delivery text, hidden when 
   // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
   assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');
   assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
-  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒未回应（2 次）→ 已升级给你', tone: 'escalated' });
+  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒 2 次没回应 → 转给你了', tone: 'escalated' });
   const titles = (id) => ({ a: '修复登录', 'ses-new': '接手：修复登录' })[id] || '';
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'sent', response: 'pending' }), {}, now, titles).resp.text, '已发给「修复登录」', 'sent names the reminded session');
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'ses-new' }), {}, now, titles).resp.text, '已开新会话「接手：修复登录」');
@@ -114,6 +117,66 @@ test('reminder log: newest first, ≤ 50, unanswered / escalated counts', () => 
   assert.equal(log.escalated, log.entries.filter((e) => e.response === 'escalated').length);
   assert.equal(log.unanswered, log.entries.filter((e) => e.response === 'none').length);
   assert.deepEqual(sbReminderLog({}).entries, []);
+});
+
+test('reminder log, one row per problem: 3 reminders of the same cause fold into 1 row, handed to you (user 2026-12-03)', () => {
+  const day = (h, m) => new Date(2026, 11, 2, h, m).toISOString();
+  const base = { sessionId: 's1', kind: 'gap', causeId: 'cA', summary: '改了 delete-qdrant-collection.ps1，之后没有跑验证' };
+  const log = sbReminderGroups({
+    reminderLog: [
+      { ...base, at: day(13, 30), attempt: 3, delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（3 次）→ 已升级给你' },
+      { ...base, at: day(11, 20), attempt: 2, delivery: 'delivered', response: 'pending' },
+      { ...base, at: day(10, 50), attempt: 1, delivery: 'delivered', response: 'pending' },
+    ],
+  });
+  assert.equal(log.groups.length, 1);
+  const g = log.groups[0];
+  assert.equal(g.entries.length, 3);
+  assert.deepEqual(g.entries.map((e) => e.attempt), [1, 2, 3], 'oldest first inside the row');
+  assert.equal(g.status, 'handed');
+  assert.equal(g.count, 3);
+  assert.equal(g.subject, 'delete-qdrant-collection.ps1');
+  assert.equal(zh('remind.status.handed', { n: g.count }), '提醒 3 次没回应 → 转给你了');
+  assert.equal(en('remind.status.handed', { n: g.count }), 'Reminded 3×, no response → handed to you');
+  assert.equal(log.forYou, 1);
+  assert.equal(log.waiting, 0);
+  assert.equal(zh('board.remindLog.sub', { e: log.forYou, u: log.waiting }), '1 件要你看 · 0 件在等回应');
+  // Today: times only; another day: the date once, in front.
+  assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 2, 18, 0).getTime()), '10:50 / 11:20 / 13:30');
+  assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 3, 9, 0).getTime()), '12-02 10:50 / 11:20 / 13:30');
+});
+
+test('reminder log: different problems stay apart; an answered cause that comes back starts a new row; old entries without causeId still group', () => {
+  const at = (m) => new Date(Date.UTC(2026, 11, 3, 2, m)).toISOString();
+  const log = sbReminderGroups({
+    reminderLog: [
+      { at: at(1), sessionId: 's1', kind: 'gap', causeId: 'cA', summary: '改了 a.js，之后没有跑验证', attempt: 1, response: 'ok', responseCode: 'check-pass' },
+      { at: at(2), sessionId: 's1', kind: 'gap', causeId: 'cB', summary: '改了 b.js，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'delivered' },
+      { at: at(3), sessionId: 's2', kind: 'gap', causeId: 'cC', summary: '改了 a.js，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'queued' },
+      { at: at(4), sessionId: 's1', kind: 'stale', causeId: 'cD', summary: '改了 a.js，还在用改动前 npm test 的通过结果', attempt: 1, response: 'pending', delivery: 'delivered' },
+      { at: at(5), sessionId: 's1', kind: 'gap', causeId: 'cA', summary: '改了 a.js，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'delivered' },
+      // written before causeId existed in the log: session + kind + summary
+      { at: at(6), sessionId: 's3', kind: 'loop', summary: 'npm test 换了参数仍失败 3 次', attempt: 1, response: 'pending', delivery: 'delivered' },
+      { at: at(7), sessionId: 's3', kind: 'loop', summary: 'npm test 换了参数仍失败 3 次', attempt: 2, response: 'none', responseCode: 'none' },
+    ],
+  });
+  assert.equal(log.groups.length, 6);
+  assert.deepEqual(log.groups.map((g) => g.entries.length), [2, 1, 1, 1, 1, 1], 'newest first');
+  assert.deepEqual(log.groups.map((g) => g.status), ['handled', 'waiting', 'waiting', 'waiting', 'waiting', 'handled']);
+  assert.deepEqual(log.groups.map((g) => g.subject), ['npm test', 'a.js', 'a.js', 'a.js', 'b.js', 'a.js']);
+  assert.equal(log.waiting, 4);
+  assert.equal(log.forYou, 0);
+  assert.equal(zh(`remind.status.${log.groups[0].status}`), '已处理');
+  assert.equal(zh(`remind.status.${log.groups[1].status}`), '已提醒，等回应');
+});
+
+test('reminder subject: read back from the summary in either language; falls back to the summary', () => {
+  assert.equal(sbReminderSubject({ kind: 'conflict', summary: '和「整理文档」同时改了 src/a.js' }), 'src/a.js');
+  assert.equal(sbReminderSubject({ kind: 'gap', summary: 'Changed a.js, b.js, no check afterwards' }), 'a.js, b.js');
+  assert.equal(sbReminderSubject({ kind: 'regress', summary: 'npm test passed in "Other", fails here' }), 'npm test');
+  assert.equal(sbReminderSubject({ kind: 'recon', summary: '验证通过，提醒勾选 PROGRESS.md' }), 'PROGRESS.md');
+  assert.equal(sbReminderSubject({ kind: 'relay', summary: '上下文快到折叠线，提醒写交接' }), '');
+  assert.equal(sbReminderSubject({ kind: 'gap', summary: '改了 一个很长的名字…' }), '改了 一个很长的名字…');
 });
 
 test('all view: three groups, idle excluded', () => {

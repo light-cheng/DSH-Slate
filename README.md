@@ -19,7 +19,7 @@ Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh
 
 - **No problem, 0 tokens.** Slate makes no model calls of its own. It registers no tools, adds nothing to the system prompt and puts nothing in the conversation. With nothing to report, what DSH sends to the model is exactly the same with or without Slate.
 - **A problem, one short reminder.** Slate appends one note to the end of that session, at most about 120 tokens. Its first line is always `[Slate auto-reminder, not from the user]`. It states what Slate saw (which command, when, which file, which session) and makes one suggestion. Earlier messages are left as they were, so the prompt cache still holds.
-- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and passes it to you: the session moves to **Needs you** on the board with `↑`.
+- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and hands it to you: the session shows under **Needs you** on the board with `↑`.
 - **Slate never acts on its own.** It does not edit files, run tools, approve anything, roll back or tick the checklist. Buttons you click (Fix in new session, New session from the checklist, Resume, Start a new session to take over) run in the session they target and use that session's tokens.
 
 ## Reminder levels
@@ -70,7 +70,7 @@ Any one of these works. The board keeps showing session status and checks either
 2. **Project card:** project name, branch and session count, then the progress checklist (below). A line of project background will follow once DSH-Mem0 offers its project-background interface (not in Mem0 0.5.0 yet).
 3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or an unanswered reminder marked `↑`). Click a chip to open that session's full row and act on it right there (Inbox, below).
 4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Same file as another session → Sent to "Fix login"`.
-5. **Slate reminders (N):** the reminder log, with `{u} unanswered · {e} escalated` beside the title.
+5. **Slate reminders (N):** the reminder log, one row per problem, with `{e} for you · {u} waiting for a response` beside the title.
 6. **Recently done N:** one line of titles; click to show the rows.
 
 **All** groups every project's sessions into **Needs attention**, **Running** and **Recently done**, each row prefixed with its project name.
@@ -99,9 +99,9 @@ When there is no usable checklist, the card shows one faint line instead, once p
 
 ### Slate reminders log
 
-![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
+![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one handed to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
 
-Each entry shows the time, the kind and what happened next: `Rerun, passed ✓`, `Checked, passed ✓`, `Fixed, passed ✓`, `Stopped`, `Hand-off written ✓`, `Ticked ✓`, `No longer applies`, `No response`, or `No response (2×) → passed to you`. The second line is the session title and the fact Slate saw. Click an entry to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
+One row per problem: reminders about the same thing in the same session share a row. Line 1 is the kind and what it is about (a file, a command); line 2 is where it stands: `Reminded, waiting for a response`, `Handled` (answered, or no longer true) or `Reminded 2×, no response → handed to you`; line 3 is the session and the time of each reminder. **Details** lists every reminder with what Slate saw and what happened. Click a row to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
 
 ### Inbox: approve and answer in place
 

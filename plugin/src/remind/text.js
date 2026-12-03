@@ -93,7 +93,7 @@ export const RESPONSE_TEXTS = Object.freeze({
     ticked: '已勾选 ✓',
     lapsed: '已失效',
     none: '未回应',
-    escalated: '提醒未回应（{n} 次）→ 已升级给你',
+    escalated: '提醒 {n} 次没回应 → 转给你了',
   }),
   en: Object.freeze({
     'rerun-pass': 'Rerun, passed ✓',
@@ -106,7 +106,7 @@ export const RESPONSE_TEXTS = Object.freeze({
     ticked: 'Ticked ✓',
     lapsed: 'No longer applies',
     none: 'No response',
-    escalated: 'No response ({n}×) → passed to you',
+    escalated: 'Reminded {n}×, no response → handed to you',
   }),
 });
 
