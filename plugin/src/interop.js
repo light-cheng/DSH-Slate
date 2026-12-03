@@ -11,30 +11,51 @@
  *   background, no milestone.
  *
  * Every service is looked up at use time (`ctx.get?.(name)`), every call is wrapped in
- * try/catch, and a wrong `version` or shape counts as "not installed" (§3.1, §3.4).
+ * try/catch, and a wrong `version` or shape counts as "not installed" for the board (§3.1,
+ * §3.4); the settings card tells the reasons apart (`src/family.js`).
  */
 
 import { redactLine } from './redact.js';
+import { checkContract, familyFromChecks, siblingInstalled } from './family.js';
+
+export { siblingInstalled };
 
 /** Accepted `strataBudget` versions (§3.1 rule 5): v2 only adds `lines()`. */
 export const STRATA_BUDGET_VERSIONS = Object.freeze([1, 2]);
 export const MEM0_CONTEXT_VERSION = 1;
 export const RATIO_SHOW_MIN = 0.65;
 
-function service(ctx, name) {
-  try {
-    const svc = ctx?.get?.(name);
-    return svc && (typeof svc === 'object' || typeof svc === 'function') ? svc : null;
-  } catch {
-    return null;
-  }
+/**
+ * Slate's contract table (family spec §1.3 ① ②). `checkContract` tells why a contract does not
+ * hold: missing or older than accepted → old, newer than accepted → new, `available()` false →
+ * off, `ctx.get` / `available()` throwing → error.
+ */
+export const STRATA_CONTRACT = Object.freeze({
+  service: 'strataBudget',
+  versions: STRATA_BUDGET_VERSIONS,
+  shapeOk: (svc) => typeof svc.pressure === 'function',
+});
+export const MEM0_CONTRACT = Object.freeze({
+  service: 'mem0Context',
+  versions: Object.freeze([MEM0_CONTEXT_VERSION]),
+  shapeOk: (svc) => typeof svc.available === 'function',
+  available: (svc) => svc.available(),
+});
+
+/** `strataBudget` with its reason: `{ ok: true, version, svc }` or `{ ok: false, why }`. */
+export function strataBudgetCheck(ctx) {
+  return checkContract(ctx, STRATA_CONTRACT);
+}
+
+/** `mem0Context` with its reason: `{ ok: true, version, svc }` or `{ ok: false, why }`. */
+export function mem0ContextCheck(ctx) {
+  return checkContract(ctx, MEM0_CONTRACT);
 }
 
 /** The Strata budget service when it is present and speaks version 1 or 2, else null. */
 export function strataBudget(ctx) {
-  const svc = service(ctx, 'strataBudget');
-  if (!svc || !STRATA_BUDGET_VERSIONS.includes(svc.version) || typeof svc.pressure !== 'function') return null;
-  return svc;
+  const r = strataBudgetCheck(ctx);
+  return r.ok ? r.svc : null;
 }
 
 /**
@@ -142,67 +163,33 @@ export function normalizeFoldLanded(payload, now = Date.now()) {
 
 /** Whether a Mem0 `mem0Context` v1 service is present and reports itself available. */
 export function mem0ContextAvailable(ctx) {
-  const svc = service(ctx, 'mem0Context');
-  if (!svc || svc.version !== MEM0_CONTEXT_VERSION || typeof svc.available !== 'function') return false;
-  try {
-    return svc.available() === true;
-  } catch {
-    return false;
-  }
+  return mem0ContextCheck(ctx).ok;
 }
 
 /** Package names of the siblings in the profile (`cordis.yml` entry `name`). */
 export const SIBLING_PACKAGES = Object.freeze({ strata: 'dsh-strata', mem0: 'dsh-mem0' });
 
 /**
- * Whether a sibling plugin is installed and on in this profile, from the Host's `loader`
- * service (its entries carry the package name and the disabled flag). Matches `dsh-mem0`
- * as well as a scoped `@scope/dsh-mem0`. A disabled entry, a missing loader or a throwing
- * one all count as not installed.
- * @param {object} ctx
- * @param {string} pkg
- */
-export function siblingInstalled(ctx, pkg) {
-  const loader = service(ctx, 'loader');
-  if (!loader || typeof loader.entries !== 'function') return false;
-  try {
-    for (const entry of loader.entries()) {
-      const name = entry?.options?.name;
-      if (typeof name !== 'string' || (name !== pkg && !name.endsWith(`/${pkg}`))) continue;
-      if (entry.disabled !== true) return true;
-    }
-  } catch {
-    // Not readable: not installed.
-  }
-  return false;
-}
-
-/**
- * One family row for the settings page (§4.9.2 "Works with", user 2026-12-01):
- * `'linked'` when the contract service is there, `'installed'` when the loader has the
- * package (on) but there is no contract (Mem0 0.5.0 has no `mem0Context` v1), else `'absent'`.
- */
-function familyState(linked, installed) {
-  if (linked) return 'linked';
-  return installed ? 'installed' : 'absent';
-}
-
-/**
  * Snapshot capability flags for the sibling plugins (Phase 1: milestone is always false).
- * `family` drives the read-only "Works with" card; `strata` / `mem0Context` drive the board.
+ * `family` drives the read-only "Works with" card (family spec §1, `src/family.js`): each
+ * sibling is `{ state, detail }`. linked carries the contract version (`v1` / `v2`), installed
+ * the reason (`old` / `new` / `off` / `error`), absent no detail. A sibling turned off in DSH
+ * counts as absent (user 2026-12-01). `strata` / `mem0Context` drive the board. Each contract
+ * is checked once per call.
  * @param {object} ctx
  */
 export function interopCapabilities(ctx) {
-  const strata = Boolean(strataBudget(ctx));
-  const mem0Context = mem0ContextAvailable(ctx);
+  const strataCheck = strataBudgetCheck(ctx);
+  const mem0Check = mem0ContextCheck(ctx);
+  const strata = strataCheck.ok;
   return {
     strata,
-    strataLines: Boolean(strataLines(ctx)),
-    mem0Context,
+    strataLines: strata && strataCheck.svc.version === 2 && typeof strataCheck.svc.lines === 'function',
+    mem0Context: mem0Check.ok,
     mem0Milestone: false,
     family: {
-      strata: familyState(strata, siblingInstalled(ctx, SIBLING_PACKAGES.strata)),
-      mem0: familyState(mem0Context, siblingInstalled(ctx, SIBLING_PACKAGES.mem0)),
+      strata: familyFromChecks(ctx, SIBLING_PACKAGES.strata, [strataCheck]),
+      mem0: familyFromChecks(ctx, SIBLING_PACKAGES.mem0, [mem0Check]),
     },
   };
 }

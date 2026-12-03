@@ -309,7 +309,7 @@ async function main() {
       note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
       // Works with (user 2026-12-01): status only, read from the real Host loader.
-      assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: 'absent', mem0: 'installed' }, 'Host loader: stand-in dsh-mem0 found, no Strata');
+      assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: { state: 'absent' }, mem0: { state: 'installed', detail: 'old' } }, 'Host loader: stand-in dsh-mem0 found, no Strata');
       assert.deepEqual(await familyRows(sp), [
         ['strata', 'absent', 'DSH-Strata', "Not installed · install it to show each session's context usage"],
         ['mem0', 'installed', 'DSH-Mem0', 'Installed · the project background appears once Mem0 is updated'],
@@ -473,24 +473,43 @@ async function main() {
     }
     // ================================================================ Works with: the four family cases
     {
-      const zhStrata = { absent: '未安装 · 安装后显示每个会话的上下文用量', installed: '已安装 · 上下文用量等 Strata 更新后自动显示', linked: '已联动 · 看板显示每个会话的上下文用量' };
-      const zhMem0 = { absent: '未安装 · 安装后显示项目背景', installed: '已安装 · 项目背景等 Mem0 更新后自动显示', linked: '已联动 · 看板显示项目背景' };
-      const enStrata = { absent: "Not installed · install it to show each session's context usage", installed: 'Installed · context usage appears once Strata is updated', linked: "Linked · the board shows each session's context usage" };
-      const enMem0 = { absent: 'Not installed · install it to show the project background', installed: 'Installed · the project background appears once Mem0 is updated', linked: 'Linked · the board shows the project background' };
+      // Keyed by `${state}.${detail}`; a bare state string reads as its base sentence.
+      const zhStrata = {
+        absent: '未安装 · 安装后显示每个会话的上下文用量', 'installed.old': '已安装 · 上下文用量等 Strata 更新后自动显示', 'linked.v1': '已联动 · 看板显示每个会话的上下文用量',
+        'linked.v2': '已联动 · 看板显示每个会话的上下文用量，快到折叠线时提醒写交接', 'installed.new': '已安装 · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示', 'installed.error': '已安装 · 暂时读不到 Strata，下次刷新再试',
+      };
+      const zhMem0 = {
+        absent: '未安装 · 安装后显示项目背景', 'installed.old': '已安装 · 项目背景等 Mem0 更新后自动显示', 'linked.v1': '已联动 · 看板显示项目背景',
+        'installed.off': '已安装 · Mem0 关着或不是按项目分区的本地存储，不显示项目背景', 'installed.new': '已安装 · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示', 'installed.error': '已安装 · 暂时读不到 Mem0，下次刷新再试',
+      };
+      const enStrata = {
+        absent: "Not installed · install it to show each session's context usage", 'installed.old': 'Installed · context usage appears once Strata is updated', 'linked.v1': "Linked · the board shows each session's context usage",
+        'linked.v2': "Linked · the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold", 'installed.new': "Installed · this Slate can't read the newer Strata; update Slate to show context usage", 'installed.error': 'Installed · Strata could not be read; it is checked again on the next refresh',
+      };
+      const enMem0 = {
+        absent: 'Not installed · install it to show the project background', 'installed.old': 'Installed · the project background appears once Mem0 is updated', 'linked.v1': 'Linked · the board shows the project background',
+        'installed.off': 'Installed · Mem0 is off or not on per-project local storage, so no project background', 'installed.new': "Installed · this Slate can't read the newer Mem0; update Slate to show the project background", 'installed.error': 'Installed · Mem0 could not be read; it is checked again on the next refresh',
+      };
+      const BASE = { absent: 'absent', installed: 'installed.old', linked: 'linked.v1' };
+      const textKey = (f) => (typeof f === 'string' ? BASE[f] : f.state === 'absent' ? 'absent' : `${f.state}.${f.detail}`);
+      const stateOf = (f) => (typeof f === 'string' ? f : f.state);
       const rowsFor = (locale, fam) => [
-        ['strata', fam.strata, 'DSH-Strata', (locale === 'zh' ? zhStrata : enStrata)[fam.strata]],
-        ['mem0', fam.mem0, 'DSH-Mem0', (locale === 'zh' ? zhMem0 : enMem0)[fam.mem0]],
+        ['strata', stateOf(fam.strata), 'DSH-Strata', (locale === 'zh' ? zhStrata : enStrata)[textKey(fam.strata)]],
+        ['mem0', stateOf(fam.mem0), 'DSH-Mem0', (locale === 'zh' ? zhMem0 : enMem0)[textKey(fam.mem0)]],
       ];
       const dir = process.env.INTEROP_SHOTS_DIR || '';
       if (dir) await mkdir(dir, { recursive: true });
       for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'light'], ['zh', 'dark'], ['en', 'dark']]) {
         const page = await newPage({ colorScheme, locale, fakeSse: true, height: 2400, deviceScaleFactor: 2 });
         const sp = await openSettings(page);
-        for (const [name, caps] of Object.entries(FAMILY_CASES)) {
+        for (const [name, { mayWrap, ...caps }] of Object.entries(FAMILY_CASES)) {
           await page.evaluate((snap) => window.__slateEmit(snap), snapshotWith((snap) => ({ ...snap, capabilities: { ...snap.capabilities, ...caps } })));
           const want = rowsFor(locale, caps.family);
-          await page.waitForFunction((st) => [...document.querySelectorAll('[data-slate-family]')].map((el) => el.dataset.state).join() === st, want.map((r) => r[1]).join());
+          await page.waitForFunction((txt) => [...document.querySelectorAll('[data-slate-family] .slate-family-status')].map((el) => el.innerText).join('\n') === txt, want.map((r) => r[3]).join('\n'));
           assert.deepEqual(await familyRows(sp), want, `${locale} ${name}`);
+          // Family spec §3: 已联动 label-primary 600; 已安装 / 未安装 label-secondary 500.
+          const weights = await sp.locator('.slate-family-state').evaluateAll((els) => els.map((el) => getComputedStyle(el).fontWeight));
+          assert.deepEqual(weights, want.map((r) => (r[1] === 'linked' ? '600' : '500')), `${locale} ${name}: state word weights`);
           assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, `${name}: no switches`);
           const card = await sp.locator('[data-slate-interop]').evaluate((el) => {
             const rows = [...el.querySelectorAll('[data-slate-family]')].map((r) => r.getBoundingClientRect());
@@ -498,13 +517,13 @@ async function main() {
             const status = [...el.querySelectorAll('.slate-family-status')].map((n) => n.getBoundingClientRect().left);
             return { rows: rows.length, oneLine: rows.every((r) => r.height < 24), aligned: Math.abs(status[0] - status[1]) < 0.5, gap: status[0] - names[0].right };
           });
-          assert.deepEqual([card.rows, card.oneLine, card.aligned], [2, true, true], `${locale} ${name}: two one-line rows, statuses aligned`);
+          assert.deepEqual([card.rows, mayWrap || card.oneLine, card.aligned], [2, true, true], `${locale} ${name}: two one-line rows, statuses aligned`);
           assert.ok(card.gap >= 8, `${locale} ${name}: name and status apart (${card.gap}px)`);
           if (dir) await shootSettings(page, sp, join(dir, `after-${name}-${locale}-${colorScheme}.png`), '[data-slate-interop]');
         }
         await page.context().close();
       }
-      note('Works with: five family cases (none / Strata installed / Strata linked / Mem0 installed without mem0Context / both linked), zh + en, light + dark; one line each, statuses aligned, no switches', dir || '(no screenshots)');
+      note('Works with: nine family cases (none / Strata installed / Strata linked / Mem0 installed without mem0Context / both linked / Strata v2 + Mem0 off / both newer / both unreadable / older string snapshot), zh + en, light + dark; statuses aligned, linked 600 / others 500, no switches', dir || '(no screenshots)');
     }
 
     for (const colorScheme of ['light', 'dark']) {
@@ -1229,12 +1248,27 @@ async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
  * "Works with" cases (user 2026-12-01): board flags plus `capabilities.family`. Each sibling
  * appears as not installed, installed (no contract) and linked; plus neither and both linked.
  */
+const FAM = {
+  absent: { state: 'absent' },
+  v1: { state: 'linked', detail: 'v1' },
+  v2: { state: 'linked', detail: 'v2' },
+  old: { state: 'installed', detail: 'old' },
+  new: { state: 'installed', detail: 'new' },
+  off: { state: 'installed', detail: 'off' },
+  error: { state: 'installed', detail: 'error' },
+};
 const FAMILY_CASES = {
-  none: { strata: false, strataLines: false, mem0Context: false, family: { strata: 'absent', mem0: 'absent' } },
-  strataInstalled: { strata: false, strataLines: false, mem0Context: false, family: { strata: 'installed', mem0: 'absent' } },
-  strataOnly: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'absent' } },
-  mem0NoContext: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'installed' } },
-  both: { strata: true, strataLines: false, mem0Context: true, family: { strata: 'linked', mem0: 'linked' } },
+  none: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.absent, mem0: FAM.absent } },
+  strataInstalled: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.old, mem0: FAM.absent } },
+  strataOnly: { strata: true, strataLines: false, mem0Context: false, family: { strata: FAM.v1, mem0: FAM.absent } },
+  mem0NoContext: { strata: true, strataLines: false, mem0Context: false, family: { strata: FAM.v1, mem0: FAM.old } },
+  both: { strata: true, strataLines: false, mem0Context: true, family: { strata: FAM.v1, mem0: FAM.v1 } },
+  // Family spec §2.2 (2026-12-03): sentences picked by detail. Longer sentences may wrap.
+  strataV2Mem0Off: { strata: true, strataLines: true, mem0Context: false, family: { strata: FAM.v2, mem0: FAM.off }, mayWrap: true },
+  bothNew: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.new, mem0: FAM.new }, mayWrap: true },
+  bothError: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.error, mem0: FAM.error }, mayWrap: true },
+  // An older Host's bare state strings still read.
+  legacyStrings: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'installed' } },
 };
 
 /** `[key, state, name, status text]` per family row on the settings page. */

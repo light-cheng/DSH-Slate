@@ -769,7 +769,7 @@ ${DSH_HOME}/storages/dsh-slate/
 
 1. 全部依赖都是可选的：服务每次使用时用 `ctx.get?.(name)` 取（对方可能后加载），事件用 `ctx.on(name, …)`。不放进 `inject`。
 2. 只读、同步、不做 I/O、不抛错。凡是放在渲染或对账路径上的调用，都按这个标准要求对方；Slate 自己调用时仍包一层 `try/catch`。
-3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片：它只显示家族状态（§4.9.2），Strata、Mem0 各一行「未安装 / 已安装 / 已联动」加一句用途，没有开关；检测到就自动联动，没装也不影响单独使用。是否安装看宿主 `loader` 服务的插件条目（包名 `dsh-strata` / `dsh-mem0`，含 `@scope/` 前缀；在 DSH 里停用的算没装，读不到 `loader` 也算没装），是否已联动看契约服务（`strataBudget` v1/v2、`mem0Context` v1）。所以 Mem0 装了但没有 `mem0Context` v1（Mem0 0.5.0）时写「已安装 · 项目背景等 Mem0 更新后自动显示」，不会被读成没装；任何情况下都不写「未检测到」（**已确认（用户 2026-12-01）**）。
+3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片：它只显示家族状态（§4.9.2），Strata、Mem0 各一行「未安装 / 已安装 / 已联动」加一句用途，没有开关；检测到就自动联动，没装也不影响单独使用。是否安装看宿主 `loader` 服务的插件条目（包名 `dsh-strata` / `dsh-mem0`，含 `@scope/` 前缀；在 DSH 里停用的算没装，读不到 `loader` 也算没装），是否已联动看契约服务（`strataBudget` v1/v2、`mem0Context` v1）。所以 Mem0 装了但没有 `mem0Context` v1（Mem0 0.5.0）时写「已安装 · 项目背景等 Mem0 更新后自动显示」，不会被读成没装；任何情况下都不写「未检测到」（**已确认（用户 2026-12-01）**）。卡片另带一个内部细分 `detail`，只用来挑后半句，不另起状态词（三边联动规格 §1，**已确认（用户 2026-12-03）**）：已联动带契约版本 `v1` / `v2`；已安装带原因 `old`（没有契约服务或版本低于认的范围）、`new`（版本高于认的范围，要更新的是 Slate）、`off`（`mem0Context.available()` 不为真）、`error`（`ctx.get` 或 `available()` 抛错）；未安装没有 `detail`。判定写在 `plugin/src/family.js`，Strata、Mem0 整份拷贝，改动三边同步。看板仍按第 5 条：`new` 也不读。
 4. 不转述对方的业务数字（Strata 的「已省」、Mem0 的召回数等）。
 5. 版本守卫：服务对象的 `version` 不在约定范围内时，按「不存在」处理。`strataBudget` 的约定范围是 `version ∈ {1, 2}`（v2 只增不改，§3.2.1）；`mem0Context` 为 `version === 1`。
 6. 宿主自带的服务（`typertGateway`、`workspaceRegistry`、`workspaceChanges` 等）同样可能晚于插件 `apply` 就绪（§2.3），一律在使用时再取。
@@ -1292,8 +1292,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 底部栏 | 开关 | 在底部栏显示 / Show in status bar | `dockEnabled` | bool | `true` |
 | 底部栏 | 开关 | 底部栏显示详情 / Show details in the status bar | `dockDetails` | bool | `false` |
 | 底部栏 | 说明（`dockDetails` 开关下方，与 Strata、Mem0 逐字相同） | zh：打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。<br>en（同 Strata）：On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately. | — | — | — |
-| 联动 | 只读状态行（DSH-Strata，没有开关，**已确认（用户 2026-12-01）**） | 状态取自快照 `capabilities.family.strata`，格式「状态 · 用途」：<br>未安装 · 安装后显示每个会话的上下文用量 / Not installed · install it to show each session's context usage<br>已安装 · 上下文用量等 Strata 更新后自动显示 / Installed · context usage appears once Strata is updated<br>已联动 · 看板显示每个会话的上下文用量 / Linked · the board shows each session's context usage | — | — | — |
-| 联动 | 只读状态行（DSH-Mem0，没有开关，**已确认（用户 2026-12-01）**） | 状态取自 `capabilities.family.mem0`：<br>未安装 · 安装后显示项目背景 / Not installed · install it to show the project background<br>已安装 · 项目背景等 Mem0 更新后自动显示 / Installed · the project background appears once Mem0 is updated<br>已联动 · 看板显示项目背景 / Linked · the board shows the project background | — | — | — |
+| 联动 | 只读状态行（DSH-Strata，没有开关，**已确认（用户 2026-12-01）**） | 状态取自快照 `capabilities.family.strata`，格式「状态 · 用途」：<br>未安装 · 安装后显示每个会话的上下文用量 / Not installed · install it to show each session's context usage<br>已安装 · 上下文用量等 Strata 更新后自动显示 / Installed · context usage appears once Strata is updated<br>已联动 · 看板显示每个会话的上下文用量 / Linked · the board shows each session's context usage<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已联动 v2 · 看板显示每个会话的上下文用量，快到折叠线时提醒写交接 / Linked · the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold<br>已安装 new · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Strata; update Slate to show context usage<br>已安装 error · 暂时读不到 Strata，下次刷新再试 / Installed · Strata could not be read; it is checked again on the next refresh | — | — | — |
+| 联动 | 只读状态行（DSH-Mem0，没有开关，**已确认（用户 2026-12-01）**） | 状态取自 `capabilities.family.mem0`：<br>未安装 · 安装后显示项目背景 / Not installed · install it to show the project background<br>已安装 · 项目背景等 Mem0 更新后自动显示 / Installed · the project background appears once Mem0 is updated<br>已联动 · 看板显示项目背景 / Linked · the board shows the project background<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已安装 off · Mem0 关着或不是按项目分区的本地存储，不显示项目背景 / Installed · Mem0 is off or not on per-project local storage, so no project background<br>已安装 new · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Mem0; update Slate to show the project background<br>已安装 error · 暂时读不到 Mem0，下次刷新再试 / Installed · Mem0 could not be read; it is checked again on the next refresh<br>「存入记忆」接上（Phase 2）后再加已联动的第二句，现在不加 | — | — | — |
 | （不上界面） | — | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
 
 「联动」卡片只展示家族状态，检测到就自动联动，没装不影响单独使用（**已确认（用户 2026-12-01）**）：
@@ -1305,6 +1305,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 ```
 
 `family` 每项只有三种取值（**已确认（用户 2026-12-01）**）：`absent`（未安装：`loader` 里没有这个包、在 DSH 里停用了，或读不到 `loader`）、`installed`（已安装：`loader` 里有且没停用，但还没有契约服务，比如 Mem0 0.5.0 没有 `mem0Context` v1）、`linked`（已联动：契约服务在，`strataBudget` v1/v2 或 `mem0Context` v1）。看板只看是否已联动：`capabilities.strata` 为真就显示上下文用量，`mem0Context` 为真就显示项目背景。原来的 `showContextLevel`、`showProjectBackground` 两个设置项已删除（**已确认（用户 2026-12-01）**）。`mem0Milestone`（存入记忆）本阶段恒为 `false`，不加行；以后接上时扩展 DSH-Mem0 那一行的用途说明，不加开关。
+
+快照里每项是 `{ state, detail }`（三边联动规格 §1、§5，**已确认（用户 2026-12-03）**）：`state` 是上面三种取值；`detail` 在 `linked` 时是契约版本 `v1` / `v2`，在 `installed` 时是 `old` / `new` / `off` / `error`（含义见 §3.1 第 3 条），`absent` 没有。界面上状态词不变，只按 `state` + `detail` 换后半句；表里没列的组合用该状态的基本句（已联动 v1、已安装 old、未安装）。设置页也认旧宿主发来的纯字符串（`'linked'` 等），按基本句显示。Strata v1 时不加「更新后还能提醒写交接」之类的尾巴；Slate 这次不加「复制诊断」，`detail` 先算好留着。状态词靠字重区分：「已联动」`label-primary` 600，「已安装」「未安装」`label-secondary` 500，不用颜色。
 
 卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动。「旧版记录」卡片已去掉（§2.9.4，**已确认（用户 2026-11-30）**）。「刷新」卡说明里的 `Token` 和积极档叫醒提示是全插件界面仅有的两处提及（X4 白名单键 `settings.refreshHint`、`settings.wake.warn`；后者是用户 2026-12-03 给的原文）。
 
@@ -1509,7 +1511,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
                             "loopThreshold": 3, "maxRepeats": 2 },
                 "otherSessionAction": "send", "awaySummary": true },
   "capabilities": { "strata": true, "strataLines": false, "mem0Context": false, "mem0Milestone": false,
-                    "family": { "strata": "linked", "mem0": "installed" },   // 设置页「联动」卡片（§4.9.2）
+                    "family": { "strata": { "state": "linked", "detail": "v1" },
+                                "mem0": { "state": "installed", "detail": "old" } },   // 设置页「联动」卡片（§4.9.2）
                     "coldHistory": true, "dispatch": true, "remind": true },
   "projects": [{ "projectId": "p…", "name": "dsh-slate", "kind": "git", "branch": "main", "sessionCount": 11,
                  "background": null,

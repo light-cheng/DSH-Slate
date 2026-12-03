@@ -1,7 +1,7 @@
 // SPEC §3 / §6.3.1: strataBudget, fold-landed and mem0Context degrade silently.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, ratioLinesOf, readRelay, relayLineOf, RELAY_LEAD, samplePressure, siblingInstalled, strataBudget } from '../src/interop.js';
+import { interopCapabilities, mem0ContextAvailable, normalizeFoldLanded, ratioLinesOf, readRelay, relayLineOf, RELAY_LEAD, samplePressure, siblingInstalled, strataBudget, strataBudgetCheck, mem0ContextCheck, strataLines } from '../src/interop.js';
 import { createSessionIndex, createTracker } from '../src/tracker.js';
 
 const ctxWith = (services) => ({ get: (n) => services[n] });
@@ -126,20 +126,72 @@ test('siblingInstalled: loader entries by package name; scoped names; disabled, 
   assert.equal(siblingInstalled(ctxWith({ loader: { entries() { throw new Error('boom'); } } }), 'dsh-mem0'), false);
 });
 
-test('capabilities.family: three states per sibling (user 2026-12-01)', () => {
+test('capabilities.family: three states per sibling (user 2026-12-01), each { state, detail } (family spec §1)', () => {
   const fam = (services) => interopCapabilities(ctxWith(services)).family;
   const slate = entry('@lightcheng/dsh-slate');
   const strataPkg = entry('@lightcheng/dsh-strata');
   const mem0Pkg = entry('dsh-mem0');
+  const ABSENT = { state: 'absent' };
+  const linked = (v) => ({ state: 'linked', detail: v });
+  const installed = (why) => ({ state: 'installed', detail: why });
   // Neither / both, and each sibling in each state.
-  assert.deepEqual(fam({ loader: loaderOf([slate]) }), { strata: 'absent', mem0: 'absent' }, 'neither installed');
-  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg, mem0Pkg]), strataBudget: strataV1, mem0Context: mem0V1 }), { strata: 'linked', mem0: 'linked' }, 'both linked');
-  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg]) }), { strata: 'installed', mem0: 'absent' }, 'Strata installed, no strataBudget');
-  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg]), strataBudget: strataV1 }), { strata: 'linked', mem0: 'absent' }, 'Strata linked');
-  assert.deepEqual(fam({ loader: loaderOf([slate, mem0Pkg]) }), { strata: 'absent', mem0: 'installed' }, 'Mem0 0.5.0: installed, no mem0Context');
-  assert.deepEqual(fam({ loader: loaderOf([slate, mem0Pkg]), mem0Context: mem0V1 }), { strata: 'absent', mem0: 'linked' }, 'Mem0 linked');
-  assert.deepEqual(fam({ loader: loaderOf([slate, entry('dsh-mem0', true), entry('@lightcheng/dsh-strata', true)]) }), { strata: 'absent', mem0: 'absent' }, 'turned off in DSH = not installed');
+  assert.deepEqual(fam({ loader: loaderOf([slate]) }), { strata: ABSENT, mem0: ABSENT }, 'neither installed');
+  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg, mem0Pkg]), strataBudget: strataV1, mem0Context: mem0V1 }), { strata: linked('v1'), mem0: linked('v1') }, 'both linked');
+  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg]) }), { strata: installed('old'), mem0: ABSENT }, 'Strata installed, no strataBudget');
+  assert.deepEqual(fam({ loader: loaderOf([slate, strataPkg]), strataBudget: strataV1 }), { strata: linked('v1'), mem0: ABSENT }, 'Strata linked v1');
+  assert.deepEqual(fam({ loader: loaderOf([slate, mem0Pkg]) }), { strata: ABSENT, mem0: installed('old') }, 'Mem0 0.5.0: installed, no mem0Context');
+  assert.deepEqual(fam({ loader: loaderOf([slate, mem0Pkg]), mem0Context: mem0V1 }), { strata: ABSENT, mem0: linked('v1') }, 'Mem0 linked');
+  assert.deepEqual(fam({ loader: loaderOf([slate, entry('dsh-mem0', true), entry('@lightcheng/dsh-strata', true)]) }), { strata: ABSENT, mem0: ABSENT }, 'turned off in DSH = not installed');
   const caps = interopCapabilities(ctxWith({ loader: loaderOf([mem0Pkg]) }));
   assert.equal(caps.mem0Context, false, 'board flags are unchanged by the family states');
   assert.equal(caps.mem0Milestone, false);
+});
+
+test('capabilities.family details: v2, old, new, off, error; linked without a loader; board flags unchanged', () => {
+  const both = loaderOf([entry('@lightcheng/dsh-strata'), entry('dsh-mem0')]);
+  const caps = (services) => interopCapabilities(ctxWith({ loader: both, ...services }));
+  const strataV2 = { version: 2, pressure: () => ({ ratio: 0.4 }), lines: () => LINES };
+  // linked v2
+  let c = caps({ strataBudget: strataV2 });
+  assert.deepEqual(c.family.strata, { state: 'linked', detail: 'v2' });
+  assert.equal(c.strata, true);
+  assert.equal(c.strataLines, true);
+  // old: an older version or a bad shape
+  assert.deepEqual(caps({ strataBudget: { version: 0, pressure: () => ({}) } }).family.strata, { state: 'installed', detail: 'old' });
+  assert.deepEqual(caps({ strataBudget: { version: 1 } }).family.strata, { state: 'installed', detail: 'old' }, 'no pressure() → old');
+  assert.deepEqual(caps({ mem0Context: { version: 0, available: () => true } }).family.mem0, { state: 'installed', detail: 'old' });
+  // new: newer than this Slate accepts (used to read as missing)
+  c = caps({ strataBudget: { version: 3, pressure: () => ({}) }, mem0Context: { version: 2, available: () => true } });
+  assert.deepEqual(c.family, { strata: { state: 'installed', detail: 'new' }, mem0: { state: 'installed', detail: 'new' } });
+  assert.equal(c.strata, false, 'v3 still does not drive the board');
+  assert.equal(c.mem0Context, false);
+  // off: mem0Context present but not available
+  c = caps({ mem0Context: { version: 1, available: () => false } });
+  assert.deepEqual(c.family.mem0, { state: 'installed', detail: 'off' });
+  assert.deepEqual(caps({ mem0Context: { version: 1, available: () => 'yes' } }).family.mem0, { state: 'installed', detail: 'off' }, 'only === true counts');
+  // error: available() throws, or ctx.get throws for that service
+  assert.deepEqual(caps({ mem0Context: { version: 1, available() { throw new Error('x'); } } }).family.mem0, { state: 'installed', detail: 'error' });
+  const throwing = { get: (n) => { if (n === 'loader') return both; throw new Error('boom'); } };
+  assert.deepEqual(interopCapabilities(throwing).family, { strata: { state: 'installed', detail: 'error' }, mem0: { state: 'installed', detail: 'error' } });
+  // ctx.get throwing for everything, loader included: nothing can be confirmed → absent
+  assert.deepEqual(interopCapabilities({ get() { throw new Error('boom'); } }).family, { strata: { state: 'absent' }, mem0: { state: 'absent' } });
+  // a reason never outlives a missing / turned-off package
+  assert.deepEqual(interopCapabilities(ctxWith({ loader: loaderOf([entry('dsh-mem0', true)]), mem0Context: { version: 1, available: () => false } })).family.mem0, { state: 'absent' }, 'turned off in DSH = not installed');
+  // contract first: linked even when the loader cannot be read
+  assert.deepEqual(interopCapabilities(ctxWith({ strataBudget: strataV2, mem0Context: mem0V1 })).family, { strata: { state: 'linked', detail: 'v2' }, mem0: { state: 'linked', detail: 'v1' } });
+});
+
+test('strataBudget / strataLines / mem0ContextAvailable keep their outward behaviour; available() is called once per snapshot', () => {
+  let calls = 0;
+  const svc = { version: 1, available: () => { calls += 1; return true; } };
+  interopCapabilities(ctxWith({ mem0Context: svc }));
+  assert.equal(calls, 1);
+  const s2 = { version: 2, pressure: () => ({}), lines: () => LINES };
+  assert.equal(strataBudget(ctxWith({ strataBudget: s2 })), s2, 'returns the service itself');
+  assert.equal(strataLines(ctxWith({ strataBudget: s2 })), s2);
+  assert.equal(strataLines(ctxWith({ strataBudget: strataV1 })), null);
+  assert.equal(strataLines(ctxWith({ strataBudget: { version: 3, pressure: () => ({}), lines: () => LINES } })), null);
+  assert.deepEqual(strataBudgetCheck(ctxWith({ strataBudget: { version: 3, pressure: () => ({}) } })), { ok: false, why: 'new' });
+  assert.deepEqual(mem0ContextCheck(ctxWith({})), { ok: false, why: 'old' });
+  assert.equal(mem0ContextAvailable(ctxWith({ mem0Context: { version: 2, available: () => true } })), false, 'newer mem0Context is not read');
 });

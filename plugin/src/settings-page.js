@@ -477,10 +477,31 @@ const SETTINGS_FAMILY = Object.freeze([
 ]);
 const SETTINGS_FAMILY_STATES = Object.freeze(['linked', 'installed', 'absent']);
 
-/** Row state from the snapshot's `capabilities.family[key]`; anything else reads as not installed. */
+/**
+ * Sentences that depend on `detail` (family spec §2.2, Slate's page). Any other detail uses the
+ * state's base sentence: linked v1, installed old, absent. Strata never reports `off`.
+ * "linked v1 + save to memory" waits for Phase 2.
+ */
+const SETTINGS_FAMILY_DETAIL_KEYS = Object.freeze({
+  strata: Object.freeze({ 'linked.v2': 'linkedV2', 'installed.new': 'installedNew', 'installed.error': 'installedError' }),
+  mem0: Object.freeze({ 'installed.off': 'installedOff', 'installed.new': 'installedNew', 'installed.error': 'installedError' }),
+});
+
+/**
+ * Row `{ state, detail }` from the snapshot's `capabilities.family[key]`: the `{ state, detail }`
+ * object, or the older bare state string. Anything else reads as not installed.
+ */
 function settingsFamilyState(caps, key) {
   const reported = caps?.family?.[key];
-  return SETTINGS_FAMILY_STATES.includes(reported) ? reported : 'absent';
+  const state = typeof reported === 'string' ? reported : reported?.state;
+  if (!SETTINGS_FAMILY_STATES.includes(state)) return { state: 'absent', detail: null };
+  const detail = typeof reported?.detail === 'string' ? reported.detail : null;
+  return { state, detail: state === 'absent' ? null : detail };
+}
+
+function settingsFamilyTextKey(key, state, detail) {
+  const variant = detail ? SETTINGS_FAMILY_DETAIL_KEYS[key]?.[`${state}.${detail}`] : null;
+  return `settings.family.${key}.${variant || state}`;
 }
 
 function SlateFamilyRows({ t, caps }) {
@@ -488,16 +509,16 @@ function SlateFamilyRows({ t, caps }) {
     'ul',
     { className: 'slate-family' },
     SETTINGS_FAMILY.map(({ key, name }) => {
-      const st = settingsFamilyState(caps, key);
+      const { state: st, detail } = settingsFamilyState(caps, key);
       return h(
         'li',
-        { key, className: 'slate-family-row', 'data-slate-family': key, 'data-state': st },
+        { key, className: 'slate-family-row', 'data-slate-family': key, 'data-state': st, 'data-detail': detail || undefined },
         h('span', { className: 'slate-family-name' }, name),
         h(
           'span',
           { className: 'slate-family-status' },
-          h('span', { className: 'slate-family-state' }, t(`settings.family.state.${st}`)),
-          ` · ${t(`settings.family.${key}.${st}`)}`
+          h('span', { className: 'slate-family-state', 'data-state': st }, t(`settings.family.state.${st}`)),
+          ` · ${t(settingsFamilyTextKey(key, st, detail))}`
         )
       );
     })

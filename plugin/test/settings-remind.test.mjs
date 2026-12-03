@@ -149,3 +149,33 @@ test('works-with card (user 2026-12-01): not installed / installed / linked, no 
   });
   assert.equal(/未检测到|not detected/i.test(JSON.stringify([rows(tz), rows(te)])), false);
 });
+
+test('works-with card details (family spec §2.2): sentences by state + detail; old string snapshots still read', async () => {
+  const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
+  // The page picks these variants by `${state}.${detail}`; any other detail keeps the base sentence.
+  assert.match(page, /strata: Object\.freeze\(\{ 'linked\.v2': 'linkedV2', 'installed\.new': 'installedNew', 'installed\.error': 'installedError' \}\)/);
+  assert.match(page, /mem0: Object\.freeze\(\{ 'installed\.off': 'installedOff', 'installed\.new': 'installedNew', 'installed\.error': 'installedError' \}\)/);
+  assert.match(page, /typeof reported === 'string' \? reported : reported\?\.state/, 'older bare-string family entries still read');
+  const pick = (tr, key, variant) => tr(`settings.family.${key}.${variant}`);
+  assert.deepEqual(
+    ['linkedV2', 'installedNew', 'installedError'].map((v) => pick(tz, 'strata', v)),
+    ['看板显示每个会话的上下文用量，快到折叠线时提醒写交接', '这版 Slate 读不了新版 Strata，更新 Slate 后自动显示', '暂时读不到 Strata，下次刷新再试']
+  );
+  assert.deepEqual(
+    ['linkedV2', 'installedNew', 'installedError'].map((v) => pick(te, 'strata', v)),
+    ["the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold", "this Slate can't read the newer Strata; update Slate to show context usage", 'Strata could not be read; it is checked again on the next refresh']
+  );
+  assert.deepEqual(
+    ['installedOff', 'installedNew', 'installedError'].map((v) => pick(tz, 'mem0', v)),
+    ['Mem0 关着或不是按项目分区的本地存储，不显示项目背景', '这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示', '暂时读不到 Mem0，下次刷新再试']
+  );
+  assert.deepEqual(
+    ['installedOff', 'installedNew', 'installedError'].map((v) => pick(te, 'mem0', v)),
+    ['Mem0 is off or not on per-project local storage, so no project background', "this Slate can't read the newer Mem0; update Slate to show the project background", 'Mem0 could not be read; it is checked again on the next refresh']
+  );
+  // Phase 2 "save to memory" sentence is not added yet; no tail on the v1 sentence (user 2026-12-03).
+  assert.equal(Object.keys(zhDict).some((k) => /^settings\.family\.mem0\.linkedV|Phase2|saveToMemory/.test(k)), false);
+  const css = await readFile(join(ROOT, 'src', 'dock.css'), 'utf8');
+  assert.match(css, /\.slate-family-state \{ color: var\(--dsw-alias-label-secondary\); font-weight: 500; \}/);
+  assert.match(css, /\.slate-family-state\[data-state="linked"\] \{ color: var\(--dsw-alias-label-primary\); font-weight: 600; \}/);
+});

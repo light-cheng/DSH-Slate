@@ -77,6 +77,7 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter:
 .slate-family-name { font-weight: 500; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .slate-family-status { color: var(--dsw-alias-label-tertiary); min-width: 0; }
 .slate-family-state { color: var(--dsw-alias-label-secondary); font-weight: 500; }
+.slate-family-state[data-state="linked"] { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .slate-list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .slate-list-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
