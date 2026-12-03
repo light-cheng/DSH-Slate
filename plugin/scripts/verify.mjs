@@ -261,8 +261,8 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
     }
   }
   // §4.11: no implementation jargon in Dock / settings copy (Token only in the allowed note).
-  // M10: 「清单对账」 is the user-facing name of a reminder kind fixed by SPEC §4.9.4 / §2.11.1; other 对账 stays banned.
-  const JARGON = [/状态机/, /(?<!清单)对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
+  // Kind names are plain words since 2026-12-03 (「该勾清单了」), so 对账 is banned everywhere again.
+  const JARGON = [/状态机/, /对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
   for (const [lang, dict] of [['zh', zh], ['en', en]]) {
     for (const [key, value] of Object.entries(dict)) {
       if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;

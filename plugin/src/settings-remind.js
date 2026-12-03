@@ -136,8 +136,9 @@ export function remindLevelLine(t, draft, { hasRelay = false } = {}) {
       body: t('settings.levelDesc.customBody', { types, n: eff.loopThreshold, m: eff.maxRepeats }),
     };
   }
-  const key = draft.remindLevel === 'standard' && !hasRelay ? 'settings.levelDesc.standardNoRelay' : `settings.levelDesc.${draft.remindLevel}`;
-  return { name: levelName, base: '', body: t(key) };
+  // One description per level (user 2026-12-03); Standard's says Strata is needed for hand-offs.
+  const name = draft.remindLevel === REMIND_DEFAULTS.remindLevel ? `${levelName}${t('settings.defaultSuffix')}` : levelName;
+  return { name, base: '', body: t(`settings.levelDesc.${draft.remindLevel}`) };
 }
 
 /**

@@ -87,7 +87,7 @@ test('reminder line (§4.3): newest only, response / delivery text, hidden when 
   const at = (min) => new Date(now - min * 60_000).toISOString();
   const s = (reminder) => ({ id: 'a', state: 'running', reminder });
   const ok = sbReminderLine(zh, s({ at: at(5), kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓', summary: '改了 store.js' }), {}, now);
-  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['验证过期', '已重跑，通过 ✓', 'ok']);
+  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['测过又改', '已重跑，通过 ✓', 'ok']);
   assert.match(ok.title, /改了 store\.js$/);
   // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
   assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');

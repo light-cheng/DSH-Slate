@@ -8,6 +8,6 @@
         dockDetails: false
         offerSaveToMemory: true
         remindEnabled: true
-        remindLevel: restrained
+        remindLevel: standard
         otherSessionAction: send
         awaySummary: true

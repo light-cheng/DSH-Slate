@@ -35,7 +35,7 @@ async function staleSession(h, id = 'session-a', title = 'Cart') {
 const unansweredTurn = (h, s, file = 'src/cart.js') => turn(h, s, [() => s.edit(file), () => s.bash('npm run lint', 0)]);
 
 test('AC-26 restrained: remind, remind once more at the next judging point, then escalate (↑, attention, sort); a user message releases it', async () => {
-  const h = await remindHost();
+  const h = await remindHost({ settings: { remindLevel: 'restrained' } });
   try {
     const s = await staleSession(h);
     const idle = h.session('session-idle', { title: 'Idle' });
@@ -91,8 +91,8 @@ test('escalation is also released when the cause resolves, and by archiving (swe
   }
 });
 
-test('AC-27 restrained: only the 4 kinds; every delivery goes through inject, never a wake', async () => {
-  const h = await remindHost();
+test('AC-27 restrained: only its 5 kinds; every delivery goes through inject, never a wake', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'restrained' } });
   try {
     const b = h.session('session-b', { title: 'Release' });
     await turn(h, b, [() => b.bash('npm test', 0)], { user: 'x' });
@@ -100,7 +100,7 @@ test('AC-27 restrained: only the 4 kinds; every delivery goes through inject, ne
     await turn(h, s, [() => s.edit('src/cart.js'), () => s.bash('npm test', 1)]);
     for (let i = 0; i < 3; i += 1) await turn(h, s, [() => s.edit('src/x.js'), () => s.bash(`npm test -- ${i}`, 1)]);
     const kinds = new Set(h.log().map((e) => e.kind));
-    for (const k of kinds) assert.ok(['stale', 'gap', 'loop', 'conflict'].includes(k), `restrained never has ${k}`);
+    for (const k of kinds) assert.ok(['stale', 'gap', 'loop', 'conflict', 'regress'].includes(k), `restrained never has ${k}`);
     assert.equal(s.agent.woke.length + b.agent.woke.length, 0);
     assert.equal(h.calls.steer + h.calls.send, 0);
     assert.ok(h.reminders.stats.reminded > 0);
@@ -155,7 +155,7 @@ test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn
     await s.edit('src/a.js');
     const gated = s.turnStopping();
     assert.equal(gated.length, 1, 'gate: a missing check injects before the turn may end');
-    assert.match(gated[0].content[0].text, /Missing check/);
+    assert.match(gated[0].content[0].text, /Changed, not tested/);
     assert.equal(s.turnStopping().length, 0, 'not twice at once (2 steps apart)');
     const st = await s.step();
     assert.equal(st.slate.length, 1, 'the gate notice is claimed by the next step');
@@ -266,10 +266,10 @@ test('Slate itself: several queued reminders still arrive one per step, by prior
     s.turnStart();
     const first = await s.step();
     assert.equal(first.slate.length, 1);
-    assert.match(first.slate[0].content[0].text, /验证缺口/);
+    assert.match(first.slate[0].content[0].text, /改了没测/);
     const second = await s.step();
     assert.equal(second.slate.length, 1);
-    assert.match(second.slate[0].content[0].text, /验证过期/);
+    assert.match(second.slate[0].content[0].text, /测过又改/);
   } finally {
     await h.close();
   }
@@ -426,7 +426,7 @@ test('P23: the persistent queue survives a restart and is re-injected when the s
     hooks.get('agent/created')({ agent, source: 'restore' });
     assert.equal(agent.inbox.length, 1);
     assert.equal(agent.inbox[0].id, id, 'same id: delivery is recognised by it');
-    assert.match(agent.inbox[0].content[0].text, /Stale check|验证过期/);
+    assert.match(agent.inbox[0].content[0].text, /Changed after testing|测过又改/);
     hooks.get('agent/created')({ agent, source: 'restore' });
     assert.equal(agent.inbox.length, 2, 'every restore hands it over again until it is delivered');
     engine2.dispose();

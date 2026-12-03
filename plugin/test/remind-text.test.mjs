@@ -57,7 +57,7 @@ test('absolute paths in placeholders never reach the text; secrets are redacted'
   assert.equal(hasAbsolutePath('see src/a.js'), false);
 });
 
-test('M1: no preference-like wording, no orders to delete / revert / push, no internal terms (the SPEC kind name 清单对账 aside)', () => {
+test('M1: no preference-like wording, no orders to delete / revert / push, no internal terms (user-facing kind names only)', () => {
   const all = [...Object.values(TEMPLATES.zh), ...Object.values(TEMPLATES.en), ...Object.values(RESPONSE_TEXTS.zh), ...Object.values(RESPONSE_TEXTS.en)];
   for (const t of all) {
     assert.equal(PREFERENCE.test(t), false, t);
@@ -66,14 +66,36 @@ test('M1: no preference-like wording, no orders to delete / revert / push, no in
   }
 });
 
-test('templates match §2.11.7 word for word (zh / en)', () => {
-  assert.equal(TEMPLATES.zh.stale, '验证过期：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。');
-  assert.equal(TEMPLATES.en.gap, 'Missing check: this turn changed {files} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.');
-  assert.equal(TEMPLATES.zh.recon, '清单对账：这一轮验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。');
+test('templates match §2.11.7 word for word (zh / en); the head is the kind name (user 2026-12-03)', () => {
+  assert.equal(TEMPLATES.zh.stale, '测过又改：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。');
+  assert.equal(TEMPLATES.en.gap, 'Changed, not tested: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.');
+  assert.equal(TEMPLATES.zh.recon, '该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。');
+  for (const L of ['zh', 'en']) {
+    for (const kind of REMIND_KINDS) assert.ok(TEMPLATES[L][kind].startsWith(`${KIND_NAMES[L][kind]}${L === 'zh' ? '：' : ': '}`), `${L} ${kind}`);
+  }
+  assert.deepEqual(KIND_NAMES.zh, { stale: '测过又改', gap: '改了没测', loop: '原地打转', conflict: '改了同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' });
   assert.deepEqual(Object.keys(TEMPLATES.zh).sort(), [...REMIND_KINDS].sort());
   assert.deepEqual(Object.keys(TEMPLATES.en).sort(), [...REMIND_KINDS].sort());
   assert.equal(DECLARATION.zh, '【Slate 自动提醒，不是用户发的】');
   assert.equal(DECLARATION.en, '[Slate auto-reminder, not from the user]');
+});
+
+test('「这一轮」 at the end-of-turn gate, 「上一轮」 when delivered with a later turn (user 2026-12-03)', () => {
+  const files = ['src/a.js'];
+  assert.match(renderReminder('gap', { files, turn: 'this' }, 'zh'), /改了没测：这一轮改了 src\/a\.js/);
+  assert.match(renderReminder('gap', { files }, 'zh'), /改了没测：上一轮改了 src\/a\.js/, 'default: a later turn');
+  assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'this' }, 'zh'), /该勾清单了：这一轮验证通过了/);
+  assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'last' }, 'zh'), /该勾清单了：上一轮验证通过了/);
+  assert.match(renderReminder('gap', { files, turn: 'this' }, 'en'), /src\/a\.js changed this turn/);
+  assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'last' }, 'en'), /checks passed last turn\./);
+  // Only gap and recon speak of a turn; no other template has a fixed "this turn".
+  for (const L of ['zh', 'en']) {
+    for (const kind of REMIND_KINDS) {
+      const t = TEMPLATES[L][kind];
+      assert.equal(/这一轮|上一轮|this turn|last turn/.test(t), false, `${L} ${kind} has no fixed turn word`);
+      assert.equal(t.includes('{turn}'), kind === 'gap' || kind === 'recon', `${L} ${kind}`);
+    }
+  }
 });
 
 test('file lists: at most 3 shown, the rest as "等 N 个文件" / "and N more"', () => {
@@ -89,7 +111,7 @@ test('notice shape (P21): role user, source.kind dsh-slate, form notice, one-lin
   assert.deepEqual(n.content, [{ type: 'text', text: 'x' }]);
   assert.equal(typeof n.id, 'string');
   assert.ok(Object.isFrozen(n) && Object.isFrozen(n.source) && Object.isFrozen(n.content));
-  assert.equal(buildNotice({ kind: 'gap', text: 'y', lang: 'en' }).source.summary, 'Slate · Missing check');
+  assert.equal(buildNotice({ kind: 'gap', text: 'y', lang: 'en' }).source.summary, 'Slate · Changed, not tested');
   assert.equal(noticeOwner(n), 'slate');
   assert.equal(noticeOwner({ source: { kind: 'strata', form: 'notice' } }), 'other');
   assert.equal(noticeOwner({ source: { kind: 'user' } }), null);

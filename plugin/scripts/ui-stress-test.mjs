@@ -534,9 +534,8 @@ async function auditView(page, label, { view, currentId }) {
         clone.querySelectorAll('[data-section="remind-log"] .sl-sec-head > span:first-child').forEach((el) => {
           el.textContent = el.textContent.replace(/^Slate /, '');
         });
-        // SPEC §2.11.1 names one reminder kind 「清单对账」; §4.11 #3 lists 对账 as jargon.
-        // Allowed here as the SPEC's own kind name (reported to the project master).
-        return clone.textContent.split('清单对账').join('');
+        // Kind names are plain words since 2026-12-03 (no 对账 left to allow).
+        return clone.textContent;
       })(),
       colors: colors.slice(0, 8),
       breakAll,
@@ -1246,7 +1245,7 @@ async function main() {
         await openRow.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
         assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
-        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 验证缺口 → ↑ 提醒未回应（2 次）→ 已升级给你$/, /^Slate · Missing check → ↑ No response \(2×\) → passed to you$/));
+        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 改了没测 → ↑ 提醒未回应（2 次）→ 已升级给你$/, /^Slate · Changed, not tested → ↑ No response \(2×\) → passed to you$/));
         await chip('ses_esc0').click();
         assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
         const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');

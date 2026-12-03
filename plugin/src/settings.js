@@ -16,11 +16,15 @@ export const REMIND_KINDS = Object.freeze(['gap', 'stale', 'regress', 'loop', 'c
 export const REMIND_ENV = 'DSH_SLATE_REMINDERS';
 
 const NONE = Object.freeze({ stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
-/** Level presets (§2.11.3). `relay` is further gated on Strata `strataBudget` v2. */
+/**
+ * Level presets (§2.11.3, user 2026-12-03): Light = gap, stale, loop, conflict, regress;
+ * Standard (default) adds recon and relay; Active adds waking. `relay` is further gated on
+ * Strata `strataBudget` v2.
+ */
 export const REMIND_PRESETS = Object.freeze({
   off: Object.freeze({ types: NONE, loopThreshold: 3, maxRepeats: 2 }),
-  restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true }), loopThreshold: 3, maxRepeats: 2 }),
-  standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true }), loopThreshold: 3, maxRepeats: 2 }),
+  restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true }), loopThreshold: 3, maxRepeats: 2 }),
+  standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 3, maxRepeats: 2 }),
   active: Object.freeze({ types: Object.freeze({ stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
 });
 
@@ -32,7 +36,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   dockDetails: false,
   offerSaveToMemory: true,
   remindEnabled: true,
-  remindLevel: 'restrained',
+  remindLevel: 'standard',
   otherSessionAction: 'send',
   awaySummary: true,
 });

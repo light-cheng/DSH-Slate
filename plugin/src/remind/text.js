@@ -23,29 +23,38 @@ export const NOTICE_SOURCE_KIND = 'dsh-slate';
 export const NOTICE_FORM = 'notice';
 
 export const KIND_NAMES = Object.freeze({
-  zh: Object.freeze({ stale: '验证过期', gap: '验证缺口', loop: '原地打转', conflict: '冲突预警', regress: '回归哨兵', relay: '接力提醒', recon: '清单对账' }),
-  en: Object.freeze({ stale: 'Stale check', gap: 'Missing check', loop: 'Going in circles', conflict: 'Possible conflict', regress: 'Possible regression', relay: 'Hand-off', recon: 'Checklist' }),
+  zh: Object.freeze({ stale: '测过又改', gap: '改了没测', loop: '原地打转', conflict: '改了同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' }),
+  en: Object.freeze({ stale: 'Changed after testing', gap: 'Changed, not tested', loop: 'Going in circles', conflict: 'Same file as another session', regress: 'Tests failing again', relay: 'Time to write a hand-off', recon: 'Time to tick the checklist' }),
 });
 
-/** §2.11.7 bodies, `{…}` placeholders. */
+/**
+ * `{turn}` in gap / recon (user 2026-12-03): "this turn" when the reminder stops the turn
+ * from ending (turn-stopping gate), "last turn" when it is delivered with a later turn.
+ */
+export const TURN_WORDS = Object.freeze({
+  zh: Object.freeze({ this: '这一轮', last: '上一轮' }),
+  en: Object.freeze({ this: 'this turn', last: 'last turn' }),
+});
+
+/** §2.11.7 bodies, `{…}` placeholders. The head of each is the kind's name (KIND_NAMES). */
 export const TEMPLATES = Object.freeze({
   zh: Object.freeze({
-    stale: '验证过期：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。',
-    gap: '验证缺口：这一轮改了 {files}，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。',
+    stale: '测过又改：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。',
+    gap: '改了没测：{turn}改了 {files}，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。',
     loop: '原地打转：`{runner}` 已经失败 {n} 次，参数换过也没过。请先停下来看失败原因，换个思路，不要再小改参数重试。',
-    conflict: '冲突预警：会话「{other}」在 {time} 也改了 {file}。继续改之前请先看清对方的改动，避免互相覆盖。',
-    regress: '回归哨兵：`{runner}` 在会话「{other}」{time} 通过，这里失败了。可能是本会话的改动造成了回归，请先确认。',
-    relay: '接力提醒：上下文快到 Strata 的折叠线了。请把目前的进展、没做完的事和下一步写成一段交接（项目已有交接文档就写在那里），方便之后接上。',
-    recon: '清单对账：这一轮验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。',
+    conflict: '改了同一文件：会话「{other}」在 {time} 也改了 {file}。继续改之前请先看清对方的改动，避免互相覆盖。',
+    regress: '测试又失败：`{runner}` 在会话「{other}」{time} 通过，这里失败了。可能是本会话的改动造成了回归，请先确认。',
+    relay: '该写交接了：上下文快到 Strata 的折叠线了。请把目前的进展、没做完的事和下一步写成一段交接（项目已有交接文档就写在那里），方便之后接上。',
+    recon: '该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。',
   }),
   en: Object.freeze({
-    stale: 'Stale check: `{cmd}` passed at {time}, then you changed {files}. That result may no longer hold; if the change affects behaviour, rerun it before reporting.',
-    gap: 'Missing check: this turn changed {files} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.',
+    stale: 'Changed after testing: `{cmd}` passed at {time}, then you changed {files}. That result may no longer hold; if the change affects behaviour, rerun it before reporting.',
+    gap: 'Changed, not tested: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.',
     loop: 'Going in circles: `{runner}` has failed {n} times with different arguments. Stop and read the failure, then try a different approach instead of tweaking arguments.',
-    conflict: 'Possible conflict: session "{other}" also changed {file} at {time}. Check its change before you continue, so neither overwrites the other.',
-    regress: 'Possible regression: `{runner}` passed in session "{other}" at {time} but fails here. Check whether a change in this session caused it.',
-    relay: 'Hand-off: context is close to Strata\'s fold line. Write a short hand-off with progress, open items and next steps (in the project\'s hand-off doc if it has one).',
-    recon: 'Checklist: checks passed this turn. If you finished an item in {file}, mark it `- [x]`. Slate is read-only and will not edit it for you.',
+    conflict: 'Same file as another session: session "{other}" also changed {file} at {time}. Check its change before you continue, so neither overwrites the other.',
+    regress: 'Tests failing again: `{runner}` passed in session "{other}" at {time} but fails here. Check whether a change in this session caused it.',
+    relay: 'Time to write a hand-off: context is close to Strata\'s fold line. Write a short hand-off with progress, open items and next steps (in the project\'s hand-off doc if it has one).',
+    recon: 'Time to tick the checklist: checks passed {turn}. If you finished an item in {file}, mark it `- [x]`. Slate is read-only and will not edit it for you.',
   }),
 });
 
@@ -172,7 +181,7 @@ const SHRINK_STEPS = Object.freeze([
 /**
  * Render a reminder body (declaration + fact + suggestion) within the token limit.
  * @param {string} kind one of the seven kinds
- * @param {{ cmd?: string, runner?: string, time?: number, files?: string[], file?: string, other?: string, n?: number }} params
+ * @param {{ cmd?: string, runner?: string, time?: number, files?: string[], file?: string, other?: string, n?: number, turn?: 'this'|'last' }} params
  * @param {'zh'|'en'} lang
  * @param {(text: string) => number} [count]
  * @returns {string}
@@ -192,6 +201,7 @@ export function renderReminder(kind, params = {}, lang = 'en', count = fallbackT
       file: safe(params.file, step.maxLen),
       other: safe(params.other, step.other) || (L === 'zh' ? '另一个会话' : 'another session'),
       n: Number.isFinite(params.n) ? params.n : '',
+      turn: TURN_WORDS[L][params.turn === 'this' ? 'this' : 'last'],
     });
     text = `${head}\n${body}`;
     if (count(text) <= REMINDER_MAX_TOKENS) return text;
