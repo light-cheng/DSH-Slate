@@ -11,3 +11,6 @@
         remindLevel: standard
         otherSessionAction: send
         awaySummary: true
+        remindWakeSpacing: ramp
+        remindWakeMinutes: 60
+        remindWakeMax: 5

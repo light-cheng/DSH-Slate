@@ -65,6 +65,98 @@ function SlateToggle({ label, hint, checked, onChange, disabled }) {
   );
 }
 
+/**
+ * A whole-number field (active-level waking, user 2026-12-03). The typed text stays local
+ * until it is a whole number inside the range; leaving the field puts back the saved value.
+ */
+function SlateNumber({ label, value, unit, parse, onChange, disabled, testid }) {
+  const [text, setText] = React.useState(String(value));
+  React.useEffect(() => setText(String(value)), [value]);
+  return h(
+    'label',
+    { className: 'slate-number' },
+    label ? h('span', { className: 'slate-number-label' }, label) : null,
+    h('input', {
+      type: 'number',
+      inputMode: 'numeric',
+      className: 'slate-number-input',
+      'data-slate-number': testid,
+      value: text,
+      disabled,
+      onChange: (e) => {
+        const next = e.target.value;
+        setText(next);
+        const n = parse(next);
+        if (n !== null) onChange(n);
+      },
+      onBlur: () => setText(String(value)),
+    }),
+    unit ? h('span', { className: 'slate-number-unit' }, unit) : null
+  );
+}
+
+/**
+ * Active level only (user 2026-12-03): the token warning, the spacing between two wakes and
+ * the wakes per session. Not drawn for Light / Standard.
+ */
+function SlateWakeFields({ t, rdraft, setR, disabled }) {
+  const fixed = rdraft.remindWakeSpacing === 'fixed';
+  return h(
+    'div',
+    { className: 'slate-wake', 'data-slate-wake': 'true' },
+    h('p', { className: 'slate-wake-warn', 'data-slate-wake-warn': 'true' }, t('settings.wake.warn')),
+    h(
+      'div',
+      { className: 'slate-wake-row' },
+      h('span', { className: 'slate-label' }, t('settings.wake.spacing')),
+      h(
+        'div',
+        { className: 'slate-inline' },
+        h(
+          'select',
+          {
+            className: 'slate-select',
+            'aria-label': t('settings.wake.spacing'),
+            'data-slate-wake-spacing': 'true',
+            value: rdraft.remindWakeSpacing,
+            disabled,
+            onChange: (e) => setR({ ...rdraft, remindWakeSpacing: e.target.value }),
+          },
+          REMIND_WAKE_SPACINGS.map((spacing) => h('option', { key: spacing, value: spacing }, t(`settings.wake.spacing.${spacing}`)))
+        ),
+        fixed
+          ? h(SlateNumber, {
+              testid: 'minutes',
+              value: rdraft.remindWakeMinutes,
+              unit: t('settings.wake.minutes'),
+              parse: (text) => remindWakeNumber('remindWakeMinutes', text),
+              onChange: (n) => setR({ ...rdraft, remindWakeMinutes: n }),
+              disabled,
+            })
+          : null
+      )
+    ),
+    h(
+      'div',
+      { className: 'slate-wake-row' },
+      h('span', { className: 'slate-label' }, t('settings.wake.max')),
+      h(
+        'div',
+        { className: 'slate-inline' },
+        h(SlateNumber, {
+          testid: 'max',
+          value: rdraft.remindWakeMax,
+          unit: t('settings.wake.times'),
+          parse: (text) => remindWakeNumber('remindWakeMax', text),
+          onChange: (n) => setR({ ...rdraft, remindWakeMax: n }),
+          disabled,
+        }),
+        h('span', { className: 'slate-hint' }, t('settings.wake.maxHint'))
+      )
+    )
+  );
+}
+
 const SETTINGS_STEP_EASE = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
 /**
@@ -243,6 +335,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
       // editable; the change applies after DSH restarts.
       notLoaded ? h('p', { className: 'slate-hint', 'data-slate-remind-unloaded': 'true' }, t('settings.remindNotLoaded')) : null
     ),
+    remindShowsWake(shown) ? h(SlateWakeFields, { t, rdraft, setR, disabled: bodyDisabled }) : null,
     h('p', { className: 'slate-hint' }, t('settings.remindHint')),
     h(
       'div',

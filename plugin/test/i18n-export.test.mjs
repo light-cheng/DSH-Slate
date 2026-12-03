@@ -38,6 +38,8 @@ test('zh and en dictionaries have 100% key and placeholder parity, natural copy 
       for (const re of X4_BANNED) {
         // SPEC §4.9.2: the settings page refresh note is the one place allowed to mention Token (M4).
         if (key === 'settings.refreshHint' && String(re) === '/Token/i') continue;
+        // User 2026-12-03: the Active-level waking warning names tokens in the user's own words.
+        if (key === 'settings.wake.warn' && String(re) === '/Token/i') continue;
         assert.equal(re.test(dict[key]), false, `X4: ${lang}['${key}'] matches ${re}`);
       }
       assert.equal(TOOL_NAMES.test(dict[key]), false);

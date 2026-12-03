@@ -221,8 +221,10 @@ async function main() {
       const cards = await sp.locator('.slate-card-title').allInnerTexts();
       assert.deepEqual(cards, ['Remind the model', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
       const steps = await sp.locator('.slate-step').evaluateAll((els) => els.map((e) => [e.querySelector('.slate-step-name').innerText.replace(/\n+/g, ' '), e.getAttribute('aria-checked'), e.dataset.st, e.tabIndex]));
-      assert.deepEqual(steps, [['Off', 'false', 'done', -1], ['Light Default', 'true', 'current', 0], ['Standard', 'false', 'todo', -1], ['Active', 'false', 'todo', -1]]);
-      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Light: stale checks, missing checks, going in circles, conflicts · queued, never wakes an idle session · at most 2 reminders per problem.');
+      // User 2026-12-03: Standard is the default ("Default" under it).
+      assert.deepEqual(steps, [['Off', 'false', 'done', -1], ['Light', 'false', 'done', -1], ['Standard Default', 'true', 'current', 0], ['Active', 'false', 'todo', -1]]);
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Standard (default): Everything in Light. Also, when the work is done, it reminds the model to tick finished items in a checklist such as PROGRESS.md; when the context is nearly full, it reminds it to write a hand-off first (needs Strata). Problems found while a session is running are reminded right away. At most 2 reminders per problem.');
+      assert.equal(await sp.locator('[data-slate-wake]').count(), 0, 'no waking settings on Standard');
       const other = await sp.locator('[data-slate-remind] .slate-segments [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
       assert.deepEqual(other, [['Board only', 'false'], ['Send to that session (default)', 'true'], ['Start a new session', 'false']]);
       const bar = await sp.evaluate((root) => {
@@ -250,15 +252,26 @@ async function main() {
       assert.equal(bar.pad, '4px 28px 0px');
       assert.equal(bar.height, 58);
       assert.equal(bar.weight, '600');
-      note('AC-18 M10: card order, level bar (current = solid + hollow centre + halo, Default under Light), other-session segments');
+      note('AC-18 M10: card order, level bar (current = solid + hollow centre + halo, Default under Standard), other-session segments');
 
       // Keyboard: arrows / Home / End move between stops; only the current stop is tabbable.
       await sp.locator('.slate-step[data-st=current]').focus();
       await page.keyboard.press('ArrowRight');
-      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
-      assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'standard');
-      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Standard: everything in Light, plus regressions · immediate for running sessions · at most 2.', 'no hand-offs without Strata v2');
-      // The walk: fill moves with grains; 340 + 180 × 3 ms for Standard → Off is not checked to the ms here.
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Active: Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Going in circles is flagged after 2 failures. At most 3 reminders per problem.');
+      // Active only (user 2026-12-03): the token warning, spacing select, wakes per session.
+      await sp.locator('[data-slate-wake]').waitFor();
+      assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.');
+      assert.deepEqual(await sp.locator('[data-slate-wake-spacing] option').allInnerTexts(), ['Getting longer: 30 minutes, then 30 more each time, up to 6 hours', 'Fixed']);
+      assert.equal(await sp.locator('[data-slate-number=minutes]').count(), 0, 'minutes only with Fixed');
+      assert.equal(await sp.locator('[data-slate-number=max]').inputValue(), '5');
+      assert.match(await sp.locator('[data-slate-wake]').innerText(), /Wake a session at most\s+times\s+Counted again after you write to it|Wake a session at most[\s\S]*times[\s\S]*Counted again after you write to it/);
+      await sp.locator('[data-slate-wake-spacing]').selectOption('fixed');
+      assert.equal(await sp.locator('[data-slate-number=minutes]').inputValue(), '60');
+      await shootSettings(page, sp, join(SHOTS_DIR, 'settings-wake-en-light.png'), '[data-slate-remind]');
+      await sp.locator('[data-slate-wake-spacing]').selectOption('ramp');
+      // The walk: fill moves with grains; 340 + 180 × 3 ms for Active → Off is not checked to the ms here.
       const tWalk = Date.now();
       await page.keyboard.press('Home');
       const grains = await page.evaluate(async () => {
@@ -272,27 +285,28 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=off]')?.dataset.st === 'current');
       const walkMs = Date.now() - tWalk;
       assert.ok(grains >= 1, 'grains trail the moving fill');
-      assert.ok(walkMs >= 600, `walk Standard → Off takes 340 + 180 × 2 ms (saw ${walkMs} ms)`);
+      assert.ok(walkMs >= 600, `walk Active → Off takes 340 + 180 × 3 ms (saw ${walkMs} ms)`);
       assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Off: no reminders; problems only show on the board.');
+      assert.equal(await sp.locator('[data-slate-wake]').count(), 0, 'no waking settings on Off');
       await page.keyboard.press('End');
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
       assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
-      note('AC-18 level bar keyboard: ArrowRight / Home / End, focus follows, grains while walking', `Standard → Off in ${walkMs} ms, up to ${grains} grains`);
+      note('AC-18 level bar keyboard: ArrowRight / Home / End, focus follows, grains while walking; waking settings only on Active', `Active → Off in ${walkMs} ms, up to ${grains} grains`);
 
       // Custom: open, flip a kind → "Custom (from Active)"; back to preset.
       await sp.locator('[data-slate-custom-toggle]').click();
       const kinds = await sp.locator('[data-slate-custom] .slate-toggle-label').allInnerTexts();
-      assert.deepEqual(kinds, ['Stale checks', 'Missing checks', 'Going in circles', 'Conflicts', 'Regressions', 'Checklist ticks'], 'hand-offs hidden without Strata v2');
-      await sp.getByRole('switch', { name: 'Checklist ticks' }).click();
-      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): stale checks, missing checks, going in circles, conflicts, regressions · circles after 2 · at most 3\.$/);
+      assert.deepEqual(kinds, ['Changed after testing', 'Changed, not tested', 'Going in circles', 'Same file as another session', 'Tests failing again', 'Time to tick the checklist'], 'hand-offs hidden without Strata v2');
+      await sp.getByRole('switch', { name: 'Time to tick the checklist' }).click();
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): changed after testing; changed, not tested; going in circles; same file as another session; tests failing again · circles after 2 · at most 3\.$/);
       assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
       await sp.locator('[data-slate-back-to-preset]').click();
       assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Active: /);
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-custom-en-light.png'), '[data-slate-remind]');
       await sp.locator('[data-slate-custom-toggle]').click();
-      // Back to Light so the save checks below start from the defaults.
-      await sp.locator('.slate-step[data-level=restrained]').click();
-      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=restrained]')?.dataset.st === 'current');
+      // Back to Standard so the save checks below start from the defaults.
+      await sp.locator('.slate-step[data-level=standard]').click();
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'back at the defaults: nothing to save');
       note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
@@ -316,7 +330,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|otherSessionAction|awaySummary)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|remindWakeSpacing|remindWakeMinutes|remindWakeMax|otherSessionAction|awaySummary)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -398,44 +412,59 @@ async function main() {
           return total;
         };
         const hot = {};
-        await sp.locator('.slate-step[data-level=standard]').click();
+        await sp.locator('.slate-step[data-level=restrained]').click();
         await sp.getByRole('radio', { name: 'Board only' }).click();
         await sp.getByRole('switch', { name: 'Show a summary when you come back' }).click();
-        hot.level = await saveAndWait('level standard', (s) => s.remind?.level === 'standard' && s.remind.types.regress === true && s.remind.types.relay === false && s.remind.custom === false && s.otherSessionAction === 'board' && s.awaySummary === false);
+        hot.level = await saveAndWait('level restrained', (s) => s.remind?.level === 'restrained' && s.remind.types.regress === true && s.remind.types.recon === false && s.remind.types.relay === false && s.remind.custom === false && s.otherSessionAction === 'board' && s.awaySummary === false);
         let patch = await readFile(patchPath, 'utf8');
-        assert.match(patch, /remindLevel: standard/);
+        assert.match(patch, /remindLevel: restrained/);
         assert.match(patch, /otherSessionAction: board/);
         assert.match(patch, /awaySummary: false/);
 
         // Custom: one kind off and the loop threshold changed → remindTypes.gap and remindLoopThreshold.
         await sp.locator('[data-slate-custom-toggle]').click();
-        await sp.getByRole('switch', { name: 'Missing checks' }).click();
+        await sp.getByRole('switch', { name: 'Changed, not tested' }).click();
         await sp.locator('[data-slate-custom] .slate-segment', { hasText: '4 times' }).click();
-        hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'standard');
+        hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'restrained');
         patch = await readFile(patchPath, 'utf8');
         assert.match(patch, /remindTypes:\s*\n\s+gap: false/, `remindTypes.gap written:\n${patch}`);
         assert.match(patch, /remindLoopThreshold: 4/);
 
         // Back to the preset: the overrides are unset, the Host is back on the plain level.
         await sp.locator('[data-slate-back-to-preset]').click();
-        hot.preset = await saveAndWait('back to preset', (s) => s.remind?.custom === false && s.remind.types.gap === true && s.remind.loopThreshold === 3 && s.remind.level === 'standard');
+        hot.preset = await saveAndWait('back to preset', (s) => s.remind?.custom === false && s.remind.types.gap === true && s.remind.loopThreshold === 3 && s.remind.level === 'restrained');
         patch = await readFile(patchPath, 'utf8');
         assert.equal(/gap: false|remindLoopThreshold: 4/.test(patch), false, `overrides unset:\n${patch}`);
         await sp.locator('[data-slate-custom-toggle]').click();
+
+        // Active-level waking (user 2026-12-03): fixed 15 minutes, 8 wakes per session.
+        await sp.locator('.slate-step[data-level=active]').click();
+        await sp.locator('[data-slate-wake-spacing]').selectOption('fixed');
+        await sp.locator('[data-slate-number=minutes]').fill('3');
+        await sp.locator('[data-slate-number=minutes]').fill('15');
+        await sp.locator('[data-slate-number=max]').fill('8');
+        hot.wake = await saveAndWait('waking', (s) => s.remind?.level === 'active' && s.remind.wake?.spacing === 'fixed' && s.remind.wake.minutes === 15 && s.remind.wake.max === 8);
+        patch = await readFile(patchPath, 'utf8');
+        assert.match(patch, /remindWakeSpacing: fixed/);
+        assert.match(patch, /remindWakeMinutes: 15/);
+        assert.match(patch, /remindWakeMax: 8/);
+        // Back to restrained for the switch-off check (the wake keys stay saved, hidden).
+        await sp.locator('.slate-step[data-level=restrained]').click();
+        assert.equal(await sp.locator('[data-slate-wake]').count(), 0);
 
         // Master switch off: reminders off on the Host, the chosen level kept.
         await sp.getByRole('switch', { name: 'Remind the model' }).click();
         hot.off = await saveAndWait('switch off', (s) => s.remind?.enabled === false && s.remind.level === 'off' && Object.values(s.remind.types).every((on) => on === false));
         assert.match(await readFile(patchPath, 'utf8'), /remindEnabled: false/);
-        assert.match(await readFile(patchPath, 'utf8'), /remindLevel: standard/, 'the chosen level is kept');
+        assert.match(await readFile(patchPath, 'utf8'), /remindLevel: restrained/, 'the chosen level is kept');
 
         const reset2 = sp.locator('[data-slate-reset]');
         await reset2.click();
         await reset2.click();
-        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'restrained' && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
+        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'standard' && s.remind.wake?.spacing === 'ramp' && s.remind.wake.max === 5 && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
         patch = await readFile(patchPath, 'utf8');
-        assert.equal(/remindEnabled: false|remindLevel: standard|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
-        note('M10 × M8 hot settings: level, custom, back to preset, switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.off} ms after Save`);
+        assert.equal(/remindEnabled: false|remindLevel: restrained|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold|remindWakeSpacing: fixed|remindWakeMinutes: 15|remindWakeMax: 8/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
+        note('M10 × M8 hot settings: level, custom, back to preset, waking (Active), switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.wake} / ${hot.off} ms after Save`);
       }
 
       // Screenshots of the settings page (en light here; zh light / dark below).
@@ -484,6 +513,20 @@ async function main() {
       assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
+      // User 2026-12-03: the three level lines and the Active-only waking block (draft only).
+      for (const level of ['restrained', 'active']) {
+        await sp.locator(`.slate-step[data-level=${level}]`).click();
+        await page.waitForFunction((l) => document.querySelector(`.slate-step[data-level=${l}]`)?.dataset.st === 'current', level);
+        await page.waitForTimeout(900);
+        assert.equal(await sp.locator('[data-slate-wake]').count(), level === 'active' ? 1 : 0, `zh ${level}: waking block only on Active`);
+        await shootSettings(page, sp, join(SHOTS_DIR, `settings-level-${level}-zh-${colorScheme}.png`), '[data-slate-remind]');
+      }
+      assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。');
+      await sp.locator('.slate-step[data-level=standard]').click();
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
+      await page.waitForTimeout(900);
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^标准（默认）：包括克制的全部。/);
+      await shootSettings(page, sp, join(SHOTS_DIR, `settings-level-standard-zh-${colorScheme}.png`), '[data-slate-remind]');
       // The two M10 interactions confirmed by the user (2026-11-30, SPEC §4.9.4), in the draft
       // only (nothing is saved): master switch off → the controls below dim and lock; level Off →
       // the custom area keeps one line. REVIEW_SHOTS_DIR (optional) keeps a screenshot of each.

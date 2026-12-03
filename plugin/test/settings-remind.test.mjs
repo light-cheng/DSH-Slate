@@ -78,7 +78,7 @@ test('save ops: plain keys unset at default; kinds one by one under remindTypes;
     { op: 'unset', path: ['otherSessionAction'] },
     { op: 'unset', path: ['awaySummary'] },
   ]);
-  assert.deepEqual(R.remindResetOps().map((op) => op.path[0]), ['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary', 'remindTypes', 'remindLoopThreshold', 'remindMaxRepeats']);
+  assert.deepEqual(R.remindResetOps().map((op) => op.path[0]), ['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary', 'remindWakeSpacing', 'remindWakeMinutes', 'remindWakeMax', 'remindTypes', 'remindLoopThreshold', 'remindMaxRepeats']);
   assert.ok(R.remindResetOps().every((op) => op.op === 'unset'));
 });
 
