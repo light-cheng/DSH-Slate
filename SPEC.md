@@ -642,7 +642,7 @@ ${DSH_HOME}/storages/dsh-slate/
 - 宿主关停会丢掉 inbox 里的 inject（P23）。会话在本进程恢复时（`agent/created`），对原因仍成立的条目重新 `inject()`。恢复补发路径未经实测前，冷会话只标在项目板（P23 降级）。
 - 原因解除、会话归档或删除时条目作废。队列 ≤ 256 KiB，超出先丢最旧的已作废条目。
 
-**叫醒（只在积极档，用户 2026-12-03）**：会话停下后发现问题，第一次立刻叫醒；之后同一会话两次叫醒之间至少隔：逐步拉长（`remindWakeSpacing: ramp`，默认）30、60、90……分钟，最长 360 分钟；或固定（`fixed`）`remindWakeMinutes` 分钟（5–720，默认 60）。每个会话最多叫醒 `remindWakeMax` 次（1–50，默认 5）。次数与间隔按会话计，用户给这个会话发消息后（`isUserAction`，与 `userActedAt` 同一判定）清零。所有会话共用一个上限：每小时最多 6 次（写死，不进设置页）。不能叫醒时改用 `inject()`，提醒记录写原因。
+**叫醒（只在积极档，用户 2026-12-03）**：会话停下后发现问题，第一次立刻叫醒；之后同一会话第 k 次与第 k+1 次叫醒之间至少隔 min(第一次后隔 + (k−1) × 每次多隔, 最长) 分钟：第一次后隔 `remindWakeFirstMinutes`（5–720，默认 30）、每次多隔 `remindWakeStepMinutes`（0–720，默认 30；填 0 就是固定间隔）、最长 `remindWakeMaxHours` 小时（1–24，默认 6）；「最长」比「第一次后隔」还短时按「第一次后隔」算。默认即 30、60、90……分钟，最长 360 分钟。每个会话最多叫醒 `remindWakeMax` 次（1–50，默认 5）。次数与间隔按会话计，用户给这个会话发消息后（`isUserAction`，与 `userActedAt` 同一判定）清零。所有会话共用一个上限：每小时最多 6 次（写死，不进设置页）。不能叫醒时改用 `inject()`，提醒记录写原因。
 - 叫醒计数只在内存里，**不跨重启保留**：重启 Desktop / 宿主几乎总是用户在场时做的，等同于「用户来过」，按规则本就清零；全局每小时 6 次的上限在重启后照样兜住花费；不必为两个宿主共用 DSH_HOME 时的计数合并再加一份落盘与锁。
 
 #### 2.11.5 其他会话出问题时（设置项三选一）
@@ -1266,7 +1266,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 提醒模型（新方向，排第一张卡） | 开关（卡片标题行右侧） | 提醒模型 / Remind the model | `remindEnabled` | bool | `true` |
 | 提醒模型 | 4 档设置条（§4.9.4） | 提醒强度 / Reminder level | `remindLevel` | `off` `restrained` `standard` `active`，显示为 `关闭 / 克制 / 标准 / 积极`（`Off / Light / Standard / Active`），「默认」写在「标准」下方 | `standard`（用户 2026-12-03） |
 | 提醒模型 | 一行说明（随档变化，§4.9.4） | 见 §4.9.4 | — | — | — |
-| 提醒模型 | 叫醒设置（**只在选中积极档时显示**，用户 2026-12-03） | 一行提示：⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。/ ⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.<br>「叫醒间隔 / Time between wakes」下拉：`逐步拉长：30 分钟起，每次加 30 分钟，最长 6 小时` / `固定间隔`（`Getting longer: 30 minutes, then 30 more each time, up to 6 hours` / `Fixed`）；选固定时右侧出现数字框 `[60] 分钟 / minutes`<br>「每个会话最多叫醒 [5] 次 / Wake a session at most [5] times」+ 灰字「你给它发消息后重新计 / Counted again after you write to it」 | `remindWakeSpacing`、`remindWakeMinutes`、`remindWakeMax` | `ramp` `fixed`；5–720 整数；1–50 整数 | `ramp`、`60`、`5` |
+| 提醒模型 | 叫醒设置（**只在选中积极档时显示**，用户 2026-12-03） | 一行提示：⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。/ ⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.<br>「叫醒间隔 / Time between wakes」一行三个数字（用户 2026-12-03，没有下拉框）：第一次后隔 [30] 分钟，之后每次多隔 [30] 分钟，最长 [6] 小时 / After the first, wait [30] minutes, then [30] more minutes each time, up to [6] hours<br>「每个会话最多叫醒 [5] 次 / Wake a session at most [5] times」+ 灰字「你给它发消息后重新计 / Counted again after you write to it」 | `remindWakeFirstMinutes`、`remindWakeStepMinutes`、`remindWakeMaxHours`、`remindWakeMax` | 5–720、0–720、1–24、1–50 整数 | `30`、`30`、`6`、`5` |
 | 提醒模型 | 灰字说明 | zh：Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍未回应，就转到项目板「需要确认」。没有问题时什么都不加。<br>en：When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem is still unanswered after the limit, it moves to "Needs you" on the board. Nothing is added when there is no problem. | — | — | — |
 | 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题最多提醒」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
 | 提醒模型 | 分段按钮（3 段） | 其他会话出问题时 / When another session has a problem：`只标在项目板` / `发给那个会话` / `开新会话接手`（`Board only` / `Send to that session` / `Start a new session`），默认项后加「（默认）」 | `otherSessionAction` | `board` `send` `spawn` | `send` |
@@ -1313,8 +1313,9 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
         remindLevel: standard        # 新方向：off | restrained | standard | active（2026-12-03 起默认标准）
         otherSessionAction: send     # 新方向：board | send | spawn
         awaySummary: true            # 新方向
-        remindWakeSpacing: ramp      # 积极档叫醒间隔：ramp | fixed（2026-12-03）
-        remindWakeMinutes: 60        # fixed 时的分钟数，5–720
+        remindWakeFirstMinutes: 30   # 积极档：第一次叫醒后隔几分钟，5–720（2026-12-03）
+        remindWakeStepMinutes: 30    # 之后每次多隔几分钟，0–720（0 = 固定间隔）
+        remindWakeMaxHours: 6        # 两次叫醒最长隔几小时，1–24
         remindWakeMax: 5             # 每个会话最多叫醒次数，1–50
 ```
 
@@ -1643,7 +1644,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | AC-24 | 提醒不破坏缓存 | 隔离 DSH + 记录代理：触发一条测过又改提醒，触发前后相邻两次请求的共同前缀逐字节相同，新增内容只有末尾一条 `role: user`、`source.kind: dsh-slate`、`form: notice` 的消息；该提醒使提示词 provider token 增量 ≤ 140（探针实测 470 字符约 126）；下一次请求中提醒进入缓存命中部分（经网关重放断言命中数增加） | FR-01, FR-24 |
 | AC-25 | 七种提醒 | 每种提醒各一个脚本化场景（真实会话 + 夹具事件两层）：满足 §2.11.1 触发条件时恰好产生 1 条；不满足时 0 条；回应条件满足后记录为对应结果文字；原地打转对「完全相同命令连续重复」不触发；改了同一文件对 bash 猜测的改动不触发；纯探测与 `\|\| true` 的命令不算验证 | FR-23, FR-27 |
 | AC-26 | 护栏 | 全部模板 × 中英 × 最长占位 ≤ 120 token 且第一行为固定声明；同一原因第 1 次提醒后未回应，下一个判定时机再提醒 1 次，第 3 个时机不再提醒而是升级（克制档）；收尾前拦截时同一原因每轮最多拦一次，被拦后仍结束就放行、本轮兜底不再重复，下一轮再提醒或升级；升级后会话进入需要确认并带 `↑`，Dock 计入「未回应」；用户给该会话发消息后升级解除；Slate 期间未改任何项目文件 | FR-24 |
-| AC-27 | 强度档 | 同一组触发场景在 4 档与自定义下：关闭 0 条且提醒记录显示关闭说明、不拦截；克制只出现 5 种（改了没测、测过又改、原地打转、改了同一文件、测试又失败），收尾前拦截 gap / stale，其余经 `inject()`、无唤醒；标准（默认）多出该勾清单了与该写交接了（有 v2 时），收尾前拦截加上 recon，运行中会话即时送达；积极另外按间隔与次数叫醒已停下的会话（逐步拉长 / 固定、每会话 5 次、用户发消息清零、全局每小时 6 次）、原地打转 2 次即提醒、最多 3 次；提醒记录写 `route` 与叫醒结果 `wake`；自定义逐项开关生效；与档预设一致时显示回到该档；设置页只在积极档显示叫醒提示与两项设置 | FR-25 |
+| AC-27 | 强度档 | 同一组触发场景在 4 档与自定义下：关闭 0 条且提醒记录显示关闭说明、不拦截；克制只出现 5 种（改了没测、测过又改、原地打转、改了同一文件、测试又失败），收尾前拦截 gap / stale，其余经 `inject()`、无唤醒；标准（默认）多出该勾清单了与该写交接了（有 v2 时），收尾前拦截加上 recon，运行中会话即时送达；积极另外按间隔与次数叫醒已停下的会话（第一次后隔 / 每次多隔 / 最长三个数字、每会话 5 次、用户发消息清零、全局每小时 6 次）、原地打转 2 次即提醒、最多 3 次；提醒记录写 `route` 与叫醒结果 `wake`；自定义逐项开关生效；与档预设一致时显示回到该档；设置页只在积极档显示叫醒提示与两项设置 | FR-25 |
 | AC-28 | 每步一条与避让 Strata | 同装 Strata，构造 Strata 与 Slate 同一步都要提醒：该步请求里只有 Strata 的 `notice`，Slate 的在下一步出现；任何一步插件 `notice` ≤ 1 条；Strata 未做任何改动 | FR-24 |
 | AC-29 | 跨会话投递 | 本进程空闲会话 A：「发给那个会话」时 `inject()` 后 5 秒内 0 次模型请求，A 的下一轮带上提醒；积极档在预算内用 `followup()` 唤醒，超出预算改为 `inject()`；「只标在项目板」时 0 投递；「开新会话接手」创建新会话、标题为「接手：<原标题>」、简报不含绝对路径、`lineage.json` 有记录、没有调用 `session/fork`；冷会话与其他进程的会话只标在项目板；宿主重启后恢复会话，原因仍成立的提醒补发（P23 恢复路径实测通过后启用） | FR-25, FR-26 |
 | AC-30 | Dock 配色 | 浅 / 深主题下：静止为前景色；有 `error` / `failing` 时 glyph 计算色为 `state-error-primary`；`approval` / `question` / `interrupted` / 未回应时颜色不变；新完成冰蓝 8 秒（浅 `#38bdf8`、深 `#7dd3fc`，带光晕）；任何时候不出现黄色；冰蓝期间来新事件不提前结束闪光；对账、重载、需介入变化都不闪 | FR-15 |
@@ -1763,7 +1764,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 
 1. **已确认（用户 2026-11-29）** · **「其他会话出问题时」里的「其他会话」指哪些**：出问题时**没有在运行**的会话（不论用户在看哪个）；正在运行的会话一律按档直接提醒它自己（§2.11.4、§2.11.5）。
 2. **已确认（用户 2026-11-29）** · **「开新会话接手」是否每次先问用户**：先问：在「需要确认」里给按钮，用户点了才开（§2.11.5、§4.2.4）。
-3. **已确认（用户 2026-11-29）** · **积极档唤醒预算**：每个会话每 6 小时最多唤醒 1 次，全局每小时最多 3 次，超出改排队（§2.11.4）。（**已被 2026-12-03 取代**：改为按会话的逐步拉长 / 固定间隔、每会话最多 5 次、用户发消息清零、全局每小时 6 次，§2.11.4）
+3. **已确认（用户 2026-11-29）** · **积极档唤醒预算**：每个会话每 6 小时最多唤醒 1 次，全局每小时最多 3 次，超出改排队（§2.11.4）。（**已被 2026-12-03 取代**：改为按会话的间隔（第一次后隔 30 分钟、每次多隔 30 分钟、最长 6 小时，可调）、每会话最多 5 次、用户发消息清零、全局每小时 6 次，§2.11.4）
 4. **已确认（用户 2026-11-29）** · **改了同一文件的时间窗**：30 分钟（§2.11.1）。
 5. **已确认（用户 2026-11-29）** · **提醒用哪种语言**：跟随该会话最近一条用户消息（含汉字用中文，否则英文）（§2.11.7）。
 6. **已确认（用户 2026-11-29）** · **环境变量名与总开关**：`DSH_SLATE_REMINDERS=off|restrained|standard|active`；总开关关掉等同「关闭」但保留所选档（§2.11.3）。

@@ -1,6 +1,6 @@
 // User 2026-12-03 (亲测小修（二）): levels move up and Standard is the default; the
 // end-of-turn gate runs on every level but off (gap > stale > recon, each cause once a turn);
-// "this turn" / "last turn" wording; Active-level waking (ramp / fixed spacing, 5 per
+// "this turn" / "last turn" wording; Active-level waking (first / step / longest gap, 5 per
 // session, reset by the user, 6 an hour for all); the log's `route` / `wake` fields; the
 // Windows timeline (11:55 gap wake, 11:58 recon, 13:43 stale) delivered in their own turns.
 import test from 'node:test';
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { remindHost, PROJECT } from './helpers/remind-host.mjs';
-import { DEFAULT_SETTINGS, REMIND_PRESETS, effectiveRemind, resolveSettings } from '../src/settings.js';
+import { DEFAULT_SETTINGS, REMIND_PRESETS, effectiveRemind, resolveSettings, wakeGapMs } from '../src/settings.js';
 import { remindShowsWake, remindWakeNumber, remindSaveOps, remindDefaultDraft, resolveRemindDraft } from '../src/settings-remind.js';
 
 const MIN = 60 * 1000;
@@ -177,7 +177,7 @@ async function unattendedGap(h, s, file) {
   s.turnEnd();
 }
 
-test('wake (ramp): first at once, then 30, 60 … minutes apart; budget-skipped is logged', async () => {
+test('wake (defaults 30 / +30 / 6 h): first at once, then 30, 60 … minutes apart; budget-skipped is logged', async () => {
   const h = await remindHost({ settings: { remindLevel: 'active' } });
   try {
     const s = h.session('session-a');
@@ -204,8 +204,8 @@ test('wake (ramp): first at once, then 30, 60 … minutes apart; budget-skipped 
   }
 });
 
-test('wake (fixed N minutes), at most 5 per session, counted again after the user writes', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'active', remindWakeSpacing: 'fixed', remindWakeMinutes: 10 } });
+test('wake (step 0 = fixed 10 minutes), at most 5 per session, counted again after the user writes', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'active', remindWakeFirstMinutes: 10, remindWakeStepMinutes: 0 } });
   try {
     const s = h.session('session-a');
     await turn(h, s, [() => s.edit('src/a0.js')], { user: 'x' });
@@ -227,21 +227,31 @@ test('wake (fixed N minutes), at most 5 per session, counted again after the use
   }
 });
 
-test('wake settings: ramp default, 5–720 minutes, 1–50 wakes, default equal → unset; shown only on Active', () => {
-  assert.deepEqual(effectiveRemind(resolveSettings({}), { env: {} }).wake, { spacing: 'ramp', minutes: 60, max: 5 });
-  const r = resolveSettings({ remindWakeSpacing: 'fixed', remindWakeMinutes: 4, remindWakeMax: 51 });
-  assert.deepEqual([r.remindWakeSpacing, r.remindWakeMinutes, r.remindWakeMax], ['fixed', 60, 5], 'out of range → default');
-  assert.deepEqual([resolveSettings({ remindWakeMinutes: 720, remindWakeMax: 1 }).remindWakeMinutes, resolveSettings({ remindWakeMax: 50 }).remindWakeMax], [720, 50]);
-  assert.equal(resolveSettings({ remindWakeSpacing: 'often' }).remindWakeSpacing, 'ramp');
-  assert.equal(remindWakeNumber('remindWakeMinutes', '15'), 15);
-  assert.equal(remindWakeNumber('remindWakeMinutes', '3'), null);
+test('wake settings: first 5–720 (30), step 0–720 (30), longest 1–24 h (6), wakes 1–50 (5); default equal → unset; shown only on Active', () => {
+  const def = effectiveRemind(resolveSettings({}), { env: {} }).wake;
+  assert.deepEqual(def, { first: 30, step: 30, maxHours: 6, max: 5 });
+  const gaps = (w, n) => Array.from({ length: n }, (_, i) => wakeGapMs(w, i + 1) / MIN);
+  assert.deepEqual(gaps(def, 14), [30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330, 360, 360, 360], 'k-th gap = min(30 + (k-1) × 30, 360)');
+  assert.deepEqual(gaps({ first: 45, step: 0, maxHours: 6 }, 3), [45, 45, 45], 'step 0 = fixed');
+  assert.deepEqual(gaps({ first: 120, step: 30, maxHours: 1 }, 3), [120, 120, 120], 'a longest gap shorter than the first counts as the first');
+  assert.deepEqual(gaps({ first: 600, step: 720, maxHours: 24 }, 3), [600, 1320, 1440]);
+  const bad = resolveSettings({ remindWakeFirstMinutes: 4, remindWakeStepMinutes: 721, remindWakeMaxHours: 25, remindWakeMax: 51 });
+  assert.deepEqual([bad.remindWakeFirstMinutes, bad.remindWakeStepMinutes, bad.remindWakeMaxHours, bad.remindWakeMax], [30, 30, 6, 5], 'out of range → default');
+  const edge = resolveSettings({ remindWakeFirstMinutes: 720, remindWakeStepMinutes: 0, remindWakeMaxHours: 24, remindWakeMax: 50 });
+  assert.deepEqual([edge.remindWakeFirstMinutes, edge.remindWakeStepMinutes, edge.remindWakeMaxHours, edge.remindWakeMax], [720, 0, 24, 50]);
+  assert.equal(resolveSettings({ remindWakeMaxHours: 1.5 }).remindWakeMaxHours, 6, 'whole numbers only');
+  assert.equal(remindWakeNumber('remindWakeFirstMinutes', '15'), 15);
+  assert.equal(remindWakeNumber('remindWakeFirstMinutes', '3'), null);
+  assert.equal(remindWakeNumber('remindWakeStepMinutes', '0'), 0);
+  assert.equal(remindWakeNumber('remindWakeMaxHours', '25'), null);
   assert.equal(remindWakeNumber('remindWakeMax', '7.5'), null);
   assert.equal(remindWakeNumber('remindWakeMax', '50'), 50);
   const initial = resolveRemindDraft({ remindLevel: 'active', remindWakeMax: 8 });
   assert.equal(initial.remindWakeMax, 8);
-  assert.deepEqual(remindSaveOps({ ...initial, remindWakeMax: 5, remindWakeSpacing: 'fixed', remindWakeMinutes: 30 }, initial), [
-    { op: 'set', path: ['remindWakeSpacing'], value: 'fixed' },
-    { op: 'set', path: ['remindWakeMinutes'], value: 30 },
+  assert.deepEqual(remindSaveOps({ ...initial, remindWakeMax: 5, remindWakeFirstMinutes: 15, remindWakeStepMinutes: 0, remindWakeMaxHours: 2 }, initial), [
+    { op: 'set', path: ['remindWakeFirstMinutes'], value: 15 },
+    { op: 'set', path: ['remindWakeStepMinutes'], value: 0 },
+    { op: 'set', path: ['remindWakeMaxHours'], value: 2 },
     { op: 'unset', path: ['remindWakeMax'] },
   ]);
   const d = remindDefaultDraft();

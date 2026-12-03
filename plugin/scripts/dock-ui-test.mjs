@@ -260,17 +260,14 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
       assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
       assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Active: Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Going in circles is flagged after 2 failures. At most 3 reminders per problem.');
-      // Active only (user 2026-12-03): the token warning, spacing select, wakes per session.
+      // Active only (user 2026-12-03): the token warning, one sentence with three numbers, wakes per session.
       await sp.locator('[data-slate-wake]').waitFor();
       assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.');
-      assert.deepEqual(await sp.locator('[data-slate-wake-spacing] option').allInnerTexts(), ['Getting longer: 30 minutes, then 30 more each time, up to 6 hours', 'Fixed']);
-      assert.equal(await sp.locator('[data-slate-number=minutes]').count(), 0, 'minutes only with Fixed');
-      assert.equal(await sp.locator('[data-slate-number=max]').inputValue(), '5');
+      assert.equal(await sp.locator('[data-slate-wake] select').count(), 0, 'no drop-down');
+      assert.equal((await sp.locator('[data-slate-wake-spacing]').innerText()).replace(/\s+/g, ' ').trim(), 'After the first, wait minutes, then more minutes each time, up to hours');
+      assert.deepEqual([await sp.locator('[data-slate-number=first]').inputValue(), await sp.locator('[data-slate-number=step]').inputValue(), await sp.locator('[data-slate-number=hours]').inputValue(), await sp.locator('[data-slate-number=max]').inputValue()], ['30', '30', '6', '5']);
       assert.match(await sp.locator('[data-slate-wake]').innerText(), /Wake a session at most\s+times\s+Counted again after you write to it|Wake a session at most[\s\S]*times[\s\S]*Counted again after you write to it/);
-      await sp.locator('[data-slate-wake-spacing]').selectOption('fixed');
-      assert.equal(await sp.locator('[data-slate-number=minutes]').inputValue(), '60');
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-wake-en-light.png'), '[data-slate-remind]');
-      await sp.locator('[data-slate-wake-spacing]').selectOption('ramp');
       // The walk: fill moves with grains; 340 + 180 × 3 ms for Active → Off is not checked to the ms here.
       const tWalk = Date.now();
       await page.keyboard.press('Home');
@@ -330,7 +327,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|remindWakeSpacing|remindWakeMinutes|remindWakeMax|otherSessionAction|awaySummary)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|remindWakeFirstMinutes|remindWakeStepMinutes|remindWakeMaxHours|remindWakeMax|otherSessionAction|awaySummary)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -437,16 +434,18 @@ async function main() {
         assert.equal(/gap: false|remindLoopThreshold: 4/.test(patch), false, `overrides unset:\n${patch}`);
         await sp.locator('[data-slate-custom-toggle]').click();
 
-        // Active-level waking (user 2026-12-03): fixed 15 minutes, 8 wakes per session.
+        // Active-level waking (user 2026-12-03): 15 minutes, +0 (fixed), up to 2 hours, 8 wakes.
         await sp.locator('.slate-step[data-level=active]').click();
-        await sp.locator('[data-slate-wake-spacing]').selectOption('fixed');
-        await sp.locator('[data-slate-number=minutes]').fill('3');
-        await sp.locator('[data-slate-number=minutes]').fill('15');
+        await sp.locator('[data-slate-number=first]').fill('3');
+        await sp.locator('[data-slate-number=first]').fill('15');
+        await sp.locator('[data-slate-number=step]').fill('0');
+        await sp.locator('[data-slate-number=hours]').fill('2');
         await sp.locator('[data-slate-number=max]').fill('8');
-        hot.wake = await saveAndWait('waking', (s) => s.remind?.level === 'active' && s.remind.wake?.spacing === 'fixed' && s.remind.wake.minutes === 15 && s.remind.wake.max === 8);
+        hot.wake = await saveAndWait('waking', (s) => s.remind?.level === 'active' && s.remind.wake?.first === 15 && s.remind.wake.step === 0 && s.remind.wake.maxHours === 2 && s.remind.wake.max === 8);
         patch = await readFile(patchPath, 'utf8');
-        assert.match(patch, /remindWakeSpacing: fixed/);
-        assert.match(patch, /remindWakeMinutes: 15/);
+        assert.match(patch, /remindWakeFirstMinutes: 15/);
+        assert.match(patch, /remindWakeStepMinutes: 0/);
+        assert.match(patch, /remindWakeMaxHours: 2/);
         assert.match(patch, /remindWakeMax: 8/);
         // Back to restrained for the switch-off check (the wake keys stay saved, hidden).
         await sp.locator('.slate-step[data-level=restrained]').click();
@@ -461,9 +460,9 @@ async function main() {
         const reset2 = sp.locator('[data-slate-reset]');
         await reset2.click();
         await reset2.click();
-        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'standard' && s.remind.wake?.spacing === 'ramp' && s.remind.wake.max === 5 && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
+        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'standard' && s.remind.wake?.first === 30 && s.remind.wake.step === 30 && s.remind.wake.maxHours === 6 && s.remind.wake.max === 5 && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
         patch = await readFile(patchPath, 'utf8');
-        assert.equal(/remindEnabled: false|remindLevel: restrained|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold|remindWakeSpacing: fixed|remindWakeMinutes: 15|remindWakeMax: 8/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
+        assert.equal(/remindEnabled: false|remindLevel: restrained|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold|remindWakeFirstMinutes: 15|remindWakeStepMinutes: 0|remindWakeMaxHours: 2|remindWakeMax: 8/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
         note('M10 × M8 hot settings: level, custom, back to preset, waking (Active), switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.wake} / ${hot.off} ms after Save`);
       }
 
@@ -522,6 +521,7 @@ async function main() {
         await shootSettings(page, sp, join(SHOTS_DIR, `settings-level-${level}-zh-${colorScheme}.png`), '[data-slate-remind]');
       }
       assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。');
+      assert.equal((await sp.locator('[data-slate-wake-spacing]').innerText()).replace(/\s+/g, ''), '第一次后隔分钟，之后每次多隔分钟，最长小时');
       await sp.locator('.slate-step[data-level=standard]').click();
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
       await page.waitForTimeout(900);

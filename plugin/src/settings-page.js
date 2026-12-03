@@ -100,7 +100,14 @@ function SlateNumber({ label, value, unit, parse, onChange, disabled, testid }) 
  * the wakes per session. Not drawn for Light / Standard.
  */
 function SlateWakeFields({ t, rdraft, setR, disabled }) {
-  const fixed = rdraft.remindWakeSpacing === 'fixed';
+  const num = (key, testid) =>
+    h(SlateNumber, {
+      testid,
+      value: rdraft[key],
+      parse: (text) => remindWakeNumber(key, text),
+      onChange: (n) => setR({ ...rdraft, [key]: n }),
+      disabled,
+    });
   return h(
     'div',
     { className: 'slate-wake', 'data-slate-wake': 'true' },
@@ -109,31 +116,17 @@ function SlateWakeFields({ t, rdraft, setR, disabled }) {
       'div',
       { className: 'slate-wake-row' },
       h('span', { className: 'slate-label' }, t('settings.wake.spacing')),
+      // One sentence with three numbers (user 2026-12-03): step 0 keeps the gap fixed.
       h(
         'div',
-        { className: 'slate-inline' },
-        h(
-          'select',
-          {
-            className: 'slate-select',
-            'aria-label': t('settings.wake.spacing'),
-            'data-slate-wake-spacing': 'true',
-            value: rdraft.remindWakeSpacing,
-            disabled,
-            onChange: (e) => setR({ ...rdraft, remindWakeSpacing: e.target.value }),
-          },
-          REMIND_WAKE_SPACINGS.map((spacing) => h('option', { key: spacing, value: spacing }, t(`settings.wake.spacing.${spacing}`)))
-        ),
-        fixed
-          ? h(SlateNumber, {
-              testid: 'minutes',
-              value: rdraft.remindWakeMinutes,
-              unit: t('settings.wake.minutes'),
-              parse: (text) => remindWakeNumber('remindWakeMinutes', text),
-              onChange: (n) => setR({ ...rdraft, remindWakeMinutes: n }),
-              disabled,
-            })
-          : null
+        { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-spacing': 'true' },
+        h('span', null, t('settings.wake.first')),
+        num('remindWakeFirstMinutes', 'first'),
+        h('span', null, t('settings.wake.then')),
+        num('remindWakeStepMinutes', 'step'),
+        h('span', null, t('settings.wake.upTo')),
+        num('remindWakeMaxHours', 'hours'),
+        h('span', null, t('settings.wake.hours'))
       )
     ),
     h(

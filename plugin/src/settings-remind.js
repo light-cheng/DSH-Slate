@@ -18,8 +18,9 @@ import {
   REMIND_MAX_REPEATS_CHOICES,
   REMIND_PRESETS,
   REMIND_WAKE_MAX_RANGE,
-  REMIND_WAKE_MINUTES_RANGE,
-  REMIND_WAKE_SPACINGS,
+  REMIND_WAKE_FIRST_RANGE,
+  REMIND_WAKE_HOURS_RANGE,
+  REMIND_WAKE_STEP_RANGE,
   inRange,
 } from './settings.js';
 
@@ -27,7 +28,7 @@ import {
 export const REMIND_DISPLAY_KINDS = Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
 
 /** Plain keys of the remind and board cards, with M8's defaults (§4.9.3). */
-export const REMIND_PLAIN_KEYS = Object.freeze(['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary', 'remindWakeSpacing', 'remindWakeMinutes', 'remindWakeMax']);
+export const REMIND_PLAIN_KEYS = Object.freeze(['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary', 'remindWakeFirstMinutes', 'remindWakeStepMinutes', 'remindWakeMaxHours', 'remindWakeMax']);
 export const REMIND_DEFAULTS = Object.freeze(Object.fromEntries(REMIND_PLAIN_KEYS.map((key) => [key, DEFAULT_SETTINGS[key]])));
 
 function unwrap(raw) {
@@ -64,8 +65,9 @@ export function resolveRemindDraft(raw) {
     remindLevel: pick('remindLevel', (v) => REMIND_LEVELS.includes(v)),
     otherSessionAction: pick('otherSessionAction', (v) => OTHER_SESSION_ACTIONS.includes(v)),
     awaySummary: pick('awaySummary', (v) => typeof v === 'boolean'),
-    remindWakeSpacing: pick('remindWakeSpacing', (v) => REMIND_WAKE_SPACINGS.includes(v)),
-    remindWakeMinutes: pick('remindWakeMinutes', (v) => inRange(v, REMIND_WAKE_MINUTES_RANGE)),
+    remindWakeFirstMinutes: pick('remindWakeFirstMinutes', (v) => inRange(v, REMIND_WAKE_FIRST_RANGE)),
+    remindWakeStepMinutes: pick('remindWakeStepMinutes', (v) => inRange(v, REMIND_WAKE_STEP_RANGE)),
+    remindWakeMaxHours: pick('remindWakeMaxHours', (v) => inRange(v, REMIND_WAKE_HOURS_RANGE)),
     remindWakeMax: pick('remindWakeMax', (v) => inRange(v, REMIND_WAKE_MAX_RANGE)),
     overrides: { types: {} },
   };
@@ -132,7 +134,7 @@ export function remindShowsWake(draft) {
 
 /** A typed number for a wake field: a whole number inside its range, else null (not saved). */
 export function remindWakeNumber(key, text) {
-  const range = key === 'remindWakeMinutes' ? REMIND_WAKE_MINUTES_RANGE : REMIND_WAKE_MAX_RANGE;
+  const range = { remindWakeFirstMinutes: REMIND_WAKE_FIRST_RANGE, remindWakeStepMinutes: REMIND_WAKE_STEP_RANGE, remindWakeMaxHours: REMIND_WAKE_HOURS_RANGE }[key] || REMIND_WAKE_MAX_RANGE;
   const n = typeof text === 'number' ? text : (/^\s*\d+\s*$/.test(String(text ?? '')) ? Number(text) : NaN);
   return inRange(n, range) ? n : null;
 }

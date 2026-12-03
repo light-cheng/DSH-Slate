@@ -24,15 +24,13 @@ import { setEscalated } from '../state-machine.js';
 import { redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
 import { byPriority, causeIdOf, createCauseBook } from './causes.js';
+import { wakeGapMs } from '../settings.js';
 import { buildNotice, detectLang, fallbackTokens, KIND_NAMES, noticeOwner, NOTICE_SOURCE_KIND, renderReminder, renderSummary, responseText } from './text.js';
 
 export const CONFLICT_WINDOW_MS = 30 * 60 * 1000;
 export const REGRESS_WINDOW_MS = 24 * 3600 * 1000;
 export const LOOP_STOP_STEPS = 3;
 export const CONFLICT_STOP_STEPS = 2;
-/** Ramp spacing (user 2026-12-03): 30, 60, 90 … minutes between two wakes, at most 360. */
-export const WAKE_RAMP_STEP_MS = 30 * 60 * 1000;
-export const WAKE_RAMP_MAX_MS = 360 * 60 * 1000;
 /** One cap shared by every session, not a setting: at most 6 wakes in any hour. */
 export const WAKE_GLOBAL_WINDOW_MS = 3600 * 1000;
 export const WAKE_GLOBAL_MAX = 6;
@@ -354,18 +352,18 @@ export function createReminderEngine(deps) {
 
   /**
    * Why a wake may not happen now (null = it may). Per session (user 2026-12-03): the first
-   * wake after the session stopped is immediate; then at least 30 × n minutes (ramp, ≤ 360)
-   * or the fixed minutes pass between two wakes, and at most `wake.max` wakes, both counted
+   * wake after the session stopped is immediate; after the k-th wake at least
+   * min(first + (k − 1) × step, cap) minutes pass (`wakeGapMs`), and at most `wake.max` wakes, both counted
    * again after the user writes to the session. Shared by all sessions: 6 wakes an hour.
    * @returns {null | 'budget-skipped' | 'global-cap'}
    */
   function wakeBlock(sid) {
     const t = now();
-    const w = remind().wake || { spacing: 'ramp', minutes: 60, max: 5 };
+    const w = remind().wake || { first: 30, step: 30, maxHours: 6, max: 5 };
     const s = wakes.perSession.get(sid);
     if (s && s.count > 0) {
       if (s.count >= w.max) return 'budget-skipped';
-      const gap = w.spacing === 'fixed' ? w.minutes * 60 * 1000 : Math.min(WAKE_RAMP_STEP_MS * s.count, WAKE_RAMP_MAX_MS);
+      const gap = wakeGapMs(w, s.count);
       if (t - s.lastAt < gap) return 'budget-skipped';
     }
     wakes.global = wakes.global.filter((x) => t - x < WAKE_GLOBAL_WINDOW_MS);

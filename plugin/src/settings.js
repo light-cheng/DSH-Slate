@@ -13,13 +13,21 @@ export const REMIND_MAX_REPEATS_CHOICES = Object.freeze([1, 2, 3]);
 /** The seven reminder kinds, in the §2.11.2 rule 9 priority order. */
 export const REMIND_KINDS = Object.freeze(['gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
 /**
- * Active level waking (user 2026-12-03, §2.11.3): the spacing between two wakes of one
- * session is `ramp` (30, 60, 90 … minutes, at most 360) or `fixed` (`remindWakeMinutes`);
- * `remindWakeMax` wakes per session, counted again after the user writes to it.
+ * Active level waking (user 2026-12-03, §2.11.4): the first wake is immediate; the k-th
+ * gap between two wakes of one session is min(first + (k − 1) × step, cap) minutes, where
+ * cap = max(maxHours × 60, first) (a cap shorter than the first gap counts as the first gap;
+ * step 0 = a fixed gap). `remindWakeMax` wakes per session; all of it starts over after the
+ * user writes to the session.
  */
-export const REMIND_WAKE_SPACINGS = Object.freeze(['ramp', 'fixed']);
-export const REMIND_WAKE_MINUTES_RANGE = Object.freeze([5, 720]);
+export const REMIND_WAKE_FIRST_RANGE = Object.freeze([5, 720]);
+export const REMIND_WAKE_STEP_RANGE = Object.freeze([0, 720]);
+export const REMIND_WAKE_HOURS_RANGE = Object.freeze([1, 24]);
 export const REMIND_WAKE_MAX_RANGE = Object.freeze([1, 50]);
+/** Minimum gap (ms) after the k-th wake (k ≥ 1). */
+export function wakeGapMs(wake, k) {
+  const capMin = Math.max(wake.maxHours * 60, wake.first);
+  return Math.min(wake.first + (k - 1) * wake.step, capMin) * 60 * 1000;
+}
 /** Whole number inside an inclusive [min, max] range. */
 export function inRange(value, [min, max]) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -51,8 +59,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   remindLevel: 'standard',
   otherSessionAction: 'send',
   awaySummary: true,
-  remindWakeSpacing: 'ramp',
-  remindWakeMinutes: 60,
+  remindWakeFirstMinutes: 30,
+  remindWakeStepMinutes: 30,
+  remindWakeMaxHours: 6,
   remindWakeMax: 5,
 });
 
@@ -92,8 +101,9 @@ export function resolveSettings(raw) {
     remindLevel: pickChoice('remindLevel', REMIND_LEVELS),
     otherSessionAction: pickChoice('otherSessionAction', OTHER_SESSION_ACTIONS),
     awaySummary: pickBool('awaySummary'),
-    remindWakeSpacing: pickChoice('remindWakeSpacing', REMIND_WAKE_SPACINGS),
-    remindWakeMinutes: pickRange('remindWakeMinutes', REMIND_WAKE_MINUTES_RANGE),
+    remindWakeFirstMinutes: pickRange('remindWakeFirstMinutes', REMIND_WAKE_FIRST_RANGE),
+    remindWakeStepMinutes: pickRange('remindWakeStepMinutes', REMIND_WAKE_STEP_RANGE),
+    remindWakeMaxHours: pickRange('remindWakeMaxHours', REMIND_WAKE_HOURS_RANGE),
     remindWakeMax: pickRange('remindWakeMax', REMIND_WAKE_MAX_RANGE),
     // Custom reminder keys exist only once the user customises (§4.9.3): absent = follow the level.
     ...pickCustomRemind(input),
@@ -152,8 +162,9 @@ export function effectiveRemind(settings, opts = {}) {
   if (!opts.strataLines) types.relay = false;
   if (!enabled) for (const kind of REMIND_KINDS) types[kind] = false;
   const wake = {
-    spacing: REMIND_WAKE_SPACINGS.includes(s.remindWakeSpacing) ? s.remindWakeSpacing : DEFAULT_SETTINGS.remindWakeSpacing,
-    minutes: inRange(s.remindWakeMinutes, REMIND_WAKE_MINUTES_RANGE) ? s.remindWakeMinutes : DEFAULT_SETTINGS.remindWakeMinutes,
+    first: inRange(s.remindWakeFirstMinutes, REMIND_WAKE_FIRST_RANGE) ? s.remindWakeFirstMinutes : DEFAULT_SETTINGS.remindWakeFirstMinutes,
+    step: inRange(s.remindWakeStepMinutes, REMIND_WAKE_STEP_RANGE) ? s.remindWakeStepMinutes : DEFAULT_SETTINGS.remindWakeStepMinutes,
+    maxHours: inRange(s.remindWakeMaxHours, REMIND_WAKE_HOURS_RANGE) ? s.remindWakeMaxHours : DEFAULT_SETTINGS.remindWakeMaxHours,
     max: inRange(s.remindWakeMax, REMIND_WAKE_MAX_RANGE) ? s.remindWakeMax : DEFAULT_SETTINGS.remindWakeMax,
   };
   return { enabled, level: enabled ? level : 'off', chosenLevel: chosen, custom: enabled && custom, envOverride, types, loopThreshold, maxRepeats, wake };

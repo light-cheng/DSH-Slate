@@ -22,6 +22,16 @@
 
 截图（主控过目用）放在共享笔记目录 `remind-levels-shots/`：`settings-level-{restrained,standard,active}-zh-{light,dark}.png`、`settings-wake-en-light.png`（积极 + 固定间隔）。
 
+**跟进（同日，主控转用户确认）：叫醒间隔改成一行三个数字，README / RELEASE 改新档位和新名称。** 去掉 `remindWakeSpacing` / `remindWakeMinutes` 和下拉框，改为 `remindWakeFirstMinutes`（5–720，默认 30）、`remindWakeStepMinutes`（0–720，默认 30，0 = 固定）、`remindWakeMaxHours`（1–24，默认 6），第 k 次间隔 = min(第一次后隔 + (k−1) × 每次多隔, max(最长, 第一次后隔))。
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 315 项全过。`remind-gate.test` 的设置项改写：默认 30 / +30 / 6 小时 → 间隔 30、60 … 360、360；每次多隔 0 = 固定；「最长」短于「第一次后隔」按「第一次后隔」算；四个键的范围、整数校验、默认相同发 unset；step 0 的固定 10 分钟叫醒、5 次上限、用户发消息清零照旧通过 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0 |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变。积极档：没有下拉框，一行文字中英逐字核对，四个数字框默认 30 / 30 / 6 / 5；真实宿主上保存 15 / 0 / 2 小时 / 8 次 1 秒内进快照 `settings.remind.wake`，恢复默认全部 unset |
+
+新截图在主检出 `.scratch/remind-levels-shots/`：`settings-wake-zh-light.png`、`settings-wake-en-light.png`。
+
 ## 0.2.0 亲测小修（二）：「联动」卡片改为家族状态展示（用户 2026-12-01，分支 `claude/interop-family-card-443321`）
 
 | 命令 | 结果 |
