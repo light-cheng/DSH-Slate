@@ -23,11 +23,11 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 | Level | Reminders |
 |---|---|
 | **Off** | none; problems only show on the board |
-| **Light** (default) | stale check, missing check, going in circles, possible conflict; queued, never wakes an idle session |
-| **Standard** | Light, plus possible regression and hand-off; immediate for running sessions |
-| **Active** | Standard, plus checklist ticks; holds a turn open when done is reported without a check; may wake idle sessions within a budget; up to 3 reminders per problem |
+| **Light** | changed, not tested; changed after testing; going in circles; same file as another session; tests failing again; holds a turn open once before it ends untested; never wakes a stopped session |
+| **Standard** (default) | Light, plus time to tick the checklist and time to write a hand-off; immediate for running sessions |
+| **Active** | Standard, plus waking a stopped session when a problem turns up later (30 minutes, then 30 more each time, up to 6 hours between wakes; 5 wakes per session; all adjustable); up to 3 reminders per problem; uses noticeably more tokens |
 
-*Custom* switches each reminder on or off. The hand-off reminder needs a DSH-Strata release with fold-line support (`strataBudget` v2 `lines()`); without it, it is hidden.
+*Custom* switches each reminder on or off. Time to write a hand-off needs a DSH-Strata release with fold-line support (`strataBudget` v2 `lines()`); without it, it is hidden.
 
 **Turning reminders off:** set the *Reminder level* bar in **Plugins → Slate** to **Off**, or turn off the *Remind the model* switch (your level is kept), or start DSH with `DSH_SLATE_REMINDERS=off` (overrides the settings page). The board keeps showing every session's state either way.
 

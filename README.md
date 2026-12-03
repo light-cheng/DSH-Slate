@@ -29,24 +29,24 @@ Pick a level on the bar at the top of the settings page. The level names are the
 | Level | Reminders | How they arrive |
 |---|---|---|
 | **Off** | None. Problems only show on the board. | — |
-| **Light** (default) | Stale checks, missing checks, going in circles, conflicts | Queued and delivered with the session's next step or turn; never wakes an idle session. At most 2 reminders per problem. |
-| **Standard** | Everything in Light, plus regressions and hand-offs | Running sessions are reminded right away. At most 2 per problem. |
-| **Active** | Everything in Standard, plus checklist ticks | Also holds a turn open when a finish is reported without a check; going in circles is flagged after 2 failures instead of 3; at most 3 per problem; may wake an idle session within a budget (once per session every 6 hours, at most 3 an hour overall). |
+| **Light** | Changed, not tested; changed after testing; going in circles; same file as another session; tests failing again | Before the model ends a turn with code untested or changed after testing, the turn is held open once for a reminder; others are queued for the session's next step or turn. Never wakes a stopped session. At most 2 reminders per problem. |
+| **Standard** (default) | Everything in Light, plus time to tick the checklist and time to write a hand-off | The checklist reminder is also given before the turn ends; running sessions are reminded right away. Never wakes a stopped session. At most 2 per problem. |
+| **Active** | Everything in Standard | Also wakes a session that has already stopped when a problem turns up afterwards: the first wake at once, then at least 30 minutes, 30 more each time after that, up to 6 hours between wakes, and at most 5 wakes per session (all adjustable; counted again after you write to the session; at most 6 wakes an hour overall). Going in circles is flagged after 2 failures instead of 3; at most 3 per problem. Waking runs more turns and uses noticeably more tokens. |
 | **Custom** | Turn each kind on or off, and set "Going in circles: failures before it counts" (2 / 3 / 4) and "Reminders per problem, at most" (1 / 2 / 3) | Follows the level it started from. Matching a level exactly returns to that level. |
 
 The seven kinds:
 
 | Reminder | When |
 |---|---|
-| Stale checks | Code changed after a check passed, and the old result is still being relied on |
-| Missing checks | Code changed and the turn is ending without a check |
+| Changed after testing | Code changed after a check passed, and the old result is still being relied on |
+| Changed, not tested | Code changed and the turn is ending without a check |
 | Going in circles | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
-| Conflicts | Another session in the project changed the same file in the last 30 minutes |
-| Regressions | A check that passed in another session in the last 24 hours fails here |
-| Hand-offs | Context is near DSH-Strata's fold line; ask for a hand-off note |
-| Checklist ticks | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
+| Same file as another session | Another session in the project changed the same file in the last 30 minutes |
+| Tests failing again | A check that passed in another session in the last 24 hours fails here |
+| Time to write a hand-off | Context is near DSH-Strata's fold line; ask for a hand-off note |
+| Time to tick the checklist | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
 
-**Hand-offs need DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, Hand-offs are hidden everywhere: not offered in Custom, not listed in the Standard and Active descriptions, and never sent. The other six kinds work without Strata.
+**Time to write a hand-off needs DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, this reminder is hidden in Custom and never sent; the Standard description says it needs Strata. The other six kinds work without Strata.
 
 A reminder is written in the language of the session's last user message. Only sessions open in this DSH window can be reminded. **When another session has a problem** (one that is not running at that moment) you choose what happens: **Board only**, **Send to that session** (default; queued for its next turn) or **Start a new session** (Slate offers a button under Needs you and only opens the new session when you click it).
 
@@ -69,7 +69,7 @@ Any one of these works. The board keeps showing session status and checks either
 1. **Come-back summary** (after you have been away, below).
 2. **Project card:** project name, branch and session count, then the progress checklist (below). A line of project background will follow once DSH-Mem0 offers its project-background interface (not in Mem0 0.5.0 yet).
 3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or an unanswered reminder marked `↑`). Click a chip to open that session's full row and act on it right there (Inbox, below).
-4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Conflicts → Sent to "Fix login"`.
+4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Same file as another session → Sent to "Fix login"`.
 5. **Slate reminders (N):** the reminder log, with `{u} unanswered · {e} escalated` beside the title.
 6. **Recently done N:** one line of titles; click to show the rows.
 
@@ -149,7 +149,7 @@ In DSH, **Plugins → Slate**:
 | Card | Setting | Values | Default |
 |---|---|---|---|
 | Remind the model | Remind the model (switch) | on / off | on |
-| | Reminder level | Off / Light / Standard / Active, plus Custom | Light |
+| | Reminder level | Off / Light / Standard / Active, plus Custom | Standard |
 | | When another session has a problem | Board only / Send to that session / Start a new session | Send to that session |
 | Board | Show a summary when you come back | on / off | on |
 | | Checklist | files you chose per project, with **Clear**; **Restore all checklist hints** | — |
@@ -167,7 +167,7 @@ Both are optional; Slate on its own is fully usable.
 
 | Installed | What changes in Slate |
 |---|---|
-| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Hand-offs** need Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
+| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Time to write a hand-off** needs Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
 | [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project names follow the same rules as the Mem0 project chip. Project background on the project card and **Save to memory** on finished sessions become available once DSH-Mem0 offers its project-background interface (Mem0 0.5.0 does not yet); until then nothing about them is shown. |
 | Neither | Those parts do not appear; there are no empty placeholders. |
 
