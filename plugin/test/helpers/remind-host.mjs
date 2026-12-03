@@ -49,13 +49,23 @@ export async function remindHost(opts = {}) {
     },
   };
   let settings = { ...DEFAULT_SETTINGS, ...(opts.settings || {}) };
-  // Inbox hand-overs for a finishing turn wait on a timer (deliver.js); here they run when the
-  // fake host settles (after turn/end, and before each step), like the real host going idle.
+  // Inbox hand-overs for a finishing turn wait for the session's `agent/status` idle
+  // (deliver.js); the fake host sends it after turn/end. `runTimers` runs the short timers
+  // (setTimeout 0); the idle-wait fallback (`IDLE_WAIT_MS`) only fires through `fireTimeouts`.
   const timers = [];
+  const longTimers = [];
   const runTimers = () => {
     for (let i = 0; i < 200 && timers.length; i += 1) timers.shift()();
   };
-  const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home'), now, env: opts.env || {}, setTimer: (fn) => { timers.push(fn); return null; } });
+  const fireTimeouts = () => {
+    for (const fn of longTimers.splice(0)) fn();
+    runTimers();
+  };
+  const setTimer = (fn, ms = 0) => {
+    (ms > 1000 ? longTimers : timers).push(fn);
+    return null;
+  };
+  const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home'), now, env: opts.env || {}, setTimer });
   if (opts.mount !== false) engine.mountHooks(ctx);
   const reminders = engine.reminders;
 
@@ -100,10 +110,15 @@ export async function remindHost(opts = {}) {
         agent.status = 'running';
         emit({ type: 'turn/start', data: { turn } });
       },
-      turnEnd(kind = 'completed') {
+      turnEnd(kind = 'completed', { idle = true } = {}) {
         emit({ type: 'turn/end', data: { turn, reason: { kind } } });
-        agent.status = 'idle';
+        if (idle) S.idle();
         runTimers();
+      },
+      /** The host's `agent/status` idle for this session (sent after turn/end). */
+      idle() {
+        agent.status = 'idle';
+        hooks.get('agent/status')?.fn({ agent, status: 'idle' });
       },
       user(text) {
         emit({ type: 'user/message', data: { id: `u-${Math.random()}`, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } } });
@@ -176,6 +191,7 @@ export async function remindHost(opts = {}) {
     services,
     session,
     runTimers,
+    fireTimeouts,
     advance(ms) {
       t += ms;
     },

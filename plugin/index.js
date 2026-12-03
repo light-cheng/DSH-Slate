@@ -208,7 +208,9 @@ export function createSlateEngine(ctx, options) {
     now,
     onEvent: (rec, event) => reminders.onEvent(rec, event),
     onTurnDiff: (rec, paths) => reminders.onTurnDiff(rec, paths),
-    onUserAction: (at) => {
+    onUserAction: (at, rec) => {
+      // Active-level waking: the user wrote to this session, so its wake count starts over.
+      if (rec?.id) reminders.onUserAction(rec.id);
       if (at > userActedAt) {
         userActedAt = at;
         hub.markDirty();
@@ -369,7 +371,7 @@ export function createSlateEngine(ctx, options) {
     /** Register the reminder hooks (§2.4.1) on a context that has `connection`. */
     mountHooks(hookCtx) {
       if (typeof hookCtx?.on !== 'function') return () => {};
-      const off = mountReminderHooks(hookCtx, reminders);
+      const off = mountReminderHooks(hookCtx, reminders, deliverer);
       hooksMounted = true;
       hub.markDirty();
       return () => {

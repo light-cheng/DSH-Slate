@@ -37,7 +37,7 @@ function spyCtx({ withConnection }) {
     systemPrompt: new Proxy({}, { get(_t, key) { calls.systemPromptAny += 1; return () => { if (key === 'section') calls.systemPromptSection += 1; return () => {}; }; } }),
     runtimeContext: new Proxy({}, { get() { calls.runtimeContext += 1; return () => () => {}; } }),
     agent: { followup() { calls.followup += 1; } },
-    on(name, _fn, prepend) { calls.on.push(prepend === true ? `${name}:prepend` : name); return () => {}; },
+    on(name, _fn, prepend) { calls.on.push(prepend === true ? `${name}:prepend` : prepend?.global === true ? `${name}:global` : name); return () => {}; },
     effect(fn) { calls.effects += 1; return fn(); },
     get(name) {
       if (name === 'typertGateway') return { invoke: async (req) => { if (req?.method === 'prompt') calls.sessionPrompt += 1; return {}; } };
@@ -91,8 +91,9 @@ test('With connection: RPC + SSE routes and the four reminder hooks mount; 0 too
   assert.equal(calls.sessionPrompt, 0);
   assert.equal(calls.on.includes('system-prompt/assemble'), false);
   // Settings hot reload, the optional Strata fold event (SPEC §3.2) and the reminder hooks
-  // (§2.4.1): pre-step is prepended (outermost, sees Strata's decision first).
-  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute', 'agent/turn-stopping', 'agent/created']);
+  // (§2.4.1): pre-step is prepended (outermost, sees Strata's decision first). Delivery
+  // waits on every agent's idle (global, user 2026-12-03) and drops waits of a gone agent.
+  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute', 'agent/turn-stopping', 'agent/created', 'agent/status:global', 'agent/disposed:global', 'session/disposed:global']);
   assert.equal(calls.on.some((n) => n.startsWith('approval/request')), false, 'X18: no Host approval responder');
   plugin.engine?.dispose();
   assert.equal(plugin.settings.refreshSeconds, 30);
