@@ -255,8 +255,24 @@ export function createReminderEngine(deps) {
       const latest = new Map();
       for (const e of list) if (e.causeId && e.sessionId) latest.set(`${e.sessionId}\u0000${e.causeId}`, e);
       for (const e of latest.values()) {
-        if (e.response !== 'pending' || e.delivery === 'expired' || e.delivery === 'spawned') continue;
         if (t - (e.at || 0) > RESTORED_ESCALATION_MS) continue;
+        // Closed by the user (知道了, or a reply in the session): it comes back closed, so a
+        // fact that survives the restart (Strata's ratio for relay) does not remind again.
+        // 知道了 stays closed for good; a reply re-arms once the problem stops holding.
+        if (e.response === 'acknowledged' || e.response === 'replied') {
+          book.restore({
+            id: e.causeId,
+            sessionId: e.sessionId,
+            kind: e.kind,
+            key: e.causeKey,
+            attempts: e.attempt,
+            lastEntryId: e.id,
+            state: 'closed',
+            data: { closedByUser: true, acked: e.response === 'acknowledged', restored: true, remindAt: e.at, remindStep: 0, lang: e.lang },
+          });
+          continue;
+        }
+        if (e.response !== 'pending' || e.delivery === 'expired' || e.delivery === 'spawned') continue;
         book.restore({
           id: e.causeId,
           sessionId: e.sessionId,
@@ -583,7 +599,8 @@ export function createReminderEngine(deps) {
     }
     if (!cause || (cause.state !== 'active' && cause.state !== 'escalated')) return;
     const wasEscalated = cause.state === 'escalated';
-    if (close) book.closeByUser(cause);
+    if (close && response === 'acknowledged') book.acknowledge(cause);
+    else if (close) book.closeByUser(cause);
     else book.resolve(cause);
     const lang = factsOf(rec).lang;
     const entry = cause.lastEntryId ? entryById(rec.projectId, cause.lastEntryId) : null;
@@ -616,6 +633,53 @@ export function createReminderEngine(deps) {
    */
   function closeByUser(rec, cause, response = 'replied', { at = 0, quiet = false } = {}) {
     respond(rec, cause, response, { response, close: true, at, quiet });
+  }
+
+  /**
+   * 知道了 on the board (0.2.1, user 2026-12-04): the user closes one cause. Its latest log
+   * entry reads `acknowledged` (kept across a restart), a reminder of it still queued is
+   * withdrawn, and the session loses its escalation mark unless another cause holds it. The
+   * same cause is never reminded again (`book.acknowledge`); a new key starts from 1.
+   * Works for a cause only known from the log after a restart (an escalation read back).
+   * @returns {{ acknowledged: boolean, escalated: boolean }}
+   */
+  function acknowledge(rec, causeId) {
+    const at = now();
+    const cause = book.get(causeId);
+    let done = false;
+    if (cause && cause.sessionId === rec.id && (cause.state === 'active' || cause.state === 'escalated')) {
+      closeByUser(rec, cause, 'acknowledged', { at, quiet: true });
+      done = true;
+    } else if (!cause || cause.sessionId === rec.id) {
+      // Not in the book (read back from the log): answer its latest entry, if still open.
+      let entry = null;
+      for (const list of logs.values()) for (const e of list) if (e.sessionId === rec.id && e.causeId === causeId) entry = e;
+      if (entry && (entry.response === 'pending' || entry.response === 'escalated')) {
+        const patch = { response: 'acknowledged', responseCode: 'acknowledged', responseText: responseText('acknowledged', factsOf(rec).lang), respondedAt: at };
+        for (const p of pendingOf(rec.id)) {
+          if (p.causeId !== causeId || (p.state !== 'queued' && p.state !== 'injected')) continue;
+          setPendingState(rec.id, p.id, 'expired');
+          if (p.id === entry.id) patch.delivery = 'expired';
+          stats.expired += 1;
+        }
+        updateEntry(entry.projectId || rec.projectId, entry.id, patch);
+        if (cause) book.acknowledge(cause);
+        else book.restore({ id: causeId, sessionId: rec.id, kind: entry.kind, key: entry.causeKey, attempts: entry.attempt, lastEntryId: entry.id, state: 'closed', data: { closedByUser: true, acked: true, restored: true, lang: entry.lang } });
+        done = true;
+      }
+    }
+    if (done) {
+      // An escalation read back from the log stays only while another cause of it is escalated.
+      if (restoredEscalations.has(rec.id)) {
+        const latest = new Map();
+        for (const list of logs.values()) for (const e of list) if (e.sessionId === rec.id && e.causeId) latest.set(e.causeId, e);
+        const t = now();
+        if (![...latest.values()].some((e) => e.response === 'escalated' && t - (e.escalatedAt || e.at) <= RESTORED_ESCALATION_MS)) restoredEscalations.delete(rec.id);
+      }
+      setEscalated(rec, book.open(rec.id).some((c) => c.state === 'escalated'), at);
+      onChange();
+    }
+    return { acknowledged: done, escalated: escalated(rec) };
   }
 
   /** Whether the user can already see this cause: handed to them, or its reminder is in the conversation. */
@@ -1473,6 +1537,7 @@ export function createReminderEngine(deps) {
     pageLog,
     verified,
     spawnTakeover,
+    acknowledge,
     takenOverBy: (sid) => takeovers.get(sid) || null,
     escalated,
     escalatedAt,

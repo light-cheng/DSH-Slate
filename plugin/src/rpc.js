@@ -544,5 +544,21 @@ export function createEngineEndpoints(engine) {
       engine.hub.flushNow?.();
       return result;
     },
+
+    /**
+     * 0.2.1 「知道了」 (SPEC §2.11.2 rule 7, §5.2): the user closes one reminder problem of a
+     * session. Ids only; works whether or not the session is open in this window.
+     */
+    acknowledgeReminder(payload) {
+      const rec = requireSession(payload.sessionId);
+      if (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId)) {
+        throw rpcError('slate/invalid-params', 'causeId is invalid');
+      }
+      if (!engine.reminders) throw rpcError('slate/unavailable', 'Reminders are not available');
+      const result = engine.reminders.acknowledge(rec, payload.causeId);
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return result;
+    },
   };
 }

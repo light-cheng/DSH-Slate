@@ -12,6 +12,8 @@
  * - A message from the user answers the causes they can see (escalated, or reminded in the
  *   conversation): each is closed by the user and not reminded again until it stops holding
  *   (`rearm`); a later occurrence then starts a fresh round.
+ * - 知道了 on the board (`acknowledge`, 0.2.1) closes a cause for good: the same
+ *   (session, kind, key) never re-arms; only a new key starts a round.
  * - Several causes at once: the first by priority gap > stale > regress > loop > conflict >
  *   relay > recon is delivered, the rest wait for the next step.
  * Pure bookkeeping: no I/O, no host calls.
@@ -53,7 +55,8 @@ export function createCauseBook(opts = {}) {
       causes.set(id, c);
       if (causes.size > MAX_CAUSES) {
         for (const [cid, old] of causes) {
-          if (old.state === 'resolved' || old.state === 'closed') causes.delete(cid);
+          // A cause the user acknowledged stays: dropping it would let the same key remind again.
+          if (old.state === 'resolved' || (old.state === 'closed' && old.data?.acked !== true)) causes.delete(cid);
           if (causes.size <= MAX_CAUSES) break;
         }
       }
@@ -67,9 +70,9 @@ export function createCauseBook(opts = {}) {
    * in the log is redacted, so the id is not recomputed). Nothing happens when the book
    * already holds the cause.
    */
-  function restore({ id, sessionId, kind, key, attempts, lastEntryId, data = {} }) {
+  function restore({ id, sessionId, kind, key, attempts, lastEntryId, state = 'active', data = {} }) {
     if (typeof id !== 'string' || !id || causes.has(id)) return causes.get(id) || null;
-    const c = { id, sessionId, kind, key: String(key ?? ''), state: 'active', attempts: Math.max(1, Number(attempts) || 1), lastRemindStep: -Infinity, lastJudgeAt: 0, judgesSinceRemind: 0, createdAt: now(), escalatedAt: 0, lastEntryId: lastEntryId || '', data: { ...data } };
+    const c = { id, sessionId, kind, key: String(key ?? ''), state: state === 'closed' ? 'closed' : 'active', attempts: Math.max(1, Number(attempts) || 1), lastRemindStep: -Infinity, lastJudgeAt: 0, judgesSinceRemind: 0, createdAt: now(), escalatedAt: 0, lastEntryId: lastEntryId || '', data: { ...data } };
     causes.set(id, c);
     return c;
   }
@@ -132,9 +135,23 @@ export function createCauseBook(opts = {}) {
     return c.state === 'closed' && c.data.closedByUser === true;
   }
 
-  /** A cause the user closed stopped holding: the next time it holds is a fresh round. */
+  /**
+   * The user pressed 知道了 (0.2.1, user 2026-12-04): closed for good. The same cause (same
+   * session, kind and key) is never reminded or escalated again, even after it stops holding;
+   * only a cause with a new key starts a round.
+   */
+  function acknowledge(c) {
+    closeByUser(c);
+    c.data.acked = true;
+  }
+
+  function acknowledged(c) {
+    return closedByUser(c) && c.data.acked === true;
+  }
+
+  /** A cause the user closed stopped holding: the next time it holds is a fresh round (not after 知道了). */
   function rearm(c) {
-    if (!closedByUser(c)) return;
+    if (!closedByUser(c) || c.data.acked === true) return;
     c.data.closedByUser = false;
     c.state = 'resolved';
   }
@@ -151,5 +168,5 @@ export function createCauseBook(opts = {}) {
     for (const [id, c] of causes) if (c.sessionId === sessionId) causes.delete(id);
   }
 
-  return { get, ensure, restore, judge, reminded, escalate, resolve, close, closeByUser, closedByUser, rearm, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
+  return { get, ensure, restore, judge, reminded, escalate, resolve, close, closeByUser, closedByUser, acknowledge, acknowledged, rearm, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
 }
