@@ -8,6 +8,13 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.1 (draft) — Got it, a clearer reminder log, plainer names
+
+- **Got it:** problems in the reminder log that are still open (waiting on the model, or for you) have a **Got it** button, and so does a `↑` row under *Needs you* (Open session → Got it → Start a new session to take over). The row moves under "Handled" as "Marked as seen · 18:02", a reminder of it still queued is withdrawn, and if it was the only reason the session was flagged, the flag and the status bar's "for you" count go too. The same problem is not reminded again, also after DSH restarts; a new problem is reminded from 1 as usual.
+- **Replying counts:** writing in the session answers the problems you could see there (handed to you, or reminded in the conversation): "You replied in the session · 17:49". A handed-over problem is handed to you in the same turn the last reminder is ignored. Problems waiting for an answer, and those you closed, survive a host restart.
+- **Reminder log in three layers:** kind and file name (hover for the full path); a status tag with one sentence (`↑ For you` filled, `◷ Waiting on model` outlined, grey `✓ Handled` / `✓ Marked as seen` / `↩ You replied in the session`); a small line on how it clears by itself, then session and times. Order: for you → waiting on the model → "Handled N", compact and grey. Commands show in a monospace chip. Details sit in a light inset block.
+- **Wording:** the title reads "N for you · N waiting on the model"; the status bar says `{n} for you` instead of `{n} unanswered`. Four kinds renamed: Not retested after changes, No tests run, Retrying over and over, Same file, several sessions.
+
 ### v0.2.0 — Work status across sessions, with short reminders
 
 A rewrite. Slate no longer asks the model to report progress; it watches sessions from the host side. It adds nothing to any request unless a session runs into a problem, and then only one short reminder.
@@ -59,6 +66,13 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 发布方式
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.1（草稿）— 知道了、更好读的提醒记录、更直白的名字
+
+- **知道了：**提醒记录里还没处理完的问题（在等模型、要你看）右侧有 **知道了**，「需要确认」里带 `↑` 的行也有（打开会话 → 知道了 → 开新会话接手）。点了这一行归到「已处理」，写「你已确认 · 18:02」；还在排队的提醒撤下；会话只因为它带 `↑` 时一并去掉，底部栏「要你看」跟着减。同一个问题以后不再提醒，宿主重启后也一样；出现新问题照常从第 1 次提醒。
+- **回复也算：**你在会话里发消息，就算回应了你在那里看得到的问题（已转给你的，或提醒已送进对话的），显示「你已在会话里回应 · 17:49」。最后一次提醒被拦截后模型仍收尾，当轮就转给你。等回应的问题和你关掉的问题，宿主重启后都还在。
+- **提醒记录分三层：**种类和文件名（悬停看完整路径）；状态标签加一句话（实心 `↑ 要你看`、描边 `◷ 在等模型`、灰色 `✓ 已处理` / `✓ 你已确认` / `↩ 你已在会话里回应`）；一行小字写怎么会自动消失，最后是会话名和时间。排序：要你看 → 在等模型 → 「已处理 N」（压紧、变灰）。命令放在等宽小块里，展开的详情放在浅底块里。
+- **文案：**标题写「N 件要你看 · N 件在等模型」；底部栏 `{n} 未回应` 改成 `{n} 要你看`。四种提醒改名：改后没重测、没跑测试、反复重试、多个会话改同一文件。
 
 ### v0.2.0 — 跨会话的工作状态与短提醒
 

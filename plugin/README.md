@@ -23,7 +23,7 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 | Level | Reminders |
 |---|---|
 | **Off** | none; problems only show on the board |
-| **Light** | changed, not tested; changed after testing; going in circles; same file as another session; tests failing again; holds a turn open once before it ends untested; never wakes a stopped session |
+| **Light** | no tests run; not retested after changes; retrying over and over; same file, several sessions; tests failing again; holds a turn open once before it ends untested; never wakes a stopped session |
 | **Standard** (default) | Light, plus time to tick the checklist and time to write a hand-off; immediate for running sessions |
 | **Active** | Standard, plus waking a stopped session when a problem turns up later (30 minutes, then 30 more each time, up to 6 hours between wakes; 5 wakes per session; all adjustable); up to 3 reminders per problem; uses noticeably more tokens |
 

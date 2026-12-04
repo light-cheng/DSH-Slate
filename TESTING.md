@@ -10,6 +10,18 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.1：「知道了」按钮、提醒记录三层、种类改名（用户 2026-12-04，分支 claude/slate-021）
+
+起因：用户在会话里手动回了确认，看板那一行没变，面板上也没有让他确认什么、在哪确认。方案 `.scratch/ack-button-proposal.md`（第 4 点按推荐），界面按效果图第三版。
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 351 项全过（i18n 390 键，34 个测试套件）。新增 `remind-ack.test` 9 项：在等模型的问题点知道了 → 记录 `acknowledged`「你已确认」、`respondedAt` 为点击时间、看板归已处理、计数减一；之后模型再改、`npm test` 再通过后再改，同一原因都不再提醒（不 rearm）；下一轮的 `gap` 是新键，从第 1 次提醒、另起一行；已升级的问题点知道了，`escalated` 清掉、Dock「要你看」计数 1 → 0，以后不再升级；两个升级原因只确认一个时仍带升级标记；还在宿主收件箱里的提醒撤下（`expired`），下一步不送；宿主重启后仍是 `acknowledged`、不当作待回应恢复、下一轮不再提醒；回复过的原因重启后同样按「用户已关闭」放回，但仍可 rearm；重启后只在记录里的升级点知道了，改写记录并清掉升级；坏 id 拒绝、已被模型回应的原因不改。`sidebar-model.test` 新增 2 项并改写 4 项：`acked` 状态并入已处理，排序要你看 → 在等模型 → 已处理，「已处理 N」，知道了只在开着且有合法 causeId 的问题上出现，灰色标签「✓ 你已确认 · 时:分」「↩︎ 你已在会话里回应 · 时:分」，对象只显示文件名、悬停全路径，命令成为等宽块；七种提醒在等模型 / 要你看两种句子中英各一遍，没有命令时的退回句，收件箱的短小字；会话行「↑ 提醒 2 次模型还在重试 npm test → 请你看一下」。种类改名后的断言：`remind-text`、`remind-gate`、`remind-deliver`、`remind-engine`、`remind-stale-pending`、`settings-remind`、`dock-motion`（`1 要你看` / `1 for you`） |
+| `npm run test:ui-stress` | 待主控跑（CLI worker 沙箱里 localhost 不通）。改了的断言见下 |
+| `node scripts/dock-ui-test.mjs` | 待主控跑。只改了文案断言 |
+
+ui-stress 改动：needs 会话行提醒文字；提醒记录标题右侧「件在等模型」；排序与「已处理 N」小标题位置；未处理的行比已处理的高（替换原来「每行 67–71px」）；状态标签只允许五种写法；已处理行没有小字和知道了；`ses_fail0` 行 `data-status="handed"`、左侧竖线、粗体句子、`.sl-btn-sm` 知道了，点击后 RPC 只带 `{ sessionId, causeId }`；第三层选择器 `.sl-rl-l3` → `.sl-rl-meta`；展开后标题行取第一个 span；收件箱按钮顺序「新建会话修复 · 打开会话 · 知道了 · 开新会话接手」、三层文字、点知道了的 RPC；打印收件箱那句话的高宽（看 320px 下是否折行）；夹具 causeId 改成 `c` + 16 位十六进制；`chromeText` 去掉 `.sl-code` / `.sl-file` / `.sl-rl-meta`。dock-ui：设置页种类名、积极档说明、自定义说明、`1 for you`、`Slate · Fix login needs a look from you` / `Slate · 修复登录 要你看`。e2e-remind-hot：两个开关的名字。
+
 ## 0.2.1：当轮转给用户、用户回复即算已回应、重启后恢复（用户 2026-12-04，分支 claude/slate-021）
 
 起因：0.2.0 实测时，「测过又改」的提醒一直停在「已提醒，等回应」。原因有三个：重启后原因丢失（fb31dc7）；到上限的拦截提醒要再等一轮才转给用户；用户在会话里回复后，Dock 计数清了，看板那一行却没变。
