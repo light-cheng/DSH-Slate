@@ -40,6 +40,24 @@ export const RESTORED_ESCALATION_MS = 7 * 24 * 3600 * 1000;
 /** Pending / log entries kept in memory per project. */
 const LOG_MEMORY_MAX = 200;
 const PAUSED_STATES = new Set(['approval', 'question', 'error']);
+/**
+ * Causes read back from the log after a restart that no other path judges again: their facts
+ * (edits, runner results) lived in memory only. The rest answer or lapse on their own paths
+ * (loop: steps without the runner; conflict: the other session; recon: the next turn end;
+ * relay: the next pre-step).
+ */
+const RESTORED_JUDGED_KINDS = new Set(['stale', 'gap', 'regress']);
+
+/** Template placeholders kept on a log entry so a restarted host can remind again (redacted, one line each). */
+function storedParams(params) {
+  const out = {};
+  const line = (v, max) => redactLine(String(v ?? ''), max);
+  for (const k of ['cmd', 'runner', 'file', 'other']) if (typeof params?.[k] === 'string' && params[k]) out[k] = line(params[k], 200);
+  if (Array.isArray(params?.files)) out.files = params.files.slice(0, 10).map((f) => line(f, 200)).filter(Boolean);
+  if (Number.isFinite(params?.time)) out.time = params.time;
+  if (Number.isFinite(params?.n)) out.n = params.n;
+  return out;
+}
 
 function textOfContent(content) {
   if (typeof content === 'string') return content;
@@ -211,6 +229,7 @@ export function createReminderEngine(deps) {
           if (e.response === 'escalated' && t2 - (e.escalatedAt || e.at) <= RESTORED_ESCALATION_MS) restoredEscalations.set(e.sessionId, e.escalatedAt || e.at);
         }
       }
+      restoreOpenCauses(t2);
       const edges = await deps.store.readLineage();
       for (const edge of edges) {
         if (edge.kind !== 'takeover') continue;
@@ -223,6 +242,32 @@ export function createReminderEngine(deps) {
       // A broken file only loses history.
     }
     onChange();
+  }
+  /**
+   * A problem still waiting for its answer outlives a restart (user report 2026-12-04): the
+   * cause book is in memory only, so without this the log entry would say "pending" until it
+   * ages out. The latest entry of each cause that is still pending (≤ 7 days) puts the cause
+   * back as active: a rerun still answers it, and the next judging point reminds or escalates
+   * (`judgeRestored`).
+   */
+  function restoreOpenCauses(t) {
+    for (const list of logs.values()) {
+      const latest = new Map();
+      for (const e of list) if (e.causeId && e.sessionId) latest.set(`${e.sessionId}\u0000${e.causeId}`, e);
+      for (const e of latest.values()) {
+        if (e.response !== 'pending' || e.delivery === 'expired' || e.delivery === 'spawned') continue;
+        if (t - (e.at || 0) > RESTORED_ESCALATION_MS) continue;
+        book.restore({
+          id: e.causeId,
+          sessionId: e.sessionId,
+          kind: e.kind,
+          key: e.causeKey,
+          attempts: e.attempt,
+          lastEntryId: e.id,
+          data: { restored: true, remindAt: e.at, remindStep: 0, lang: e.lang, params: e.params && typeof e.params === 'object' ? e.params : null },
+        });
+      }
+    }
   }
   const takeovers = new Map();
   /** Session id → when it escalated (ms), for escalations read back from the log after a restart. */
@@ -504,6 +549,8 @@ export function createReminderEngine(deps) {
       route: route === 'wake' ? 'queue' : route,
       response: 'pending',
       lang,
+      // Not in the snapshot (publicEntry): lets a restarted host remind again (restoreOpenCauses).
+      params: storedParams(params),
     };
     cause.lastEntryId = id;
     writeLog(entry);
@@ -566,30 +613,61 @@ export function createReminderEngine(deps) {
     if (gateSkip && gateSkip.has(causeIdOf(rec.id, kind, key))) return false;
     if (!deliverable(rec)) return false;
     if (PAUSED_STATES.has(rec.state)) return false;
-    stats.judged += 1;
     const cause = book.ensure(rec.id, kind, key);
-    cause.data = { ...cause.data, ...opts.data, params };
-    const verdict = book.judge(cause, { step: factsOf(rec).step, maxRepeats: r.maxRepeats });
+    // Judged on live facts again: no longer a cause only known from the log.
+    cause.data = { ...cause.data, ...opts.data, params, restored: false };
+    return judgeCause(rec, cause, params, opts);
+  }
+
+  /** Judge one cause that holds: remind (now or collected), escalate, or wait. */
+  function judgeCause(rec, cause, params, opts = {}) {
+    stats.judged += 1;
+    const verdict = book.judge(cause, { step: factsOf(rec).step, maxRepeats: remind().maxRepeats });
     if (verdict.action === 'remind') {
       if (opts.collect) {
-        opts.collect.push({ rec, cause, params, attempt: verdict.attempt, kind });
+        opts.collect.push({ rec, cause, params, attempt: verdict.attempt, kind: cause.kind });
         return true;
       }
       issue(rec, cause, params, { attempt: verdict.attempt, via: opts.via });
       return true;
     }
-    if (verdict.action === 'escalate') {
-      book.escalate(cause);
-      stats.escalated += 1;
-      const lang = factsOf(rec).lang;
-      if (cause.lastEntryId) {
-        updateEntry(rec.projectId, cause.lastEntryId, { response: 'escalated', responseCode: 'escalated', responseText: responseText('escalated', lang, verdict.attempts), escalatedAt: now() });
-      }
-      for (const p of pendingOf(rec.id)) if (p.causeId === cause.id && (p.state === 'queued' || p.state === 'injected')) setPendingState(rec.id, p.id, 'expired');
-      setEscalated(rec, true, now());
-      onChange();
-    }
+    if (verdict.action === 'escalate') escalateCause(rec, cause, verdict.attempts);
     return false;
+  }
+
+  function escalateCause(rec, cause, attempts) {
+    book.escalate(cause);
+    stats.escalated += 1;
+    const rm = factsOf(rec);
+    const lang = rm.langKnown || !cause.data.lang ? rm.lang : cause.data.lang;
+    if (cause.lastEntryId) {
+      updateEntry(rec.projectId, cause.lastEntryId, { response: 'escalated', responseCode: 'escalated', responseText: responseText('escalated', lang, attempts), escalatedAt: now() });
+    }
+    for (const p of pendingOf(rec.id)) if (p.causeId === cause.id && (p.state === 'queued' || p.state === 'injected')) setPendingState(rec.id, p.id, 'expired');
+    setEscalated(rec, true, now());
+    onChange();
+  }
+
+  /**
+   * Turn end: causes read back from the log after a restart (`restoreOpenCauses`) that no
+   * live fact judged this turn. Nothing answered them (a rerun would have), so they still
+   * hold: reminded again with the logged placeholders, or escalated at the cap. An entry
+   * written before placeholders were logged cannot be worded again and escalates.
+   */
+  function judgeRestored(rec, collect) {
+    const r = remind();
+    if (!r.enabled || !deliverable(rec) || PAUSED_STATES.has(rec.state)) return;
+    for (const c of book.open(rec.id)) {
+      if (c.state !== 'active' || !c.data.restored || !RESTORED_JUDGED_KINDS.has(c.kind) || !r.types[c.kind]) continue;
+      const params = c.data.params;
+      if (params) {
+        judgeCause(rec, c, params, { collect });
+        continue;
+      }
+      stats.judged += 1;
+      const verdict = book.judge(c, { step: factsOf(rec).step, maxRepeats: r.maxRepeats });
+      if (verdict.action !== 'wait') escalateCause(rec, c, c.attempts);
+    }
   }
 
   /** Issue the collected reminders: the first by priority now, the rest stay queued. */
@@ -820,6 +898,7 @@ export function createReminderEngine(deps) {
         judgeGap(rec, collect);
         judgeStale(rec, collect);
         judgeRecon(rec, collect);
+        judgeRestored(rec, collect);
       } finally {
         gateSkip = null;
       }

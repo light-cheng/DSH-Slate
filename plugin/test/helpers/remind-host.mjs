@@ -20,11 +20,12 @@ export function strataNotice(text = 'Strata: context is filling up.') {
  * @param {{ settings?: object, strata?: object | null, env?: object, mount?: boolean }} [opts]
  */
 export async function remindHost(opts = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-slate-remind-'));
+  // `dir` reuses an earlier host's folder (same DSH_HOME and repo): a host restart.
+  const dir = opts.dir || await mkdtemp(join(tmpdir(), 'dsh-slate-remind-'));
   const repo = join(dir, 'repo');
   await mkdir(join(repo, '.git'), { recursive: true });
   await mkdir(join(repo, 'src'), { recursive: true });
-  let t = 1_800_000_000_000;
+  let t = opts.startAt || 1_800_000_000_000;
   const now = () => t;
   const agents = new Map();
   const hooks = new Map();
@@ -208,11 +209,13 @@ export async function remindHost(opts = {}) {
     snapshot() {
       return engine.hub.current();
     },
-    async close() {
+    /** `keep`: leave the folder for a restarted host (`remindHost({ dir })`). */
+    async close({ keep = false } = {}) {
       engine.dispose();
       await reminders.flush().catch(() => {});
       await new Promise((r) => setTimeout(r, 20));
       await reminders.flush().catch(() => {});
+      if (keep) return;
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
     },
   };
