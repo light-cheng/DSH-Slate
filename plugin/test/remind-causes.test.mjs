@@ -74,3 +74,21 @@ test('dropping a session forgets its causes', () => {
   assert.equal(book.forSession('s1').length, 0);
   assert.equal(book.forSession('s2').length, 1);
 });
+
+test('closed by the user (0.2.1): never reminded or escalated while closed; re-armed, a fresh round from 1', () => {
+  const book = createCauseBook();
+  const c = book.ensure('s1', 'stale', 'npm test');
+  book.reminded(c, 1);
+  book.closeByUser(c);
+  assert.equal(book.closedByUser(c), true);
+  assert.deepEqual(book.open('s1'), [], 'no longer open');
+  assert.deepEqual(book.judge(c, { step: 9, maxRepeats: 2 }), { action: 'wait' }, 'the same problem: silent');
+  book.rearm(c);
+  assert.equal(book.closedByUser(c), false);
+  assert.deepEqual(book.judge(c, { step: 10, maxRepeats: 2 }), { action: 'remind', attempt: 1 });
+  // A cause closed for another reason (recon "no response") is not re-armed.
+  const r = book.ensure('s1', 'recon', 'turn 1');
+  book.close(r);
+  book.rearm(r);
+  assert.equal(r.state, 'closed');
+});

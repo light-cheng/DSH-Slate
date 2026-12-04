@@ -273,6 +273,7 @@ export const zh = {
   'remind.response.pending': '等待回应',
   'remind.response.none': '未回应',
   'remind.response.escalated': '提醒 {n} 次没回应 → 转给你了',
+  'remind.response.replied': '你已在会话里回应',
   'remind.status.waiting': '已提醒，等回应',
   'remind.status.handled': '已处理',
   'remind.status.handed': '提醒 {n} 次没回应 → 转给你了',

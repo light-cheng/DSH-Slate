@@ -94,6 +94,7 @@ export const RESPONSE_TEXTS = Object.freeze({
     lapsed: '已失效',
     none: '未回应',
     escalated: '提醒 {n} 次没回应 → 转给你了',
+    replied: '你已在会话里回应',
   }),
   en: Object.freeze({
     'rerun-pass': 'Rerun, passed ✓',
@@ -107,6 +108,7 @@ export const RESPONSE_TEXTS = Object.freeze({
     lapsed: 'No longer applies',
     none: 'No response',
     escalated: 'Reminded {n}×, no response → handed to you',
+    replied: 'You replied in the session',
   }),
 });
 

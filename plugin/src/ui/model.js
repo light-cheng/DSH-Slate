@@ -551,6 +551,8 @@ export function sbReminderSubject(entry) {
  */
 export function sbReminderStatus(entry) {
   if (entry?.response === 'escalated') return 'handed';
+  // The user wrote to the session: answered, grey (user 2026-12-04).
+  if (entry?.response === 'replied') return 'handled';
   if (entry?.response === 'pending' || !entry?.response) return entry?.delivery === 'expired' ? 'handled' : 'waiting';
   return 'handled';
 }

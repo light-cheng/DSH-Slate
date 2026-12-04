@@ -505,7 +505,9 @@ export function createReminderEngine(deps) {
    */
   function issue(rec, cause, params, info) {
     const r = remind();
-    const lang = factsOf(rec).lang;
+    const rm0 = factsOf(rec);
+    // A cause read back after a restart keeps its logged language until the user writes again.
+    const lang = rm0.langKnown || !cause.data.lang ? rm0.lang : cause.data.lang;
     // "this turn" only when the gate holds the turn open; anything delivered later says "last turn".
     params = { ...params, turn: info.via === 'turn-stopping' ? 'this' : 'last' };
     const text = renderReminder(cause.kind, params, lang, countTokens());
@@ -569,15 +571,24 @@ export function createReminderEngine(deps) {
     return { entry, notice };
   }
 
-  /** Mark a cause answered: update its latest log entry and expire what is still queued. */
-  function respond(rec, cause, code, { response = 'ok' } = {}) {
+  /**
+   * Mark a cause answered: update its latest log entry and expire what is still queued.
+   * A cause the user closed (`closeByUser`) is not answered again: the same event means the
+   * problem stopped holding, so it is re-armed and a later one starts a fresh round.
+   */
+  function respond(rec, cause, code, { response = 'ok', close = false, at = 0, quiet = false } = {}) {
+    if (cause && book.closedByUser(cause)) {
+      book.rearm(cause);
+      return;
+    }
     if (!cause || (cause.state !== 'active' && cause.state !== 'escalated')) return;
     const wasEscalated = cause.state === 'escalated';
-    book.resolve(cause);
+    if (close) book.closeByUser(cause);
+    else book.resolve(cause);
     const lang = factsOf(rec).lang;
     const entry = cause.lastEntryId ? entryById(rec.projectId, cause.lastEntryId) : null;
     if (entry) {
-      const patch = { response, responseCode: code, responseText: responseText(code, lang), respondedAt: now() };
+      const patch = { response, responseCode: code, responseText: responseText(code, lang), respondedAt: at || now() };
       if (entry.delivery === 'queued' || entry.delivery === 'sent') {
         const p = pendingOf(rec.id).find((e) => e.id === entry.id);
         if (p && (p.state === 'queued' || p.state === 'injected')) {
@@ -591,8 +602,32 @@ export function createReminderEngine(deps) {
     for (const p of pendingOf(rec.id)) {
       if (p.causeId === cause.id && (p.state === 'queued' || p.state === 'injected')) setPendingState(rec.id, p.id, 'expired');
     }
+    if (quiet) return;
     if (wasEscalated) refreshEscalation(rec);
     onChange();
+  }
+
+  /**
+   * The user answered a cause (SPEC §2.11.2 rule 7): it closes, its latest entry reads
+   * `response` (e.g. "replied"), whatever is still queued for it is withdrawn and the
+   * escalation flag is refreshed. It is not reminded again until it stops holding (a pass of
+   * the same runner, a conflict or relay that lapsed): then it re-arms and a new occurrence
+   * starts a fresh round. Shared by "the user wrote to the session" and the board's 知道了.
+   */
+  function closeByUser(rec, cause, response = 'replied', { at = 0, quiet = false } = {}) {
+    respond(rec, cause, response, { response, close: true, at, quiet });
+  }
+
+  /** Whether the user can already see this cause: handed to them, or its reminder is in the conversation. */
+  function userSees(rec, cause) {
+    if (cause.state === 'escalated') return true;
+    const entry = cause.lastEntryId ? entryById(rec.projectId, cause.lastEntryId) : null;
+    return entry?.delivery === 'delivered';
+  }
+
+  /** Causes that may still be answered: open ones, and those the user closed (to re-arm). */
+  function answerable(sid) {
+    return book.forSession(sid).filter((c) => c.state === 'active' || c.state === 'escalated' || book.closedByUser(c));
   }
 
   function refreshEscalation(rec) {
@@ -767,17 +802,31 @@ export function createReminderEngine(deps) {
       const rm = factsOf(rec);
       rm.lang = detectLang(textOfContent(data.content));
       rm.langKnown = true;
-      // A message from the user hands the escalated causes back (rule 7).
+      // A message from the user answers the causes they can see (rule 7, user 2026-12-04):
+      // escalated ones and those whose reminder reached the conversation. A reminder still
+      // queued is not seen yet: its cause stays open and the reminder arrives with this turn.
+      const at0 = typeof at === 'number' && at > 0 ? at : now();
       let changed = false;
+      const done = new Set();
       for (const c of book.open(rec.id)) {
-        if (c.state === 'escalated') {
-          book.close(c);
+        if (!userSees(rec, c)) continue;
+        if (c.lastEntryId) done.add(c.lastEntryId);
+        closeByUser(rec, c, 'replied', { at: at0, quiet: true });
+        changed = true;
+      }
+      // Escalations read back from the log after a restart have no cause in the book.
+      if (restoredEscalations.has(rec.id)) {
+        const latest = new Map();
+        for (const e of logs.get(rec.projectId) || []) if (e.sessionId === rec.id && e.causeId) latest.set(e.causeId, e);
+        for (const e of latest.values()) {
+          if (e.response !== 'escalated' || done.has(e.id)) continue;
+          updateEntry(e.projectId || rec.projectId, e.id, { response: 'replied', responseCode: 'replied', responseText: responseText('replied', rm.lang), respondedAt: at0 });
           changed = true;
         }
       }
       if (changed || rec.escalated || restoredEscalations.has(rec.id)) {
         restoredEscalations.delete(rec.id);
-        setEscalated(rec, false, at);
+        setEscalated(rec, book.open(rec.id).some((c) => c.state === 'escalated'), at);
         onChange();
       }
       return;
@@ -821,7 +870,12 @@ export function createReminderEngine(deps) {
       if (r.turnFails.length > 20) r.turnFails.shift();
     }
     // Responses first: a new result answers stale / gap; a pass answers loop / regress.
-    for (const c of book.open(rec.id)) {
+    // A cause the user closed re-arms on a pass of the same runner (respond → rearm).
+    for (const c of answerable(rec.id)) {
+      if (book.closedByUser(c)) {
+        if ((c.kind === 'stale' || c.kind === 'loop' || c.kind === 'regress') && c.key === sig && ev.status === 'passed') respond(rec, c, 'rearm');
+        continue;
+      }
       if (c.kind === 'stale' && c.key === sig) respond(rec, c, ev.status === 'passed' ? 'rerun-pass' : 'rerun-fail');
       else if (c.kind === 'gap' && (c.data.remindAt || 0) <= ev.at) respond(rec, c, ev.status === 'passed' ? 'check-pass' : 'check-fail');
       else if ((c.kind === 'loop' || c.kind === 'regress') && c.key === sig && ev.status === 'passed') respond(rec, c, 'fixed');
@@ -893,7 +947,10 @@ export function createReminderEngine(deps) {
     if (normalEnd) {
       // The fallback for causes the gate did not hold: one it held this turn was let go and
       // waits for the next turn's judging (user 2026-12-03), not reminded again right away.
-      gateSkip = rm.gated;
+      // A held cause already at the cap is judged here all the same: the model ended past the
+      // last reminder, so it escalates this turn (user 2026-12-04, "当轮转给我").
+      const max = remind().maxRepeats;
+      gateSkip = new Set([...rm.gated].filter((id) => !(book.get(id)?.attempts >= max)));
       try {
         judgeGap(rec, collect);
         judgeStale(rec, collect);
@@ -943,7 +1000,7 @@ export function createReminderEngine(deps) {
   function sweepConflicts() {
     const t = now();
     for (const c of book.all()) {
-      if (c.kind !== 'conflict' || (c.state !== 'active' && c.state !== 'escalated')) continue;
+      if (c.kind !== 'conflict' || (c.state !== 'active' && c.state !== 'escalated' && !book.closedByUser(c))) continue;
       const rec = deps.index.get(c.sessionId);
       const other = deps.index.get(c.data.otherId);
       if (!rec) continue;
@@ -1190,7 +1247,7 @@ export function createReminderEngine(deps) {
       holds(rec, 'relay', 'session', {}, {});
     } else {
       if (existing) existing.data.rearm = true;
-      for (const c of book.open(rec.id)) if (c.kind === 'relay') respond(rec, c, 'lapsed');
+      for (const c of answerable(rec.id)) if (c.kind === 'relay') respond(rec, c, 'lapsed');
     }
   }
 
@@ -1295,6 +1352,7 @@ export function createReminderEngine(deps) {
       responseText: e.responseText || '',
     };
     if (e.responseCode) out.responseCode = e.responseCode;
+    if (e.respondedAt > 0) out.respondedAt = new Date(e.respondedAt).toISOString();
     if (e.spawnedSessionId) out.spawnedSessionId = e.spawnedSessionId;
     // Delivery route and, for a wake that was tried, its outcome (user 2026-12-03).
     if (e.route) out.route = e.route;

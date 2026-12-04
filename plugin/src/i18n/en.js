@@ -273,6 +273,7 @@ export const en = {
   'remind.response.pending': 'Waiting',
   'remind.response.none': 'No response',
   'remind.response.escalated': 'Reminded {n}×, no response → handed to you',
+  'remind.response.replied': 'You replied in the session',
   'remind.status.waiting': 'Reminded, waiting for a response',
   'remind.status.handled': 'Handled',
   'remind.status.handed': 'Reminded {n}×, no response → handed to you',

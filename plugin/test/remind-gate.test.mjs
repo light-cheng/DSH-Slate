@@ -127,8 +127,10 @@ test('gate: off never holds a turn; a cause gated and ignored is reminded again 
     assert.equal((await staleTurn()).length, 1, 'turn 2: a new turn, the same cause may be held once more');
     assert.equal(byKind(h, 'stale').length, 2);
     assert.equal(byKind(h, 'stale')[0].attempt, 2);
-    await staleTurn();
-    assert.equal(byKind(h, 'stale')[0].response, 'escalated', 'after the cap: escalated, not held forever');
+    assert.equal(byKind(h, 'stale')[0].response, 'escalated', 'the gate gave the last reminder and the model ended: escalated at this turn end (user 2026-12-04)');
+    assert.equal(s.rec.escalated, true);
+    assert.equal((await staleTurn()).length, 0, 'an escalated cause is never held again');
+    assert.equal(byKind(h, 'stale').length, 2);
   } finally {
     await h.close();
   }

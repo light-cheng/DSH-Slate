@@ -311,6 +311,14 @@ test('AC-29 send (default): an idle session gets inject() only — no wake, noth
     const st = await s.step();
     assert.equal(st.slate.length, 1);
     assert.match(st.slate[0].content[0].text, /^【Slate 自动提醒，不是用户发的】/, 'Chinese session → Chinese reminder');
+    // 0.2.1: the user's message came before the reminder reached the conversation, so it
+    // did not answer it: the reminder is delivered with this turn and still waits for a response.
+    assert.equal(byKind(h, 'stale')[0].delivery, 'delivered');
+    assert.equal(byKind(h, 'stale')[0].response, 'pending', 'not seen yet when the user wrote: still open');
+    s.turnEnd();
+    s.turnStart();
+    s.user('好的');
+    assert.equal(byKind(h, 'stale')[0].response, 'replied', 'the next message, after it was delivered, answers it');
   } finally {
     await h.close();
   }

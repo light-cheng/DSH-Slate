@@ -146,6 +146,21 @@ test('reminder log, one row per problem: 3 reminders of the same cause fold into
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 3, 9, 0).getTime()), '12-02 10:50 / 11:20 / 13:30');
 });
 
+test('reminder log: "replied" (the user wrote to the session) is handled, grey; counts in neither footer number (0.2.1)', () => {
+  const day = (h, m) => new Date(2026, 11, 4, h, m).toISOString();
+  const base = { sessionId: 's1', kind: 'stale', causeId: 'cS', summary: '`npm test` 通过后又改了 src/start.js' };
+  const log = sbReminderGroups({
+    reminderLog: [
+      { ...base, at: day(17, 28), attempt: 2, delivery: 'delivered', response: 'replied', responseCode: 'replied', responseText: '你已在会话里回应' },
+      { ...base, at: day(17, 11), attempt: 1, delivery: 'delivered', response: 'pending' },
+    ],
+  });
+  assert.equal(log.groups[0].status, 'handled');
+  assert.deepEqual([log.forYou, log.waiting], [0, 0]);
+  assert.equal(zh('remind.response.replied'), '你已在会话里回应');
+  assert.equal(en('remind.response.replied'), 'You replied in the session');
+});
+
 test('reminder log: different problems stay apart; an answered cause that comes back starts a new row; old entries without causeId still group', () => {
   const at = (m) => new Date(Date.UTC(2026, 11, 3, 2, m)).toISOString();
   const log = sbReminderGroups({

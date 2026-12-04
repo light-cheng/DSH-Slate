@@ -6,7 +6,12 @@
  *   up to `maxRepeats` reminders in total.
  * - At the judging point after the cap, a cause that still holds escalates (once): the
  *   session carries `escalated` until the cause resolves, the user writes to the session,
- *   or the session is archived. An escalated cause is never reminded again.
+ *   or the session is archived. An escalated cause is never reminded again. When the
+ *   turn-stopping gate gave the last reminder and the model still ends, that turn's
+ *   `turn/end` is the judging point after the cap (user 2026-12-04).
+ * - A message from the user answers the causes they can see (escalated, or reminded in the
+ *   conversation): each is closed by the user and not reminded again until it stops holding
+ *   (`rearm`); a later occurrence then starts a fresh round.
  * - Several causes at once: the first by priority gap > stale > regress > loop > conflict >
  *   relay > recon is delivered, the rest wait for the next step.
  * Pure bookkeeping: no I/O, no host calls.
@@ -117,6 +122,23 @@ export function createCauseBook(opts = {}) {
     c.state = 'closed';
   }
 
+  /** The user answered it (wrote to the session, or 知道了): closed until it stops holding. */
+  function closeByUser(c) {
+    c.state = 'closed';
+    c.data.closedByUser = true;
+  }
+
+  function closedByUser(c) {
+    return c.state === 'closed' && c.data.closedByUser === true;
+  }
+
+  /** A cause the user closed stopped holding: the next time it holds is a fresh round. */
+  function rearm(c) {
+    if (!closedByUser(c)) return;
+    c.data.closedByUser = false;
+    c.state = 'resolved';
+  }
+
   function forSession(sessionId) {
     return [...causes.values()].filter((c) => c.sessionId === sessionId);
   }
@@ -129,5 +151,5 @@ export function createCauseBook(opts = {}) {
     for (const [id, c] of causes) if (c.sessionId === sessionId) causes.delete(id);
   }
 
-  return { get, ensure, restore, judge, reminded, escalate, resolve, close, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
+  return { get, ensure, restore, judge, reminded, escalate, resolve, close, closeByUser, closedByUser, rearm, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
 }
