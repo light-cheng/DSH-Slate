@@ -1708,6 +1708,37 @@ function sbReminderGroups(project) {
 
 const SB_STATUS_ORDER = { handed: 0, waiting: 1, handled: 2, acked: 2 };
 
+/**
+ * The reminder log's rows in display order (§4.2.1): `{ type: 'row', g }`, the come-back split
+ * lines `{ type: 'div', mode: 'away' | 'earlier' }` and the `{ type: 'done' }` heading.
+ * Without `away`: 要你看 → 在等模型 → 「已处理 N」 → done (the order of `log.groups`).
+ * With `away` (the come-back banner shows; user 2026-12-04): the open ones split once by time —
+ * newer than `untilMs` on top without a line, then 「你离开后」, then 「更早」 — each part
+ * 要你看 before 在等模型, newest first; an empty part gets no line. The done ones follow unsplit.
+ */
+function sbReminderLayout(groups, away) {
+  const out = [];
+  const open = groups.filter((g) => !sbReminderDone(g.status));
+  const done = groups.filter((g) => sbReminderDone(g.status));
+  if (away && away.sinceMs) {
+    const part = (g) => {
+      const at = toMs(g.at);
+      return at > away.untilMs ? 'after' : at >= away.sinceMs ? 'away' : 'earlier';
+    };
+    for (const mode of ['after', 'away', 'earlier']) {
+      const rows = open.filter((g) => part(g) === mode);
+      if (!rows.length) continue;
+      if (mode !== 'after') out.push({ type: 'div', mode });
+      for (const g of rows) out.push({ type: 'row', g });
+    }
+  } else {
+    for (const g of open) out.push({ type: 'row', g });
+  }
+  if (done.length) out.push({ type: 'done' });
+  for (const g of done) out.push({ type: 'row', g });
+  return out;
+}
+
 /** Whether a problem sits in the "已处理 N" group at the bottom of the log. */
 function sbReminderDone(status) {
   return status === 'handled' || status === 'acked';
@@ -3125,29 +3156,16 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
     else {
       // Order (user 2026-12-04): for you → waiting for the model → 「已处理 N」 and the done ones.
-      // The come-back split runs inside each open status; the done group has its own heading.
-      let mode = '';
-      let bucket = '';
-      let groupShown = false;
-      for (const g of log.groups) {
-        const done = sbReminderDone(g.status);
-        if (done && !groupShown) {
+      // While the banner shows, the open ones split once (each part: for you, then waiting).
+      for (const item of sbReminderLayout(log.groups, away)) {
+        if (item.type === 'done') {
           rows.push(h('div', { key: 'done-group', className: 'sl-rl-group' }, t('board.remindLog.done', { n: log.done })));
-          groupShown = true;
+        } else if (item.type === 'div') {
+          rows.push(h('div', { key: `div-${item.mode}`, className: 'sl-rl-div' }, item.mode === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
+        } else {
+          const g = item.g;
+          rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
         }
-        if (bucket !== g.status) {
-          bucket = g.status;
-          mode = '';
-        }
-        if (away && !done) {
-          const at = Date.parse(g.at);
-          const m = at > away.untilMs ? 'after' : at >= away.sinceMs ? 'away' : 'earlier';
-          if (m !== mode && m !== 'after') {
-            rows.push(h('div', { key: `div-${g.status}-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
-          }
-          mode = m;
-        }
-        rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
       }
     }
   }

@@ -1304,6 +1304,8 @@ async function main() {
         assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${g0.forYou} 件要你看 · ${g0.waiting} 件在等模型`, `${g0.forYou} for you · ${g0.waiting} waiting on the model`));
         assert.equal(await logSec.locator('.sl-rl').count(), g0.groups.length);
         // 0.2.1 (user 2026-12-04): 要你看 → 在等模型 → 「已处理 N」 → done; done rows compact.
+        // This rank order holds only without the come-back banner (no split); the away view is checked below.
+        assert.equal(await root.locator('.sl-away').count(), 0, 'order check runs without the come-back banner');
         const order = await logSec.locator('.sl-rl, .sl-rl-group').evaluateAll((els) => els.map((el) => (el.classList.contains('sl-rl-group') ? `group:${el.textContent}` : el.dataset.done === 'true' ? 'done' : el.dataset.status)));
         const rank = (x) => (x === 'handed' ? 0 : x === 'waiting' ? 1 : 2);
         for (let i = 1; i < order.length; i++) assert.ok(rank(order[i - 1]) <= rank(order[i]), `log order: ${order}`);
@@ -1557,6 +1559,17 @@ async function main() {
         assert.equal(await banner.locator('.sl-away-sum > span:not(.sl-away-err):not(.sl-away-sep)').evaluateAll((els, ec) => els.some((el) => getComputedStyle(el).color === ec), errColor), false, 'only those two are red');
         const divs = await root.locator('[data-section="remind-log"] .sl-rl-div').allTextContents();
         assert.deepEqual(divs, [t(`你离开后（${expect.durationText}）`, `Since you left (${expect.durationText})`), t('更早', 'Earlier')], 'log split while the banner shows');
+        // One split over the open ones (user 2026-12-04): in each part 要你看 before 在等模型; 已处理 last.
+        const awayOrder = await root.locator('[data-section="remind-log"]').locator('.sl-rl, .sl-rl-div, .sl-rl-group').evaluateAll((els) => els.map((el) => (el.classList.contains('sl-rl-div') ? 'div' : el.classList.contains('sl-rl-group') ? 'group' : el.dataset.done === 'true' ? 'done' : el.dataset.status)));
+        const firstDone = awayOrder.findIndex((x) => x === 'group' || x === 'done');
+        const openPart = firstDone < 0 ? awayOrder : awayOrder.slice(0, firstDone);
+        assert.ok(firstDone < 0 || awayOrder.slice(firstDone).every((x) => x === 'group' || x === 'done'), `handled last and unsplit: ${awayOrder}`);
+        const parts = [[]];
+        for (const x of openPart) if (x === 'div') parts.push([]); else parts[parts.length - 1].push(x);
+        for (const p of parts) {
+          assert.ok(p.every((x) => x === 'handed' || x === 'waiting'), `open part: ${awayOrder}`);
+          assert.ok(!p.includes('waiting') || p.lastIndexOf('handed') < p.indexOf('waiting'), `handed before waiting in each part: ${awayOrder}`);
+        }
         let ra = await auditView(page, `${combo}-away`, { view: 'current', currentId });
         assert.equal(ra.blocks[0], 'away', 'banner first');
         await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });

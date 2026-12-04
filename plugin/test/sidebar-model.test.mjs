@@ -30,6 +30,7 @@ import {
   sbReminderLine,
   sbReminderLog,
   sbReminderGroups,
+  sbReminderLayout,
   sbReminderSubject,
   sbReminderTimes,
   sbFormatLogTime,
@@ -202,6 +203,39 @@ test('reminder log: different problems stay apart; an answered cause that comes 
   assert.equal(zh('remind.tag.handled'), '已处理');
   assert.equal(zh('remind.tag.waiting'), '在等模型');
   assert.equal(zh('board.remindLog.done', { n: log.done }), '已处理 2');
+});
+
+test('reminder log layout: the come-back split runs once over the open ones, 要你看 before 在等模型 in each part; done last, unsplit (user 2026-12-04)', () => {
+  const at = (h) => new Date(Date.UTC(2026, 11, 4, h, 0)).toISOString();
+  const cid = (c) => `c${c.repeat(16)}`;
+  const e = (h, c, response, extra = {}) => ({ at: at(h), sessionId: `s${c}`, kind: 'gap', causeId: cid(c), summary: `改了 ${c}.js，之后没有跑验证`, attempt: 1, response, delivery: 'delivered', ...extra });
+  const log = sbReminderGroups({
+    reminderLog: [
+      e(1, '1', 'pending'), // earlier, waiting
+      e(2, '2', 'escalated', { responseCode: 'escalated' }), // earlier, handed
+      e(3, '3', 'ok', { responseCode: 'check-pass' }), // done (inside the absence)
+      e(4, '4', 'pending'), // away, waiting
+      e(5, '5', 'escalated', { responseCode: 'escalated' }), // away, handed
+      e(6, '6', 'pending'), // away, waiting
+      e(9, '7', 'pending'), // after coming back, waiting
+      e(9, '8', 'acknowledged', { responseCode: 'acknowledged' }), // done
+    ],
+  });
+  const away = { sinceMs: Date.parse(at(3)), untilMs: Date.parse(at(8)), durationText: '5 小时' };
+  const show = (items) => items.map((x) => (x.type === 'row' ? `${x.g.status}:${x.g.sessionId}` : x.type === 'div' ? `--${x.mode}` : '==done'));
+  assert.deepEqual(show(sbReminderLayout(log.groups, away)), [
+    'waiting:s7',
+    '--away', 'handed:s5', 'waiting:s6', 'waiting:s4',
+    '--earlier', 'handed:s2', 'waiting:s1',
+    '==done', 'acked:s8', 'handled:s3',
+  ]);
+  // Without the banner: no split, same status order.
+  assert.deepEqual(show(sbReminderLayout(log.groups, null)), ['handed:s5', 'handed:s2', 'waiting:s7', 'waiting:s6', 'waiting:s4', 'waiting:s1', '==done', 'acked:s8', 'handled:s3']);
+  // An empty part has no line; nothing open → no line at all.
+  const awayOnly = { sinceMs: Date.parse(at(0)), untilMs: Date.parse(at(8)) };
+  assert.deepEqual(show(sbReminderLayout(log.groups, awayOnly)).filter((x) => x.startsWith('--')), ['--away']);
+  const doneOnly = log.groups.filter((g) => sbReminderDone(g.status));
+  assert.deepEqual(show(sbReminderLayout(doneOnly, away)), ['==done', 'acked:s8', 'handled:s3']);
 });
 
 test('reminder log (0.2.1): 知道了 → acked, counted with the done ones; order 要你看 → 在等模型 → 已处理', () => {

@@ -925,29 +925,16 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
     else {
       // Order (user 2026-12-04): for you → waiting for the model → 「已处理 N」 and the done ones.
-      // The come-back split runs inside each open status; the done group has its own heading.
-      let mode = '';
-      let bucket = '';
-      let groupShown = false;
-      for (const g of log.groups) {
-        const done = sbReminderDone(g.status);
-        if (done && !groupShown) {
+      // While the banner shows, the open ones split once (each part: for you, then waiting).
+      for (const item of sbReminderLayout(log.groups, away)) {
+        if (item.type === 'done') {
           rows.push(h('div', { key: 'done-group', className: 'sl-rl-group' }, t('board.remindLog.done', { n: log.done })));
-          groupShown = true;
+        } else if (item.type === 'div') {
+          rows.push(h('div', { key: `div-${item.mode}`, className: 'sl-rl-div' }, item.mode === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
+        } else {
+          const g = item.g;
+          rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
         }
-        if (bucket !== g.status) {
-          bucket = g.status;
-          mode = '';
-        }
-        if (away && !done) {
-          const at = Date.parse(g.at);
-          const m = at > away.untilMs ? 'after' : at >= away.sinceMs ? 'away' : 'earlier';
-          if (m !== mode && m !== 'after') {
-            rows.push(h('div', { key: `div-${g.status}-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
-          }
-          mode = m;
-        }
-        rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
       }
     }
   }
