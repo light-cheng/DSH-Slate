@@ -30,10 +30,20 @@ import {
   sbReminderLine,
   sbReminderLog,
   sbReminderGroups,
+  sbReminderLayout,
   sbReminderSubject,
   sbReminderTimes,
   sbFormatLogTime,
   sbRemindOn,
+  sbReminderWording,
+  sbPartsText,
+  sbReminderDone,
+  sbReminderStatus,
+  sbCanAcknowledge,
+  sbReminderDoneTag,
+  sbSubjectParts,
+  sbSummaryParts,
+  SB_REMIND_KINDS,
 } from '../src/ui/model.js';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/snapshot-v3.json', import.meta.url), 'utf8'));
@@ -90,12 +100,14 @@ test('reminder line (§4.3): newest only, response / delivery text, hidden when 
   const at = (min) => new Date(now - min * 60_000).toISOString();
   const s = (reminder) => ({ id: 'a', state: 'running', reminder });
   const ok = sbReminderLine(zh, s({ at: at(5), kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓', summary: '改了 store.js' }), {}, now);
-  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['测过又改', '已重跑，通过 ✓', 'ok']);
+  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['改后没重测', '已重跑，通过 ✓', 'ok']);
   assert.match(ok.title, /改了 store\.js$/);
   // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
   assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');
-  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
-  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒 2 次没回应 → 转给你了', tone: 'escalated' });
+  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: "Model didn't respond", tone: 'none' });
+  // 0.2.1: handed to you says what happened, then 「请你看一下」.
+  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2, summary: 'npm test 换了参数仍失败 2 次' }), {}, now).resp, { text: '提醒 2 次模型还在重试 npm test → 请你看一下', tone: 'escalated' });
+  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'escalated', responseCode: 'escalated', attempt: 3 }), {}, now).resp, { text: 'Reminded 3×, model didn\'t run a check → take a look', tone: 'escalated' });
   const titles = (id) => ({ a: '修复登录', 'ses-new': '接手：修复登录' })[id] || '';
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'sent', response: 'pending' }), {}, now, titles).resp.text, '已发给「修复登录」', 'sent names the reminded session');
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'ses-new' }), {}, now, titles).resp.text, '已开新会话「接手：修复登录」');
@@ -136,14 +148,34 @@ test('reminder log, one row per problem: 3 reminders of the same cause fold into
   assert.equal(g.status, 'handed');
   assert.equal(g.count, 3);
   assert.equal(g.subject, 'delete-qdrant-collection.ps1');
-  assert.equal(zh('remind.status.handed', { n: g.count }), '提醒 3 次没回应 → 转给你了');
-  assert.equal(en('remind.status.handed', { n: g.count }), 'Reminded 3×, no response → handed to you');
+  const w = sbReminderWording(zh, { ...g.latest, attempt: g.count }, { status: g.status });
+  assert.equal(sbPartsText(w.lead), '提醒 3 次模型没补跑 →');
+  assert.equal(sbPartsText(w.ask), '让它补跑测试或构建', 'no 「或点知道了」: the button sits next to it (user 2026-12-04)');
+  assert.equal(sbPartsText(w.hint), '模型补跑测试或构建，或你在那个会话里回复，都会自动消失');
+  const we = sbReminderWording(en, { ...g.latest, attempt: g.count }, { status: g.status });
+  assert.equal(`${sbPartsText(we.lead)} ${sbPartsText(we.ask)}`, 'Reminded 3×, model didn\'t run a check → ask it to run a test or build');
   assert.equal(log.forYou, 1);
   assert.equal(log.waiting, 0);
-  assert.equal(zh('board.remindLog.sub', { e: log.forYou, u: log.waiting }), '1 件要你看 · 0 件在等回应');
+  assert.equal(zh('board.remindLog.sub', { e: log.forYou, u: log.waiting }), '1 件要你看 · 0 件在等模型');
+  assert.equal(en('board.remindLog.sub', { e: log.forYou, u: log.waiting }), '1 for you · 0 waiting on the model');
   // Today: times only; another day: the date once, in front.
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 2, 18, 0).getTime()), '10:50 / 11:20 / 13:30');
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 3, 9, 0).getTime()), '12-02 10:50 / 11:20 / 13:30');
+});
+
+test('reminder log: "replied" (the user wrote to the session) is handled, grey; counts in neither footer number (0.2.1)', () => {
+  const day = (h, m) => new Date(2026, 11, 4, h, m).toISOString();
+  const base = { sessionId: 's1', kind: 'stale', causeId: 'cS', summary: '`npm test` 通过后又改了 src/start.js' };
+  const log = sbReminderGroups({
+    reminderLog: [
+      { ...base, at: day(17, 28), attempt: 2, delivery: 'delivered', response: 'replied', responseCode: 'replied', responseText: '你已在会话里回应' },
+      { ...base, at: day(17, 11), attempt: 1, delivery: 'delivered', response: 'pending' },
+    ],
+  });
+  assert.equal(log.groups[0].status, 'handled');
+  assert.deepEqual([log.forYou, log.waiting], [0, 0]);
+  assert.equal(zh('remind.response.replied'), '你已在会话里回应');
+  assert.equal(en('remind.response.replied'), 'You replied in the session');
 });
 
 test('reminder log: different problems stay apart; an answered cause that comes back starts a new row; old entries without causeId still group', () => {
@@ -161,13 +193,127 @@ test('reminder log: different problems stay apart; an answered cause that comes 
     ],
   });
   assert.equal(log.groups.length, 6);
-  assert.deepEqual(log.groups.map((g) => g.entries.length), [2, 1, 1, 1, 1, 1], 'newest first');
-  assert.deepEqual(log.groups.map((g) => g.status), ['handled', 'waiting', 'waiting', 'waiting', 'waiting', 'handled']);
-  assert.deepEqual(log.groups.map((g) => g.subject), ['npm test', 'a.js', 'a.js', 'a.js', 'b.js', 'a.js']);
+  // 0.2.1 (user 2026-12-04): open ones first, done ones last; newest first in each.
+  assert.deepEqual(log.groups.map((g) => g.entries.length), [1, 1, 1, 1, 2, 1]);
+  assert.deepEqual(log.groups.map((g) => g.status), ['waiting', 'waiting', 'waiting', 'waiting', 'handled', 'handled']);
+  assert.deepEqual(log.groups.map((g) => g.subject), ['a.js', 'a.js', 'a.js', 'b.js', 'npm test', 'a.js']);
   assert.equal(log.waiting, 4);
   assert.equal(log.forYou, 0);
-  assert.equal(zh(`remind.status.${log.groups[0].status}`), '已处理');
-  assert.equal(zh(`remind.status.${log.groups[1].status}`), '已提醒，等回应');
+  assert.equal(log.done, 2);
+  assert.equal(zh('remind.tag.handled'), '已处理');
+  assert.equal(zh('remind.tag.waiting'), '在等模型');
+  assert.equal(zh('board.remindLog.done', { n: log.done }), '已处理 2');
+});
+
+test('reminder log layout: the come-back split runs once over the open ones, 要你看 before 在等模型 in each part; done last, unsplit (user 2026-12-04)', () => {
+  const at = (h) => new Date(Date.UTC(2026, 11, 4, h, 0)).toISOString();
+  const cid = (c) => `c${c.repeat(16)}`;
+  const e = (h, c, response, extra = {}) => ({ at: at(h), sessionId: `s${c}`, kind: 'gap', causeId: cid(c), summary: `改了 ${c}.js，之后没有跑验证`, attempt: 1, response, delivery: 'delivered', ...extra });
+  const log = sbReminderGroups({
+    reminderLog: [
+      e(1, '1', 'pending'), // earlier, waiting
+      e(2, '2', 'escalated', { responseCode: 'escalated' }), // earlier, handed
+      e(3, '3', 'ok', { responseCode: 'check-pass' }), // done (inside the absence)
+      e(4, '4', 'pending'), // away, waiting
+      e(5, '5', 'escalated', { responseCode: 'escalated' }), // away, handed
+      e(6, '6', 'pending'), // away, waiting
+      e(9, '7', 'pending'), // after coming back, waiting
+      e(9, '8', 'acknowledged', { responseCode: 'acknowledged' }), // done
+    ],
+  });
+  const away = { sinceMs: Date.parse(at(3)), untilMs: Date.parse(at(8)), durationText: '5 小时' };
+  const show = (items) => items.map((x) => (x.type === 'row' ? `${x.g.status}:${x.g.sessionId}` : x.type === 'div' ? `--${x.mode}` : '==done'));
+  assert.deepEqual(show(sbReminderLayout(log.groups, away)), [
+    'waiting:s7',
+    '--away', 'handed:s5', 'waiting:s6', 'waiting:s4',
+    '--earlier', 'handed:s2', 'waiting:s1',
+    '==done', 'acked:s8', 'handled:s3',
+  ]);
+  // Without the banner: no split, same status order.
+  assert.deepEqual(show(sbReminderLayout(log.groups, null)), ['handed:s5', 'handed:s2', 'waiting:s7', 'waiting:s6', 'waiting:s4', 'waiting:s1', '==done', 'acked:s8', 'handled:s3']);
+  // An empty part has no line; nothing open → no line at all.
+  const awayOnly = { sinceMs: Date.parse(at(0)), untilMs: Date.parse(at(8)) };
+  assert.deepEqual(show(sbReminderLayout(log.groups, awayOnly)).filter((x) => x.startsWith('--')), ['--away']);
+  const doneOnly = log.groups.filter((g) => sbReminderDone(g.status));
+  assert.deepEqual(show(sbReminderLayout(doneOnly, away)), ['==done', 'acked:s8', 'handled:s3']);
+});
+
+test('reminder log (0.2.1): 知道了 → acked, counted with the done ones; order 要你看 → 在等模型 → 已处理', () => {
+  const at = (m) => new Date(2026, 11, 4, 17, m).toISOString();
+  const cid = (c) => `c${c.repeat(16)}`;
+  const log = sbReminderGroups({
+    reminderLog: [
+      { at: at(1), sessionId: 's1', kind: 'loop', causeId: cid('1'), summary: 'pytest 换了参数仍失败 2 次', attempt: 1, response: 'ok', responseCode: 'fixed' },
+      { at: at(11), sessionId: 's2', kind: 'stale', causeId: cid('2'), summary: '改了 a/启动.bat、b/gui.py，还在用改动前 python -m pytest -q 的通过结果', attempt: 1, response: 'acknowledged', responseCode: 'acknowledged', respondedAt: at(52), delivery: 'delivered' },
+      { at: at(20), sessionId: 's3', kind: 'gap', causeId: cid('3'), summary: '改了 x/weekly_report.py，之后没有跑验证', attempt: 2, response: 'escalated', responseCode: 'escalated' },
+      { at: at(30), sessionId: 's4', kind: 'gap', causeId: cid('4'), summary: '改了 y.py，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'delivered' },
+    ],
+  });
+  assert.deepEqual(log.groups.map((g) => g.status), ['handed', 'waiting', 'acked', 'handled']);
+  assert.deepEqual([log.forYou, log.waiting, log.done], [1, 1, 2]);
+  assert.equal(sbReminderDone('acked'), true);
+  assert.equal(sbReminderStatus({ response: 'acknowledged' }), 'acked');
+  const acked = log.groups[2].latest;
+  assert.equal(sbCanAcknowledge(acked), false, 'no 知道了 on a done row');
+  assert.equal(sbCanAcknowledge(log.groups[0].latest), true);
+  assert.equal(sbCanAcknowledge(log.groups[1].latest), true);
+  assert.equal(sbCanAcknowledge({ response: 'pending', causeId: 'cA' }), false, 'no cause id the Host knows');
+  const now = new Date(2026, 11, 4, 18, 30).getTime();
+  assert.deepEqual(sbReminderDoneTag(zh, acked, now), { icon: '✓', text: '你已确认 · 17:52', kind: 'acked' });
+  assert.deepEqual(sbReminderDoneTag(zh, { response: 'replied', respondedAt: at(49) }, now), { icon: '↩︎', text: '你已在会话里回应 · 17:49', kind: 'replied' });
+  assert.deepEqual(sbReminderDoneTag(en, { response: 'ok' }, now), { icon: '✓', text: 'Handled', kind: 'handled' });
+  // response none (user 2026-12-04): grey ○ 模型未回应 in the done group, same wording as the session row.
+  assert.deepEqual(sbReminderDoneTag(zh, { response: 'none' }, now), { icon: '○', text: '模型未回应', kind: 'none' });
+  assert.deepEqual(sbReminderDoneTag(en, { response: 'none' }, now), { icon: '○', text: "Model didn't respond", kind: 'none' });
+  assert.equal(sbReminderStatus({ response: 'none' }), 'handled');
+  assert.equal(sbReminderDone(sbReminderStatus({ response: 'none' })), true);
+  // Subject and details: file base names, full path on hover; commands as chips.
+  assert.deepEqual(sbSubjectParts(acked), [
+    { type: 'file', text: '启动.bat', title: 'a/启动.bat' },
+    { type: 'text', text: '、' },
+    { type: 'file', text: 'gui.py', title: 'b/gui.py' },
+  ]);
+  assert.deepEqual(sbSummaryParts(acked).filter((p) => p.type === 'code'), [{ type: 'code', text: 'python -m pytest -q', title: 'python -m pytest -q' }]);
+  assert.deepEqual(sbSummaryParts({ kind: 'gap', summary: '改了 一个很长的名字…' }), [{ type: 'text', text: '改了 一个很长的名字…' }], 'clipped: as it is');
+});
+
+test('reminder wording (0.2.1): the seven kinds, waiting and handed, zh / en', () => {
+  const sum = {
+    stale: '改了 src/a.js，还在用改动前 npm test 的通过结果',
+    gap: '改了 src/a.js，之后没有跑验证',
+    loop: 'pytest 换了参数仍失败 3 次',
+    conflict: '和「整理文档」同时改了 src/a.js',
+    regress: 'npm test 在「整理文档」通过，这里失败',
+    relay: '上下文快到折叠线，提醒写交接',
+    recon: '验证通过，提醒勾选 PROGRESS.md',
+  };
+  const text = (kind, status, tr = zh) => {
+    const w = sbReminderWording(tr, { kind, summary: sum[kind], attempt: 2 }, { status });
+    return status === 'waiting' ? [sbPartsText(w.sentence) + (w.cmd ? ` ${w.cmd}` : ''), sbPartsText(w.hint)] : [`${sbPartsText(w.lead)} ${sbPartsText(w.ask)}`, sbPartsText(w.hint)];
+  };
+  assert.deepEqual(text('stale', 'waiting'), ['已提醒模型，等它重跑 npm test', '模型重跑这条命令后自动消失；你在那个会话里回复，或点「知道了」，也会消掉']);
+  assert.deepEqual(text('stale', 'handed'), ['提醒 2 次模型没重跑 → 让它重跑 npm test', '模型重跑这条命令，或你在那个会话里回复，都会自动消失']);
+  assert.deepEqual(text('gap', 'waiting'), ['已提醒模型，等它补跑测试或构建', '模型补跑测试或构建后自动消失；你在那个会话里回复，或点「知道了」，也会消掉']);
+  assert.deepEqual(text('loop', 'handed'), ['提醒 2 次模型还在重试 pytest → 让它停下来换个思路', '模型停止重试，或 pytest 通过，或你在那个会话里回复，都会自动消失']);
+  assert.deepEqual(text('conflict', 'waiting'), ['已提醒模型，等它先看「整理文档」的改动', '模型不再改 a.js，或对方停手 30 分钟后自动消失；你在那个会话里回复，或点「知道了」，也会消掉']);
+  assert.deepEqual(text('regress', 'handed'), ['提醒 2 次模型没查 → 让它确认是不是本会话改坏的', 'npm test 在这里重新通过，或你在那个会话里回复，都会自动消失']);
+  assert.deepEqual(text('relay', 'waiting'), ['已提醒模型，等它写交接', '模型写了交接，或上下文已经折叠后自动消失；你在那个会话里回复，或点「知道了」，也会消掉']);
+  assert.deepEqual(text('recon', 'handed'), ['提醒 2 次模型没勾 → 让它勾掉做完的项', '模型改了 PROGRESS.md，或你在那个会话里回复，都会自动消失']);
+  assert.deepEqual(text('stale', 'waiting', en), ['Model reminded, waiting for it to rerun npm test', 'Clears once the model reruns this command; a reply from you in that session, or Got it, also clears it']);
+  assert.deepEqual(text('gap', 'handed', en), ['Reminded 2×, model didn\'t run a check → ask it to run a test or build', 'Clears once the model runs a test or build, or when you reply in that session']);
+  // No command known (a clipped summary): the bare wording.
+  assert.deepEqual(text('stale', 'waiting').slice(0, 1), ['已提醒模型，等它重跑 npm test']);
+  const bare = sbReminderWording(zh, { kind: 'stale', summary: '改了很多…', attempt: 1 }, { status: 'waiting' });
+  assert.equal(sbPartsText(bare.sentence), '已提醒模型，等它重跑测试');
+  assert.equal(bare.cmd, '');
+  // Every kind has its keys in both languages.
+  for (const kind of SB_REMIND_KINDS) {
+    for (const tr of [zh, en]) {
+      for (const k of [`remind.wait.${kind}`, `remind.lead.${kind}`, `remind.ask.${kind}`, `remind.when.${kind}`]) assert.notEqual(tr(k), k, k);
+    }
+  }
+  // The needs-you inbox has its own, shorter hint.
+  assert.equal(sbPartsText(sbReminderWording(zh, { kind: 'gap', summary: sum.gap, attempt: 2 }, { status: 'handed', where: 'inbox' }).hint), '模型补跑测试或构建，或你在会话里回复，都会自动消失');
 });
 
 test('reminder subject: read back from the summary in either language; falls back to the summary', () => {

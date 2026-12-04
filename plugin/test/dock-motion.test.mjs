@@ -25,9 +25,9 @@ const observe = (memo, sessions, now) => M.dockObserve(memo, snap(sessions), { t
 
 test('unanswered: short line after interrupted, before running; no double count; plural-free', () => {
   const cases = [
-    [[ses('a', 'running', T0, { escalated: true }), ses('b', 'running')], '1 未回应', '1 unanswered'],
+    [[ses('a', 'running', T0, { escalated: true }), ses('b', 'running')], '1 要你看', '1 for you'],
     [[ses('a', 'interrupted'), ses('b', 'running', T0, { escalated: true })], '1 中断', '1 stopped'],
-    [[ses('a', 'idle', T0, { escalated: true }), ses('b', 'done', T0, { escalated: true }), ses('c', 'running')], '2 未回应', '2 unanswered'],
+    [[ses('a', 'idle', T0, { escalated: true }), ses('b', 'done', T0, { escalated: true }), ses('c', 'running')], '2 要你看', '2 for you'],
     [[ses('a', 'approval', T0, { escalated: true }), ses('b', 'running')], '1 待审批', '1 to approve'],
   ];
   for (const [sessions, zhText, enText] of cases) {
@@ -47,18 +47,18 @@ test('unanswered: short line after interrupted, before running; no double count;
 
 test('unanswered: full sentence, hover-card row word, dwell trigger on a new mark', () => {
   const s = ses('a', 'running', T0, { escalated: true, title: '排查旧版单帧解压截断问题并补充回归测试用例' });
-  assert.equal(M.dockSessionSentence(tz, s), 'Slate · 排查旧版单帧解压截断问题并补充回… 提醒未回应');
-  assert.equal(M.dockSessionSentence(te, { ...s, title: 'Fix login' }), 'Slate · Fix login ignored a reminder');
+  assert.equal(M.dockSessionSentence(tz, s), 'Slate · 排查旧版单帧解压截断问题并补充回… 要你看');
+  assert.equal(M.dockSessionSentence(te, { ...s, title: 'Fix login' }), 'Slate · Fix login needs a look from you');
   const view = M.dockView(tz, { snapshot: snap([s, ses('b', 'running')]), now: T0 });
-  assert.equal(view.short, '1 未回应');
-  assert.equal(view.full, 'Slate · 排查旧版单帧解压截断问题并补充回… 提醒未回应');
+  assert.equal(view.short, '1 要你看');
+  assert.equal(view.full, 'Slate · 排查旧版单帧解压截断问题并补充回… 要你看');
   assert.equal(view.attentionRows.length, 1);
-  assert.match(view.attentionRows[0].text, /^提醒未回应 · dsh-slate · /);
+  assert.match(view.attentionRows[0].text, /^要你看 · dsh-slate · /);
 
   const first = observe(null, [ses('a', 'running'), ses('b', 'running')], T0);
   const marked = observe(first.memo, [ses('a', 'running', T0, { escalated: true }), ses('b', 'running')], T0 + 60_000);
   assert.equal(marked.trigger?.kind, 'unanswered', 'a live mark is fresh even though the state is old');
-  assert.equal(marked.trigger.text, 'Slate · Session a 提醒未回应');
+  assert.equal(marked.trigger.text, 'Slate · Session a 要你看');
   assert.equal(marked.motion, 'raise');
   // Host-sent escalatedAt older than 15 s: recorded silently (reconnect).
   const stale = observe(first.memo, [ses('a', 'running', T0, { escalated: true, escalatedAt: iso(T0) }), ses('b', 'running')], T0 + 60_000);

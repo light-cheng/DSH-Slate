@@ -782,8 +782,7 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   color: var(--dsw-alias-label-secondary, #5c5c5c);
 }
 
-.sl-remind-resp[data-tone="escalated"],
-.sl-rl-resp[data-tone="handed"] {
+.sl-remind-resp[data-tone="escalated"] {
   font-weight: 600;
   color: var(--dsw-alias-label-primary, #1f1f1f);
 }
@@ -1300,7 +1299,7 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   padding: 6px 12px 8px 30px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, #5c5c5c);
@@ -1308,6 +1307,25 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
 
 .sl-ib-block {
   min-width: 0;
+}
+
+/* 0.2.1: the escalated block uses the reminder log's three layers (.sl-rl-st, .sl-rl-hint). */
+.sl-ib-block[data-inbox="escalated"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sl-ib-l1 {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary, #5c5c5c);
+  overflow-wrap: anywhere;
+}
+
+.sl-ib-l1 .sl-ib-kind {
+  font-weight: 600;
+  margin-right: 6px;
 }
 
 .sl-ib-label {
@@ -1436,6 +1454,11 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   white-space: nowrap;
 }
 
+/* 0.2.1 (user 2026-12-04, third mock-up): three layers.
+   1 = kind + subject (13px; kind 600 label-primary, subject label-secondary);
+   2 = status tag + one sentence (12px; tag 500, 「要你看」 600);
+   3 = how it goes away, session · times (11px, label-tertiary).
+   Order: for you → waiting for the model → 「已处理 N」 → done (compact, grey, no opacity). */
 .sl-rl {
   position: relative;
   border-top: 1px solid var(--dsw-alias-border-l1, #ececec);
@@ -1443,18 +1466,27 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
 }
 
 .sl-sec-head + .sl-rl,
-.sl-rl-div + .sl-rl {
+.sl-rl-div + .sl-rl,
+.sl-rl-group + .sl-rl {
   border-top: 0;
 }
 
+/* handed to you: the escalation rail of the session row ([data-attention="escalated"]), inset so nothing shifts */
+.sl-rl[data-status="handed"] {
+  box-shadow: inset 2px 0 0 var(--dsw-alias-label-primary, #1f1f1f);
+}
+
 .sl-rl-main {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 6px 12px 7px;
+  padding: 10px 12px 0;
   text-align: left;
   color: inherit;
+  font: inherit;
   cursor: pointer;
   min-width: 0;
 }
@@ -1465,16 +1497,17 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
 
 .sl-rl-l1 {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  height: 20px;
   min-width: 0;
   font-size: 13px;
+  line-height: 20px;
 }
 
 .sl-rl-kind {
   flex: none;
-  font-weight: 500;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #1f1f1f);
   white-space: nowrap;
 }
 
@@ -1486,58 +1519,145 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   color: var(--dsw-alias-label-secondary, #5c5c5c);
 }
 
-.sl-rl-l2 {
-  display: flex;
-  min-width: 0;
-  padding-right: 64px;
+.sl-rl-st {
+  display: block;
   font-size: 12px;
-  line-height: 18px;
-}
-
-.sl-rl-resp {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 20px;
   color: var(--dsw-alias-label-secondary, #5c5c5c);
 }
 
-.sl-rl-resp[data-tone="handled"] {
-  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+.sl-rl-st > .sl-tag {
+  margin-right: 6px;
 }
 
-.sl-rl-l3 {
-  display: flex;
+.sl-rl-lead {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+}
+
+.sl-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
   font-size: 12px;
+  font-weight: 500;
   line-height: 18px;
-  color: var(--dsw-alias-label-tertiary, #8a8a8a);
-  min-width: 0;
   white-space: nowrap;
+  vertical-align: top;
 }
 
-.sl-rl-who,
-.sl-rl-times {
-  min-width: 0;
+.sl-tag-ic {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.sl-tag svg {
+  flex: none;
+}
+
+/* strongest: filled, the same fill / foreground as .sl-btn-sm.is-primary */
+.sl-tag[data-tone="handed"] {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f));
+  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));
+  font-weight: 600;
+}
+
+/* middle: outlined */
+.sl-tag[data-tone="waiting"] {
+  border-color: var(--dsw-alias-border-l3, #9a9a9a);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+}
+
+/* weakest: no box, icon + grey text */
+.sl-tag[data-tone="handled"] {
+  padding: 0;
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+  font-variant-numeric: tabular-nums;
+}
+
+/* commands: a monospace chip; the host's markdown code family, else a system stack.
+   Scoped: the checklist hint keeps its own plain .sl-code. */
+.sl-rl .sl-code,
+.sl-ib-block .sl-code {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 5px;
+  border: 1px solid var(--dsw-alias-border-l1, #ececec);
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+}
+
+.sl-rl-cmd {
+  display: block;
+  min-width: 0;
+  line-height: 0;
+}
+
+/* file names: base name shown, full path in the title; the dotted underline says "hover me" */
+.sl-file {
+  text-decoration: underline dotted var(--dsw-alias-border-l3, #9a9a9a);
+  text-underline-offset: 3px;
+}
+
+.sl-rl-hint {
+  display: block;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-rl-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  padding: 4px 12px 10px;
+  min-width: 0;
+}
+
+.sl-rl-meta {
+  display: flex;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
   white-space: nowrap;
 }
 
 .sl-rl-who {
-  flex: 0 1 auto;
-  max-width: 55%;
-  color: var(--dsw-alias-label-secondary, #5c5c5c);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sl-rl-times {
-  flex: 1 1 0;
+  flex: none;
   font-variant-numeric: tabular-nums;
 }
 
+.sl-rl-acts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .sl-rl-more {
-  position: absolute;
-  top: 26px;
-  right: 8px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -1554,25 +1674,84 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   color: var(--dsw-alias-label-secondary, #5c5c5c);
 }
 
+.sl-rl-err {
+  padding: 0 12px 8px;
+}
+
+/* 「已处理 N」: after every open problem; its rows compact and grey */
+.sl-rl-group {
+  position: relative;
+  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);
+  padding: 10px 12px 0;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-rl[data-done="true"] .sl-rl-main {
+  padding-top: 6px;
+  gap: 0;
+}
+
+.sl-rl[data-done="true"] .sl-rl-kind {
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary, #5c5c5c);
+}
+
+.sl-rl[data-done="true"] .sl-rl-subj {
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-rl[data-done="true"] .sl-rl-foot {
+  padding-top: 0;
+  padding-bottom: 6px;
+}
+
+.sl-rl[data-done="true"] .sl-rl-st {
+  line-height: 18px;
+}
+
+.sl-rl[data-done="true"] .sl-tag {
+  height: 18px;
+}
+
+/* details: a light inset block, 12px between reminders */
 .sl-rl-each {
   list-style: none;
-  margin: 0;
-  padding: 0 12px 8px 24px;
+  margin: 0 12px 10px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .sl-rl-one {
   display: flex;
   flex-direction: column;
-  padding: 4px 0;
-  border-top: 1px dashed var(--dsw-alias-border-l1, #ececec);
+  gap: 2px;
+  min-width: 0;
   font-size: 12px;
   line-height: 18px;
-  min-width: 0;
 }
 
 .sl-rl-one-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--dsw-alias-label-tertiary, #8a8a8a);
   font-variant-numeric: tabular-nums;
+}
+
+.sl-rl-one-resp {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
 }
 
 .sl-rl-one-sum {
@@ -1580,8 +1759,14 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   overflow-wrap: anywhere;
 }
 
-.sl-rl-one-resp {
-  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+.sl-rl-each .sl-code {
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  vertical-align: -3px;
+}
+
+.sl-rl-one.is-end {
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2, #dcdcdc);
 }
 
 .sl-rl-off {

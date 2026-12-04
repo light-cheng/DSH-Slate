@@ -10,7 +10,7 @@
     },
     {
       "path": "plugin/assets/screenshots/04-reminder-log-en-light.png",
-      "alt": "Slate reminders log in English light mode: reminders with different outcomes (rerun and passed, stopped, no response) and one passed to you"
+      "alt": "Slate reminders log in English light mode: reminders with different outcomes (rerun and passed, stopped, model didn't respond) and one passed to you"
     },
     {
       "path": "plugin/assets/screenshots/05-away-summary-en-light.png",
@@ -18,7 +18,7 @@
     },
     {
       "path": "plugin/assets/screenshots/06-dock-states-en-light.png",
-      "alt": "Status bar icon states next to the composer, English light mode: ready, running, new error, waiting for you, unanswered reminder, done in ice blue and unavailable"
+      "alt": "Status bar icon states next to the composer, English light mode: ready, running, new error, waiting for you, a reminder for you, done in ice blue and unavailable"
     },
     {
       "path": "plugin/assets/screenshots/08-settings-strength-en-light.png",

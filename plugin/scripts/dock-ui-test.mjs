@@ -259,7 +259,7 @@ async function main() {
       await page.keyboard.press('ArrowRight');
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
       assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
-      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Active: Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Going in circles is flagged after 2 failures. At most 3 reminders per problem.');
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Active: Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Retrying over and over is flagged after 2 failures. At most 3 reminders per problem.');
       // Active only (user 2026-12-03): the token warning, one sentence with three numbers, wakes per session.
       await sp.locator('[data-slate-wake]').waitFor();
       assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.');
@@ -293,9 +293,9 @@ async function main() {
       // Custom: open, flip a kind → "Custom (from Active)"; back to preset.
       await sp.locator('[data-slate-custom-toggle]').click();
       const kinds = await sp.locator('[data-slate-custom] .slate-toggle-label').allInnerTexts();
-      assert.deepEqual(kinds, ['Changed after testing', 'Changed, not tested', 'Going in circles', 'Same file as another session', 'Tests failing again', 'Time to tick the checklist'], 'hand-offs hidden without Strata v2');
+      assert.deepEqual(kinds, ['Not retested after changes', 'No tests run', 'Retrying over and over', 'Same file, several sessions', 'Tests failing again', 'Time to tick the checklist'], 'hand-offs hidden without Strata v2');
       await sp.getByRole('switch', { name: 'Time to tick the checklist' }).click();
-      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): changed after testing; changed, not tested; going in circles; same file as another session; tests failing again · circles after 2 · at most 3\.$/);
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): not retested after changes; no tests run; retrying over and over; same file, several sessions; tests failing again · retries after 2 · at most 3\.$/);
       assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
       assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['Hand a problem to you after reminding it']);
       await sp.locator('[data-slate-back-to-preset]').click();
@@ -421,7 +421,7 @@ async function main() {
 
         // Custom: one kind off and the loop threshold changed → remindTypes.gap and remindLoopThreshold.
         await sp.locator('[data-slate-custom-toggle]').click();
-        await sp.getByRole('switch', { name: 'Changed, not tested' }).click();
+        await sp.getByRole('switch', { name: 'No tests run' }).click();
         await sp.locator('[data-slate-custom] .slate-segment', { hasText: '4 times' }).click();
         hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'restrained');
         patch = await readFile(patchPath, 'utf8');
@@ -948,7 +948,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   await page.locator('.slate-dock').waitFor({ timeout: 20_000 });
   const emit = (snap) => page.evaluate((s) => window.__slateEmit(s), snap);
   // New notices show the full sentence for 8 s first, so wait on the short line's kind (data-state).
-  const SHORT_KIND = { Ready: 'ready', '2 running': 'running', '1 running': 'running', '1 error': 'error', '1 to approve': 'approval', '1 unanswered': 'unanswered', Unavailable: 'unavailable' };
+  const SHORT_KIND = { Ready: 'ready', '2 running': 'running', '1 running': 'running', '1 error': 'error', '1 to approve': 'approval', '1 for you': 'unanswered', Unavailable: 'unavailable' };
   const text = (value) =>
     page.waitForFunction((v) => document.querySelector('.slate-dock')?.dataset.state === v, SHORT_KIND[value], { timeout: value === 'Unavailable' ? 20_000 : 5000 }).catch(async (error) => {
       const seen = await page.evaluate(() => ({ state: document.querySelector('.slate-dock')?.dataset.state, label: document.querySelector('.slate-dock')?.getAttribute('aria-label'), text: document.querySelector('.slate-dock-text')?.textContent }));
@@ -1120,8 +1120,8 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
 
   // Unanswered reminder (escalation mark): short line, raise, hollow node.
   await emit(synth([['a', 'running', { escalated: true }], ['b', 'running']]));
-  await text('1 unanswered');
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login ignored a reminder', null, { timeout: 2000 });
+  await text('1 for you');
+  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login needs a look from you', null, { timeout: 2000 });
   await expectMotion('raise', 1500);
   l = await look();
   assert.equal(l.color, ref.fg);
@@ -1188,8 +1188,8 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
 
 /** README dock shots: the seven resting states in one language and theme, as dock-<locale>-<theme>-<state>.png. */
 const README_DOCK_TEXT = {
-  en: { ready: 'Ready', running: '2 running', error: 'Slate · Fix login hit an error', approval: 'Slate · Fix login needs approval', unanswered: 'Slate · Fix login ignored a reminder', done: 'Slate · Fix login is done', unavailable: 'Unavailable' },
-  zh: { ready: '待命', running: '2 运行', error: 'Slate · 修复登录 报错了', approval: 'Slate · 修复登录 等你审批', unanswered: 'Slate · 修复登录 提醒未回应', done: 'Slate · 修复登录 已完成', unavailable: '状态不可用' },
+  en: { ready: 'Ready', running: '2 running', error: 'Slate · Fix login hit an error', approval: 'Slate · Fix login needs approval', unanswered: 'Slate · Fix login needs a look from you', done: 'Slate · Fix login is done', unavailable: 'Unavailable' },
+  zh: { ready: '待命', running: '2 运行', error: 'Slate · 修复登录 报错了', approval: 'Slate · 修复登录 等你审批', unanswered: 'Slate · 修复登录 要你看', done: 'Slate · 修复登录 已完成', unavailable: '状态不可用' },
 };
 async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
   const titles = locale === 'zh' ? M10_TITLES_ZH : M10_TITLES;

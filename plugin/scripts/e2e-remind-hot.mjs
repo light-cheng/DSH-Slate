@@ -7,7 +7,7 @@
 //   1. Settings page: "Remind the model" off → Save. Session A → no reminder, no Slate text in
 //      any model request, empty reminder log.
 //   2. Switch back on (Light, the default) → Save. Session B → one stale (or gap) reminder.
-//   3. Custom: "Changed after testing" and "Changed, not tested" off → Save. Session C does the same → none.
+//   3. Custom: "Not retested after changes" and "No tests run" off → Save. Session C does the same → none.
 //   4. Restore defaults.
 // The server process id is checked to be the same from start to end (no restart).
 // The model's own behaviour is random: a turn where the model did not write the file is
@@ -35,6 +35,7 @@ const textOf = (m) => (typeof m?.content === 'string' ? m.content : Array.isArra
 const run = await createRun('slate-m10-remind-hot');
 let browser = null;
 let srv = null;
+let proxy = null;
 
 async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 } = {}) {
   const t0 = Date.now();
@@ -53,7 +54,7 @@ async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 }
 }
 
 try {
-  const proxy = await startModelProxy();
+  proxy = await startModelProxy();
   const slateTgz = packSlate(run.dir);
   const repo = join(run.dir, 'hot-app');
   await makeRepo(repo, {
@@ -131,8 +132,8 @@ try {
 
   // 3. Custom: the two kinds this turn can trigger, off.
   await sp.locator('[data-slate-custom-toggle]').click();
-  await sp.getByRole('switch', { name: 'Changed after testing' }).click();
-  await sp.getByRole('switch', { name: 'Changed, not tested' }).click();
+  await sp.getByRole('switch', { name: 'Not retested after changes' }).click();
+  await sp.getByRole('switch', { name: 'No tests run' }).click();
   const customMs = await saveAndWait('custom', (r) => r?.custom === true && r.types.gap === false && r.types.stale === false && r.types.loop === true);
   const c = await scenario('customc');
   record('hot custom', c.wrote && !c.reminder && c.log.length === 0, `saved → settings.remind custom (stale, gap off) in ${customMs} ms; session C wrote the file: ${c.wrote} (try ${c.attempt}); reminder: ${c.reminder ? `${c.reminder.kind}/${c.reminder.delivery}` : 'none'}; log entries: ${c.log.length}`, c);
@@ -157,6 +158,8 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (srv) await stopProc(srv.child).catch(() => {});
+  // The recording proxy keeps the event loop alive; close it so the script exits.
+  if (proxy) await proxy.close().catch(() => {});
   results.profileHashesAfter = hashRealProfiles();
   results.profilesUnchanged = JSON.stringify(results.profileHashesBefore) === JSON.stringify(results.profileHashesAfter);
   results.runDirRemoved = await removeRun(run);

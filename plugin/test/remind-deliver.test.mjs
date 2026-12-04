@@ -155,7 +155,7 @@ test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn
     await s.edit('src/a.js');
     const gated = s.turnStopping();
     assert.equal(gated.length, 1, 'gate: a missing check injects before the turn may end');
-    assert.match(gated[0].content[0].text, /Changed, not tested/);
+    assert.match(gated[0].content[0].text, /No tests run/);
     assert.equal(s.turnStopping().length, 0, 'not twice at once (2 steps apart)');
     const st = await s.step();
     assert.equal(st.slate.length, 1, 'the gate notice is claimed by the next step');
@@ -269,10 +269,10 @@ test('Slate itself: several queued reminders still arrive one per step, by prior
     s.turnStart();
     const first = await s.step();
     assert.equal(first.slate.length, 1);
-    assert.match(first.slate[0].content[0].text, /改了没测/);
+    assert.match(first.slate[0].content[0].text, /没跑测试/);
     const second = await s.step();
     assert.equal(second.slate.length, 1);
-    assert.match(second.slate[0].content[0].text, /测过又改/);
+    assert.match(second.slate[0].content[0].text, /改后没重测/);
   } finally {
     await h.close();
   }
@@ -311,6 +311,14 @@ test('AC-29 send (default): an idle session gets inject() only — no wake, noth
     const st = await s.step();
     assert.equal(st.slate.length, 1);
     assert.match(st.slate[0].content[0].text, /^【Slate 自动提醒，不是用户发的】/, 'Chinese session → Chinese reminder');
+    // 0.2.1: the user's message came before the reminder reached the conversation, so it
+    // did not answer it: the reminder is delivered with this turn and still waits for a response.
+    assert.equal(byKind(h, 'stale')[0].delivery, 'delivered');
+    assert.equal(byKind(h, 'stale')[0].response, 'pending', 'not seen yet when the user wrote: still open');
+    s.turnEnd();
+    s.turnStart();
+    s.user('好的');
+    assert.equal(byKind(h, 'stale')[0].response, 'replied', 'the next message, after it was delivered, answers it');
   } finally {
     await h.close();
   }
@@ -429,7 +437,7 @@ test('P23: the persistent queue survives a restart and is re-injected when the s
     hooks.get('agent/created')({ agent, source: 'restore' });
     assert.equal(agent.inbox.length, 1);
     assert.equal(agent.inbox[0].id, id, 'same id: delivery is recognised by it');
-    assert.match(agent.inbox[0].content[0].text, /Changed after testing|测过又改/);
+    assert.match(agent.inbox[0].content[0].text, /Not retested after changes|改后没重测/);
     hooks.get('agent/created')({ agent, source: 'restore' });
     assert.equal(agent.inbox.length, 2, 'every restore hands it over again until it is delivered');
     engine2.dispose();

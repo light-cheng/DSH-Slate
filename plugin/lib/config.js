@@ -31,7 +31,7 @@ export const Config = z.object({
   remindWakeMaxHours: z.natural().min(REMIND_WAKE_HOURS_RANGE[0]).max(REMIND_WAKE_HOURS_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeMaxHours).description('Active level: longest gap between two wakes, in hours (1-24)'),
   remindWakeMax: z.natural().min(REMIND_WAKE_MAX_RANGE[0]).max(REMIND_WAKE_MAX_RANGE[1]).default(DEFAULT_SETTINGS.remindWakeMax).description('Active level: wake the same session at most this many times (1-50)'),
   remindTypes: remindTypes.description('Custom: turn single reminder kinds on or off (unset = follow the level)'),
-  remindLoopThreshold: optionalChoice(REMIND_LOOP_THRESHOLD_CHOICES).description('Custom: failures before "going in circles" (unset = follow the level)'),
+  remindLoopThreshold: optionalChoice(REMIND_LOOP_THRESHOLD_CHOICES).description('Custom: failures before "retrying over and over" (unset = follow the level)'),
   remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: hand a problem to you after reminding it this many times (unset = follow the level)'),
 }).i18n({
   zh: {
@@ -49,7 +49,7 @@ export const Config = z.object({
     remindWakeMaxHours: '积极档：两次叫醒最长隔几小时（1–24）。',
     remindWakeMax: '积极档：同一会话最多叫醒几次（1–50），你给它发消息后重新计。',
     remindTypes: '自定义：逐项开关 7 种提醒（不设置时跟随所选档）。',
-    remindLoopThreshold: '自定义：原地打转，同一处失败几次算（不设置时跟随所选档）。',
+    remindLoopThreshold: '自定义：反复重试，同一处失败几次算（不设置时跟随所选档）。',
     remindMaxRepeats: '自定义：同一问题提醒几次后，转给你（不设置时跟随所选档）。',
   },
   en: {
@@ -67,7 +67,7 @@ export const Config = z.object({
     remindWakeMaxHours: 'Active level: longest gap between two wakes, in hours (1-24).',
     remindWakeMax: 'Active level: wake the same session at most this many times (1-50); resets when you message it.',
     remindTypes: 'Custom: turn each of the 7 reminder kinds on or off (unset follows the level).',
-    remindLoopThreshold: 'Custom: failures before "going in circles" (unset follows the level).',
+    remindLoopThreshold: 'Custom: failures before "retrying over and over" (unset follows the level).',
     remindMaxRepeats: 'Custom: hand a problem to you after reminding it this many times (unset follows the level).',
   },
 }).volatile();

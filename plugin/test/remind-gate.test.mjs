@@ -127,8 +127,10 @@ test('gate: off never holds a turn; a cause gated and ignored is reminded again 
     assert.equal((await staleTurn()).length, 1, 'turn 2: a new turn, the same cause may be held once more');
     assert.equal(byKind(h, 'stale').length, 2);
     assert.equal(byKind(h, 'stale')[0].attempt, 2);
-    await staleTurn();
-    assert.equal(byKind(h, 'stale')[0].response, 'escalated', 'after the cap: escalated, not held forever');
+    assert.equal(byKind(h, 'stale')[0].response, 'escalated', 'the gate gave the last reminder and the model ended: escalated at this turn end (user 2026-12-04)');
+    assert.equal(s.rec.escalated, true);
+    assert.equal((await staleTurn()).length, 0, 'an escalated cause is never held again');
+    assert.equal(byKind(h, 'stale').length, 2);
   } finally {
     await h.close();
   }
@@ -143,14 +145,14 @@ test('wording: the gate says "this turn"; a reminder delivered with a later turn
     await zh.step();
     await zh.edit('src/a.js');
     const gated = zh.turnStopping();
-    assert.match(textOf(gated[0]), /改了没测：这一轮改了 src\/a\.js/);
+    assert.match(textOf(gated[0]), /没跑测试：这一轮改了 src\/a\.js/);
     zh.turnEnd();
     await turn(h, zh, [() => zh.edit('src/b.js')], { user: '继续' });
     const queued = zh.agent.inbox.at(-1);
-    assert.match(textOf(queued), /改了没测：上一轮改了 src\/b\.js/, 'fallback at the turn end, read with the next turn');
+    assert.match(textOf(queued), /没跑测试：上一轮改了 src\/b\.js/, 'fallback at the turn end, read with the next turn');
     const en = h.session('session-en');
     await turn(h, en, [() => en.edit('src/c.js')], { user: 'fix the cart' });
-    assert.match(textOf(en.agent.inbox.at(-1)), /Changed, not tested: src\/c\.js changed last turn/);
+    assert.match(textOf(en.agent.inbox.at(-1)), /No tests run: src\/c\.js changed last turn/);
     en.turnStart();
     await en.step();
     await en.edit('src/d.js');
@@ -378,7 +380,7 @@ test('regression (Windows, Active): 11:55 gap wakes; 11:58 recon and 13:43 stale
     await s.step();
     const stale = s.turnStopping();
     assert.equal(stale.length, 1, 'stale held this turn open (before: queued until 08:41 the next day)');
-    assert.match(textOf(stale[0]), /测过又改/);
+    assert.match(textOf(stale[0]), /改后没重测/);
     assert.equal(byKind(h, 'stale')[0].route, 'gate');
     assert.equal((await s.step()).slate.length, 1);
     while (s.turnStopping().length) await s.step(); // the host asks again after each held step

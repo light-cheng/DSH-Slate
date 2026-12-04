@@ -19,7 +19,7 @@ Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh
 
 - **No problem, 0 tokens.** Slate makes no model calls of its own. It registers no tools, adds nothing to the system prompt and puts nothing in the conversation. With nothing to report, what DSH sends to the model is exactly the same with or without Slate.
 - **A problem, one short reminder.** Slate appends one note to the end of that session, at most about 120 tokens. Its first line is always `[Slate auto-reminder, not from the user]`. It states what Slate saw (which command, when, which file, which session) and makes one suggestion. Earlier messages are left as they were, so the prompt cache still holds.
-- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and hands it to you: the session shows under **Needs you** on the board with `↑`.
+- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and hands it to you: the session shows under **Needs you** on the board with `↑`, and the status bar and reminder log call it "for you".
 - **Slate never acts on its own.** It does not edit files, run tools, approve anything, roll back or tick the checklist. Buttons you click (Fix in new session, New session from the checklist, Resume, Start a new session to take over) run in the session they target and use that session's tokens.
 
 ## Reminder levels
@@ -29,19 +29,19 @@ Pick a level on the bar at the top of the settings page. The level names are the
 | Level | Reminders | How they arrive |
 |---|---|---|
 | **Off** | None. Problems only show on the board. | — |
-| **Light** | Changed, not tested; changed after testing; going in circles; same file as another session; tests failing again | Before the model ends a turn with code untested or changed after testing, the turn is held open once for a reminder; others are queued for the session's next step or turn. Never wakes a stopped session. At most 2 reminders per problem. |
+| **Light** | No tests run; not retested after changes; retrying over and over; same file, several sessions; tests failing again | Before the model ends a turn with code untested or changed after testing, the turn is held open once for a reminder; others are queued for the session's next step or turn. Never wakes a stopped session. At most 2 reminders per problem. |
 | **Standard** (default) | Everything in Light, plus time to tick the checklist and time to write a hand-off | The checklist reminder is also given before the turn ends; running sessions are reminded right away. Never wakes a stopped session. At most 2 per problem. |
-| **Active** | Everything in Standard | Also wakes a session that has already stopped when a problem turns up afterwards: the first wake at once, then at least 30 minutes, 30 more each time after that, up to 6 hours between wakes, and at most 5 wakes per session (all adjustable; counted again after you write to the session; at most 6 wakes an hour overall). Going in circles is flagged after 2 failures instead of 3; at most 3 per problem. Waking runs more turns and uses noticeably more tokens. |
-| **Custom** | Turn each kind on or off, and set "Going in circles: failures before it counts" (2 / 3 / 4) and "Reminders per problem, at most" (1 / 2 / 3) | Follows the level it started from. Matching a level exactly returns to that level. |
+| **Active** | Everything in Standard | Also wakes a session that has already stopped when a problem turns up afterwards: the first wake at once, then at least 30 minutes, 30 more each time after that, up to 6 hours between wakes, and at most 5 wakes per session (all adjustable; counted again after you write to the session; at most 6 wakes an hour overall). Retrying over and over is flagged after 2 failures instead of 3; at most 3 per problem. Waking runs more turns and uses noticeably more tokens. |
+| **Custom** | Turn each kind on or off, and set "Retrying over and over: failures before it counts" (2 / 3 / 4) and "Reminders per problem, at most" (1 / 2 / 3) | Follows the level it started from. Matching a level exactly returns to that level. |
 
 The seven kinds:
 
 | Reminder | When |
 |---|---|
-| Changed after testing | Code changed after a check passed, and the old result is still being relied on |
-| Changed, not tested | Code changed and the turn is ending without a check |
-| Going in circles | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
-| Same file as another session | Another session in the project changed the same file in the last 30 minutes |
+| Not retested after changes | Code changed after a check passed, and the old result is still being relied on |
+| No tests run | Code changed and the turn is ending without a check |
+| Retrying over and over | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
+| Same file, several sessions | Another session in the project changed the same file in the last 30 minutes |
 | Tests failing again | A check that passed in another session in the last 24 hours fails here |
 | Time to write a hand-off | Context has reached the hand-off line, 5 percentage points before DSH-Strata's auto-fold line for that session; ask for a hand-off note |
 | Time to tick the checklist | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
@@ -68,9 +68,9 @@ Any one of these works. The board keeps showing session status and checks either
 
 1. **Come-back summary** (after you have been away, below).
 2. **Project card:** project name, branch and session count, then the progress checklist (below). A line of project background will follow once DSH-Mem0 offers its project-background interface (not in Mem0 0.5.0 yet).
-3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or an unanswered reminder marked `↑`). Click a chip to open that session's full row and act on it right there (Inbox, below).
-4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Same file as another session → Sent to "Fix login"`.
-5. **Slate reminders (N):** the reminder log, one row per problem, with `{e} for you · {u} waiting for a response` beside the title.
+3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or a reminder marked `↑` that is now for you). Click a chip to open that session's full row and act on it right there (Inbox, below).
+4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Same file, several sessions → Sent to "Fix login"`.
+5. **Slate reminders (N):** the reminder log, one row per problem, with `{e} for you · {u} waiting on the model` beside the title.
 6. **Recently done N:** one line of titles; click to show the rows.
 
 **All** groups every project's sessions into **Needs attention**, **Running** and **Recently done**, each row prefixed with its project name.
@@ -99,9 +99,11 @@ When there is no usable checklist, the card shows one faint line instead, once p
 
 ### Slate reminders log
 
-![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one handed to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
+![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and model didn't respond, and one handed to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
 
-One row per problem: reminders about the same thing in the same session share a row. Line 1 is the kind and what it is about (a file, a command); line 2 is where it stands: `Reminded, waiting for a response`, `Handled` (answered, or no longer true) or `Reminded 2×, no response → handed to you`; line 3 is the session and the time of each reminder. **Details** lists every reminder with what Slate saw and what happened. Click a row to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
+One row per problem: reminders about the same thing in the same session share a row. Line 1 is the kind and what it is about (a file name; hover for the full path). Line 2 is a status tag and one sentence: `↑ For you` (reminded up to the limit and the model still hasn't acted, e.g. "Reminded 2×, model didn't run a check → ask it to run a test or build"), `◷ Waiting on model` (the model was reminded and is expected to rerun a command, and so on), or a grey `✓ Handled` / `✓ Marked as seen` / `↩ You replied in the session` / `○ Model didn't respond` (the model let a reminder pass, say the checklist went unticked, and the turn closed it). Open rows add a small line on how they clear by themselves; the last line is the session and the time of each reminder. Rows are ordered for you → waiting on the model → "Handled N".
+
+Open rows have **Got it** on the right: the row moves under "Handled" as "Marked as seen · time", and if that problem was the only reason the session sat under **Needs you**, it leaves there and the status bar's "for you" count drops. The same problem is not reminded again, also after DSH restarts; a new problem (say, code changed and left untested in a later turn) is reminded from 1 as usual. Replying in that session works like **Got it**, except that the count starts over once the problem is really fixed (for example the tests pass again). **Details** lists every reminder with what Slate saw and what happened. Click a row to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
 
 ### Inbox: approve and answer in place
 
@@ -113,7 +115,7 @@ Open a chip under **Needs you** to act on it without switching sessions:
 | Needs answer | The questions and their options | **Submit** · **Skip** · **Open session** (free-text answers or more than 3 questions: **Open session to answer**) |
 | Error / failing | The error or the failing command | **Fix in new session** · **Open session** |
 | Last run did not finish | — | **Resume** · **Open session** |
-| Reminder unanswered | The latest reminder and how many times it was sent | **Open session** · **Start a new session to take over** (when that option is chosen) |
+| For you (a reminder marked `↑`) | The latest reminder, what to do and how it clears by itself | **Open session** · **Got it** · **Start a new session to take over** (when that option is chosen) |
 
 Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the version it was tested on; a newer DSH version is added in a later release once it passes the same tests. On any other DSH version, and for sessions in another DSH process or `dsh headless`, the chip offers **Open session** instead. You always click; Slate never approves or answers by itself. If nothing changes within 3 seconds, the row says "That did not take effect. Open the session to handle it."
 
@@ -123,20 +125,20 @@ Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the vers
 
 ![Come-back summary in English light mode: how long you were away, then done, failing, waiting for you, checklist change and reminder count](plugin/assets/screenshots/05-away-summary-en-light.png)
 
-When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. It counts only what happened while you were away, and stays fixed after you are back; if nothing happened, there is no banner (sessions waiting for you do not raise it on their own). Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. It closes by itself once you send a message, approve or answer in any session, or with **Got it** (`✕`). You can turn it off with **Show a summary when you come back**.
+When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 model didn't respond)`. It counts only what happened while you were away, and stays fixed after you are back; if nothing happened, there is no banner (sessions waiting for you do not raise it on their own). Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. It closes by itself once you send a message, approve or answer in any session, or with **Got it** (`✕`). You can turn it off with **Show a summary when you come back**.
 
 ## Status bar
 
-![Status bar next to the composer in English light mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/06-dock-states-en-light.png)
+![Status bar next to the composer in English light mode: the Slate glyph when ready, running, with an error, waiting for you, with a reminder for you, just after a session finished, and unavailable](plugin/assets/screenshots/06-dock-states-en-light.png)
 
-![Status bar next to the composer in English dark mode: the Slate glyph when ready, running, with an error, waiting for you, with an unanswered reminder, just after a session finished, and unavailable](plugin/assets/screenshots/07-dock-states-en-dark.png)
+![Status bar next to the composer in English dark mode: the Slate glyph when ready, running, with an error, waiting for you, with a reminder for you, just after a session finished, and unavailable](plugin/assets/screenshots/07-dock-states-en-dark.png)
 
-Next to the composer, Slate shows one short status about your other sessions: `1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 unanswered`, `2 running` or `Ready`. Something new shows as a full sentence for 8 seconds (`Slate · Fix login is failing`, `Slate · Fix login ignored a reminder`) and then moves into the hover card. The hover card lists recent notices, the sessions that need you, a running / recently done count, **Open panel** and **Settings**.
+Next to the composer, Slate shows one short status about your other sessions: `1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 for you`, `2 running` or `Ready`. Something new shows as a full sentence for 8 seconds (`Slate · Fix login is failing`, `Slate · Fix login needs a look from you`) and then moves into the hover card. The hover card lists recent notices, the sessions that need you, a running / recently done count, **Open panel** and **Settings**.
 
 The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and DSH-Strata:
 
 - **Colours:** the foreground colour when ready, running or waiting for you; red while any other session has an error or failing check; ice blue for 8 seconds after a session finishes. No yellow.
-- **Motion:** while sessions run, a light sweeps along the middle track. A new error makes the node knock left twice. A new approval, question, interruption or unanswered reminder makes the node lift and stay hollow until it is handled. A finished session stretches the middle track out to the node. When a problem clears, the tracks ripple once. Motion stops when your system asks for reduced motion; the colours and the hollow node stay.
+- **Motion:** while sessions run, a light sweeps along the middle track. A new error makes the node knock left twice. A new approval, question, interruption or reminder for you makes the node lift and stay hollow until it is handled. A finished session stretches the middle track out to the node. When a problem clears, the tracks ripple once. Motion stops when your system asks for reduced motion; the colours and the hollow node stay.
 
 ## Settings
 

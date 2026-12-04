@@ -67,13 +67,13 @@ test('M1: no preference-like wording, no orders to delete / revert / push, no in
 });
 
 test('templates match §2.11.7 word for word (zh / en); the head is the kind name (user 2026-12-03)', () => {
-  assert.equal(TEMPLATES.zh.stale, '测过又改：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。');
-  assert.equal(TEMPLATES.en.gap, 'Changed, not tested: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.');
+  assert.equal(TEMPLATES.zh.stale, '改后没重测：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。');
+  assert.equal(TEMPLATES.en.gap, 'No tests run: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.');
   assert.equal(TEMPLATES.zh.recon, '该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。');
   for (const L of ['zh', 'en']) {
     for (const kind of REMIND_KINDS) assert.ok(TEMPLATES[L][kind].startsWith(`${KIND_NAMES[L][kind]}${L === 'zh' ? '：' : ': '}`), `${L} ${kind}`);
   }
-  assert.deepEqual(KIND_NAMES.zh, { stale: '测过又改', gap: '改了没测', loop: '原地打转', conflict: '改了同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' });
+  assert.deepEqual(KIND_NAMES.zh, { stale: '改后没重测', gap: '没跑测试', loop: '反复重试', conflict: '多个会话改同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' });
   assert.deepEqual(Object.keys(TEMPLATES.zh).sort(), [...REMIND_KINDS].sort());
   assert.deepEqual(Object.keys(TEMPLATES.en).sort(), [...REMIND_KINDS].sort());
   assert.equal(DECLARATION.zh, '【Slate 自动提醒，不是用户发的】');
@@ -82,8 +82,8 @@ test('templates match §2.11.7 word for word (zh / en); the head is the kind nam
 
 test('「这一轮」 at the end-of-turn gate, 「上一轮」 when delivered with a later turn (user 2026-12-03)', () => {
   const files = ['src/a.js'];
-  assert.match(renderReminder('gap', { files, turn: 'this' }, 'zh'), /改了没测：这一轮改了 src\/a\.js/);
-  assert.match(renderReminder('gap', { files }, 'zh'), /改了没测：上一轮改了 src\/a\.js/, 'default: a later turn');
+  assert.match(renderReminder('gap', { files, turn: 'this' }, 'zh'), /没跑测试：这一轮改了 src\/a\.js/);
+  assert.match(renderReminder('gap', { files }, 'zh'), /没跑测试：上一轮改了 src\/a\.js/, 'default: a later turn');
   assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'this' }, 'zh'), /该勾清单了：这一轮验证通过了/);
   assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'last' }, 'zh'), /该勾清单了：上一轮验证通过了/);
   assert.match(renderReminder('gap', { files, turn: 'this' }, 'en'), /src\/a\.js changed this turn/);
@@ -111,7 +111,7 @@ test('notice shape (P21): role user, source.kind dsh-slate, form notice, one-lin
   assert.deepEqual(n.content, [{ type: 'text', text: 'x' }]);
   assert.equal(typeof n.id, 'string');
   assert.ok(Object.isFrozen(n) && Object.isFrozen(n.source) && Object.isFrozen(n.content));
-  assert.equal(buildNotice({ kind: 'gap', text: 'y', lang: 'en' }).source.summary, 'Slate · Changed, not tested');
+  assert.equal(buildNotice({ kind: 'gap', text: 'y', lang: 'en' }).source.summary, 'Slate · No tests run');
   assert.equal(noticeOwner(n), 'slate');
   assert.equal(noticeOwner({ source: { kind: 'strata', form: 'notice' } }), 'other');
   assert.equal(noticeOwner({ source: { kind: 'user' } }), null);
