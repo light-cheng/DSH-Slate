@@ -466,6 +466,56 @@ export function replayEvents(id, events, opts = {}) {
   return rec;
 }
 
+/**
+ * Whether a live session is a subagent (AC-06, user 2026-12-02). The Host writes
+ * `{ parentSession, origin: 'subagent' }` into the child's session header when it creates it
+ * (`dsh-subagent` childSessionMeta), so the header is there from the first event. Also
+ * accepted: `header.parentSessionId` (the `session/list` field name) and `session.origin`.
+ */
+export function isSubagentSession(session) {
+  try {
+    const header = session?.header || {};
+    return header.origin === 'subagent' || Boolean(header.parentSession) || Boolean(header.parentSessionId) || session?.origin === 'subagent';
+  } catch {
+    return false;
+  }
+}
+
+/** `approval/decided` outcomes that only a person produces (P2); `cancelled` / `unavailable` are not. */
+const USER_APPROVAL_OUTCOMES = /^(allowed|rejected)/;
+
+/**
+ * Whether a live event is something the user did themselves (§2.13 rule 3, user 2026-12-01):
+ * - `user/message` with `source.kind === 'user'` (typed in the composer, or sent from Slate's
+ *   board on a click). Runtime-context snapshots, Slate / Strata notices and follow-up wakes
+ *   carry another `source.kind` and never count; neither do machine-maintenance messages
+ *   (`[dsh-…:delegated …]`);
+ * - `approval/decided` with an `allowed…` / `rejected` outcome;
+ * - the `tool/result` that closes an open `ask_user_question` call (the answer).
+ * A model's own step (`turn/start`, `tool/call`, `assistant/message`, …) never counts.
+ * Call it before `applyEvent`, which clears `rec.question`.
+ * @param {ReturnType<typeof createRecord>} rec
+ * @param {object} event
+ */
+export function isUserAction(rec, event) {
+  const data = event?.data || {};
+  switch (event?.type) {
+    case 'user/message': {
+      if (data.source?.kind !== 'user') return false;
+      if (MACHINE_SESSION_RE.test(textOf(data.content).trim())) return false;
+      return !isMachineSession({ title: rec?.eventTitle || rec?.title, firstUserText: rec?.firstUserText });
+    }
+    case 'approval/decided':
+      return typeof data.outcome === 'string' && USER_APPROVAL_OUTCOMES.test(data.outcome);
+    case 'tool/result': {
+      const callId = typeof data.callId === 'string' ? data.callId : '';
+      return Boolean(callId && rec?.question && rec.question.callId === callId);
+    }
+    default:
+      return false;
+  }
+}
+
 /** Whether a session is a machine-maintenance session (§2.5.3 rule 3). */
 export function isMachineSession({ title, firstUserText } = {}) {
   if (typeof firstUserText === 'string' && MACHINE_SESSION_RE.test(firstUserText.trim())) return true;

@@ -29,6 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPlaywright } from './playwright-entry.mjs';
 import { awaySummary } from '../src/away.js';
+import { sbReminderGroups } from '../src/ui/model.js';
 import { createTranslator } from '../src/i18n/index.js';
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -195,6 +196,7 @@ const REMIND_RESPONSES = [
   { kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓' },
   { kind: 'loop', delivery: 'delivered', response: 'none', responseCode: 'none', responseText: '未回应' },
   { kind: 'conflict', delivery: 'sent', response: 'pending', responseText: '' },
+  // Old wording on purpose: the board reads the code, not the stored text (user 2026-12-03).
   { kind: 'gap', delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（2 次）→ 已升级给你' },
   { kind: 'gap', delivery: 'delivered', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' },
   { kind: 'regress', delivery: 'queued', response: 'pending', responseText: '' },
@@ -257,6 +259,9 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     add(mk('ses_lvl060', p0, 'done', 40 * 60_000, { title: 'Level 0.60 session', ratio: 0.6 }));
     add(mk('ses_lvl068', p0, 'done', 41 * 60_000, { title: 'Level 0.68 session', ratio: 0.68 }));
     add(mk('ses_lvl080', p0, 'running', 42 * 60_000, { title: 'Level 0.80 session', ratio: 0.8, reminder: remind(1, 10 * 60_000, '同一段 keyframes 第 3 次改回去') }));
+    // S5 (§4.6): Strata v2 lines in the snapshot move the thresholds; same badge, same tones.
+    add(mk('ses_lvl046v2', p0, 'done', 43 * 60_000, { title: 'Level 0.46 session (Strata v2 lines)', ratio: 0.46, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
+    add(mk('ses_lvl061v2', p0, 'done', 44 * 60_000, { title: 'Level 0.61 session (Strata v2 lines)', ratio: 0.61, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
     add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true }));
     add(mk('ses_appr0', p0, 'approval', 2 * 60_000, { title: '修复 Desktop 协议下 SSE 断连', ratio: 0.68 }));
     add(mk('ses_esc0', p0, 'done', 25 * 60_000, { title: '更新 README 截图', escalated: true, reminder: remind(3, 26 * 60_000, '说「截图已更新」，但没跑 e2e') }));
@@ -279,6 +284,10 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     for (const s of sessions) if (s.reminder) s.reminder = { ...s.reminder, sessionId: s.id };
     const log = sessions.filter((s) => s.projectId === p0 && s.reminder).map((s) => ({ ...s.reminder }));
     for (let i = 0; i < 12; i++) log.push({ sessionId: `ses_p0_${i * 3}`, ...remind(i + 2, (5 + i) * 3_600_000, `更早的提醒 ${i}`), attempt: 2 });
+    // ses_fail0 was reminded 3 times about the same cause before it was handed over: one row (user 2026-12-03).
+    const failLast = log.find((e) => e.sessionId === 'ses_fail0');
+    failLast.attempt = 3;
+    for (const [k, ago] of [[1, 9 * 60_000], [2, 8 * 60_000]]) log.push({ ...failLast, at: iso(ago), attempt: k, delivery: 'delivered', response: 'pending', responseCode: undefined, responseText: '' });
     projects[0].reminderLog = log.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 50);
   } else {
     add(mk(currentId, p0, 'idle', 20_000, { title: 'Only idle sessions here' }));
@@ -299,12 +308,12 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     reconciledAt: iso(90_000),
     eventAt: iso(5_000),
     settings: {
-      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true,
+      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, offerSaveToMemory: true,
       remind: { enabled: true, level: remindLevel, custom: false, envOverride: null, types, loopThreshold: 3, maxRepeats: 2 },
       otherSessionAction: 'send',
       awaySummary: true,
     },
-    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
+    capabilities: { strata, strataLines: false, mem0Context: mem0, mem0Milestone: false, family: { strata: strata ? 'linked' : 'absent', mem0: mem0 ? 'linked' : 'absent' }, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects,
     sessions,
   };
@@ -527,16 +536,15 @@ async function auditView(page, label, { view, currentId }) {
       chromeText: (() => {
         const clone = root.cloneNode(true);
         clone
-          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-l2, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
+          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-subj, .sl-rl-l3, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
           .forEach((el) => el.remove());
         // §4.11 #6: "Slate" only in the reminder-log title and the reminder line prefix.
         clone.querySelectorAll('.sl-remind-pre').forEach((el) => el.remove());
         clone.querySelectorAll('[data-section="remind-log"] .sl-sec-head > span:first-child').forEach((el) => {
           el.textContent = el.textContent.replace(/^Slate /, '');
         });
-        // SPEC §2.11.1 names one reminder kind 「清单对账」; §4.11 #3 lists 对账 as jargon.
-        // Allowed here as the SPEC's own kind name (reported to the project master).
-        return clone.textContent.split('清单对账').join('');
+        // Kind names are plain words since 2026-12-03 (no 对账 left to allow).
+        return clone.textContent;
       })(),
       colors: colors.slice(0, 8),
       breakAll,
@@ -642,13 +650,14 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
     responseCode: responseCode || undefined, responseText: '', ...extra,
   });
   const log = [
-    entry(currentId, 3, 'stale', 'delivered', 'rerun-pass', t('改了 src/cart.js，之前 npm test 的 24/24 PASS 已过期', 'Changed src/cart.js after npm test passed (24/24)')),
-    entry('ses_fail', 9, 'gap', 'delivered', 'escalated', t('改了 src/totals.js 后没有跑验证', 'Changed src/totals.js and ran no check afterwards'), { attempt: 2 }),
-    entry('ses_search', 14, 'conflict', 'sent', null, t('src/search.js 4 分钟前被「添加优惠码」改过', 'src/search.js was changed by "Add coupon codes" 4 minutes ago')),
-    entry('ses_date', 38, 'loop', 'delivered', 'stopped', t('npm test -- dates 换了 3 种参数仍失败', 'npm test -- dates failed 3 times with different arguments')),
-    entry('ses_hist', 72, 'gap', 'delivered', 'check-pass', t('改了 src/history.js 后没有跑验证', 'Changed src/history.js and ran no check afterwards')),
-    entry('ses_hist', 130, 'regress', 'delivered', 'fixed', t('npm test 在「升级依赖」里通过过，这里失败', 'npm test passed in "Bump dependencies", fails here')),
-    entry('ses_deps', 190, 'stale', 'delivered', 'none', t('改了 package.json，之前 npm run build 的结果已过期', 'Changed package.json after npm run build passed')),
+    entry(currentId, 3, 'stale', 'delivered', 'rerun-pass', t('改了 src/cart.js，还在用改动前 npm test 的通过结果', 'Changed src/cart.js after npm test passed')),
+    entry('ses_fail', 9, 'gap', 'delivered', 'escalated', t('改了 src/totals.js，之后没有跑验证', 'Changed src/totals.js, no check afterwards'), { attempt: 2 }),
+    entry('ses_fail', 31, 'gap', 'delivered', null, t('改了 src/totals.js，之后没有跑验证', 'Changed src/totals.js, no check afterwards')),
+    entry('ses_search', 14, 'conflict', 'sent', null, t('和「添加优惠码」同时改了 src/search.js', 'Also changed src/search.js in "Add coupon codes"')),
+    entry('ses_date', 38, 'loop', 'delivered', 'stopped', t('npm test -- dates 换了参数仍失败 3 次', 'npm test -- dates failed 3 times with new arguments')),
+    entry('ses_hist', 72, 'gap', 'delivered', 'check-pass', t('改了 src/history.js，之后没有跑验证', 'Changed src/history.js, no check afterwards')),
+    entry('ses_hist', 130, 'regress', 'delivered', 'fixed', t('npm test 在「升级依赖」通过，这里失败', 'npm test passed in "Bump dependencies", fails here')),
+    entry('ses_deps', 190, 'stale', 'delivered', 'none', t('改了 package.json，还在用改动前 npm run build 的通过结果', 'Changed package.json after npm run build passed')),
   ];
   const latest = (sid) => log.find((e) => e.sessionId === sid) || null;
   const sessions = [];
@@ -680,14 +689,14 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
     reconciledAt: iso(40_000),
     eventAt: iso(5_000),
     settings: {
-      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, showContextLevel: true, showProjectBackground: true, offerSaveToMemory: true,
+      refreshSeconds: 60, recentDoneHours: 24, dockEnabled: true, dockDetails: false, offerSaveToMemory: true,
       remind: { enabled: true, level: 'standard', custom: false, envOverride: null, types: { stale: true, gap: true, loop: true, conflict: true, regress: true, relay: false, recon: false }, loopThreshold: 3, maxRepeats: 2 },
       otherSessionAction: 'send',
       awaySummary: true,
     },
     // No `mem0Context`: Mem0 0.5.0 has no project-background interface, so the README shows
     // what real users see — no background line on the project card (user 2026-12-01).
-    capabilities: { strata: true, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
+    capabilities: { strata: true, strataLines: false, mem0Context: false, mem0Milestone: false, family: { strata: 'linked', mem0: 'installed' }, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects: [{
       projectId: pid, name: 'shop-web', kind: 'git', revision: 3,
       background: null,
@@ -709,8 +718,48 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
   await page.waitForTimeout(400);
   // Every scene in both languages, so each README shows only its own language (file names carry -zh- / -en-).
   await panel.screenshot({ path: join(dir, `board-${combo}.png`) });
+  // EDIT_HERE_SHOTS_DIR (optional, user 2026-12-02): the checklist item hover row and, when
+  // the build has it, the composer after "在此会话中修改". Screenshots only, no assertions, so
+  // an older build gives the "before" pair.
+  if (process.env.EDIT_HERE_SHOTS_DIR) {
+    const ehDir = process.env.EDIT_HERE_SHOTS_DIR;
+    await mkdir(ehDir, { recursive: true });
+    await push(snap());
+    await settle();
+    const card = root.locator('[data-section="project"]');
+    const item = card.locator('.sl-ck-item[data-next="true"]').first();
+    await item.hover();
+    await page.waitForTimeout(300);
+    const cb = await card.boundingBox();
+    await page.screenshot({ path: join(ehDir, `hover-${combo}.png`), clip: { x: cb.x - 8, y: cb.y - 8, width: cb.width + 16, height: cb.height + 16 } });
+    const edit = item.locator('[data-action="ck-edit-here"]');
+    if (await edit.count()) {
+      await edit.click();
+      await page.waitForTimeout(300);
+      const composer = page.locator('[contenteditable="true"]').last();
+      const comp = await composer.boundingBox();
+      if (comp) await page.screenshot({ path: join(ehDir, `filled-${combo}.png`), clip: { x: comp.x - 12, y: comp.y - 12, width: Math.min(comp.width + 24, 900), height: comp.height + 24 } });
+      await composer.click();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+      await page.keyboard.press('Backspace');
+    }
+    await page.mouse.move(2, 2);
+  }
   if (theme === 'light') {
     await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, `reminder-log-${combo}.png`) });
+    // REMIND_LOG_SHOTS_DIR (optional, user 2026-12-03): the log with the handed-over problem opened.
+    if (process.env.REMIND_LOG_SHOTS_DIR) {
+      const rlDir = process.env.REMIND_LOG_SHOTS_DIR;
+      await mkdir(rlDir, { recursive: true });
+      const logSec = root.locator('[data-section="remind-log"]');
+      await logSec.screenshot({ path: join(rlDir, `board-reminder-log-${combo}.png`) });
+      const more = logSec.locator('.sl-rl[data-status="handed"] .sl-rl-more').first();
+      await more.click();
+      await page.waitForTimeout(200);
+      await logSec.screenshot({ path: join(rlDir, `board-reminder-log-open-${combo}.png`) });
+      await more.click();
+      await page.mouse.move(2, 2);
+    }
     const hints = [
       { status: 'nofile', file: null, section: null, manual: false, hint: 'nofile' },
       { status: 'nobox', file: 'SPEC.md', section: null, manual: false, hint: 'nobox' },
@@ -734,6 +783,7 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
       localStorage.setItem('dsh-slate:away', JSON.stringify(st));
       window.dispatchEvent(new StorageEvent('storage', { key: 'dsh-slate:away' }));
     }, { v: 1, windows: {}, last: { since: nowMs - 2 * 3_600_000 - 60_000, until: nowMs - 60_000, checklist: { [sx.projects[0].projectId]: 7 }, dismissed: false } });
+    await push(snap()); // the first snapshot after coming back gives the checklist count then
     await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
     await settle();
     const a = await root.locator('.sl-away').boundingBox();
@@ -741,6 +791,37 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
     const p = await panel.boundingBox();
     await page.screenshot({ path: join(dir, `away-summary-${combo}.png`), clip: { x: p.x, y: a.y - 8, width: p.width, height: c.y + c.height - a.y + 16 } });
     await page.evaluate(() => localStorage.removeItem('dsh-slate:away'));
+    // AWAY_FIX_SHOTS_DIR (optional, user 2026-12-01): the reported case — away 3 hours with
+    // nothing happening, one session finishing 3 minutes after coming back. Screenshot only, no
+    // assertions, so the same scene can be taken on an older build for a before / after pair.
+    if (process.env.AWAY_FIX_SHOTS_DIR) {
+      const fixDir = process.env.AWAY_FIX_SHOTS_DIR;
+      await mkdir(fixDir, { recursive: true });
+      const t0 = Date.now();
+      const until = t0 - 3 * 60_000;
+      const since = until - 3 * 3_600_000 - 39 * 60_000;
+      const old = new Date(since - 40 * 60_000).toISOString();
+      const q = snap();
+      for (const x of q.sessions) {
+        x.stateAt = old;
+        if (x.doneAt) x.doneAt = old;
+      }
+      const lateDone = q.sessions.find((x) => x.state === 'done');
+      if (lateDone) lateDone.doneAt = lateDone.stateAt = new Date(t0 - 10_000).toISOString();
+      for (const e of q.projects[0].reminderLog || []) e.at = old;
+      const ck = q.projects[0].checklist && Number.isInteger(q.projects[0].checklist.done) ? q.projects[0].checklist.done : 0;
+      await push(q);
+      await page.evaluate((st) => {
+        localStorage.setItem('dsh-slate:away', JSON.stringify(st));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'dsh-slate:away' }));
+      }, { v: 1, windows: {}, last: { since, until, checklist: { [q.projects[0].projectId]: ck }, dismissed: false } });
+      await page.waitForTimeout(600);
+      await settle();
+      const pb = await panel.boundingBox();
+      const cb = await root.locator('[data-section="project"]').boundingBox();
+      await page.screenshot({ path: join(fixDir, `quiet-absence-${combo}.png`), clip: { x: pb.x, y: pb.y, width: pb.width, height: Math.min(cb.y + cb.height - pb.y + 16, 560) } });
+      await page.evaluate(() => localStorage.removeItem('dsh-slate:away'));
+    }
   }
 }
 
@@ -916,6 +997,10 @@ async function main() {
               assert.equal(byId.ses_lvl068?.ratioTone, 'warning', 'AC-13 0.68 warning');
               assert.equal(byId.ses_lvl080?.ratio, '80%', 'AC-13 0.80 shown');
               assert.equal(byId.ses_lvl080?.ratioTone, 'error', 'AC-13 0.80 error');
+              assert.equal(byId.ses_lvl046v2?.ratio, '46%', 'S5 0.46 shown from the v2 line 0.45');
+              assert.equal(byId.ses_lvl046v2?.ratioTone, 'warning', 'S5 0.46 warning');
+              assert.equal(byId.ses_lvl061v2?.ratio, '61%', 'S5 0.61 shown');
+              assert.equal(byId.ses_lvl061v2?.ratioTone, 'error', 'S5 0.61 error from the v2 red line 0.60');
               assert.ok(r.rows.filter((x) => x.section === 'attention').every((x) => x.attention), 'needs-you rows carry the 2px bar');
               assert.equal(byId.ses_esc0?.section, 'attention', 'escalated done session is in needs-you');
               assert.equal(r.checklist, null, 'All has no checklist');
@@ -1021,6 +1106,46 @@ async function main() {
         await auditView(page, `${combo}-ck-all`, { view: 'current', currentId });
         await ckBox.locator('[data-action="ck-all"]').click();
         assert.equal(await ckBox.locator('.sl-ck-item').count(), 5, 'collapse back to the window');
+        // §2.12.4 (user 2026-12-02): "在此会话中修改" on the real Host composer — filled, not sent.
+        const composer = page.locator('[contenteditable="true"]').last();
+        const composerText = () => composer.evaluate((el) => el.innerText.replace(/\u00a0/g, ' ').trim());
+        for (const [idx, text] of [['12', '订单历史分页'], ['14', '修复登录态过期后快照 401']]) {
+          const it = ckBox.locator(`.sl-ck-item[data-index="${idx}"]`);
+          await it.hover();
+          await page.waitForTimeout(220);
+          const acts = await it.locator('.sl-ck-acts button').evaluateAll((els) => els.map((e) => [e.dataset.action, e.textContent, Math.round(e.getBoundingClientRect().left)]));
+          assert.equal(acts[0]?.[0], 'ck-edit-here', `item ${idx}: "edit here" first`);
+          assert.equal(acts[0][1], t('在此会话中修改', 'Edit in this session'));
+          if (idx === '14') assert.ok(acts[1]?.[0] === 'ck-dispatch' && acts[0][2] < acts[1][2], 'left of "派发新会话"');
+          else assert.equal(acts.length, 1, 'checked item: only "edit here"');
+          assert.equal(await it.locator('.sl-ck-acts').evaluate((el) => getComputedStyle(el).opacity), '1', 'shows on hover');
+        }
+        await composer.click();
+        await page.keyboard.type(t('先说一句：', 'First: '));
+        rpc.calls.length = 0;
+        await ckBox.locator('.sl-ck-item[data-index="14"]').hover();
+        await page.waitForTimeout(220);
+        await ckBox.locator('.sl-ck-item[data-index="14"] [data-action="ck-edit-here"]').click();
+        await page.waitForTimeout(300);
+        const filled = t('关于 PROGRESS.md 里这一项：「修复登录态过期后快照 401」——', 'About this item in PROGRESS.md: "修复登录态过期后快照 401" —');
+        assert.equal(await composerText(), `${t('先说一句：', 'First:')}${t('', ' ')}${filled}`.trim(), 'filled at the caret, what the user typed is kept');
+        assert.deepEqual(rpc.calls.filter((c) => /dispatch|prompt|send/i.test(c.endpoint)), [], 'nothing sent, no Slate dispatch');
+        assert.equal(await page.locator('[data-ck-edit-error]').count(), 0);
+        // CHECKLIST_EDIT_SHOTS_DIR (optional): hover and filled-composer screenshots.
+        if (process.env.CHECKLIST_EDIT_SHOTS_DIR) {
+          await ckBox.locator('.sl-ck-item[data-index="14"]').hover();
+          await page.waitForTimeout(220);
+          const shotDir = process.env.CHECKLIST_EDIT_SHOTS_DIR;
+          await mkdir(shotDir, { recursive: true });
+          const cb = await ckBox.boundingBox();
+          const comp = await composer.boundingBox();
+          await page.screenshot({ path: join(shotDir, `after-hover-${combo}.png`), clip: { x: cb.x - 8, y: cb.y - 8, width: cb.width + 16, height: cb.height + 16 } });
+          if (comp) await page.screenshot({ path: join(shotDir, `after-filled-${combo}.png`), clip: { x: comp.x - 12, y: comp.y - 12, width: Math.min(comp.width + 24, 900), height: comp.height + 24 } });
+        }
+        await composer.click();
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+        await page.keyboard.press('Backspace');
+        assert.equal(await composerText(), '', 'composer cleared for the next checks');
         // Hover an unchecked item → "派发新会话" → prefilled first message → dispatchSession.
         const item14 = ckBox.locator('.sl-ck-item[data-index="14"]');
         await item14.hover();
@@ -1147,7 +1272,7 @@ async function main() {
         await openRow.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
         assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
-        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 验证缺口 → ↑ 提醒未回应（2 次）→ 已升级给你$/, /^Slate · Missing check → ↑ No response \(2×\) → passed to you$/));
+        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 改了没测 → ↑ 提醒 2 次没回应 → 转给你了$/, /^Slate · Changed, not tested → ↑ Reminded 2×, no response → handed to you$/));
         await chip('ses_esc0').click();
         assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
         const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');
@@ -1166,35 +1291,52 @@ async function main() {
         assert.equal(await root.locator('.sl-chip-open').count(), 0, 'clicking again closes it');
         pass(`${combo}: needs-you chips — ↑ on escalated, one open at a time, reason and reminder line only when open`);
 
-        // ---- reminder log: counts, two-line entries, collapse stored; off level; done line
+        // ---- reminder log: one row per problem (user 2026-12-03), counts, expand, collapse stored; off level; done line
         await settle();
         const logSec = root.locator('[data-section="remind-log"]');
         const snap0 = base();
         const log0 = snap0.projects[0].reminderLog;
-        assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${log0.length})`, `Slate reminders (${log0.length})`));
-        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${log0.filter((e) => e.response === 'none').length} 未回应 · ${log0.filter((e) => e.response === 'escalated').length} 已升级`, `${log0.filter((e) => e.response === 'none').length} unanswered · ${log0.filter((e) => e.response === 'escalated').length} escalated`));
-        assert.equal(await logSec.locator('.sl-rl').count(), log0.length);
-        const firstEntry = await logSec.locator('.sl-rl').first().evaluate((el) => ({ h: el.getBoundingClientRect().height, l2: el.querySelector('.sl-rl-l2').textContent }));
-        assert.ok(firstEntry.h >= 49 && firstEntry.h <= 53, `entries are two lines (20 + 18 + padding), got ${firstEntry.h}`);
+        const g0 = sbReminderGroups(snap0.projects[0]);
+        assert.ok(g0.groups.length < log0.length, 'fixture: some reminders fold together');
+        assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${g0.groups.length})`, `Slate reminders (${g0.groups.length})`));
+        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${g0.forYou} 件要你看 · ${g0.waiting} 件在等回应`, `${g0.forYou} for you · ${g0.waiting} waiting for a response`));
+        assert.equal(await logSec.locator('.sl-rl').count(), g0.groups.length);
         const entryHeights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
-        assert.ok(entryHeights.every((hh) => hh >= 49 && hh <= 53), `every log entry is two lines, got ${entryHeights}`);
-        assert.ok((await logSec.locator('.sl-rl-time').allTextContents()).every((x) => /^(?:\d{2}:\d{2}|\d{2}-\d{2})$/.test(x)), 'log time is HH:mm or MM-DD');
-        // "名称 · 摘要": a visible space on both sides of the dot (a plain leading space would
-        // collapse at the start of the flex item; user 2026-12-01).
-        const sepGaps = await logSec.locator('.sl-rl-l2').evaluateAll((els) => els.filter((el) => el.querySelector('.sl-rl-sum')).map((el) => {
+        assert.ok(entryHeights.every((hh) => hh >= 67 && hh <= 71), `every problem is three lines (20 + 18 + 18 + padding), got ${entryHeights}`);
+        // Only the three wordings on the status line.
+        const statuses = await logSec.locator('.sl-rl-resp').allTextContents();
+        const statusRe = t(/^(?:已提醒，等回应|已处理|↑ 提醒 \d+ 次没回应 → 转给你了)$/, /^(?:Reminded, waiting for a response|Handled|↑ Reminded \d+×, no response → handed to you)$/);
+        for (const x of statuses) assert.match(x, statusRe);
+        // ses_fail0: 3 reminders → 1 row, "handed to you", three times on line 3.
+        const logFailRow = logSec.locator('.sl-rl[data-session-id="ses_fail0"]');
+        assert.equal(await logFailRow.count(), 1, '3 reminders of one problem: one row');
+        assert.equal(await logFailRow.getAttribute('data-count'), '3');
+        assert.equal(await logFailRow.locator('.sl-rl-kind').textContent(), t('改了没测', 'Changed, not tested'));
+        assert.equal(await logFailRow.locator('.sl-rl-resp').textContent(), t('↑ 提醒 3 次没回应 → 转给你了', '↑ Reminded 3×, no response → handed to you'));
+        assert.match(await logFailRow.locator('.sl-rl-times').textContent(), /^\u00a0· \d{2}:\d{2} \/ \d{2}:\d{2} \/ \d{2}:\d{2}$/);
+        // "名称 · 时间": a visible space on both sides of the dot (user 2026-12-01).
+        const sepGaps = await logSec.locator('.sl-rl-l3').evaluateAll((els) => els.map((el) => {
           const who = el.querySelector('.sl-rl-who').getBoundingClientRect();
-          const node = el.querySelector('.sl-rl-sum').firstChild;
+          const node = el.querySelector('.sl-rl-times').firstChild;
           const at = node.textContent.indexOf('·');
           const range = document.createRange();
           range.setStart(node, at);
           range.setEnd(node, at + 1);
           const dot = range.getBoundingClientRect();
-          return { before: dot.left - who.right, text: el.querySelector('.sl-rl-sum').textContent };
+          return { before: dot.left - who.right, text: el.querySelector('.sl-rl-times').textContent };
         }));
-        assert.ok(sepGaps.length > 0, 'some log entries have a summary');
-        for (const g of sepGaps) assert.ok(g.before >= 2 && /·[\s\u00a0]\S/.test(g.text), `log line reads "name · summary", got ${JSON.stringify(g)}`);
-        assert.equal(await logSec.locator('.sl-rl-resp[data-tone="escalated"]').first().textContent(), t('↑ 提醒未回应（2 次）→ 已升级给你', '↑ No response (2×) → passed to you'));
-        assert.match(await logSec.locator('.sl-rl-resp[data-tone="none"]').first().textContent(), t(/^○ 未回应$/, /^○ No response$/));
+        for (const g of sepGaps) assert.ok(g.before >= 2 && /·[\s\u00a0]\S/.test(g.text), `line 3 reads "name · times", got ${JSON.stringify(g)}`);
+        // Expand: every reminder of the problem with its full summary; collapse again.
+        await logFailRow.locator('.sl-rl-more').click();
+        assert.equal(await logFailRow.locator('.sl-rl-more').getAttribute('aria-expanded'), 'true');
+        assert.equal(await logFailRow.locator('.sl-rl-one').count(), 3);
+        assert.deepEqual(await logFailRow.locator('.sl-rl-one-head').allTextContents().then((xs) => xs.map((x) => x.replace(/\u00a0· .*$/, ''))), t(['第 1 次', '第 2 次', '第 3 次'], ['Reminder 1', 'Reminder 2', 'Reminder 3']));
+        assert.equal(await logFailRow.locator('.sl-rl-one-sum').first().textContent(), 'npm test -- auth 一直失败，两次提醒没有回应');
+        await auditView(page, `${combo}-log-open`, { view: 'current', currentId });
+        await logFailRow.locator('.sl-rl-more').click();
+        assert.equal(await logFailRow.locator('.sl-rl-one').count(), 0);
+        // Clicking the row (not the toggle) still opens the session.
+        assert.equal(await logFailRow.locator('.sl-rl-main').count(), 1);
         await logSec.locator('.sl-sec-head').click();
         assert.equal(await logSec.locator('.sl-rl').count(), 0);
         assert.match(await page.evaluate(() => localStorage.getItem('dsh-slate:collapsed')), /"remindLog":true/);
@@ -1334,9 +1476,11 @@ async function main() {
         };
         await push(awaySnap);
         await seedAway(awayLast);
+        await push(base()); // first snapshot after coming back: checklist count then (12)
         const banner = root.locator('.sl-away');
         await banner.waitFor({ state: 'visible', timeout: 3000 });
-        const expect = awaySummary(tl, awaySnap, awayLast, { projectId: p0 });
+        await page.waitForFunction(() => /→/.test(document.querySelector('.sl-away-sum')?.textContent || ''), null, { timeout: 3000 });
+        const expect = awaySummary(tl, awaySnap, { ...awayLast, checklistBack: { [p0]: 12 } }, { projectId: p0 });
         assert.equal(await banner.locator('.sl-away-title').textContent(), t(`你离开了 ${expect.durationText}`, `You were away ${expect.durationText}`));
         const sum = await banner.locator('.sl-away-sum').textContent();
         assert.ok(expect.done > 0 && sum.includes(t(`完成 ${expect.done}`, `${expect.done} done`)), `done count in "${sum}"`);
@@ -1372,6 +1516,51 @@ async function main() {
         assert.equal(await root.locator('.sl-away').count(), 0);
         assert.equal(await root.locator('.sl-rl-div').count(), 0, 'no split after closing');
         assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.dismissed, true);
+        // user 2026-12-01 rule 1: an absence long before anything in this snapshot → no banner,
+        // and "waiting" alone (approval / question sessions are in it) never raises one.
+        const quietLast = { since: awayNow - 30 * 24 * 3_600_000, until: awayNow - 29 * 24 * 3_600_000, checklist: { [p0]: 12 }, dismissed: false };
+        assert.equal(awaySummary(tl, awaySnap, quietLast, { projectId: p0 }), null, 'fixture: nothing in that absence');
+        await seedAway(quietLast);
+        await push(base());
+        await page.waitForTimeout(200);
+        assert.equal(await root.locator('.sl-away').count(), 0, 'nothing happened while away: no banner');
+        assert.equal(await root.locator('.sl-rl-div').count(), 0, 'nothing happened: no split');
+        assert.ok(awaySnap.sessions.some((x) => ['approval', 'question', 'interrupted'].includes(x.state)), 'fixture has sessions waiting for you');
+        // Fix (user 2026-12-01): a fresh Host start — the first snapshot after coming back has no
+        // checklist yet. Nothing is recorded and nothing shows; once it loads, 9 → 12 is reported.
+        const ckLast = { ...quietLast, checklist: { [p0]: 9 } };
+        await seedAway(ckLast);
+        const unloaded = base();
+        unloaded.projects[0].checklist = null;
+        await push(unloaded);
+        await page.waitForTimeout(250);
+        assert.equal(await root.locator('.sl-away').count(), 0, 'checklist not loaded yet: no banner yet');
+        assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.checklistBack, undefined, 'not loaded: nothing recorded');
+        await push(base());
+        await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
+        const ckSum = (await root.locator('.sl-away .sl-away-sum').textContent()).trim();
+        // Only the checklist happened while away; "waiting" rides along now that the banner shows.
+        assert.ok(ckSum.endsWith(t('清单 9 → 12', 'Checklist 9 → 12')) && !/完成|未通过|报错|提醒|done|failing|error|reminder/.test(ckSum), `checklist change alone, reported once loaded: "${ckSum}"`);
+        assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.checklistBack, { [p0]: 12 });
+        await banner.locator('.sl-away-x').click();
+        await root.locator('.sl-away').waitFor({ state: 'detached', timeout: 3000 });
+        await page.mouse.move(2, 2); // leave the panel: hovering freezes the list (AC-12)
+        await page.waitForTimeout(250);
+        // Rule 3: the model running on its own (no userActedAt, or one from before coming back)
+        // keeps the banner; the user's first action after coming back hides it like ✕.
+        await seedAway(awayLast);
+        await banner.waitFor({ state: 'visible', timeout: 3000 });
+        const modelOnly = base();
+        modelOnly.userActedAt = new Date(awayLast.until - 5 * 60_000).toISOString();
+        await push(modelOnly);
+        await page.waitForTimeout(200);
+        assert.equal(await root.locator('.sl-away').count(), 1, 'model continuing / acted before coming back: banner stays');
+        const acted = base();
+        acted.userActedAt = new Date(awayLast.until + 1000).toISOString();
+        await push(acted);
+        await root.locator('.sl-away').waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('dsh-slate:away'))).last.dismissed, true, 'user acted: dismissed like ✕');
+        assert.equal(await root.locator('.sl-rl-div').count(), 0, 'no split after it hides');
         // awaySummary = false: no banner, no split, even with a fresh absence.
         await seedAway(awayLast);
         await root.locator('.sl-away').waitFor({ state: 'visible', timeout: 3000 });
@@ -1382,7 +1571,7 @@ async function main() {
         assert.equal(await root.locator('.sl-away').count(), 0, 'awaySummary off: no banner');
         assert.equal(await root.locator('.sl-rl-div').count(), 0, 'awaySummary off: no split');
         await seedAway({ ...awayLast, dismissed: true });
-        pass(`${combo}: come-back summary — numbers, red only for failing / errors, log split, ✕, All view, awaySummary off`);
+        pass(`${combo}: come-back summary — numbers, red only for failing / errors, log split, ✕, nothing happened / waiting only → none, user acts → hides, model alone → stays, All view, awaySummary off`);
 
         // Inbox: approval without a pending interaction this Client can answer → "Open session" only;
         // interrupted → Resume (fixed request through dispatchSession resume: true); escalated with the

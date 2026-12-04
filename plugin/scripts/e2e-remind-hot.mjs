@@ -7,7 +7,7 @@
 //   1. Settings page: "Remind the model" off → Save. Session A → no reminder, no Slate text in
 //      any model request, empty reminder log.
 //   2. Switch back on (Light, the default) → Save. Session B → one stale (or gap) reminder.
-//   3. Custom: "Stale checks" and "Missing checks" off → Save. Session C does the same → none.
+//   3. Custom: "Changed after testing" and "Changed, not tested" off → Save. Session C does the same → none.
 //   4. Restore defaults.
 // The server process id is checked to be the same from start to end (no restart).
 // The model's own behaviour is random: a turn where the model did not write the file is
@@ -124,15 +124,15 @@ try {
 
   // 2. Back on (Light).
   await sp.getByRole('switch', { name: 'Remind the model' }).click();
-  const onMs = await saveAndWait('switch on', (r) => r?.enabled === true && r.level === 'restrained' && r.types.gap && r.types.stale);
+  const onMs = await saveAndWait('switch on', (r) => r?.enabled === true && r.level === 'standard' && r.types.gap && r.types.stale);
   const b = await scenario('onb');
-  record('hot on', b.wrote && ['stale', 'gap'].includes(b.reminder?.kind) && b.log.length === 1, `saved → settings.remind restrained in ${onMs} ms; session B wrote the file: ${b.wrote} (try ${b.attempt}); reminder: ${b.reminder ? `${b.reminder.kind}/${b.reminder.delivery}` : 'none'}; log entries: ${b.log.length}`, b);
+  record('hot on', b.wrote && ['stale', 'gap'].includes(b.reminder?.kind) && b.log.length === 1, `saved → settings.remind standard in ${onMs} ms; session B wrote the file: ${b.wrote} (try ${b.attempt}); reminder: ${b.reminder ? `${b.reminder.kind}/${b.reminder.delivery}` : 'none'}; log entries: ${b.log.length}`, b);
   await save();
 
   // 3. Custom: the two kinds this turn can trigger, off.
   await sp.locator('[data-slate-custom-toggle]').click();
-  await sp.getByRole('switch', { name: 'Stale checks' }).click();
-  await sp.getByRole('switch', { name: 'Missing checks' }).click();
+  await sp.getByRole('switch', { name: 'Changed after testing' }).click();
+  await sp.getByRole('switch', { name: 'Changed, not tested' }).click();
   const customMs = await saveAndWait('custom', (r) => r?.custom === true && r.types.gap === false && r.types.stale === false && r.types.loop === true);
   const c = await scenario('customc');
   record('hot custom', c.wrote && !c.reminder && c.log.length === 0, `saved → settings.remind custom (stale, gap off) in ${customMs} ms; session C wrote the file: ${c.wrote} (try ${c.attempt}); reminder: ${c.reminder ? `${c.reminder.kind}/${c.reminder.delivery}` : 'none'}; log entries: ${c.log.length}`, c);
@@ -146,7 +146,7 @@ try {
   let back = false;
   while (Date.now() - t4 < 3000 && !back) {
     const r = (await api.snapshot()).settings.remind;
-    back = r.enabled && r.level === 'restrained' && !r.custom;
+    back = r.enabled && r.level === 'standard' && !r.custom;
     if (!back) await sleep(25);
   }
   record('no restart', back && srv.child.exitCode === null && srv.child.pid === pid, `restore defaults reached the Host: ${back}; server pid unchanged and alive: ${srv.child.exitCode === null && srv.child.pid === pid}`);

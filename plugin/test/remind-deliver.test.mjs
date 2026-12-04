@@ -35,7 +35,7 @@ async function staleSession(h, id = 'session-a', title = 'Cart') {
 const unansweredTurn = (h, s, file = 'src/cart.js') => turn(h, s, [() => s.edit(file), () => s.bash('npm run lint', 0)]);
 
 test('AC-26 restrained: remind, remind once more at the next judging point, then escalate (↑, attention, sort); a user message releases it', async () => {
-  const h = await remindHost();
+  const h = await remindHost({ settings: { remindLevel: 'restrained' } });
   try {
     const s = await staleSession(h);
     const idle = h.session('session-idle', { title: 'Idle' });
@@ -50,7 +50,7 @@ test('AC-26 restrained: remind, remind once more at the next judging point, then
     assert.equal(byKind(h, 'stale').length, 2, 'third judging point: no third reminder');
     const latest = byKind(h, 'stale')[0];
     assert.equal(latest.response, 'escalated');
-    assert.equal(latest.responseText, '提醒未回应（2 次）→ 已升级给你');
+    assert.equal(latest.responseText, '提醒 2 次没回应 → 转给你了');
     let snap = h.snapshot();
     let row = snap.sessions.find((x) => x.id === s.id);
     assert.equal(row.escalated, true);
@@ -91,8 +91,8 @@ test('escalation is also released when the cause resolves, and by archiving (swe
   }
 });
 
-test('AC-27 restrained: only the 4 kinds; every delivery goes through inject, never a wake', async () => {
-  const h = await remindHost();
+test('AC-27 restrained: only its 5 kinds; every delivery goes through inject, never a wake', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'restrained' } });
   try {
     const b = h.session('session-b', { title: 'Release' });
     await turn(h, b, [() => b.bash('npm test', 0)], { user: 'x' });
@@ -100,7 +100,7 @@ test('AC-27 restrained: only the 4 kinds; every delivery goes through inject, ne
     await turn(h, s, [() => s.edit('src/cart.js'), () => s.bash('npm test', 1)]);
     for (let i = 0; i < 3; i += 1) await turn(h, s, [() => s.edit('src/x.js'), () => s.bash(`npm test -- ${i}`, 1)]);
     const kinds = new Set(h.log().map((e) => e.kind));
-    for (const k of kinds) assert.ok(['stale', 'gap', 'loop', 'conflict'].includes(k), `restrained never has ${k}`);
+    for (const k of kinds) assert.ok(['stale', 'gap', 'loop', 'conflict', 'regress'].includes(k), `restrained never has ${k}`);
     assert.equal(s.agent.woke.length + b.agent.woke.length, 0);
     assert.equal(h.calls.steer + h.calls.send, 0);
     assert.ok(h.reminders.stats.reminded > 0);
@@ -136,7 +136,7 @@ test('AC-27 standard: a running session gets its reminder in the same step (no i
   }
 });
 
-test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn gate keeps the turn going, wakes within budget', async () => {
+test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn gate keeps the turn going, wakes with spacing', async () => {
   const h = await remindHost({ settings: { remindLevel: 'active' } });
   try {
     const r = effectiveRemind({ ...DEFAULT_SETTINGS, remindLevel: 'active' });
@@ -155,32 +155,35 @@ test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn
     await s.edit('src/a.js');
     const gated = s.turnStopping();
     assert.equal(gated.length, 1, 'gate: a missing check injects before the turn may end');
-    assert.match(gated[0].content[0].text, /Missing check/);
+    assert.match(gated[0].content[0].text, /Changed, not tested/);
     assert.equal(s.turnStopping().length, 0, 'not twice at once (2 steps apart)');
     const st = await s.step();
     assert.equal(st.slate.length, 1, 'the gate notice is claimed by the next step');
     s.turnEnd();
     const idle = h.session('session-i');
     await turn(h, idle, [() => idle.edit('src/b.js')], { user: 'x' });
-    assert.equal(idle.agent.woke.length, 1, 'active wakes an idle session (budget 1 per 6 h)');
+    assert.equal(idle.agent.woke.length, 1, 'active wakes a stopped session (first wake at once)');
     await turn(h, idle, [() => idle.edit('src/c.js')]);
-    assert.equal(idle.agent.woke.length, 1, 'over the per-session budget → queued instead');
+    assert.equal(idle.agent.woke.length, 1, 'within 30 min of the first wake (ramp) → queued instead');
     assert.ok(idle.agent.inbox.length >= 1);
   } finally {
     await h.close();
   }
 });
 
-test('wake budget: at most 3 wakes per hour across sessions', async () => {
+test('wake budget: at most 6 wakes per hour across sessions (fixed, not a setting)', async () => {
   const h = await remindHost({ settings: { remindLevel: 'active' } });
   try {
     const woke = [];
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       const s = h.session(`session-${i}`);
       await turn(h, s, [() => s.edit(`src/f${i}.js`)], { user: 'x' });
       woke.push(s.agent.woke.length);
     }
-    assert.deepEqual(woke, [1, 1, 1, 0, 0]);
+    assert.deepEqual(woke, [1, 1, 1, 1, 1, 1, 0, 0]);
+    const capped = h.log().filter((e) => e.sessionId === 'session-6');
+    assert.equal(capped[0].route, 'queue');
+    assert.equal(capped[0].wake, 'global-cap', 'the log says why it did not wake');
     h.advance(61 * MIN);
     const late = h.session('session-late');
     await turn(h, late, [() => late.edit('src/late.js')], { user: 'x' });
@@ -266,10 +269,10 @@ test('Slate itself: several queued reminders still arrive one per step, by prior
     s.turnStart();
     const first = await s.step();
     assert.equal(first.slate.length, 1);
-    assert.match(first.slate[0].content[0].text, /验证缺口/);
+    assert.match(first.slate[0].content[0].text, /改了没测/);
     const second = await s.step();
     assert.equal(second.slate.length, 1);
-    assert.match(second.slate[0].content[0].text, /验证过期/);
+    assert.match(second.slate[0].content[0].text, /测过又改/);
   } finally {
     await h.close();
   }
@@ -426,7 +429,7 @@ test('P23: the persistent queue survives a restart and is re-injected when the s
     hooks.get('agent/created')({ agent, source: 'restore' });
     assert.equal(agent.inbox.length, 1);
     assert.equal(agent.inbox[0].id, id, 'same id: delivery is recognised by it');
-    assert.match(agent.inbox[0].content[0].text, /Stale check|验证过期/);
+    assert.match(agent.inbox[0].content[0].text, /Changed after testing|测过又改/);
     hooks.get('agent/created')({ agent, source: 'restore' });
     assert.equal(agent.inbox.length, 2, 'every restore hands it over again until it is delivered');
     engine2.dispose();
@@ -493,36 +496,95 @@ test('after a restart the board keeps the escalation (from the log) and the take
   }
 });
 
-test('deliverer: a finishing turn (agent still running, inbox calls throw) is handed over once the agent is idle', async () => {
-  const { createDeliverer, IDLE_WAIT_MS, IDLE_POLL_MS } = await import('../src/remind/deliver.js');
+test('deliverer: a finishing turn (agent still running, inbox calls throw) is handed over on its agent/status idle', async () => {
+  const { createDeliverer, IDLE_WAIT_MS } = await import('../src/remind/deliver.js');
   const timers = [];
   const agent = {
     status: 'running',
+    session: { id: 's' },
     got: [],
     inject(n) {
       if (this.status !== 'idle') throw new Error('agent is busy');
       this.got.push(n);
     },
   };
-  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn) => timers.push(fn) });
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn, ms) => timers.push({ fn, ms }), clearTimer: () => {} });
   let outcome = null;
-  assert.equal(d.queue('s', { id: 'n1' }, { whenIdle: true, done: (ok) => (outcome = ok) }), true, 'scheduled');
-  assert.equal(agent.got.length, 0);
-  timers.shift()();
+  assert.equal(d.queue('s', { id: 'n1' }, { whenIdle: true, done: (ok, info) => (outcome = { ok, ...info }) }), true, 'waiting');
+  assert.deepEqual(timers.map((x) => x.ms), [IDLE_WAIT_MS], 'no polling: only the fallback timer');
+  d.onStatus(agent, 'running');
   assert.equal(agent.got.length, 0, 'still running: wait');
   agent.status = 'idle';
-  timers.shift()();
-  assert.deepEqual(agent.got.map((n) => n.id), ['n1']);
-  assert.equal(outcome, true);
+  d.onStatus(agent, 'idle');
+  assert.deepEqual(agent.got.map((n) => n.id), ['n1'], 'inject runs inside the idle callback');
+  assert.deepEqual(outcome, { ok: true, reason: 'idle', method: 'inject' });
   // a synchronous call while running fails cleanly (reported, not thrown)
   agent.status = 'running';
   assert.equal(d.queue('s', { id: 'n2' }), false);
   assert.equal(d.stats.failed, 1);
-  // gives up after IDLE_WAIT_MS and tries once
+  // no idle within IDLE_WAIT_MS: the fallback tries once and says so
   let late = null;
-  d.queue('s', { id: 'n3' }, { whenIdle: true, done: (ok) => (late = ok) });
-  for (let i = 0; i <= IDLE_WAIT_MS / IDLE_POLL_MS + 1 && timers.length; i += 1) timers.shift()();
-  assert.equal(late, false, 'still busy after the wait: reported as failed, the entry goes back to queued');
+  timers.length = 0;
+  d.queue('s', { id: 'n3' }, { whenIdle: true, done: (ok, info) => (late = { ok, ...info }) });
+  timers.find((x) => x.ms === IDLE_WAIT_MS).fn();
+  assert.deepEqual(late, { ok: false, reason: 'idle-timeout', method: 'inject' }, 'still busy after the wait: reported, the entry goes back to queued');
+  assert.equal(d.stats.idleTimeouts, 1);
+  assert.equal(d.waitingCount(), 0);
+});
+
+test('deliverer: idle of another session or a sub-agent is ignored; followup waits one macrotask and checks idle again', async () => {
+  const { createDeliverer } = await import('../src/remind/deliver.js');
+  const timers = [];
+  const mk = (id) => ({ id, session: { id }, status: 'running', got: [], woke: [], inject(n) { this.got.push(n); }, followup(n) { this.woke.push(n); this.status = 'running'; } });
+  const main = mk('s');
+  const other = mk('t');
+  const sub = mk('s');
+  const map = new Map([['s', main], ['t', other]]);
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: (id) => map.get(id) } : undefined) }, { setTimer: (fn, ms) => timers.push({ fn, ms }), clearTimer: () => {} });
+  let res = null;
+  d.wake('s', { id: 'w1' }, { whenIdle: true, done: (ok, info) => (res = { ok, ...info }) });
+  other.status = 'idle';
+  d.onStatus(other, 'idle');
+  sub.status = 'idle';
+  d.onStatus(sub, 'idle');
+  assert.equal(d.waitingCount(), 1, 'another session and a sub-agent with the same id do not count');
+  main.status = 'idle';
+  d.onStatus(main, 'idle');
+  assert.equal(main.woke.length, 0, 'followup is never called inside the status dispatch');
+  const soon = timers.filter((x) => x.ms === 0);
+  assert.equal(soon.length, 1, 'setTimeout(0), not a microtask');
+  main.status = 'running';
+  soon[0].fn();
+  assert.equal(main.woke.length, 0, 'running again by then: not called, waits for the next idle');
+  assert.equal(d.waitingCount(), 1);
+  main.status = 'idle';
+  d.onStatus(main, 'idle');
+  timers.filter((x) => x.ms === 0).pop().fn();
+  assert.equal(main.woke.length, 1);
+  assert.deepEqual(res, { ok: true, reason: 'idle', method: 'followup' });
+  // the source never defers with a microtask
+  const src = await readFile(new URL('../src/remind/deliver.js', import.meta.url), 'utf8');
+  assert.equal(/queueMicrotask\(|Promise\.resolve\(\)\.then/.test(src), false);
+  assert.equal(/IDLE_POLL_MS/.test(src), false, 'the 100 ms poll is gone');
+});
+
+test('deliverer: a followup still waiting when the fallback fires on a running session becomes a queued inject; agent gone drops the wait', async () => {
+  const { createDeliverer, IDLE_WAIT_MS } = await import('../src/remind/deliver.js');
+  const timers = [];
+  const agent = { id: 's', session: { id: 's' }, status: 'running', got: [], woke: [], inject(n) { this.got.push(n); }, followup(n) { this.woke.push(n); } };
+  let alive = true;
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => (alive ? agent : undefined) } : undefined) }, { setTimer: (fn, ms) => timers.push({ fn, ms }), clearTimer: () => {} });
+  let res = null;
+  d.wake('s', { id: 'w1' }, { whenIdle: true, done: (ok, info) => (res = { ok, ...info }) });
+  timers.find((x) => x.ms === IDLE_WAIT_MS).fn();
+  assert.deepEqual(res, { ok: true, reason: 'idle-timeout', method: 'inject' });
+  assert.equal(agent.woke.length, 0);
+  assert.equal(agent.got.length, 1);
+  let gone = null;
+  d.queue('s', { id: 'q2' }, { whenIdle: true, done: (ok, info) => (gone = { ok, ...info }) });
+  d.onGone('s');
+  assert.deepEqual(gone, { ok: false, reason: 'gone', method: 'inject' });
+  assert.equal(d.waitingCount(), 0);
 });
 
 
@@ -633,7 +695,7 @@ test('deliverer: a deferred hand-over without a done callback still runs', async
   const { createDeliverer } = await import('../src/remind/deliver.js');
   const timers = [];
   const agent = { status: 'idle', got: [], inject(n) { this.got.push(n); } };
-  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn) => timers.push(fn) });
+  const d = createDeliverer({ get: (n) => (n === 'agents' ? { get: () => agent } : undefined) }, { setTimer: (fn, ms) => { if (!ms) timers.push(fn); }, clearTimer: () => {} });
   d.queue('s', { id: 'n1' }, { whenIdle: true });
   while (timers.length) timers.shift()();
   assert.deepEqual(agent.got.map((n) => n.id), ['n1']);

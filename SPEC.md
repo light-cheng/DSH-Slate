@@ -2,12 +2,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 2026-11-28 批准版已实现并合入 main（M0–M5，PR #1–#7）。**2026-11-29 新方向修订**：提醒模型、项目板监控台（P4）、进度清单、Dock 配色与动效 D，均并入 0.2.0。视觉约束同步落档于 `direction-approved.md`。§7.2 的 16 项已由用户确认（2026-11-29，都按建议）；本修订经用户审定前不开发。仍在等兄弟插件回答的事项见 §3.6.1 |
+| 状态 | 2026-11-28 批准版已实现并合入 main（M0–M5，PR #1–#7）。**2026-11-29 新方向修订**：提醒模型、项目板监控台（P4）、进度清单、Dock 配色与动效 D，均并入 0.2.0。视觉约束同步落档于 `direction-approved.md`。§7.2 的 16 项已由用户确认（2026-11-29，都按建议）；本修订经用户审定前不开发。兄弟插件的答复已于 2026-12-03 全部到齐，各项状态（已确认 / 已定待对方实现）见 §3.6.1 |
 | 版本 | **0.2.0**（`plugin/package.json` 已是 `0.2.0`，不改版本号，不升到 `0.3.0`）。新方向并入 0.2.0，不另开版本 |
 | 线上基线 | npm `@lightcheng/dsh-slate@0.1.2`（`latest`）与 GitHub Release `v0.1.2`，状态 `schemaVersion: 1` |
 | 被取代的实现 | 本地 `main` 上未发版的 4 个提交 `8038734`、`4a59e9a`、`a5ab409`、`956ab67`（磁盘结构 `schemaVersion: 2`）。本方案不为它们保留兼容义务，只要求读到它们的文件时不崩溃 |
 | 宿主基线 | DeepSeek Harness `0.2.2-rc.5`，`engines.dsh` 保持 `>=0.2.1-rc.5 <0.3.0` |
-| 兄弟插件基线 | DSH-Strata `0.5.1`（本地待发；`strataBudget` 与 `strata/fold-landed` 从 `0.4.1` 起就有；新方向的接力提醒另需 `strataBudget` v2，待 Strata 主控确认，§3.2.1）；DSH-Mem0 `0.5.0`（已发布） |
+| 兄弟插件基线 | DSH-Strata `0.5.1`（本地待发；`strataBudget` 与 `strata/fold-landed` 从 `0.4.1` 起就有；新方向的该写交接了另需 `strataBudget` v2 `lines()`，Strata 主控 2026-12-03 已定，Strata 尚未实现发版，§3.2.1）；DSH-Mem0 `0.5.0`（已发布） |
 | 发布门禁 | 所有改动走 GitHub PR（merge commit）；推功能分支可以。用户亲测确认并明确下令之前，不推 main、不打 tag、不建 Release、不 `npm publish` |
 
 ---
@@ -189,7 +189,7 @@
      │  workspaceRegistry / ctx.sessions / session/list                   ▲          │      （侧栏 + Dock）
      │  session_projcache 指纹 ──► coldlog（多帧 zstd 尾部解码）             │          │
      └──► identity（vendor/project-scope） ─────────────────────────────────┘          │
- interop：strataBudget.pressure / lines（v2，待定）/ mem0Context（Phase 2）             │
+ interop：strataBudget.pressure / lines（v2，已定未发版）/ mem0Context（Phase 2）       │
  state/projects/<projectId>.json（清单来源等，加锁原子写）  cache/sessions.json（可重建）│
                                                                                        │
  SessionIndex + 文件改动 + 证据 ──► remind/engine（触发判定）──► causes（去重、上限、升级） │
@@ -249,12 +249,14 @@
 
 | 钩子 | 注册方式 | 用途 |
 |---|---|---|
-| `agent/pre-step` | `ctx.on('agent/pre-step', async (p, next) => …, true)`（第三个参数 `true` = prepend，最外层先执行） | 先 `await next()` 拿到其他插件的决定；本步已有其他插件的 `notice`（特征 `source.kind === 'strata' && form === 'notice'`）时，Slate 本步不发，改用 `inject()` 顺延到下一步；否则在 `messages` 末尾追加 Slate 的提醒（标准档及以上，或领取已排队的提醒）。P21、P26 |
-| `tools/post-execute` | `ctx.on('tools/post-execute', async (exec, res, next) => await next())`，原样返回 | **只记账，不投递（已确认（用户 2026-11-30））**：读 `write` / `edit` 结果里的规范化绝对 `path`（转成项目相对路径后才存）。工具结果引出的提醒（原地打转、回归哨兵等）只进待发队列、记为「下一步送」，由下一步的 `agent/pre-step` 追加，走 §2.11.2 第 9 条的避让，所以「每步最多一条插件提醒」对所有种类都成立；送达时机与原来的 `additionalContexts` 相同（都是下一步）。不使用 `additionalContexts`（门禁 X2）。P21、P25 |
-| `agent/turn-stopping` | `ctx.on('agent/turn-stopping', ({ agent }) => agent.inject(notice))` | **轮末闸门**，只用于「报告完成前缺少验证」（验证缺口），只在积极档。会让本轮至少多跑一步（探针：模型多做了 5 步） |
+| `agent/pre-step` | `ctx.on('agent/pre-step', async (p, next) => …, true)`（第三个参数 `true` = prepend，最外层先执行） | 先 `await next()` 拿到其他插件的决定；本步已有其他插件的 `notice`（`source.form === 'notice'` 且 `source.kind` 不是 `dsh-slate`；Strata 约定的是 `form`，§3.6.1 S2）时，Slate 本步不发，改用 `inject()` 顺延到下一步；否则在 `messages` 末尾追加 Slate 的提醒（标准档及以上，或领取已排队的提醒）。P21、P26 |
+| `tools/post-execute` | `ctx.on('tools/post-execute', async (exec, res, next) => await next())`，原样返回 | **只记账，不投递（已确认（用户 2026-11-30））**：读 `write` / `edit` 结果里的规范化绝对 `path`（转成项目相对路径后才存）。工具结果引出的提醒（原地打转、测试又失败等）只进待发队列、记为「下一步送」，由下一步的 `agent/pre-step` 追加，走 §2.11.2 第 9 条的避让，所以「每步最多一条插件提醒」对所有种类都成立；送达时机与原来的 `additionalContexts` 相同（都是下一步）。不使用 `additionalContexts`（门禁 X2）。P21、P25 |
+| `agent/turn-stopping` | `ctx.on('agent/turn-stopping', ({ agent }) => agent.inject(notice))` | **收尾前拦截**（用户 2026-12-03）：除关闭外三档都有，判「改了没测」`gap`、「测过又改」`stale`，以及档里开着的「该勾清单了」`recon`；一步只送一条，优先级 gap > stale > recon；**同一原因每轮最多拦一次**，模型被拦后仍要结束就放它结束（§2.11.4）。会让本轮至少多跑一步 |
+| `agent/status` | `ctx.on('agent/status', ({ agent, status }) => …, { global: true })` | **投递时机**（用户 2026-12-03，替换 100 ms 轮询）：要等会话收尾的投递在该会话自己的 `idle` 时做（按会话 id 匹配，子代理也发 status，自然忽略）。`inject` 在回调里同步调；`followup` 推到 `setTimeout(0)` 之后、再确认还是 idle 才调，**不用 queueMicrotask**（实测 5/5 丢唤醒）。证据：`.scratch/status-idle-probe/FINDINGS.md` |
+| `agent/disposed`、`session/disposed` | `ctx.on(…, { global: true })` | 清掉该会话还在等 idle 的投递 |
 | `agent/created` | `ctx.on('agent/created', …)` | 会话被恢复时，把 Slate 持久待发队列里属于它的提醒重新 `inject()`（宿主关停时排队的 inject 会丢，P23） |
 
-`agent/status`、`agent/error` 是 `ctx.on` 的全局事件，不是会话事件，Slate 不订阅；报错只看 `turn/end` 的 `reason.kind === 'error'`（P4）。
+`agent/status` 只用于上面的投递时机，不进状态机；`agent/error` Slate 不订阅，报错只看 `turn/end` 的 `reason.kind === 'error'`（P4）。
 
 **挂起轮询（P18）**：只在索引里有 `running` 会话时，每 1 秒读一次 `ctx.get('typertGateway')?.getPendingRemoteEvents()`。它是纯内存调用，返回 `{ event, agentId }[]`：`user-questions/request` 驱动 `question`，`approval/request` 作 `approval` 的兜底（§2.7.2）。没有 `running` 会话时不设定时器。挂起状态的变化没有事件通知，这是唯一来源。
 
@@ -319,6 +321,10 @@
 以下会话不进入索引：
 
 1. `session/list` 标为 `blank: true`，或 `origin === 'subagent'`；
+   - **子代理会话三处都拦（已确认（用户 2026-12-02））**：
+     - 实时事件：`session/event` 带来的会话对象，`header.origin === 'subagent'` 或带 `header.parentSession`（宿主建子代理时写进会话头，第一条事件就有）时整条跳过：不建记录、不进索引、不送提醒引擎、不采样水位、不读改动、不算用户操作。索引里已有的旧记录（来自旧版本或缓存）在它下一条事件时删掉；
+     - 对账：`session/list` 的 `origin === 'subagent'` 或带 `parentSessionId`、活跃会话的会话头是子代理、冷日志会话头是子代理，都从索引删掉；
+     - 快照兜底：标为子代理的记录不进 `sessions`，运行中、需要确认、近期完成里都不会出现。
 2. 已归档（`archivedSessionIds`）；
 3. 机器维护会话：首条 `source.kind === 'user'` 的用户消息文本以 `^\[dsh-[a-z0-9-]+:delegated\s+[a-z0-9_-]+\]` 开头，或会话标题匹配同一正则（例如 `[dsh-mem0:delegated review]`）。普通用户会话不受这条影响；
    - 首条用户消息只看 `source.kind === 'user'` 的那条，`runtime-context` 快照不算；
@@ -435,13 +441,13 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 
 #### 2.8.1 逐会话文件改动（新方向）
 
-提醒里的「验证过期」「验证缺口」「冲突预警」「清单对账」都依赖「谁在什么时候改了哪个文件」。三种来源，可靠程度不同（P25）：
+提醒里的「测过又改」「改了没测」「改了同一文件」「该勾清单了」都依赖「谁在什么时候改了哪个文件」。三种来源，可靠程度不同（P25）：
 
 | 来源 | 精度 | 时机 | 说明 |
 |---|---|---|---|
 | `write` / `edit` 工具 | 精确路径 + 时间 | 轮中，调用当时 | `tool/call.arguments.file_path`（模型怎么写就是什么）配合 `tools/post-execute` 结果里的规范化绝对 `path`，转成项目相对路径后才存。冷日志解析 `tool/call.arguments` |
 | `workspace/changes`（按轮 git diff） | 精确路径，含 bash 改动 | 轮末 | 只限 web / desktop 的活跃会话；Headless 没有 |
-| bash 命令文本 | 尽力而为 | 轮中 | 只从 `sed -i`、`>` / `>>` 重定向、`mv`、`cp`、`tee` 等猜路径，标 `via: bash-guess`。**不用于冲突预警**，只用于「验证过期」的辅助判断 |
+| bash 命令文本 | 尽力而为 | 轮中 | 只从 `sed -i`、`>` / `>>` 重定向、`mv`、`cp`、`tee` 等猜路径，标 `via: bash-guess`。**不用于改了同一文件**，只用于「测过又改」的辅助判断 |
 
 - 「代码文件」与「文档文件」：提醒判断只看代码文件。文档文件 = 扩展名 `.md` `.mdx` `.txt` `.rst` `.adoc`，或位于 `docs/` 下；其余算代码文件。`.gitignore` 内的文件和 `node_modules/` 一律忽略。
 - 路径一律存项目相对路径；不在项目根下的绝对路径不存。
@@ -559,9 +565,9 @@ ${DSH_HOME}/storages/dsh-slate/
 | P22 | 发给别的会话 | 实测：`ctx.agents.get(id)` 只认**本宿主进程**持有的会话（运行中或空闲都行）。`inject(msg)` 排到下一步、**不唤醒**；`steer(msg)` / `followup(msg)` 会唤醒并开一轮（模型约多花 4 次请求）；`send(msg, 'next-turn', false)` 会让提示单独跑一轮并出现在输入框排队列表，**禁用** | 只标在项目板 |
 | P23 | 排队提示的持久性 | 实测：宿主关停时 inbox 里的 inject **丢失**。按代码（未实测）`agent/created` 在会话恢复、放行排队工作之前触发，可在此重新 inject | Slate 自己持久待发队列；恢复补发未实测通过前，冷会话的提醒只标在项目板 |
 | P24 | 带简报新开会话 | 可用（现有派发路径）：`session/create { request: { workspaceId } \| { cwd } }` → `session/prompt { mode: 'queue' }`；标题另调 `session/rename { sessionId, title }`（**未实测**）。`session/fork` 会复制全部历史，交接不用 | rename 失败时不设标题，照常派发 |
-| P25 | 逐会话文件改动 | `write` / `edit`：精确路径 + 时间（`tool/call.arguments.file_path`；`tools/post-execute` 结果有规范化绝对 `path`）。bash：只有命令文本，尽力而为。`workspace/changes` 按轮 git diff 能抓到 bash 改动，但只在轮末、只限 web / desktop 活跃会话 | 冲突预警只用文件工具的改动 |
+| P25 | 逐会话文件改动 | `write` / `edit`：精确路径 + 时间（`tool/call.arguments.file_path`；`tools/post-execute` 结果有规范化绝对 `path`）。bash：只有命令文本，尽力而为。`workspace/changes` 按轮 git diff 能抓到 bash 改动，但只在轮末、只限 web / desktop 活跃会话 | 改了同一文件只用文件工具的改动 |
 | P26 | 识别「本步其他插件已提醒」 | 实测：`prepend` 注册的 `agent/pre-step` 在 `await next()` 的结果里能看到 Strata 追加的 `source.kind === 'strata' && form === 'notice'` | 兜底：扫描本步的 `user/message` 事件 |
-| P27 | Strata 每会话折叠线 | 部分可用：`strataBudget` v1 只给 `stage`（`tight` ≥ `l1StopRatio` 0.65，`critical` ≥ `forcePct` 0.75）；自动折叠线（默认 0.5 / 0.6，小窗口还会压低）只能从内部接口读到，**Slate 不用内部接口**（§3.2.1） | 没有 `strataBudget` v2 时接力提醒整项隐藏、不可开启 |
+| P27 | Strata 每会话折叠线 | 部分可用：`strataBudget` v1 只给 `stage`（`tight` ≥ `l1StopRatio` 0.65，`critical` ≥ `forcePct` 0.75）；自动折叠线（默认 0.5 / 0.6，小窗口还会压低）只能从内部接口读到，**Slate 不用内部接口**（§3.2.1） | 没有 `strataBudget` v2 时该写交接了整项隐藏、不可开启 |
 | P28 | 提醒的 Token 与缓存开销 | 实测：470 字符的提醒约 **126 个 provider token**；前缀**逐字节不变**，提醒本身在之后的请求里也进入缓存（网关重放：命中 9600 / 未命中 157）。真正的开销是模型的反应（多 4–5 次请求，大部分命中缓存） | — |
 | P29 | 就地审批 / 回答 | Client 侧可用：`ctx.uiSession.sessionStatus.getSnapshot().get(sid)?.pendingInteraction`；`kind: 'approval'` 含 `toolName, reason, callId`，`.answer('allowed-once' \| 'rejected')`；`kind: 'question' \| 'plan-review'` 含 `questions`，`.answer({ answers: [{ id, selected, custom? }] })` 或 `.dismiss()`。实测：浏览器停在首页也能看到并作答，97 ms 后出现 `approval/decided`。**不是有文档的契约**，按宿主版本固定并测试。Host 侧 `approval/request` 应答者会绕过用户，**禁用** | 退回「打开会话」跳转处理 |
 | P30 | 父子会话 | 部分可用：只有 subagent 有 `parentSessionId`；普通 fork 无关联；Slate 派发的由 Slate 自己记录 | 0.2.0 只记录，不做界面（§1.8） |
@@ -570,17 +576,19 @@ ${DSH_HOME}/storages/dsh-slate/
 
 #### 2.11.1 七种提醒
 
+种类名（用户 2026-12-03 改直白，设置页、提醒记录、notice 开头三处同名；内部 kind 键不变）：改了没测 / Changed, not tested（`gap`）、测过又改 / Changed after testing（`stale`）、原地打转 / Going in circles（`loop`）、改了同一文件 / Same file as another session（`conflict`）、测试又失败 / Tests failing again（`regress`）、该写交接了 / Time to write a hand-off（`relay`）、该勾清单了 / Time to tick the checklist（`recon`）。
+
 判定只用 Slate 已采集的事实：证据（§2.8）、逐会话文件改动（§2.8.1）、状态机、Strata 水位与折叠线。**不读模型的文字去猜意图。**
 
 | 种类 | 键 | 触发条件 | 判定时机 | 回应（原因解除）条件 | 最低档 |
 |---|---|---|---|---|---|
-| 验证过期 `stale` | runner 签名 | 本会话某个 runner 最后一次 `passed` 之后，本会话又改了代码文件，而本轮结束时没有同一 runner 的新结果 | `turn/end`（`completed` / `max-tokens`） | 同一 runner 有了新结果（通过或失败都算已回应；失败时转由状态机标 `failing`）→ 记录「已重跑，通过 ✓」或「已重跑，未通过」 | 克制 |
-| 验证缺口 `gap` | 本轮 | 本轮改了代码文件，最后一次代码改动之后没有任何受关注的验证命令结果（`isInterestingShellCommand` 为真且不是纯探测），本轮要正常结束 | `turn/end`；积极档另在 `agent/turn-stopping` 设轮末闸门（§2.11.3） | 之后出现任何受关注验证的结果 → 「已补跑，通过 ✓」 | 克制 |
+| 测过又改 `stale` | runner 签名 | 本会话某个 runner 最后一次 `passed` 之后，本会话又改了代码文件，而本轮结束时没有同一 runner 的新结果 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end`（`completed` / `max-tokens`） | 同一 runner 有了新结果（通过或失败都算已回应；失败时转由状态机标 `failing`）→ 记录「已重跑，通过 ✓」或「已重跑，未通过」 | 克制 |
+| 改了没测 `gap` | 本轮 | 本轮改了代码文件，最后一次代码改动之后没有任何受关注的验证命令结果（`isInterestingShellCommand` 为真且不是纯探测），本轮要正常结束 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end` | 之后出现任何受关注验证的结果 → 「已补跑，通过 ✓」 | 克制 |
 | 原地打转 `loop` | runner 签名 | ①同一 runner 在本轮内失败达 N 次（N = 3，积极档 2），且这 N 次的命令文本**不全相同**（参数换过）；或 ②同一 runner 连续 N 轮都以失败收尾。**完全相同的命令连续重复不算**：宿主自带的 `repeat-tool-reminder`（阈值 3 / 5 / 8，默认开启）已覆盖 | 第 N 次失败的 `tool/result` 之后；② 在 `turn/end` | 同一 runner 通过 → 「已修复，通过 ✓」；或提醒后 3 步内没再调用该 runner → 「已停手」 | 克制 |
-| 冲突预警 `conflict` | 文件相对路径 | 本会话用 `write` / `edit` 改了文件 F；同一工作树根、同一相对路径的 F 在过去 30 分钟内被同项目另一个未归档会话改过（对方的来源可以是文件工具或按轮 diff；bash 猜测的不算） | 本会话改动 F 的 `tools/post-execute` 之后 | 提醒后 2 步内本会话没再改 F → 「已停手」；或对方会话已结束本轮且 30 分钟内没再改 F → 「已失效」 | 克制 |
-| 回归哨兵 `regress` | runner 签名 | 本会话 runner R 失败；同项目另一会话在过去 24 小时内 R 通过过；本会话在那次通过之后改过代码文件 | 失败的 `tool/result` 之后 | 本会话 R 通过 → 「已修复，通过 ✓」 | 标准 |
-| 接力提醒 `relay` | 本会话 | 上下文比例到达交接线（取 `strataBudget` v2 的哪条线、提前多少：**待与 Strata 主控确认**，§3.2.1） | 标准档：每步 `agent/pre-step` 读一次 `pressure`（同步、无 I/O）；克制档不提供 | 提醒后本会话改了项目根或 `docs/` 下的 `.md` 文件（交接已写下）→ 「已写交接 ✓」；或折叠落地后比例回到线下 → 「已失效」 | 标准（**没有 `strataBudget` v2 时整项隐藏、不可开启**） |
-| 清单对账 `recon` | 本轮 | 项目有可识别的清单（§2.12）；本轮有 `passed` 的验证且改过代码文件；本轮没改清单文件 | `turn/end` | 之后本会话改了清单文件 → 「已勾选 ✓」；下一轮结束仍没改 → 「未回应」 | 积极 |
+| 改了同一文件 `conflict` | 文件相对路径 | 本会话用 `write` / `edit` 改了文件 F；同一工作树根、同一相对路径的 F 在过去 30 分钟内被同项目另一个未归档会话改过（对方的来源可以是文件工具或按轮 diff；bash 猜测的不算） | 本会话改动 F 的 `tools/post-execute` 之后 | 提醒后 2 步内本会话没再改 F → 「已停手」；或对方会话已结束本轮且 30 分钟内没再改 F → 「已失效」 | 克制 |
+| 测试又失败 `regress` | runner 签名 | 本会话 runner R 失败；同项目另一会话在过去 24 小时内 R 通过过；本会话在那次通过之后改过代码文件 | 失败的 `tool/result` 之后 | 本会话 R 通过 → 「已修复，通过 ✓」 | 克制（用户 2026-12-03 下放） |
+| 该写交接了 `relay` | 本会话 | 上下文比例到达交接线 `max(0, autoFoldPct − 0.05)`（`autoFoldPct` 取自 `strataBudget` v2 `lines()`，Strata 主控 2026-12-03 定，§3.2.1） | 标准档：每步 `agent/pre-step` 读一次 `pressure`（同步、无 I/O）；克制档不提供 | 提醒后本会话改了项目根或 `docs/` 下的 `.md` 文件（交接已写下）→ 「已写交接 ✓」；或折叠落地后比例回到线下 → 「已失效」 | 标准（**没有 `strataBudget` v2 时整项隐藏、不可开启**） |
+| 该勾清单了 `recon` | 本轮 | 项目有可识别的清单（§2.12）；本轮有 `passed` 的验证且改过代码文件；本轮没改清单文件 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end` | 之后本会话改了清单文件 → 「已勾选 ✓」；下一轮结束仍没改 → 「未回应」 | 标准（用户 2026-12-03 下放） |
 
 - 只对**能投递的会话**提醒：本进程、非 Headless、未归档、未被 §2.5.3 过滤的会话。其他会话的同类问题只在项目板显示（会话行的状态与验证记录照常）。
 - 会话本身处于需介入状态（`approval` / `question` / `error`）时暂停给它发提醒，状态解除后再判定。
@@ -597,9 +605,9 @@ ${DSH_HOME}/storages/dsh-slate/
 7. **升级解除**：原因解除；或用户给该会话发了新消息（`user/message` 且 `source.kind === 'user'`）；或会话被归档。没有「标为已看」按钮（X9）。
 8. **Slate 从不动手**：不改文件、不调工具、不回滚、不审批、不替模型勾清单。唯一的「动作」是追加提醒，以及用户点击后的派发类操作（§2.2 第 3 条）。
 9. **每步最多一条插件提醒**：
-   - Slate 自己每步最多一条：同时成立的多个原因按优先级 **验证缺口 > 验证过期 > 回归哨兵 > 原地打转 > 冲突预警 > 接力提醒 > 清单对账** 取第一个，其余留在待发队列，下一步再看。
-   - 避让 Strata：Slate 用 prepend 的 `agent/pre-step` 监听器先 `await next()`；结果里已有其他插件的 `notice`（`source.kind === 'strata' && form === 'notice'`，P26）时，本步不追加，改用 `inject()` 顺延到下一步。Strata 不用改。
-   - Mem0 当前不在步内追加 `notice`（以 Mem0 主控确认为准，§3.6.1 M3）。
+   - Slate 自己每步最多一条：同时成立的多个原因按优先级 **改了没测 > 测过又改 > 测试又失败 > 原地打转 > 改了同一文件 > 该写交接了 > 该勾清单了** 取第一个，其余留在待发队列，下一步再看。
+   - 避让 Strata：Slate 用 prepend 的 `agent/pre-step` 监听器先 `await next()`；结果里已有其他插件的 `notice`（`source.form === 'notice'` 且 `source.kind` 不是 `dsh-slate`，P26；Strata 约定的是 `form`，§3.6.1 S2）时，本步不追加，改用 `inject()` 顺延到下一步。Strata 不用改。
+   - Mem0 不在步内追加 `notice`（Mem0 主控 2026-12-03 已确认，§3.6.1 M3）；以后要加时会用 `form: 'notice'`、`kind: 'dsh-mem0'`，并先通知 Slate 主控。
 10. **失效清理**：排队中的提醒在被领取前原因已解除的，Slate 在自己的 pre-step 监听器里把它从本步 `messages` 中移除（按探针，inbox 中的项由 pre-step 领取进 `messages`；实现时以单元与实机测试确认），记录为「已失效」。
 
 #### 2.11.3 提醒强度
@@ -607,20 +615,25 @@ ${DSH_HOME}/storages/dsh-slate/
 | 档 | 提醒种类 | 投递方式 | 原地打转阈值 | 同一原因最多 | 唤醒空闲会话 |
 |---|---|---|---|---|---|
 | 关闭 | 无 | 不判定、不提醒、不写提醒记录；项目板照常显示会话状态与验证记录 | — | — | 否 |
-| **克制（默认）** | 验证过期、验证缺口、原地打转、冲突预警 | 只用排队的 `ctx.agents.get(id).inject()`：运行中的会话随下一步送到，空闲会话随下一轮送到。**从不唤醒空闲会话** | 3 次 | 2 次 | 否 |
-| 标准 | 克制的全部 + 回归哨兵、接力提醒 | 克制的全部 + 运行中会话的即时提醒：由下一步的 `agent/pre-step` 直接追加（工具结果引出的提醒也在下一步这样送，不用 `additionalContexts`；**已确认（用户 2026-11-30）**） | 3 次 | 2 次 | 否 |
-| 积极 | 标准的全部 + 清单对账 | 标准的全部 + 轮末闸门（`agent/turn-stopping`，**只用于「报告完成前缺少验证」**，会让本轮至少多跑一步）+ 唤醒空闲会话（`followup`，有预算，§2.11.4） | 2 次 | 3 次 | 是（有预算） |
+| 克制 | 改了没测、测过又改、原地打转、改了同一文件、测试又失败 | 收尾前拦截（gap / stale）+ 排队的 `ctx.agents.get(id).inject()`：运行中的会话随下一步送到，空闲会话随下一轮送到。**从不唤醒空闲会话** | 3 次 | 2 次 | 否 |
+| **标准（默认，用户 2026-12-03）** | 克制的全部 + 该勾清单了、该写交接了（需 `strataBudget` v2） | 克制的全部（收尾前拦截加上 recon）+ 运行中会话的即时提醒：由下一步的 `agent/pre-step` 直接追加（工具结果引出的提醒也在下一步这样送，不用 `additionalContexts`；**已确认（用户 2026-11-30）**）。从不唤醒 | 3 次 | 2 次 | 否 |
+| 积极 | 标准的全部 | 标准的全部 + 叫醒已停下的会话（`followup`，按会话的间隔与次数、全局每小时 6 次，§2.11.4） | 2 次 | 3 次 | 是（有间隔与上限） |
 
-- **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题最多提醒」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
-- **接力提醒**在没有 `strataBudget` v2 时：逐项开关隐藏，标准、积极档的说明里也不列它。
+- **自定义**：在当前档的基础上逐项开关 7 种提醒，并可改「原地打转：同一处失败几次算」（2 / 3 / 4 次）和「同一问题提醒几次后，转给你」（1 / 2 / 3 次）。投递方式跟随所选的档。与所选档的预设完全一致时自动回到该档，不显示「自定义」。
+- **该写交接了**在没有 `strataBudget` v2 时：逐项开关隐藏；标准档说明写「（需要装 Strata）」。
+- 用户已保存的档不动；没保存过的（`remindLevel` 未设置）从 2026-12-03 起按标准档。
 - **总开关**：设置项 `remindEnabled`（默认开）。关掉等同「关闭」档，但保留用户选的档与自定义，重新打开即恢复。
 - **环境变量**：`DSH_SLATE_REMINDERS=off|restrained|standard|active`覆盖设置里的档，`off` 强制关闭；被覆盖时设置页强度条下方显示一行灰字「已被环境变量 DSH_SLATE_REMINDERS 覆盖」，控件只读。供测试与紧急关闭使用。
 
 #### 2.11.4 投递
 
-**出问题的会话正在运行**（判定点在它自己的事件或钩子里）：按所在档投递给它自己。克制档 `inject()`；标准档起即时追加；积极档另有轮末闸门。
+**出问题的会话正在运行**（判定点在它自己的事件或钩子里）：按所在档投递给它自己。克制档 `inject()`；标准档起即时追加。
 
-**出问题的会话没有在运行**（它这一轮已结束，或问题是从别的会话发现的，例如回归哨兵、冲突的对方、`turn/end` 之后才成立的原因）：按「其他会话出问题时」的设置处理（§2.11.5）。
+**收尾前拦截**（`agent/turn-stopping`，除关闭外三档，用户 2026-12-03）：模型要结束本轮时，判 gap、stale 和档里开着的 recon；成立就 `inject()` 一条（一步只一条，gap > stale > recon），本轮多跑一步。每个原因（会话 + 种类 + 键）**每轮最多拦一次**：模型被拦后仍坚持结束，就放它结束，这个原因记「未回应」（记录保持待回应），本轮 `turn/end` 的兜底判定也跳过它，留到下一轮的判定时机再提醒或升级，绝不反复拦。`turn/end` 上原有的判定保留，作为没拦住时（例如本轮没经过 `turn-stopping`）的兜底。措辞：拦截时写「这一轮…」，兜底、下一轮才送到的写「上一轮…」（只有 gap、recon 两种模板含这个词，用 `{turn}` 占位）。
+
+**等会话收尾再投递**：会话还没收尾（`turn/end` 刚发出）时，投递要等它自己的 `agent/status` `idle`（§2.4.1）。排队连续跑的几轮之间不发 idle，投递会等整串跑完，这是预期行为。超时兜底 60 秒：到时会话仍在运行就改成 `inject()`（随下一步送到），并在提醒记录写 `wait: idle-timeout`（叫醒时写 `wake: idle-timeout`），不悄悄退回排队。
+
+**出问题的会话没有在运行**（它这一轮已结束，或问题是从别的会话发现的，例如测试又失败、冲突的对方、`turn/end` 之后才成立的原因）：按「其他会话出问题时」的设置处理（§2.11.5）。
 
 **持久待发队列**（`v3/state/remind/pending.json`）：
 
@@ -629,7 +642,8 @@ ${DSH_HOME}/storages/dsh-slate/
 - 宿主关停会丢掉 inbox 里的 inject（P23）。会话在本进程恢复时（`agent/created`），对原因仍成立的条目重新 `inject()`。恢复补发路径未经实测前，冷会话只标在项目板（P23 降级）。
 - 原因解除、会话归档或删除时条目作废。队列 ≤ 256 KiB，超出先丢最旧的已作废条目。
 
-**唤醒预算（只在积极档）**：照宿主 `dsh-tool-jobs` 的 `wakeBudget` 做法，超出预算就改用 `inject()`。每个会话每 6 小时最多唤醒 1 次，全局每小时最多 3 次。
+**叫醒（只在积极档，用户 2026-12-03）**：会话停下后发现问题，第一次立刻叫醒；之后同一会话第 k 次与第 k+1 次叫醒之间至少隔 min(第一次后隔 + (k−1) × 每次多隔, 最长) 分钟：第一次后隔 `remindWakeFirstMinutes`（5–720，默认 30）、每次多隔 `remindWakeStepMinutes`（0–720，默认 30；填 0 就是固定间隔）、最长 `remindWakeMaxHours` 小时（1–24，默认 6）；「最长」比「第一次后隔」还短时按「第一次后隔」算。默认即 30、60、90……分钟，最长 360 分钟。每个会话最多叫醒 `remindWakeMax` 次（1–50，默认 5）。次数与间隔按会话计，用户给这个会话发消息后（`isUserAction`，与 `userActedAt` 同一判定）清零。所有会话共用一个上限：每小时最多 6 次（写死，不进设置页）。不能叫醒时改用 `inject()`，提醒记录写原因。
+- 叫醒计数只在内存里，**不跨重启保留**：重启 Desktop / 宿主几乎总是用户在场时做的，等同于「用户来过」，按规则本就清零；全局每小时 6 次的上限在重启后照样兜住花费；不必为两个宿主共用 DSH_HOME 时的计数合并再加一份落盘与锁。
 
 #### 2.11.5 其他会话出问题时（设置项三选一）
 
@@ -649,6 +663,9 @@ ${DSH_HOME}/storages/dsh-slate/
 - 每条记录 `{ at, sessionId, projectId, kind, causeKey, summary（≤ 80 字，脱敏）, attempt, delivery, response }`。
   - `delivery`：`queued` 排队中 / `delivered` 已送达 / `board` 只标在项目板 / `sent` 已发给「X」/ `spawned` 已开新会话「X」/ `expired` 已失效。
   - `response`：`pending` / `ok`（附结果文字，如「已重跑，通过 ✓」「已补跑，通过 ✓」「已修复，通过 ✓」「已停手」「已写交接 ✓」「已勾选 ✓」）/ `none` 未回应 / `escalated` 已升级给你。
+  - `route`（用户 2026-12-03，只加字段不加界面）：投递路线。`gate` 收尾前拦截 / `immediate` 运行中下一步追加 / `queue` 排队 `inject()`（随下一步或下一轮）/ `wake` 已叫醒 / `board` 只标在项目板。
+  - `wake`（只在积极档尝试叫醒时写）：`woken` 已叫醒 / `budget-skipped` 这个会话的间隔未到或次数已满 / `global-cap` 全局每小时 6 次已满 / `idle-timeout` 等不到 idle、超时兜底 / `host-error` 宿主调用失败。没叫醒时 `route` 为 `queue`。
+  - `wait`：非叫醒的投递等 idle 超时时写 `idle-timeout`。
 - 每个项目最多 200 条、7 天，超出裁剪。快照只带每个会话最新一条（会话行下挂）和每个项目最近 50 条（提醒记录一节）。
 - `summary` 只写事实，例如「改了 store.js，还在引用改动前的 12/12 PASS」。
 
@@ -658,14 +675,15 @@ ${DSH_HOME}/storages/dsh-slate/
 
 | 种类 | 中文 | English |
 |---|---|---|
-| 验证过期 | 验证过期：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。 | Stale check: `{cmd}` passed at {time}, then you changed {files}. That result may no longer hold; if the change affects behaviour, rerun it before reporting. |
-| 验证缺口 | 验证缺口：这一轮改了 {files}，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。 | Missing check: this turn changed {files} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed. |
+| 测过又改 | 测过又改：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。 | Changed after testing: `{cmd}` passed at {time}, then you changed {files}. That result may no longer hold; if the change affects behaviour, rerun it before reporting. |
+| 改了没测 | 改了没测：{turn}改了 {files}，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。 | Changed, not tested: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed. |
 | 原地打转 | 原地打转：`{runner}` 已经失败 {n} 次，参数换过也没过。请先停下来看失败原因，换个思路，不要再小改参数重试。 | Going in circles: `{runner}` has failed {n} times with different arguments. Stop and read the failure, then try a different approach instead of tweaking arguments. |
-| 冲突预警 | 冲突预警：会话「{other}」在 {time} 也改了 {file}。继续改之前请先看清对方的改动，避免互相覆盖。 | Possible conflict: session "{other}" also changed {file} at {time}. Check its change before you continue, so neither overwrites the other. |
-| 回归哨兵 | 回归哨兵：`{runner}` 在会话「{other}」{time} 通过，这里失败了。可能是本会话的改动造成了回归，请先确认。 | Possible regression: `{runner}` passed in session "{other}" at {time} but fails here. Check whether a change in this session caused it. |
-| 接力提醒 | 接力提醒：上下文快到 Strata 的折叠线了。请把目前的进展、没做完的事和下一步写成一段交接（项目已有交接文档就写在那里），方便之后接上。 | Hand-off: context is close to Strata's fold line. Write a short hand-off with progress, open items and next steps (in the project's hand-off doc if it has one). |
-| 清单对账 | 清单对账：这一轮验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。 | Checklist: checks passed this turn. If you finished an item in {file}, mark it `- [x]`. Slate is read-only and will not edit it for you. |
+| 改了同一文件 | 改了同一文件：会话「{other}」在 {time} 也改了 {file}。继续改之前请先看清对方的改动，避免互相覆盖。 | Same file as another session: session "{other}" also changed {file} at {time}. Check its change before you continue, so neither overwrites the other. |
+| 测试又失败 | 测试又失败：`{runner}` 在会话「{other}」{time} 通过，这里失败了。可能是本会话的改动造成了回归，请先确认。 | Tests failing again: `{runner}` passed in session "{other}" at {time} but fails here. Check whether a change in this session caused it. |
+| 该写交接了 | 该写交接了：上下文快到 Strata 的折叠线了。请把目前的进展、没做完的事和下一步写成一段交接（项目已有交接文档就写在那里），方便之后接上。 | Time to write a hand-off: context is close to Strata's fold line. Write a short hand-off with progress, open items and next steps (in the project's hand-off doc if it has one). |
+| 该勾清单了 | 该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。 | Time to tick the checklist: checks passed {turn}. If you finished an item in {file}, mark it `- [x]`. Slate is read-only and will not edit it for you. |
 
+- `{turn}`：收尾前拦截时为「这一轮」/ `this turn`；兜底、下一轮才送到时为「上一轮」/ `last turn`（用户 2026-12-03）。
 - 提醒的语言跟随该会话最近一条用户消息：含汉字用中文，否则用英文。
 - 文案经 §5.6 脱敏；不出现绝对路径。
 
@@ -695,13 +713,18 @@ ${DSH_HOME}/storages/dsh-slate/
 - 窗口前后各一行灰字，可点开全部：前面全是已勾时「前 N 项已完成」，否则「前面还有 N 项」；后面「还有 M 项未完成」（后面夹有已勾时「后面还有 M 项」）。
 - 全部勾完时显示「全部 N 项已完成」和最后 2 条已勾。
 - 进度行：`已勾/总数`（如 `12/30`）+ 2px 细进度条（门禁 X7 的唯一例外，§4.12；宽度 = 已勾数 / 复选框总数，只用清单计数，不掺入会话状态、todo 或任何其他来源，也不显示百分比文字）+ 文件名（等宽 11px，悬停显示项目相对路径，不显示绝对路径）+「展开全部」/「收起」。展开后列表限高 300px，内部滚动。
-- 未勾条目悬停（或键盘聚焦）时右端出现「派发新会话」（§2.12.4）。
+- 条目悬停（或键盘聚焦）时右端出现按钮（§2.12.4）：「在此会话中修改」（侧栏挂在本项目某个会话上时，已勾、未勾都有），未勾且未派发的再加「派发新会话」，前者排在左边。
 
 #### 2.12.4 从清单派发
 
 - 点「派发新会话」：条目下方展开行内输入框，预填「完成 {file} 第 {n} 项「{text}」。做完跑相关验证，再勾选这一项。」，用户可改；「派发」/「取消」。
 - 派发走 `dispatchSession`（新会话，同一工作区），标题 `session/rename` 为条目文字（≤ 40 字）。条目右侧显示「已派发」标签（按条目文字哈希 + 序号识别，存在 `lineage.json`），派发出的会话完成后标签消失。
 - 不自动派发下一项（§1.8）。
+- **在此会话中修改** / Edit in this session（**已确认（用户 2026-12-02）**）：条目写错时，在当前会话里补充说明比开新会话省事。
+  - 点了**不发送**，只把 `关于 {file} 里这一项：「{text}」——`（en：`About this item in {file}: "{text}" — `）插进当前会话输入框的光标处，原有草稿保留，用户补完后自己发。`{file}` 是清单的实际来源文件（手动指定的文件 / MAINTENANCE.md / PROGRESS.md / SPEC.md，项目相对路径），`{text}` 是条目原文。界面语言决定用哪种。
+  - 只在侧栏当前挂在**本项目的某个会话**上时显示：没有当前会话、当前会话属于别的项目、「全部」视图（不显示清单）都不显示。宿主没提供输入框接口时也不显示。
+  - 接口：侧栏挂在 `sidebar.right.pane.tab`（宿主标为 `scope: session`），宿主随槽传入挂载会话的 `inputActions`（`dsh-client-ui-conversation` 经 `uiSession.provide({ props: ['inputActions'] })` 提供）。只用 `captureInsertion()` + `insertText(text, span)`，与宿主语音输入插件同一用法；`insertText` 返回 false（草稿正在提交或刚被改动）时条目下方显示一行「输入框正在提交或刚被改动，稍后再试」。Slate 从不调用 `submit`、`setDraft`、`insertQuote`。
+  - 仍然只读：Slate 不写清单文件，也不替模型改（D12、§2.10 第 8 条不变）。
 
 #### 2.12.5 三种提示
 
@@ -721,17 +744,21 @@ ${DSH_HOME}/storages/dsh-slate/
 
 ### 2.13 回来摘要（新方向）
 
-- **离开**：本 Client 的所有窗口都不可见（`presence` 已有的 `visible = false`）持续 ≥ 30 分钟。**回来**：任一窗口重新可见。离开时刻与当时各项目的清单已勾数记在 Client 的 `localStorage('dsh-slate:away')`，不上传。
+- **离开**：本 Client 的所有窗口都不可见（`presence` 已有的 `visible = false`）持续 ≥ 30 分钟。**回来**：任一窗口重新可见。离开时刻（`since`）、回来时刻（`until`）与离开时各项目的清单已勾数记在 Client 的 `localStorage('dsh-slate:away')`，不上传；回来后的清单已勾数也记在这里，作为「回来时」的数：按项目逐个记，只记快照里清单已加载出来的项目（`status === 'ok'` 记数；落在「找不到文件 / 没有复选框 / 没有该小节」提示上的记为没有数）；宿主刚启动时清单还没加载（`checklist` 为 `null`）的项目继续等后面的快照，直到离开时记过的项目都有了结果，或横幅被收起。某个项目回来时的数还没有时，不算它的清单变化，也不拿当前数代替；如果离开期间没有别的可报，横幅等这个数有了再决定显不显示（**已确认（用户 2026-12-01）**）。
+- **三条规则**（**已确认（用户 2026-12-01）**）：
+  1. **没事就不显示**：离开期间没有发生任何事（完成、未通过、报错、提醒、清单变化都没有）时，回来不出横幅。退出再打开 Desktop 基本都属于这种。
+  2. **只算离开期间**：横幅里每个数字只算 `since` 到 `until` 之间发生的事：完成看 `doneAt`，未通过和报错看 `stateAt`，提醒看记录的 `at`，清单比较离开时和回来时的已勾数。回来之后发生的不算，横幅内容固定不变。
+  3. **一开始操作就自动收起**：回来之后，用户在任意会话里发消息（含开新任务）、批准或拒绝审批、回答问题，横幅就自动消失，和点 `✕` 一样。信号是快照里的 `userActedAt`（§5.3）：Host 在本进程的活跃会话里看到下列事件时记下当时的时间——`user/message` 且 `source.kind === 'user'`（机器维护会话 §2.5.3 和子会话除外）；`approval/decided` 且 `outcome` 为 `allowed…` 或 `rejected`；关闭一个未结束的 `ask_user_question` 调用的 `tool/result`。模型自己继续跑（`turn/start`、`tool/call`、`assistant/message` 等）、提醒的 followup 唤醒和排队（`source.kind === 'dsh-slate'`）、Strata 的 notice、`runtime-context` 快照、`cancelled` / `unavailable` 的审批结束都不算。`userActedAt` 晚于 `until` 时 Client 收起横幅。
 - **内容**（只显示非零的部分，按此顺序）：
   1. 标题行：`你离开了 {时长}`（`N 分钟` / `N 小时` / `N 天`）；
   2. 汇总行：`完成 {n}（{k} 个已验证）` · `✕ {m} 未通过` / `! {e} 报错`（只有这两项用红色）· `{w} 等你处理` · `清单 {a} → {b}` · `提醒 {r} 条（{u} 未回应）`。
   - 「已验证」= 会话完成时最后一条证据为 `passed`，且之后没有代码改动。
-  - **已确认（用户 2026-11-30）**：「等你处理」算的是**当前**所有需要你的会话（`approval` / `question` / `interrupted` / 提醒未回应），不限离开期间才进入这些状态的。
-  - **已确认（用户 2026-11-30）**：离开期间完成、之后又被升级（提醒未回应）的会话，只算进「完成」，不再算进「等你处理」。
+  - 「等你处理」算的是**当前**所有需要你的会话（`approval` / `question` / `interrupted` / 提醒未回应），算法不变；但它**不单独触发横幅**：只有第 1 条成立、横幅确实要出来时才顺带显示。需要处理的会话照旧在项目板上标出来（**已确认（用户 2026-12-01）**）。
+  - 离开期间完成、之后又被升级（提醒未回应）的会话，只算进「完成」，不再算进「等你处理」（用户 2026-11-30 确认，仍然有效）。
   - `当前项目` 视图只算本项目；`全部` 视图算全部项目，不显示清单。
-- 全部由 Client 从快照计算（`doneAt`、`stateAt`、提醒记录的 `at`、清单计数），不新增 RPC。
-- 右上角 `✕`（`aria-label`「知道了」）关闭，直到下次离开再回来。这是收起横幅，不是对会话「标为已看」，不受 X9 限制。
-- 横幅显示期间，提醒记录分成「你离开后（{时长}）」和「更早」两段；关掉横幅或设置 `awaySummary = false` 时不分段。
+- 全部由 Client 从快照计算（`doneAt`、`stateAt`、提醒记录的 `at`、清单计数、`userActedAt`），不新增 RPC。
+- 右上角 `✕`（`aria-label`「知道了」）关闭，直到下次离开再回来；第 3 条的自动收起效果相同。这是收起横幅，不是对会话「标为已看」，不受 X9 限制。
+- 横幅显示期间，提醒记录按同一区间分段：`since` 到 `until` 之间的在「你离开后（{时长}）」下，`since` 之前的在「更早」下，回来之后的新记录排在最上面、不加分段标题（**已确认（用户 2026-12-01）**）；横幅不显示（收起、没事、或 `awaySummary = false`）时不分段。
 - 设置项 `awaySummary`（默认开）关闭后不显示横幅。
 
 ---
@@ -742,7 +769,7 @@ ${DSH_HOME}/storages/dsh-slate/
 
 1. 全部依赖都是可选的：服务每次使用时用 `ctx.get?.(name)` 取（对方可能后加载），事件用 `ctx.on(name, …)`。不放进 `inject`。
 2. 只读、同步、不做 I/O、不抛错。凡是放在渲染或对账路径上的调用，都按这个标准要求对方；Slate 自己调用时仍包一层 `try/catch`。
-3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片里没有 Strata 时的一行灰字，它说明装上 DSH-Strata 的好处。Mem0 没有 `mem0Context` v1 时（含已装 Mem0 0.5.0）设置页不显示任何 Mem0 提示，避免让人以为 Mem0 没装好（**已确认（用户 2026-12-01）**）。
+3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片：它只显示家族状态（§4.9.2），Strata、Mem0 各一行「未安装 / 已安装 / 已联动」加一句用途，没有开关；检测到就自动联动，没装也不影响单独使用。是否安装看宿主 `loader` 服务的插件条目（包名 `dsh-strata` / `dsh-mem0`，含 `@scope/` 前缀；在 DSH 里停用的算没装，读不到 `loader` 也算没装），是否已联动看契约服务（`strataBudget` v1/v2、`mem0Context` v1）。所以 Mem0 装了但没有 `mem0Context` v1（Mem0 0.5.0）时写「已安装 · 项目背景等 Mem0 更新后自动显示」，不会被读成没装；任何情况下都不写「未检测到」（**已确认（用户 2026-12-01）**）。卡片另带一个内部细分 `detail`，只用来挑后半句，不另起状态词（三边联动规格 §1，**已确认（用户 2026-12-03）**）：已联动带契约版本 `v1` / `v2`；已安装带原因 `old`（没有契约服务或版本低于认的范围）、`new`（版本高于认的范围，要更新的是 Slate）、`off`（`mem0Context.available()` 不为真）、`error`（`ctx.get` 或 `available()` 抛错）；未安装没有 `detail`。判定写在 `plugin/src/family.js`，Strata、Mem0 整份拷贝，改动三边同步。看板仍按第 5 条：`new` 也不读。
 4. 不转述对方的业务数字（Strata 的「已省」、Mem0 的召回数等）。
 5. 版本守卫：服务对象的 `version` 不在约定范围内时，按「不存在」处理。`strataBudget` 的约定范围是 `version ∈ {1, 2}`（v2 只增不改，§3.2.1）；`mem0Context` 为 `version === 1`。
 6. 宿主自带的服务（`typertGateway`、`workspaceRegistry`、`workspaceChanges` 等）同样可能晚于插件 `apply` 就绪（§2.3），一律在使用时再取。
@@ -751,17 +778,17 @@ ${DSH_HOME}/storages/dsh-slate/
 
 | 能力 | 接口 | 用法 |
 |---|---|---|
-| 上下文水位 | `ctx.get('strataBudget')?.pressure(session)`，要求 `version` 为 1 或 2 | 只对 `ctx.sessions.get(id)` 拿得到的活跃会话调用；只在 `turn/end` 和对账时采样，缓存 `{ ratio, at }`，渲染时不调用。显示阈值固定按 `ratio`：`< 0.65` 隐藏，`≥ 0.65` 用 warning，`≥ 0.75` 用 error。**不使用 `stage`**，因为它跟随 Strata 的可调设置，可能和用户定的 65% / 75% 对不上 |
+| 上下文水位 | `ctx.get('strataBudget')?.pressure(session)`，要求 `version` 为 1 或 2 | 只对 `ctx.sessions.get(id)` 拿得到的活跃会话调用；只在 `turn/end` 和对账时采样，缓存 `{ ratio, at }`，渲染时不调用。有 v2 `lines()` 时同一次采样一并读该会话的折叠线，作为看板门槛；门槛规则与退路见 §4.6。**不使用 `stage`**：它只按比例算，不考虑窗口大小（小窗口的折叠线会被压低），也跟随 Strata 的可调设置 |
 | 阶段里程碑 | `ctx.on('strata/fold-landed', p)`，载荷 `{ sessionId, foldId, tier, topic, summary, range: { start, end, seqs }, auto? }` | 先校验 `sessionId` 和 `foldId` 是字符串、会话在索引里。只存 `topic`（≤60，脱敏）、`tier`、`at`。`summary` 不存储、不显示。`auto` 字段可能缺失 |
 | 项目身份 | vendor 的 `project-scope.js` | §2.6 |
 | 项目背景、存入记忆 | — | Phase 1 **隐藏** |
-| 避让 Strata 的提醒（新方向） | prepend 的 `agent/pre-step`，识别 `source.kind === 'strata' && form === 'notice'` | 本步已有 Strata 提醒时 Slate 顺延到下一步（§2.11.2 第 9 条）。**Strata 不用改** |
+| 避让 Strata 的提醒（新方向） | prepend 的 `agent/pre-step`，识别 `source.form === 'notice'` 且 `source.kind` 不是 `dsh-slate` 的消息 | 本步已有 Strata 提醒时 Slate 顺延到下一步（§2.11.2 第 9 条）。**Strata 不用改** |
 | 提醒计数（新方向） | `strataBudget.countTokens(text)` | 校验单条提醒 ≤ 120 token；没有 Strata 时按 `ceil(字符数 / 3)` |
-| 接力提醒的交接线（新方向） | `strataBudget` v2 `lines(session)`（提案，§3.2.1） | 没有 v2 时接力提醒整项隐藏、不可开启。**不用** `ctx.get('compaction').strataLayer` 等内部接口 |
+| 该写交接了的交接线（新方向） | `strataBudget` v2 `lines(session)`（已定，Strata 未发版，§3.2.1） | 没有 v2 时该写交接了整项隐藏、不可开启。**不用** `ctx.get('compaction').strataLayer` 等内部接口 |
 
-#### 3.2.1 提案：`strataBudget` v2 每会话折叠线（**待与 Strata 主控确认**）
+#### 3.2.1 `strataBudget` v2 每会话折叠线（**已定（Strata 主控 2026-12-03，S1）**，Strata 未发版）
 
-v1 的 `pressure()` 只给 `tight`（≥ `l1StopRatio` 0.65）和 `critical`（≥ `forcePct` 0.75）。Strata 的自动折叠线（默认 0.5 / 0.6，小窗口还会按 DSH 摘要线压低）更早，v1 读不到，所以接力提醒不能只靠 v1。提案只增不改：
+v1 的 `pressure()` 只给 `tight`（≥ `l1StopRatio` 0.65）和 `critical`（≥ `forcePct` 0.75）。Strata 的自动折叠线（默认 0.5 / 0.6，小窗口还会按 DSH 摘要线压低）更早，v1 读不到，所以该写交接了不能只靠 v1。v2 只增不改：
 
 ```js
 // DSH-Strata：在现有 strataBudget 上加字段，version 改为 2；v1 的 pressure / allowance / countTokens 不变
@@ -777,9 +804,11 @@ v1 的 `pressure()` 只给 `tight`（≥ `l1StopRatio` 0.65）和 `critical`（�
 }
 ```
 
-- 字段名沿用 Strata 内部 `foldLines(agent)` 的返回值；接口形态（名字、是否接受 `session` 还是 `sessionId`、`nudgeStage` 的取值）以 Strata 主控答复为准。
-- 版本守卫改为：`version` 为 1 或 2 时用 `pressure`；`version === 2` 且有 `lines` 时才启用接力提醒。v1 消费方（Mem0）不受影响。
-- 待 Strata 一并确认：交接线取哪一条（`autoFoldForcePct` 还是 `forcePct`）、提前多少个百分点触发。
+- **字段名照提案**（Strata 主控 2026-12-03 确认）：沿用 Strata 内部 `foldLines(agent)` 的返回值，即上面的 `autoFoldPct`、`autoFoldForcePct`、`forcePct`、`nudgeStage`、`clamped`。
+- **交接线 = `max(0, autoFoldPct − 0.05)`**，由 Strata 主控 2026-12-03 定下（代码常量 `plugin/src/interop.js` `RELAY_LEAD = 0.05`）。理由：`autoFoldPct` 是该会话最早可能被折叠的线；提前 0.05 是为了应对一回合内的用量上涨，与 Strata 内部 `MIN_STAGE_GAP` 一致。`autoFoldPct` 已按窗口压低，与 `pressure(session).ratio` 同一分母。
+- 版本守卫：`version` 为 1 或 2 时用 `pressure`；`version === 2` 且有 `lines` 时才启用该写交接了。v1 消费方（Mem0）不受影响。`lines()` 返回 `null`、抛错或形状不对时，该会话本次不判定（§3.4）。
+- 看板的上下文用量门槛同样取自 `lines()`（§4.6）。
+- Strata v2 尚未发版：Strata 不为它单独出 0.5.3，和别的改动一起发。在那之前 Slate 用模拟的 v2 测试（AC-35、T13），实际环境里该写交接了保持隐藏。
 
 ### 3.3 Phase 2（给 Mem0 补最小只读服务，另开 Mem0 仓库 PR）
 
@@ -810,7 +839,7 @@ ctx.provide('mem0Context', {
 约束（Mem0 实现方负责）：
 
 - 全部方法同步返回，不抛错。
-- 不做 I/O：`projectBackground` 从内存里已加载的维护状态读取。若 `maintenance-state` 目前是读盘实现，Mem0 需要在启动和每次写入时同步刷新一份内存镜像。
+- 不做 I/O：`projectBackground` 从内存里已加载的维护状态读取。**已定（Mem0 主控 2026-12-03，M2）**：走 Mem0 的内存缓存 `peek()`，等 Mem0 实现。
 - 不返回路径、remote URL 或任何凭据。
 - 只在 `available() === true` 时返回非空项目和摘要。
 
@@ -824,13 +853,14 @@ ctx.emit('slate/milestone-accepted', {
   title: '≤80 字',                     // 会话标题
   summary: '≤400 字',                  // 进展一句 + 证据摘要，经 Slate 脱敏，不含路径
   evidence: [{ kind: 'shell', command: '≤120（已脱敏）', exitCode: 0, counts: { passed: 55, total: 55 } }], // ≤3 条
-  at: 'ISO',
+  at: 'ISO',                           // 这次完成的时间（会话的 doneAt），不是点击「存入记忆」的时间
 })
 ```
 
+- `at` 取这次完成的时间 `doneAt`，不用点击时间：Mem0 按 `(sessionId, at)` 去重，同一次完成点多少次都只写一条；会话之后又完成一次，`doneAt` 变了才算新的里程碑（与 RPC `saveMilestone` 对 `(sessionId, doneAt)` 幂等一致，§5.2）。
 - Mem0 写入项目分区，metadata 为 `{ source: 'dsh', via: 'dsh-slate', session: sessionId }`，与 interop §4 的 `source: "dsh"` 口径一致，巡检可以清理这类记忆。
-- Mem0 是否经过 LLM 抽取由 Mem0 决定；建议原样写入，不做抽取。
-- Mem0 配置键建议为 `captureSlateMilestones`。只有用户在 Slate 里点击才会触发，所以建议默认开启；最终由 Mem0 主控确认。
+- **已定（Mem0 主控 2026-12-03，M2）**：写入不抽取（`infer: false`），按 `(sessionId, at)` 去重。等 Mem0 实现。
+- Mem0 配置键 `captureSlateMilestones`，**默认开启**（用户已定）：只有用户在 Slate 里点击才会触发。
 - Slate 只在 `mem0Context.accepts().milestone === true` 时显示「存入记忆」，避免发出没人接收的事件。
 - 发出事件后，界面显示「已存入」2.5 秒。这只表示事件已发出；写入是否成功由 Mem0 的 Dock 和球体反馈。
 
@@ -850,7 +880,7 @@ ctx.emit('slate/milestone-accepted', {
 
 新方向的提醒相关降级：
 
-| 环境 | 接力提醒 | 避让 Strata 提醒 | 提醒 token 计数 |
+| 环境 | 该写交接了 | 避让 Strata 提醒 | 提醒 token 计数 |
 |---|---|---|---|
 | 只装 Slate | 隐藏、不可开启 | 不需要 | `ceil(字符数 / 3)` |
 | Strata 只有 `strataBudget` v1 | 隐藏、不可开启 | 照常（不依赖服务） | `countTokens` |
@@ -872,31 +902,31 @@ ctx.emit('slate/milestone-accepted', {
 - 不含会话文本、命令或路径。
 - Slate 不消费别人的诊断块。
 
-### 3.6 分工与待对方确认
+### 3.6 分工与对方答复
 
 | 事项 | Slate | Strata | Mem0 |
 |---|---|---|---|
 | Phase 1 消费 `strataBudget` 与 `fold-landed` | 实现 | 不改 | — |
 | vendor `project-scope.js` | 拷贝，写入来源提交号与 sha256 | — | 文件有变更时通知 Slate 主控 |
 | `mem0Context` v1 | 消费 | — | 实现（Mem0 仓库独立 PR） |
-| `slate/milestone-accepted` | 发出 | — | 监听并写入（配置键 `captureSlateMilestones`） |
+| `slate/milestone-accepted` | 发出（`at` 用 `doneAt`，§3.3.2） | — | 监听并写入（配置键 `captureSlateMilestones`） |
 | 联合测试 T1–T10 | 牵头 | 提供测试 profile 配置 | 提供 mock 后端与测试 user id |
-| `strataBudget` v2 `lines(session)`（新方向） | 消费；没有时隐藏接力提醒 | 实现（Strata 仓库独立 PR，只增不改 v1） | — |
-| 待 Strata 确认 | — | S1 v2 `lines()` 与交接线；S2 `strata/notice` 标记稳定；S3 Slate 的 notice 在 Strata 里怎么算 | — |
-| 待 Mem0 确认 | — | — | M1 自动记忆不收录 notice；M2 原有三项（内存镜像、`captureSlateMilestones` 默认值、是否抽取）；M3 是否在步内追加 notice |
+| `strataBudget` v2 `lines(session)`（新方向） | 消费；没有时隐藏该写交接了；Strata 发版前用模拟件测 | 实现（Strata 仓库独立 PR，只增不改 v1） | — |
+| Strata 答复（2026-12-03） | — | S1 **已定，等 Strata 实现**（不单独出 0.5.3，和别的改动一起发）；S2 **已确认**（约定的是 `form: "notice"`）；S3 **已确认**（Slate 不用加前缀） | — |
+| Mem0 答复（2026-12-03） | — | — | M1 **已确认**（只收 `source.kind === 'user'`，Mem0 补回归测试）；M2 **方案已定，等 Mem0 实现**；M3 **已确认**（不在步内追加消息） |
 
 #### 3.6.1 需要对方配合的事项与退路
 
-编号与 Slate 主控的汇总清单一致（S1–S3 给 Strata，M1–M3 给 Mem0）。「确定需要」= Slate 设计已依赖；「待确认」= 只需对方回答，可能不用改。
+编号与 Slate 主控的汇总清单一致（S1–S3 给 Strata，M1–M3 给 Mem0）。答复汇总在 `.scratch/cross-plugin-asks.md`「★ 答复落地」一节，原文在 `.scratch/replies-from-strata-and-mem0-20261203.md`（都不进仓库）。「已定」= 方案已定、等对方实现；「已确认」= 对方确认现状即可，不用改。退路一列保留：对方实现落地前，或日后约定被破坏时，Slate 照此降级。
 
-| 编号 | 对方 | 事项 | 性质 | 没配合时 Slate 怎么退 |
+| 编号 | 对方 | 事项 | 状态（2026-12-03） | 没配合时 Slate 怎么退 |
 |---|---|---|---|---|
-| S1 | Strata | `strataBudget` 只新增每会话折叠线读取 `lines(session)`，版本升为 2，v1 的 `pressure` / `allowance` / `countTokens` 不变（提案见 §3.2.1）。一并请 Strata 定：接力提醒以哪条线为准（`autoFoldPct` 还是 `autoFoldForcePct`，或 `forcePct`）、提前多少发 | 确定需要 | 没有 `lines` 时**接力提醒整项隐藏、不可开启**（设置页、档说明、自定义里都不出现），其他 6 种提醒不受影响；不读 Strata 内部接口（X20） |
-| S2 | Strata | 确认 `source.kind === 'strata' && form === 'notice'` 这个标记的名字与出现位置保持稳定，要改时先告诉 Slate 主控。Strata 不用改代码 | 待确认 | 标记变了、认不出时，改用兜底：扫描本步已写出的 `user/message` 事件里非 `dsh-slate` 的 `notice`（P26）；T12 / X21 负责发现回归 |
-| S3 | Strata | 确认 Strata 把 Slate 的 notice（`source.kind: 'dsh-slate'`、`form: 'notice'`）和自己的提醒一样对待：不算用户输入，折叠和摘录时照同样方式处理（`DSH-Strata/lib/layout.js:62`）。如需 Slate 加前缀或字段才能识别，请给出格式 | 待确认 | Slate 的提醒本身已自报身份（第一行固定声明）、≤ 120 token、只写事实，即使被当成用户输入折进摘要，误导与开销都有限；Strata 给出识别格式后 Slate 照加（`source` 可扩展字段，不改正文） |
-| M1 | Mem0 | 自动记忆不要把 notice 消息（Strata 的和 Slate 的）当成用户的话抽成记忆。`DSH-Mem0/lib/capture-filter.js` 写着「用户自己的话总是送去抽取」，需确认；如果会抽，需要 Mem0 跳过 `form === 'notice'` 的消息 | 待确认，可能需要改 | Slate 提醒正文**只写事实、不写偏好**（不出现「用户希望 / 总是 / 以后都」一类可被抽成偏好的句式），第一行声明不是用户发的，降低被误抽的危害；M8 的文案测试（`remind-text.test`）检查这条 |
-| M2 | Mem0 | 原有三项：① `projectBackground` 的内存镜像方案；② `captureSlateMilestones` 默认值；③ 写入时是否做抽取 | 待确认（之前就挂着） | Phase 2 不开：项目背景与「存入记忆」按 §3.4 整块隐藏，Phase 1 照常 |
-| M3 | Mem0 | Mem0 是否会在一步之内追加 notice（例如召回结果、失败提醒）；会的话请给出标记（`source.kind` / `form`），Slate 一起避让 | 待确认 | 目前只避让 Strata 的 `notice`；若 Mem0 也在步内追加，某一步可能出现 Mem0 + Slate 两条，直到拿到标记后加入避让名单；S2 的兜底扫描对任何非 `dsh-slate` 的 `notice` 都生效，可先顶上 |
+| S1 | Strata | `strataBudget` 只新增每会话折叠线读取 `lines(session)`，版本升为 2，v1 的 `pressure` / `allowance` / `countTokens` 不变（§3.2.1）。字段名照提案；交接线 `max(0, autoFoldPct − 0.05)` | **已定，等 Strata 实现**。Strata 主控定下交接线；不单独出 0.5.3，和别的改动一起发。发版前 Slate 用模拟的 v2 测（AC-35、T13） | 没有 `lines` 时**该写交接了整项隐藏、不可开启**（设置页、档说明、自定义里都不出现），其他 6 种提醒不受影响；看板门槛退回固定 0.65 / 0.75（§4.6）；不读 Strata 内部接口（X20） |
+| S2 | Strata | `strata` notice 标记的名字与出现位置保持稳定 | **已确认**。Strata 约定的是 `form: "notice"`；`source.kind` 不在约定里，要改时先通知 Slate 主控。Strata 不用改代码 | 标记变了、认不出时，改用兜底：扫描本步已写出的 `user/message` 事件里非 `dsh-slate` 的 `notice`（P26）；T12 / X21 负责发现回归 |
+| S3 | Strata | Strata 把 Slate 的 notice（`source.kind: 'dsh-slate'`、`form: 'notice'`）和自己的提醒一样对待：不算用户输入，折叠和摘录时照同样方式处理 | **已确认**。Strata `lib/layout.js` 只认 `form === "notice"`，不看 `source.kind`；Slate 不用加前缀或字段 | Slate 的提醒本身已自报身份（第一行固定声明）、≤ 120 token、只写事实，即使被当成用户输入折进摘要，误导与开销都有限 |
+| M1 | Mem0 | 自动记忆不把 notice 消息（Strata 的和 Slate 的）当成用户的话抽成记忆 | **已确认**。Mem0 只收 `source.kind === 'user'` 的消息，notice 不会被抽成记忆；Mem0 会在 `mem0Context` 的 PR 里补回归测试 | Slate 提醒正文仍**只写事实、不写偏好**（不出现「用户希望 / 总是 / 以后都」一类可被抽成偏好的句式），第一行声明不是用户发的；M8 的文案测试（`remind-text.test`）检查这条 |
+| M2 | Mem0 | 原有三项：① `projectBackground` 怎么做到不做 I/O；② `captureSlateMilestones` 默认值；③ 写入时是否做抽取 | **方案已定，等 Mem0 实现**。① 走内存缓存 `peek()`；② 默认开（用户已定）；③ 写入不抽取（`infer: false`），按 `(sessionId, at)` 去重，所以 Slate 发事件时 `at` 用这次完成的时间 `doneAt`，不用点击时间（§3.3.2） | Phase 2 不开：项目背景与「存入记忆」按 §3.4 整块隐藏，Phase 1 照常 |
+| M3 | Mem0 | Mem0 是否会在一步之内追加 notice | **已确认**。Mem0 不在步内追加消息；以后要加会用 `form: 'notice'`、`kind: 'dsh-mem0'`，并先通知 Slate 主控 | 目前只避让 Strata 的 `notice`；S2 的兜底扫描对任何非 `dsh-slate` 的 `notice` 都生效，Mem0 日后加了也能先顶上 |
 
 ---
 
@@ -906,9 +936,9 @@ ctx.emit('slate/milestone-accepted', {
 
 - 颜色只用宿主 token：`--dsw-alias-label-{primary,secondary,tertiary,dimmed}`、`--dsw-alias-border-l{1,2,3}`、`--dsw-alias-bg-layer-{1,2,3}`、`--dsw-alias-state-error-primary`、`--dsw-alias-state-warn-primary`。字体用 `--dsw-font-family`。这些是 DSH 0.2.2-rc.5 实际定义的变量名，与 DSH-Strata、DSH-Mem0 一致（早先草稿写的 `-state-error`、`-state-warning`、`-label-quaternary` 在宿主中不存在）。`verify` 校验样式里引用的每个 `--dsw-*` 都在宿主变量清单 `scripts/host-css-vars.json` 中。
 - 不使用绿色。主体不使用任何蓝色。`#7dd3fc` 和 `#38bdf8` **只能**出现在 `.slate-glyph.is-success` 选择器里。
-- 项目板：红色只用于 `error` / `failing`、回来摘要里的「未通过 / 报错」数字和 ≥75% 的水位；黄色（warning）只用于 `approval` / `question` / `interrupted` 和 ≥65% 的水位。
+- 项目板：红色只用于 `error` / `failing`、回来摘要里的「未通过 / 报错」数字和到了红线的水位；黄色（warning）只用于 `approval` / `question` / `interrupted` 和到了显示门槛的水位（门槛见 §4.6）。
 - **Dock 不用黄色**：只有前景色、冰蓝、红三色（§4.8.2）。
-- 「提醒未回应」/ 升级标记、「下一项」标签、提醒记录里的「已升级给你」一律用石墨（`label-primary` 粗体加 `↑`），不用红黄。
+- 「提醒未回应」/ 升级标记、「下一项」标签、提醒记录里的「转给你了」一律用石墨（`label-primary` 粗体加 `↑`），不用红黄。
 - 状态必须同时有文字或图形，不能只靠颜色区分。
 - 字号：会话标题 14px；第 2 行、提醒行、时间、辅助信息 12px；清单条目 13px；Dock 11px（与 Strata 相同）。
 - 首次打开时请求一次 420px 栏宽。之后不覆盖用户的拖动，也没有宽度设置项。
@@ -944,7 +974,7 @@ DSH-Slate   main · 11 个会话                                     ② 项目�
 ☑ 设置页（照 Strata）
 ☑ PR #7 集成合入 main
 ☐ AC-19 Desktop 实测                                  [下一项]
-☐ 修复登录态过期后快照 401                    （悬停）派发新会话
+☐ 修复登录态过期后快照 401      （悬停）在此会话中修改  派发新会话
 ☐ 项目板改版原型（监控台）
 还有 15 项未完成
 背景  Slate 是 DSH 插件：跨会话工…           来自 DSH-Mem0 ▸
@@ -954,13 +984,16 @@ DSH-Slate   main · 11 个会话                                     ② 项目�
 运行中 (3)                                                       ④ 运行中
 ◐ 项目板改版                               slate-board  刚刚
   todo 3/6 · 写 P2 清单为脊布局
-  Slate · 冲突预警 → 已发给「修复登录」
-Slate 提醒记录 (6)                         2 未回应 · 1 已升级 ▾  ⑤ 提醒记录
+  Slate · 改了同一文件 → 已发给「修复登录」
+Slate 提醒记录 (6)                   1 件要你看 · 0 件在等回应 ▾  ⑤ 提醒记录
 ──────────── 你离开后（2 小时） ────────────
-14:32  验证过期 → 已重跑，通过 ✓
-       提醒引擎：验证过期 · 改了 store.js，还在引用改动前的…
+测过又改  store.js
+已处理                                                    ▸ 展开
+提醒引擎 · 14:32
 ──────────────────── 更早 ────────────────────
-12:20  验证缺口 → ○ 未回应
+改了没测  delete-qdrant-collection.ps1
+↑ 提醒 3 次没回应 → 转给你了                              ▸ 展开
+Mem0 AI 排查 · 10:50 / 11:20 / 13:30
 近期完成 3   状态机迁移表补测 · project-scope 重拷 · …           ⑥ 近期完成
 ```
 
@@ -974,9 +1007,10 @@ Slate 提醒记录 (6)                         2 未回应 · 1 已升级 ▾  �
    - 点标签展开该会话的完整行（§4.3，含提醒行）到标签行下方，同一时刻只展开一个；再点收起。展开行左侧有 2px 竖条，颜色按 §2.7.1（升级标记且状态不属于需介入时用 `label-primary`）。报错原因、待审批命令、待回答的问题都要点开才看到。
    - 展开行的就地操作见 §4.2.4。没有需介入会话时整段隐藏。
 4. **运行中 (N)**：本项目 `running` 且不在需要确认里的会话，完整行（§4.3），每行下面挂一行最新的 Slate 提醒（§4.3 提醒行）。没有时整段隐藏。
-5. **Slate 提醒记录 (N)**：可折叠（默认展开，状态记在 `localStorage`），标题右侧 tertiary `{u} 未回应 · {e} 已升级`。
-   - 每条两行：`HH:mm  种类 → 回应`（回应为「未回应」时前加 `○`，「已升级给你」前加 `↑` 并加粗）/ `会话标题 · 摘要`（12px tertiary，单行省略）。最新在前，最多显示 50 条。
-   - 回来摘要显示期间分为「你离开后（{时长}）」和「更早」两段，分段线是两侧细线中间灰字（11px）。关掉回来摘要或关闭 `awaySummary` 时不分段。
+5. **Slate 提醒记录 (N)**：可折叠（默认展开，状态记在 `localStorage`），标题右侧 tertiary `{e} 件要你看 · {u} 件在等回应`（按问题计，不按条数；用户 2026-12-03）。
+   - **一个问题一行**（用户 2026-12-03）：同一会话、同一种提醒、同一对象（引擎认定「同一问题」的 `causeId`；旧记录没有时用会话 + 种类 + 摘要）的多次提醒合成一行；已处理或已转给你之后同一原因再出现，另起一行。只改显示，不改提醒逻辑和存储。
+   - 每行三行：① `种类  对象`（对象从摘要里取文件或命令，取不到就显示摘要；「该写交接了」没有对象）；② 状态，只有三种说法：`已提醒，等回应`、`已处理`（已解决或已经不再成立）、`提醒 N 次没回应 → 转给你了`（前加 `↑` 并加粗）；③ `会话标题 · 每次提醒的时间`（`时:分`，不是今天的在日期变化处加 `MM-DD`）。右侧「▸ 展开」列出每次提醒：第几次、时间、摘要和当时的回应或送达情况。最新的问题在前，最多取最近 50 条记录。
+   - 回来摘要显示期间分为「你离开后（{时长}）」和「更早」两段（区间同 §2.13，回来之后的新记录在最上面、不加标题），分段线是两侧细线中间灰字（11px）。回来摘要不显示时不分段。
    - 强度为「关闭」时只显示一行灰字「模型提醒已关闭，问题只在项目板显示（设置 › 提醒强度）。」。
    - 点某条跳到对应会话（FR-12）。
 6. **近期完成 N**：收成一行按钮 `近期完成 {n}  标题 · 标题 · …`（标题部分 tertiary 单行省略）；点开显示完整行（带提醒行），再点收起。没有时隐藏。
@@ -1018,7 +1052,7 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 ```
 第 1 行： [glyph] 标题………………………… 分支  68%  3 分钟前
 第 2 行：        待审批：npm publish --access public
-提醒行：         Slate · 验证过期 → 已重跑，通过 ✓          （可选，新方向）
+提醒行：         Slate · 测过又改 → 已重跑，通过 ✓          （可选，新方向）
 ```
 
 - **提醒行**（新方向）：会话有提醒记录时，在第 2 行下方挂**只一行**、**只显示最新一条**：`Slate · <种类> → <回应或投递>`。12px tertiary，种类为 `label-secondary` / 500，「已升级给你」为 `label-primary` 粗体并带 `↑`；左缩进与第 2 行对齐（30px），单行省略，行高 18px、上 −4px、下 6px，使带提醒行的会话行总高 74±1px。`title` 为 `HH:mm <摘要>`。完整历史只在「Slate 提醒记录」里看（§4.2.1 第 5 条）。提醒已失效且超过 1 小时、或强度为「关闭」时不显示提醒行。门禁 X15 以本节数值为准。
@@ -1069,11 +1103,15 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 ### 4.6 Strata 水位显示
 
 - 只对其他会话显示，当前会话那一行不显示。
-- `ratio < 0.65` 不显示；`≥ 0.65` 显示纯数字 `68%`（warning 色）；`≥ 0.75` 显示纯数字（error 色）。数字为 `Math.round(ratio * 100)`，判定阈值用 `ratio` 本身。
+- 门槛按会话取（2026-12-03 起，S1）：
+  - **有 Strata v2 `lines()`**：从交接线 `max(0, autoFoldPct − 0.05)`（§3.2.1）开始显示纯数字（warning 色），`ratio ≥ autoFoldForcePct` 变红（error 色）。门槛随该会话的折叠线走，小窗口会更早显示。快照在该会话行上带 `ratioShowMin` / `ratioRedMin`（§5.3）。
+  - **退路**：没有 v2、`lines()` 抛错、返回 `null` 或形状不对（不是 0–1 之间的数，或红线低于显示线）时，用固定门槛：`ratio < 0.65` 不显示，`≥ 0.65` warning，`≥ 0.75` error（用户 2026-12-01 定）。快照不带这两个字段，Client 也按 0.65 / 0.75 判。
+  - 数字为 `Math.round(ratio * 100)`，判定门槛用 `ratio` 本身。外观（纯数字、两种颜色、位置）不随门槛来源变化。
+- **不用 Strata 的 `stage`**（`tight` / `critical`）：它只按比例对固定线，不考虑窗口大小，小窗口里 Strata 已经开始折叠了它还没到 `tight`；也会跟随 Strata 的可调设置变化。
 - 不画进度条（清单细进度条的例外不适用于水位），不写 `tight` / `critical` / `紧` / `危`。
 - 显示的是最近一次采样（轮次结束或对账时）。Strata 之后整理了上下文、下一次采样低于阈值时，数字随之变化或消失。
 - `title` 与 `aria-label` 写「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`，时间是采样时刻（快照字段 `ratioAt`），格式同 §4.2「更新于」（刚刚 / N 分钟前 / HH:mm / MM-DD），明确这不是实时值。
-- 设置项 `showContextLevel` 关闭，或没有 Strata 时完全不渲染。
+- 没有 Strata（`strataBudget` 不在）时完全不渲染；Strata 已联动就显示，没有单独的开关或设置项（**已确认（用户 2026-12-01）**）。
 
 ### 4.7 「存入记忆」入口
 
@@ -1237,10 +1275,11 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 卡片 | 控件 | 文案（zh / en） | 键 | 取值 | 默认 |
 |---|---|---|---|---|---|
 | 提醒模型（新方向，排第一张卡） | 开关（卡片标题行右侧） | 提醒模型 / Remind the model | `remindEnabled` | bool | `true` |
-| 提醒模型 | 4 档设置条（§4.9.4） | 提醒强度 / Reminder level | `remindLevel` | `off` `restrained` `standard` `active`，显示为 `关闭 / 克制 / 标准 / 积极`（`Off / Light / Standard / Active`），「默认」写在「克制」下方 | `restrained` |
+| 提醒模型 | 4 档设置条（§4.9.4） | 提醒强度 / Reminder level | `remindLevel` | `off` `restrained` `standard` `active`，显示为 `关闭 / 克制 / 标准 / 积极`（`Off / Light / Standard / Active`），「默认」写在「标准」下方 | `standard`（用户 2026-12-03） |
 | 提醒模型 | 一行说明（随档变化，§4.9.4） | 见 §4.9.4 | — | — | — |
-| 提醒模型 | 灰字说明 | zh：Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍未回应，就转到项目板「需要确认」。没有问题时什么都不加。<br>en：When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem is still unanswered after the limit, it moves to "Needs you" on the board. Nothing is added when there is no problem. | — | — | — |
-| 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题最多提醒」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
+| 提醒模型 | 叫醒设置（**只在选中积极档时显示**，用户 2026-12-03） | 一行提示：⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。/ ⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.<br>「叫醒间隔 / Time between wakes」一行三个数字（用户 2026-12-03，没有下拉框）：第一次后隔 [30] 分钟，之后每次多隔 [30] 分钟，最长 [6] 小时 / After the first, wait [30] minutes, then [30] more minutes each time, up to [6] hours<br>紧接在叫醒间隔下面、同一组（用户 2026-12-03）：「同一会话最多叫醒 [5] 次，你给它发消息后重新计 / Wake the same session at most [5] times; resets when you message it」 | `remindWakeFirstMinutes`、`remindWakeStepMinutes`、`remindWakeMaxHours`、`remindWakeMax` | 5–720、0–720、1–24、1–50 整数 | `30`、`30`、`6`、`5` |
+| 提醒模型 | 灰字说明 | zh：Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍没回应，就转给你：会话出现在项目板「需要确认」里，带 ↑。没有问题时什么都不加。<br>en：When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem still has no response after the limit, it is handed to you: the session shows under "Needs you" on the board, marked ↑. Nothing is added when there is no problem. | — | — | — |
+| 提醒模型 | 折叠区「自定义」 | 7 个逐项开关（每项一行标题 + 一行灰字，§4.9.4）+「原地打转：同一处失败几次算」分段 `2 次 / 3 次 / 4 次` +「同一问题提醒几次后，转给你 / Hand a problem to you after reminding it」分段 `1 次 / 2 次 / 3 次` + 文字按钮「回到「{档}」预设」 | `remindTypes`（7 个布尔，未设置 = 跟随档）、`remindLoopThreshold`、`remindMaxRepeats`（未设置 = 跟随档） | — | 未设置 |
 | 提醒模型 | 分段按钮（3 段） | 其他会话出问题时 / When another session has a problem：`只标在项目板` / `发给那个会话` / `开新会话接手`（`Board only` / `Send to that session` / `Start a new session`），默认项后加「（默认）」 | `otherSessionAction` | `board` `send` `spawn` | `send` |
 | 提醒模型 | 分段下方一行说明（随选项变化） | 只标在项目板：不打扰那个会话，只在项目板和提醒记录里标出来。<br>发给那个会话：排队发给出问题的会话，随它下一轮送到；只有「积极」档会唤醒空闲会话。<br>开新会话接手：新开一个会话，带上问题和交接接手。<br>三项都只对本窗口里的活跃会话生效，其他会话只标在项目板。 | — | — | — |
 | 提醒模型 | 灰字（被环境变量覆盖时） | 已被环境变量 DSH_SLATE_REMINDERS 覆盖 | — | — | — |
@@ -1253,12 +1292,23 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 底部栏 | 开关 | 在底部栏显示 / Show in status bar | `dockEnabled` | bool | `true` |
 | 底部栏 | 开关 | 底部栏显示详情 / Show details in the status bar | `dockDetails` | bool | `false` |
 | 底部栏 | 说明（`dockDetails` 开关下方，与 Strata、Mem0 逐字相同） | zh：打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。<br>en（同 Strata）：On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately. | — | — | — |
-| 联动 | 开关（检测到 `strataBudget` 才显示） | 显示上下文用量（DSH-Strata） | `showContextLevel` | bool | `true` |
-| 联动 | 开关（检测到 `mem0Context` v1 才显示；没有时这一项什么都不显示，**已确认（用户 2026-12-01）**） | 显示项目背景（DSH-Mem0） | `showProjectBackground` | bool | `true` |
-| 联动 | 开关（`accepts().milestone` 为真才显示） | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
-| 联动 | 灰字（只在没有 `strataBudget` 时显示，说明装上的好处；**已确认（用户 2026-12-01）**） | zh：`安装 DSH-Strata 后，可以在这里显示每个会话的上下文用量`<br>en：`Install DSH-Strata to show each session's context usage here.` | — | — | — |
+| 联动 | 只读状态行（DSH-Strata，没有开关，**已确认（用户 2026-12-01）**） | 状态取自快照 `capabilities.family.strata`，格式「状态 · 用途」：<br>未安装 · 安装后显示每个会话的上下文用量 / Not installed · install it to show each session's context usage<br>已安装 · 上下文用量等 Strata 更新后自动显示 / Installed · context usage appears once Strata is updated<br>已联动 · 看板显示每个会话的上下文用量 / Linked · the board shows each session's context usage<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已联动 v2 · 看板显示每个会话的上下文用量，快到折叠线时提醒写交接 / Linked · the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold<br>已安装 new · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Strata; update Slate to show context usage<br>已安装 error · 暂时读不到 Strata，下次刷新再试 / Installed · Strata could not be read; it is checked again on the next refresh | — | — | — |
+| 联动 | 只读状态行（DSH-Mem0，没有开关，**已确认（用户 2026-12-01）**） | 状态取自 `capabilities.family.mem0`：<br>未安装 · 安装后显示项目背景 / Not installed · install it to show the project background<br>已安装 · 项目背景等 Mem0 更新后自动显示 / Installed · the project background appears once Mem0 is updated<br>已联动 · 看板显示项目背景 / Linked · the board shows the project background<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已安装 off · Mem0 关着或不是按项目分区的本地存储，不显示项目背景 / Installed · Mem0 is off or not on per-project local storage, so no project background<br>已安装 new · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Mem0; update Slate to show the project background<br>已安装 error · 暂时读不到 Mem0，下次刷新再试 / Installed · Mem0 could not be read; it is checked again on the next refresh<br>「存入记忆」接上（Phase 2）后再加已联动的第二句，现在不加 | — | — | — |
+| （不上界面） | — | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
 
-卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动。「旧版记录」卡片已去掉（§2.9.4，**已确认（用户 2026-11-30）**）。「刷新」卡说明里的 `Token` 是全插件界面唯一一处提及（X4 白名单键 `settings.refreshHint`）。
+「联动」卡片只展示家族状态，检测到就自动联动，没装不影响单独使用（**已确认（用户 2026-12-01）**）：
+
+```
+联动
+DSH-Strata   已联动 · 看板显示每个会话的上下文用量
+DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
+```
+
+`family` 每项只有三种取值（**已确认（用户 2026-12-01）**）：`absent`（未安装：`loader` 里没有这个包、在 DSH 里停用了，或读不到 `loader`）、`installed`（已安装：`loader` 里有且没停用，但还没有契约服务，比如 Mem0 0.5.0 没有 `mem0Context` v1）、`linked`（已联动：契约服务在，`strataBudget` v1/v2 或 `mem0Context` v1）。看板只看是否已联动：`capabilities.strata` 为真就显示上下文用量，`mem0Context` 为真就显示项目背景。原来的 `showContextLevel`、`showProjectBackground` 两个设置项已删除（**已确认（用户 2026-12-01）**）。`mem0Milestone`（存入记忆）本阶段恒为 `false`，不加行；以后接上时扩展 DSH-Mem0 那一行的用途说明，不加开关。
+
+快照里每项是 `{ state, detail }`（三边联动规格 §1、§5，**已确认（用户 2026-12-03）**）：`state` 是上面三种取值；`detail` 在 `linked` 时是契约版本 `v1` / `v2`，在 `installed` 时是 `old` / `new` / `off` / `error`（含义见 §3.1 第 3 条），`absent` 没有。界面上状态词不变，只按 `state` + `detail` 换后半句；表里没列的组合用该状态的基本句（已联动 v1、已安装 old、未安装）。设置页也认旧宿主发来的纯字符串（`'linked'` 等），按基本句显示。Strata v1 时不加「更新后还能提醒写交接」之类的尾巴；Slate 这次不加「复制诊断」，`detail` 先算好留着。状态词靠字重区分：「已联动」`label-primary` 600，「已安装」「未安装」`label-secondary` 500，不用颜色。
+
+卡片顺序：提醒模型 → 项目板 → 刷新 → 底部栏 → 联动。「旧版记录」卡片已去掉（§2.9.4，**已确认（用户 2026-11-30）**）。「刷新」卡说明里的 `Token` 和积极档叫醒提示是全插件界面仅有的两处提及（X4 白名单键 `settings.refreshHint`、`settings.wake.warn`；后者是用户 2026-12-03 给的原文）。
 
 #### 4.9.3 `cordis.patch.yml`
 
@@ -1271,13 +1321,15 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
         recentDoneHours: 24
         dockEnabled: true
         dockDetails: false
-        showContextLevel: true
-        showProjectBackground: true
         offerSaveToMemory: true
         remindEnabled: true          # 新方向
-        remindLevel: restrained      # 新方向：off | restrained | standard | active
+        remindLevel: standard        # 新方向：off | restrained | standard | active（2026-12-03 起默认标准）
         otherSessionAction: send     # 新方向：board | send | spawn
         awaySummary: true            # 新方向
+        remindWakeFirstMinutes: 30   # 积极档：第一次叫醒后隔几分钟，5–720（2026-12-03）
+        remindWakeStepMinutes: 30    # 之后每次多隔几分钟，0–720（0 = 固定间隔）
+        remindWakeMaxHours: 6        # 两次叫醒最长隔几小时，1–24
+        remindWakeMax: 5             # 每个会话最多叫醒次数，1–50
 ```
 
 - `remindTypes`、`remindLoopThreshold`、`remindMaxRepeats` 默认不写（跟随档），只有用户自定义后才出现；保存时与所选档预设相同的字段发 `unset`。
@@ -1295,7 +1347,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
   - 已走过的档：实心 `label-primary`，中间 11px 的对勾（`bg-layer-1` 色）；
   - **当前档**：实心 `label-primary` + 中心 6px 小空心点（`bg-layer-1`）+ 浅光晕 `box-shadow: 0 0 0 5px color-mix(in srgb, label-primary 12%, transparent)`，不画双圈；
   - 未到的档：空心。悬停边框变 `border-l3`；键盘焦点 `outline 2px border-l3`，偏移 3px。
-- 档名在圆点下方 7px，12px：当前档 `label-primary` / 600，已走过 `label-secondary`，未到 `label-tertiary`。「默认」写在「克制」档名下方，11px tertiary。
+- 档名在圆点下方 7px，12px：当前档 `label-primary` / 600，已走过 `label-secondary`，未到 `label-tertiary`。「默认」写在「标准」档名下方（2026-12-03 起），11px tertiary。
 - 切换动效：填充从旧档走到新档，时长 `340 + 180 × 跨过的档数` ms，三次 `ease-in-out`；走动时填充末端拖 2–3 个 2px 小颗粒，380–640 ms 淡出（Dissolve 风格）。到达后当前档圆点出现小空心点与光晕。减少动效时直接跳到目标档，没有颗粒。
 - 键盘：左右方向键切换相邻档，`Home` / `End` 到两端；只有当前档 `tabIndex = 0`。
 - 设置条下方一行说明（12px，档名加粗）：
@@ -1303,25 +1355,26 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 档 | zh | en |
 |---|---|---|
 | 关闭 | **关闭**：不提醒模型，问题只在项目板显示。 | **Off**: no reminders; problems only show on the board. |
-| 克制 | **克制**：验证过期、验证缺口、原地打转、冲突预警 · 排队送达，不唤醒空闲会话 · 同一问题最多提醒 2 次。 | **Light**: stale checks, missing checks, going in circles, conflicts · queued, never wakes an idle session · at most 2 reminders per problem. |
-| 标准 | **标准**：克制的全部，加回归哨兵、接力提醒 · 运行中的会话即时提醒 · 最多 2 次。 | **Standard**: everything in Light, plus regressions and hand-offs · immediate for running sessions · at most 2. |
-| 积极 | **积极**：标准的全部，加清单对账 · 报告完成前缺少验证时不让本轮结束 · 原地打转 2 次就提醒 · 最多 3 次 · 可在限额内唤醒空闲会话。 | **Active**: everything in Standard, plus checklist ticks · holds the turn open when a finish is reported without a check · circles flagged after 2 failures · at most 3 · may wake idle sessions within a budget. |
+| 克制 | **克制**：遇到这几种情况会提醒模型：改了代码没测；测过之后又改了；反复失败、在原地打转；和别的会话改了同一个文件；原来测过的东西又失败了。模型说「完成」之前如果发现还没测，会先拦下来提醒一次。不会打扰已经停下的会话。同一件事最多提醒 2 次。 | **Light**: Reminds the model in these cases: code changed but not tested; changed again after testing; failing again and again, going in circles; the same file changed by another session; something that passed before fails again. If the model is about to say it's done without testing, it is stopped and reminded once first. Sessions that have already stopped are left alone. At most 2 reminders per problem. |
+| 标准 | **标准（默认）**：包括克制的全部。另外，做完时会提醒把 PROGRESS.md 这类清单里的项勾掉；上下文快满时会提醒先写交接（需要装 Strata）。会话运行中发现问题，马上提醒。同一件事最多提醒 2 次。 | **Standard (default)**: Everything in Light. Also, when the work is done, it reminds the model to tick finished items in a checklist such as PROGRESS.md; when the context is nearly full, it reminds it to write a hand-off first (needs Strata). Problems found while a session is running are reminded right away. At most 2 reminders per problem. |
+| 积极 | **积极**：包括标准的全部。另外，会话停下以后才发现的问题，会叫醒它来处理。原地打转 2 次就提醒。同一件事最多提醒 3 次。 | **Active**: Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Going in circles is flagged after 2 failures. At most 3 reminders per problem. |
 | 自定义 | **自定义**（基于{档}）：{开启的种类}· 原地打转 {n} 次 · 最多 {m} 次。 | **Custom** (from {level}): {types} · circles after {n} · at most {m}. |
 
-- 没有 `strataBudget` v2 时，说明与自定义列表里不出现「接力提醒」。
+- 三档说明是用户 2026-12-03 给的原文，每档一句，不随 `strataBudget` v2 变化；没有 v2 时自定义列表里不出现「该写交接了」。
+- 选中积极档时，说明下方出现叫醒设置（§4.9.2）；克制、标准不显示提示和这两项。
 - **已确认（用户 2026-11-30）**：「提醒模型」总开关关闭时，卡片下方的控件（强度条、说明、自定义、「其他会话出问题时」）变灰并且不可操作（强度条 `aria-disabled`），所选的档与自定义保留，重新打开即恢复。
 - **已确认（用户 2026-11-30）**：强度选「关闭」档时，「自定义」展开后只剩一行灰字「「关闭」档不提醒模型；选一个档后才能逐项调整。」/「Off sends no reminders; pick a level to adjust each kind.」，不显示逐项开关。
 - 逐项开关的一行灰字：
 
 | 种类 | zh | en |
 |---|---|---|
-| 验证过期 | 验证通过后又改了代码，还在用改动前的结果 | Code changed after a check passed, and the old result is still being relied on |
-| 验证缺口 | 改了代码，没跑验证就要结束 | Code changed and the turn is ending without a check |
+| 测过又改 | 验证通过后又改了代码，还在用改动前的结果 | Code changed after a check passed, and the old result is still being relied on |
+| 改了没测 | 改了代码，没跑验证就要结束 | Code changed and the turn is ending without a check |
 | 原地打转 | 同一条验证换了参数仍失败，或连续几轮都失败 | The same check keeps failing with new arguments, or across turns |
-| 冲突预警 | 另一个会话也在改同一个文件 | Another session is editing the same file |
-| 回归哨兵 | 别的会话里通过的验证，这里失败了 | A check that passed in another session fails here |
-| 接力提醒 | 上下文快到 Strata 的折叠线时，提醒写交接 | Context is near Strata's fold line; ask for a hand-off |
-| 清单对账 | 验证通过收尾时，提醒勾选清单 | Checks passed at the end of a turn; ask to tick the checklist |
+| 改了同一文件 | 另一个会话也在改同一个文件 | Another session is editing the same file |
+| 测试又失败 | 别的会话里通过的验证，这里失败了 | A check that passed in another session fails here |
+| 该写交接了 | 上下文快到 Strata 的折叠线时，提醒写交接 | Context is near Strata's fold line; ask for a hand-off |
+| 该勾清单了 | 验证通过收尾时，提醒勾选清单 | Checks passed at the end of a turn; ask to tick the checklist |
 
 ### 4.10 图标（S1 · 刻度轨道）
 
@@ -1383,7 +1436,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 编号 | 禁止项 | 检测方式 |
 |---|---|---|
 | X1 | 出现 `project_progress_report` / `project_progress_get` 字样 | 静态 |
-| X2 | 调用 `tools.register`、`systemPrompt`、`system-prompt/assemble`；`followup(` / `steer(` / `.inject(` / `agent/pre-step` / `tools/post-execute` / `agent/turn-stopping` 出现在 `src/remind/deliver.js` 以外；`additionalContexts` 出现在任何文件（2026-11-30 起，含 `deliver.js`）；任何文件里出现 `send(` 配 `'next-turn'`；`steer(` 出现在任何地方（新方向只允许 `inject` 与积极档的 `followup`） | 静态 |
+| X2 | 调用 `tools.register`、`systemPrompt`、`system-prompt/assemble`；`followup(` / `steer(` / `.inject(` / `agent/pre-step` / `tools/post-execute` / `agent/turn-stopping` 出现在 `src/remind/deliver.js` 以外；`additionalContexts` 出现在任何文件（2026-11-30 起，含 `deliver.js`）；任何文件里出现 `send(` 配 `'next-turn'`；`steer(` 出现在任何地方（新方向只允许 `inject` 与积极档的 `followup`）。2026-12-03 起门槛不变；新加的 `agent/status` / `agent/disposed` / `session/disposed` 监听也只写在 `deliver.js` 里 | 静态 |
 | X3 | `session/prompt` 出现在 `src/dispatch.js` 以外的文件 | 静态 |
 | X4 | 界面文案含 `0 Token`、`零 Token`、`Token`（设置页说明键除外）、`tight`、`critical`、`紧`、`危`、`自动状态机`、`本日省`、`已省`、`倒计时` | 静态（词典）+ 运行时（DOM 文本） |
 | X5 | `#7dd3fc` / `#38bdf8` 出现在 `.slate-glyph.is-success` 以外；任何其他蓝色、绿色色值 | 静态（CSS）+ 运行时（computed color 扫描主体） |
@@ -1448,9 +1501,9 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 
 ```jsonc
 {
-  "v": 3, "revision": 1287, "reconciledAt": "ISO", "eventAt": "ISO",
+  "v": 3, "revision": 1287, "reconciledAt": "ISO", "eventAt": "ISO", "userActedAt": "ISO",   // §2.13 第 3 条，Host 启动后用户还没操作过时为 null
   "settings": { "refreshSeconds": 60, "recentDoneHours": 24, "dockEnabled": true, "dockDetails": false,
-                "showContextLevel": true, "showProjectBackground": true, "offerSaveToMemory": true,
+                "offerSaveToMemory": true,
                 // 新方向：remind 为生效值（已合并档、自定义与环境变量）
                 "remind": { "enabled": true, "level": "restrained", "custom": false, "envOverride": null,
                             "types": { "stale": true, "gap": true, "loop": true, "conflict": true,
@@ -1458,6 +1511,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
                             "loopThreshold": 3, "maxRepeats": 2 },
                 "otherSessionAction": "send", "awaySummary": true },
   "capabilities": { "strata": true, "strataLines": false, "mem0Context": false, "mem0Milestone": false,
+                    "family": { "strata": { "state": "linked", "detail": "v1" },
+                                "mem0": { "state": "installed", "detail": "old" } },   // 设置页「联动」卡片（§4.9.2）
                     "coldHistory": true, "dispatch": true, "remind": true },
   "projects": [{ "projectId": "p…", "name": "dsh-slate", "kind": "git", "branch": "main", "sessionCount": 11,
                  "background": null,
@@ -1474,7 +1529,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
   "sessions": [{ "id": "ses_…", "projectId": "p…", "title": "…", "branch": "feat/x",
                  "state": "approval", "stateAt": "ISO", "lastActivityAt": "ISO", "live": true,
                  "line2": { "kind": "approval", "text": "npm publish --access public" },
-                 "ratio": 0.68, "ratioAt": "ISO", "doneAt": null, "milestoneSaved": false,
+                 "ratio": 0.68, "ratioAt": "ISO", "ratioShowMin": 0.45, "ratioRedMin": 0.6,   // 后两个只在有 v2 lines() 时出现（§4.6）
+                 "doneAt": null, "milestoneSaved": false,
                  // 新方向
                  "escalated": false, "verified": true, "takenOverBy": null,
                  "reminder": { "at": "ISO", "kind": "stale", "delivery": "delivered", "response": "ok",
@@ -1485,7 +1541,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 - 新方向：`checklist.window` 是 §2.12.3 的中段窗口，快照只放窗口；「展开全部」时 Client 调 RPC `getChecklist` 取全量（≤ 2000 条）。`reminderLog` 只在 `当前项目` 视图使用，`全部` 视图不用。
 
 - 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。
-- `ratio` 只在 ≥ 0.65 且设置开启、Strata 存在时出现；`ratioAt` 是它的采样时刻（§4.6）。
+- `ratio` 只在 Strata 存在、会话在本进程内存中、且到了该会话的显示门槛时出现（门槛见 §4.6：有 v2 `lines()` 时为交接线，否则 0.65）；`ratioAt` 是它的采样时刻。`ratioShowMin` / `ratioRedMin` 只在这次采样从 v2 `lines()` 拿到合法门槛时随 `ratio` 一起出现；没有时 Client 用固定 0.65 / 0.75。
 - 体积上限 64 KiB。超出时按以下顺序裁剪：先砍 `idle`，再砍各项目 `reminderLog` 到 20 条，再砍超过 30 条的 `done`，最后截断各项目会话列表；同时置 `truncated: true`。
 - 推送节流：同一 revision 不重复推送，250ms 内的多次变化合并为一次。另有 20s keepalive。
 
@@ -1562,16 +1618,16 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | FR-19 | **双语**：§4.11 的约束与 §4.8 的文案表；`verify.mjs` 校验键集一致与短句字数 |
 | FR-20 | **图标**：§4.10 的 S1 图标资产与 glyph |
 | FR-21 | **防回归门禁**：§4.12 的 X1–X21 全部接入 `verify`、单元测试和 `test:ui-stress` |
-| FR-22 | **文档**：同步根目录与 `plugin/` 下的 README（双语）、`docs/plugin-page.*`、`RELEASE.md`、`TESTING.md`、`HANDOFF.md`、`MARKETPLACE.md`、截图和 `screenshots.json`；删除所有工具相关描述。新方向：README 讲清「没有问题时 0 Token、有问题时一条短提醒」、4 档强度和关闭方式。截图只放真实用户能看到的内容：项目卡不出现 Mem0「背景」行（夹具不提供 `mem0Context`，**已确认（用户 2026-12-01）**） |
+| FR-22 | **文档**：同步根目录与 `plugin/` 下的 README（双语）、`docs/plugin-page.*`、`RELEASE.md`、`TESTING.md`、`HANDOFF.md`、`MARKETPLACE.md`、截图和 `screenshots.json`；删除所有工具相关描述。新方向：README 讲清「没有问题时 0 Token、有问题时一条短提醒」、4 档强度和关闭方式。截图只放真实用户能看到的内容：项目卡不出现 Mem0「背景」行（夹具不提供 `mem0Context`，**已确认（用户 2026-12-01）**）。设置页「联动」改为家族状态展示后，README 的设置项表里「联动」写成只读状态行（未安装 / 已安装 / 已联动），不再列开关；`showContextLevel`、`showProjectBackground` 已删除（**已确认（用户 2026-12-01）**） |
 | FR-23 | **提醒引擎**（新方向）：§2.11.1 的 7 种提醒判定，只用观察到的事实；原地打转不与宿主 `repeat-tool-reminder` 重复 |
 | FR-24 | **提醒护栏**（新方向）：§2.11.2 全部 10 条：≤ 120 token、自报身份、只说事实、原因去重、上限、升级与解除、不动手、每步一条与避让 Strata、失效清理 |
 | FR-25 | **提醒强度与投递**（新方向）：§2.11.3 的 4 档、自定义、总开关、环境变量；§2.11.4 的投递时机、持久待发队列、恢复补发、唤醒预算 |
 | FR-26 | **其他会话出问题时**（新方向）：§2.11.5 三选一，只对本进程活跃会话生效；开新会话接手走 create + prompt + rename，不用 fork |
 | FR-27 | **提醒记录**（新方向）：§2.11.6 的记录、回应判定、快照字段；项目板提醒记录一节与会话行提醒行（§4.2.1、§4.3） |
-| FR-28 | **从清单派发与中断续跑**（新方向）：§2.12.4、§4.4 的「续跑」 |
+| FR-28 | **从清单派发与中断续跑**（新方向）：§2.12.4（含「在此会话中修改」，**已确认（用户 2026-12-02）**）、§4.4 的「续跑」 |
 | FR-29 | **待办收件箱**（新方向）：§4.2.4 的就地审批与回答，经 Client `uiSession`，按宿主版本固定，不可用时退回跳转 |
-| FR-30 | **回来摘要**（新方向）：§2.13 的离开判定、汇总、关闭与提醒记录分段 |
-| FR-31 | **接力提醒的 Strata 依赖**（新方向）：只用 `strataBudget` v2 `lines()`（§3.2.1）；没有 v2 时整项隐藏、不可开启；不读 Strata 内部接口 |
+| FR-30 | **回来摘要**（新方向）：§2.13 的离开判定、汇总（只算离开期间，没事不显示）、关闭（✕ 与用户一开始操作就自动收起，Host 提供 `userActedAt`）与提醒记录分段（**已确认（用户 2026-12-01）**） |
+| FR-31 | **该写交接了的 Strata 依赖**（新方向）：只用 `strataBudget` v2 `lines()`（§3.2.1）；没有 v2 时整项隐藏、不可开启；不读 Strata 内部接口 |
 
 ### 6.2 验收标准（AC）
 
@@ -1582,14 +1638,14 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | AC-03 | 跨进程与冷会话 | 用 Headless `dsh` 在同一 `DSH_HOME` 下跑完一轮：Web 侧在一个对账周期内显示该会话为 `done`；强杀运行中的 Headless 进程后，≤ 2 分钟 + 一个对账周期内显示 `interrupted`（§2.7.2：冷读尾部有 `turn/start` 而无 `turn/end`，且最后一条事件早于 2 分钟；其他进程的会话没有可移植的存活信号） | FR-03, FR-04 |
 | AC-04 | 节律与暂停 | 周期设为 10 秒并隐藏页面 60 秒：期间定时对账次数为 0，实时事件仍在更新内存；恢复可见后 ≤ 1 秒对账一次；手动模式下没有定时器 | FR-03 |
 | AC-05 | 多帧 zstd | 用 ≥ 50 帧的日志夹具：结果与逐帧全量解码一致；追加一帧后只增量走新增部分（解码字节数可断言）；尾部截断或损坏时不崩溃，回退到最后一个完整帧；字节流中嵌入魔数巧合时不误切 | FR-04 |
-| AC-06 | 过滤 | `[dsh-mem0:delegated review]` 会话、subagent 会话、空白草稿、已归档会话都不出现；runtime-context 快照不改变任何状态 | FR-04, FR-06 |
+| AC-06 | 过滤 | `[dsh-mem0:delegated review]` 会话、subagent 会话、空白草稿、已归档会话都不出现；subagent 在运行中和结束后（运行中、近期完成）都不出现，实时事件不建记录、不触发提醒（**已确认（用户 2026-12-02）**）；runtime-context 快照不改变任何状态 | FR-04, FR-06 |
 | AC-07 | 项目身份 | 同一仓库的两个 worktree 合并为一个项目；带 origin 的仓库显示名为小写 `dsh-slate`，并与 Mem0 chip 文本逐字相等；home 目录与 `default-workspace` 的会话进入「未归属项目」；vendor 文件 sha256 与 Mem0 源文件一致 | FR-05 |
 | AC-08 | 防误报 | `llm/retry` 3 次后成功的会话不进入 `error`；用户中止进入 `idle`；`npm test \|\| true` 不产生 `failing`；`ls` 失败不产生证据；先失败后同一 runner 通过时为 `done` | FR-06, FR-08 |
 | AC-09 | 清单来源与并发 | 两个窗口同时 `setChecklistSource`：只有一个成功，另一个返回 `slate/conflict` 且界面提示；重启后设置仍在；`..`、绝对路径、软链接逃逸、非 `.md`、不存在的文件都被拒绝；文件锁与原子写的并发单元测试 ≥ 50 次全部无丢失；任何操作后项目里的文件 SHA-256 不变（Slate 只读） | FR-09 |
 | AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移进 v3（`source: legacy`）；项目板不显示目标；设置页没有「旧版记录」卡片，`listLegacy` / `exportLegacy` 返回 `slate/unknown-endpoint`（§2.9.4，已确认 2026-11-30）；v1 文件 SHA-256 不变；本地 v2 文件可读、不崩溃、逐字节不变；`setGoal` 返回 `slate/unknown-endpoint` | FR-10, FR-09 |
 | AC-11 | 侧栏 UI（P4） | 浅色与深色、中文与英文、360 / 420 / 600px 宽度下：`当前项目` 从上到下依次为回来摘要、项目卡（清单窗口 + 背景）、需要确认标签行、运行中、Slate 提醒记录、近期完成一行，空段隐藏；需要确认只显示标签，点开才出现完整行与报错原因 / 待审批命令，同一时刻只展开一个；被升级的标签带 `↑`；会话行为 2 行 54±1px 或带提醒行 74±1px，提醒行只显示最新一条；`全部` 的三态分组符合 §4.2.2；同一会话不会同时出现在需要确认和运行中 | FR-11, FR-27 |
 | AC-12 | 悬停冻结 | 悬停期间连续推送 5 份快照：列表 DOM 序列化不变；离开后 150ms 内应用最新一份；Dock 在此期间照常更新 | FR-11, FR-15 |
-| AC-13 | 水位 | 其他会话 ratio 为 0.60 / 0.68 / 0.80 时：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
+| AC-13 | 水位 | 没有 v2 `lines()`（或它抛错、返回坏形状）时，其他会话 ratio 为 0.60 / 0.68 / 0.80：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；用模拟的 v2 `lines()`（如 `autoFoldPct` 0.5、`autoFoldForcePct` 0.6）时，门槛改为 0.45 / 0.6（§4.6）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
 | AC-14 | 导航 | 点击会话行、需介入行、Dock 悬停卡条目，都能打开目标会话且侧栏保持在「项目」Tab；已归档会话就地提示，不跳到空主界面 | FR-12 |
 | AC-15 | 派发与修复 | 点击 `failing` 会话的「新建会话修复」：真实创建新会话，提示词带失败命令与摘要（已脱敏），不含 `project_progress`；向一个空闲或已完成的会话派发后，它进入 `running`（P4 看板上只有已完成的会话可见，§7.2 第 11 条；主控对齐 §7.2 第 11 条（2026-11-30）） | FR-13 |
 | AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注（宿主单条 bash 结果上限约 49 KB，实机触发不到，由单元测试覆盖）；跨会话的 `evidenceId` 和伪造 id 都被拒绝 | FR-14 |
@@ -1600,18 +1656,18 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | AC-21 | 双语与门禁 | `npm run verify` 全绿：键集一致，X1–X21 全过；反向验证：在探针文件里写 `steer(`、`send(…'next-turn'`、`approval/request` 监听、`ctx.get('compaction')`、项目目录写文件、Dock 黄色、非白名单进度条，都能被拦下 | FR-19, FR-21 |
 | AC-22 | 性能 | 200 会话夹具下：实时事件处理 p99 < 1ms；单次对账 CPU 中位数 ≤ 30ms；500 会话冷启动 ≤ 2s；Host RSS 增量 ≤ 80 MiB；快照 ≤ 64 KiB；新方向：提醒判定在钩子内单次 < 0.5 ms，不做同步 I/O；没有触发时钩子开销 p99 < 0.2 ms | FR-03, FR-04, §5.5 |
 | AC-23 | 打包与文档 | `npm run build && npm run verify && npm run test:ui-stress && npm pack --dry-run` 全绿；包中不含已删除文件；文档已同步（含提醒与强度说明）；版本仍为 `0.2.0`；推功能分支、开 PR，不推 main、不打 tag、不发布 | FR-20, FR-22 |
-| AC-24 | 提醒不破坏缓存 | 隔离 DSH + 记录代理：触发一条验证过期提醒，触发前后相邻两次请求的共同前缀逐字节相同，新增内容只有末尾一条 `role: user`、`source.kind: dsh-slate`、`form: notice` 的消息；该提醒使提示词 provider token 增量 ≤ 140（探针实测 470 字符约 126）；下一次请求中提醒进入缓存命中部分（经网关重放断言命中数增加） | FR-01, FR-24 |
-| AC-25 | 七种提醒 | 每种提醒各一个脚本化场景（真实会话 + 夹具事件两层）：满足 §2.11.1 触发条件时恰好产生 1 条；不满足时 0 条；回应条件满足后记录为对应结果文字；原地打转对「完全相同命令连续重复」不触发；冲突预警对 bash 猜测的改动不触发；纯探测与 `\|\| true` 的命令不算验证 | FR-23, FR-27 |
-| AC-26 | 护栏 | 全部模板 × 中英 × 最长占位 ≤ 120 token 且第一行为固定声明；同一原因第 1 次提醒后未回应，下一个判定时机再提醒 1 次，第 3 个时机不再提醒而是升级（克制档）；升级后会话进入需要确认并带 `↑`，Dock 计入「未回应」；用户给该会话发消息后升级解除；Slate 期间未改任何项目文件 | FR-24 |
-| AC-27 | 强度档 | 同一组触发场景在 4 档与自定义下：关闭 0 条且提醒记录显示关闭说明；克制只出现 4 种且全部经 `inject()`、无唤醒；标准多出回归与接力（有 v2 时）且运行中会话即时送达；积极多出清单对账、原地打转 2 次即提醒、最多 3 次、缺少验证时本轮至少多跑一步；自定义逐项开关生效；与档预设一致时显示回到该档 | FR-25 |
+| AC-24 | 提醒不破坏缓存 | 隔离 DSH + 记录代理：触发一条测过又改提醒，触发前后相邻两次请求的共同前缀逐字节相同，新增内容只有末尾一条 `role: user`、`source.kind: dsh-slate`、`form: notice` 的消息；该提醒使提示词 provider token 增量 ≤ 140（探针实测 470 字符约 126）；下一次请求中提醒进入缓存命中部分（经网关重放断言命中数增加） | FR-01, FR-24 |
+| AC-25 | 七种提醒 | 每种提醒各一个脚本化场景（真实会话 + 夹具事件两层）：满足 §2.11.1 触发条件时恰好产生 1 条；不满足时 0 条；回应条件满足后记录为对应结果文字；原地打转对「完全相同命令连续重复」不触发；改了同一文件对 bash 猜测的改动不触发；纯探测与 `\|\| true` 的命令不算验证 | FR-23, FR-27 |
+| AC-26 | 护栏 | 全部模板 × 中英 × 最长占位 ≤ 120 token 且第一行为固定声明；同一原因第 1 次提醒后未回应，下一个判定时机再提醒 1 次，第 3 个时机不再提醒而是升级（克制档）；收尾前拦截时同一原因每轮最多拦一次，被拦后仍结束就放行、本轮兜底不再重复，下一轮再提醒或升级；升级后会话进入需要确认并带 `↑`，Dock 计入「未回应」；用户给该会话发消息后升级解除；Slate 期间未改任何项目文件 | FR-24 |
+| AC-27 | 强度档 | 同一组触发场景在 4 档与自定义下：关闭 0 条且提醒记录显示关闭说明、不拦截；克制只出现 5 种（改了没测、测过又改、原地打转、改了同一文件、测试又失败），收尾前拦截 gap / stale，其余经 `inject()`、无唤醒；标准（默认）多出该勾清单了与该写交接了（有 v2 时），收尾前拦截加上 recon，运行中会话即时送达；积极另外按间隔与次数叫醒已停下的会话（第一次后隔 / 每次多隔 / 最长三个数字、每会话 5 次、用户发消息清零、全局每小时 6 次）、原地打转 2 次即提醒、最多 3 次；提醒记录写 `route` 与叫醒结果 `wake`；自定义逐项开关生效；与档预设一致时显示回到该档；设置页只在积极档显示叫醒提示与两项设置 | FR-25 |
 | AC-28 | 每步一条与避让 Strata | 同装 Strata，构造 Strata 与 Slate 同一步都要提醒：该步请求里只有 Strata 的 `notice`，Slate 的在下一步出现；任何一步插件 `notice` ≤ 1 条；Strata 未做任何改动 | FR-24 |
 | AC-29 | 跨会话投递 | 本进程空闲会话 A：「发给那个会话」时 `inject()` 后 5 秒内 0 次模型请求，A 的下一轮带上提醒；积极档在预算内用 `followup()` 唤醒，超出预算改为 `inject()`；「只标在项目板」时 0 投递；「开新会话接手」创建新会话、标题为「接手：<原标题>」、简报不含绝对路径、`lineage.json` 有记录、没有调用 `session/fork`；冷会话与其他进程的会话只标在项目板；宿主重启后恢复会话，原因仍成立的提醒补发（P23 恢复路径实测通过后启用） | FR-25, FR-26 |
 | AC-30 | Dock 配色 | 浅 / 深主题下：静止为前景色；有 `error` / `failing` 时 glyph 计算色为 `state-error-primary`；`approval` / `question` / `interrupted` / 未回应时颜色不变；新完成冰蓝 8 秒（浅 `#38bdf8`、深 `#7dd3fc`，带光晕）；任何时候不出现黄色；冰蓝期间来新事件不提前结束闪光；对账、重载、需介入变化都不闪 | FR-15 |
 | AC-31 | Dock 动效 D | 运行中扫光为 3.4 s 循环且只在没有报错 / 等你处理时播放；新报错撞击 540 ms；新的等你处理举手 1.5 s 后节点空心，全部解除后恢复实心；完成延伸 620 ms、到期收回 520 ms；已清除为三轨错开 90 ms；不可用为虚线浅灰；对账、重连、初次加载不播事件动效；减少动效时没有任何动画，只变色（静态形状按 §4.8.3 第 7 条）；空闲时 0 帧（rAF 计数为 0） | FR-15 |
-| AC-32 | 清单 | 夹具项目覆盖：手动指定 / MAINTENANCE / PROGRESS / SPEC 的顺序与根目录优先；`docs/` 生效、更深目录不生效；只认复选框（普通列表、代码块里的复选框不算）；指定小节；中段窗口为 2 已勾 + 3 未勾、下一项高亮、进度数与细进度条正确（宽度等于已勾 / 总数；会话行、待办、水位处没有任何进度条）、展开全部；三种提示文案与按钮正确、每个项目每种只提示一次、「不再提示」后不再出现、可在设置页恢复；「让模型整理」发出的文本与 §2.12.5 逐字一致，当前会话在忙时按设置处理；派发后条目出现「已派发」 | FR-09, FR-28 |
+| AC-32 | 清单 | 夹具项目覆盖：手动指定 / MAINTENANCE / PROGRESS / SPEC 的顺序与根目录优先；`docs/` 生效、更深目录不生效；只认复选框（普通列表、代码块里的复选框不算）；指定小节；中段窗口为 2 已勾 + 3 未勾、下一项高亮、进度数与细进度条正确（宽度等于已勾 / 总数；会话行、待办、水位处没有任何进度条）、展开全部；三种提示文案与按钮正确、每个项目每种只提示一次、「不再提示」后不再出现、可在设置页恢复；「让模型整理」发出的文本与 §2.12.5 逐字一致，当前会话在忙时按设置处理；派发后条目出现「已派发」；「在此会话中修改」只在侧栏挂在本项目会话上时出现、排在「派发新会话」左边，点后宿主输入框里出现 §2.12.4 的文字且原有草稿保留、不发送、不调用任何 Slate 派发（**已确认（用户 2026-12-02）**）| FR-09, FR-28 |
 | AC-33 | 就地审批与回答 | 隔离 DSH，浏览器停在另一个会话：需要确认里展开待审批会话，点「允许一次」后 ≤ 1 秒出现 `approval/decided outcome allowed-once`；点「拒绝」得到 `rejected`；单选提问作答后工具结果为所选答案；`uiSession` 不可用、形状不符、会话在其他进程时只显示「打开会话」；Host 侧没有 `approval/request` 监听器 | FR-29 |
-| AC-34 | 中断续跑与回来摘要 | 强杀运行中的会话后点「续跑」：会话恢复并开始一轮，提示词为固定要求；页面隐藏超过离开阈值再显示：回来摘要出现，数字与夹具一致（完成数、已验证数、未通过 / 报错红色、清单 a → b），只显示非零项；提醒记录分「你离开后 / 更早」两段；关掉摘要后不分段；`awaySummary = false` 时不出现 | FR-28, FR-30 |
-| AC-35 | 接力提醒的 Strata 依赖 | 只装 v1 Strata：接力提醒在设置页、档说明和自定义里都不出现，也不触发；用模拟的 v2 `lines()`：比例到达交接线时按档触发 1 次；`lines()` 抛错或返回 `null` 时不触发且无异常；源码里没有读取 Strata 内部接口（X20） | FR-31 |
+| AC-34 | 中断续跑与回来摘要 | 强杀运行中的会话后点「续跑」：会话恢复并开始一轮，提示词为固定要求；页面隐藏超过离开阈值再显示：回来摘要出现，数字与夹具一致（完成数、已验证数、未通过 / 报错红色、清单 a → b），只显示非零项，只算离开期间（回来之后才完成的会话不计入）；离开期间什么都没发生、或只有「等你处理」时不出现；提醒记录分「你离开后 / 更早」两段；快照的 `userActedAt` 晚于回来时刻时横幅自动收起，模型自己继续跑不收起；关掉摘要后不分段；`awaySummary = false` 时不出现（**已确认（用户 2026-12-01）**） | FR-28, FR-30 |
+| AC-35 | 该写交接了的 Strata 依赖 | 只装 v1 Strata：该写交接了在设置页、档说明和自定义里都不出现，也不触发；用模拟的 v2 `lines()`：比例到达交接线时按档触发 1 次；`lines()` 抛错或返回 `null` 时不触发且无异常；源码里没有读取 Strata 内部接口（X20） | FR-31 |
 
 ### 6.3 测试矩阵
 
@@ -1631,12 +1687,12 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | `test/interop.test.mjs` | `strataBudget` 缺失、版本不符或抛错；`fold-landed` 坏载荷；`mem0Context` 各种返回值 |
 | `test/redact.test.mjs` | §5.6 全部模式 |
 | `test/i18n.test.mjs` | 键集、占位符、禁用词 |
-| `test/remind-engine.test.mjs`（新方向） | §2.11.1 七种提醒的触发与不触发、回应判定、代码 / 文档文件区分、原地打转与宿主重复提醒的边界、冲突预警的时间窗与来源限制、需介入状态下暂停 |
+| `test/remind-engine.test.mjs`（新方向） | §2.11.1 七种提醒的触发与不触发、回应判定、代码 / 文档文件区分、原地打转与宿主重复提醒的边界、改了同一文件的时间窗与来源限制、需介入状态下暂停 |
 | `test/remind-causes.test.mjs`（新方向） | 原因去重、再提醒间隔、上限、升级与解除、优先级取舍（每步一条）、失效清理 |
 | `test/remind-deliver.test.mjs`（新方向） | 4 档与自定义的投递矩阵；prepend 顺序下看到 Strata `notice` 时顺延；`inject` / `followup` / 唤醒预算；绝不调用 `steer` 与 `send(…'next-turn'…)`；`agent/created` 补发；持久队列的读写与损坏恢复 |
 | `test/remind-text.test.mjs`（新方向） | 全部模板 × 中英 × 最长占位：≤ 120 token（`countTokens` 与回退估算两种）、固定声明、无绝对路径、脱敏、不含偏好句式（§3.6.1 M1） |
 | `test/checklist.test.mjs`（新方向） | 来源顺序、根目录与 `docs/`、手动指定不回退、小节范围、复选框识别（代码块排除、嵌套拉平）、中段窗口与 gap 文案、2000 条上限、路径校验、只读 |
-| `test/away.test.mjs`（新方向） | 离开判定、汇总计数（已验证的定义）、只显示非零项、提醒记录分段 |
+| `test/away.test.mjs`（新方向） | 离开判定、汇总计数（已验证的定义）、只显示非零项、只算离开期间、没事不显示、只有「等你处理」不显示、用户操作收起而模型自己继续跑不收起（`userActedAt` 信号） |
 | `test/inbox.test.mjs`（新方向） | `pendingInteraction` 形状夹具（0.2.2-rc.5）：approval / question / plan-review 的作答参数；形状不符、`answerable` 为假、没有 `uiSession` 时退回跳转 |
 | `test/dock-motion.test.mjs`（新方向） | 动效 D 的状态机：事件到动效的映射、优先级、扫光停止条件、空心节点、`flashUntil` 不被新事件提前结束、首次加载不播、减少动效只变色 |
 
@@ -1662,7 +1718,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 
 | 编号 | 阶段 | 场景 | 通过标准 |
 |---|---|---|---|
-| T1 | 1 | 把另一会话的上下文推过 65% 和 75% | Slate 那一行先后显示过 warning 色与 error 色（error 来自轮次结束时的采样；Strata 随后整理上下文、下一次采样低于 75% 时变回 warning 或消失，属预期）；当前会话不显示；同一时刻 Slate 数字与该会话 Strata 卡片的 `上下文 %` 相差 ≤ 1 个百分点 |
+| T1 | 1 | 把另一会话的上下文推过显示门槛和红线（Strata 只有 v1 时为 65% 和 75%；有 v2 `lines()` 时为交接线和 `autoFoldForcePct`，§4.6） | Slate 那一行先后显示过 warning 色与 error 色（error 来自轮次结束时的采样；Strata 随后整理上下文、下一次采样低于红线时变回 warning 或消失，属预期）；当前会话不显示；同一时刻 Slate 数字与该会话 Strata 卡片的 `上下文 %` 相差 ≤ 1 个百分点 |
 | T2 | 1 | 触发一次 L2 折叠 | 该会话详情的「阶段」出现 topic；Slate 存储与快照中 grep 不到 `summary` 原文 |
 | T3 | 1 | 带 origin 的仓库开两个 worktree，各开一个会话（Mem0 为 OSS 冒烟环境） | Slate 只有一个项目；项目名与 Mem0 chip 文本逐字相等 |
 | T4 | 1 | 在 `~` 和 `default-workspace` 各开一个会话 | Slate 归入「未归属项目」；Mem0 chip 显示全局 |
@@ -1672,9 +1728,9 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | T8 | 1 | 三个 Dock 并排，右侧栏打开，composer 宽 560px | 顺序依次为 Mem0、Strata、Slate；不换行、不重叠；Slate 短句 ≤ 12 汉字宽 |
 | T9 | 1 | 同一脚本（新方向：脚本不触发任何提醒，或强度为「关闭」）分别在只装 Mem0 + Strata、三者都装的环境下跑（Mem0 状态相同） | 两种环境发给模型的**前两个**请求（系统提示词 + tools + 全部 messages；此时模型的回复尚未让两边分叉）在屏蔽宿主自己写入的两类字段后逐字节相同：①宿主时间戳（runtime-context 中的 ISO 日期时间，含可选的 `[时区]`），②宿主 Web 地址的端口（`http://127.0.0.1:<port>`）。两种环境先后在同一固定端口上运行 |
 | T10 | 1 | 3 个会话并发运行，Slate 周期设为 10 秒 | 宿主侧「用户消息提交 → 请求离开宿主」的中位数，装与不装 Slate 相差 ≤ 5 ms；装 Slate 时宿主事件循环卡顿 p99 ≤ 10 ms。不比较首字延迟（上游网络噪声远大于 Slate 的影响）。新方向：提醒强度为默认「克制」、脚本不触发提醒时重测，结论不变 |
-| T11 | 新方向 | 三者都装，触发一条 Slate 提醒（验证过期） | 同 AC-24：前缀逐字节不变，新增只有一条 Slate `notice`；Mem0 的系统提示段与 Strata 的保护层不变 |
+| T11 | 新方向 | 三者都装，触发一条 Slate 提醒（测过又改） | 同 AC-24：前缀逐字节不变，新增只有一条 Slate `notice`；Mem0 的系统提示段与 Strata 的保护层不变 |
 | T12 | 新方向 | 构造 Strata 与 Slate 在同一步都要提醒（`STRATA_NUDGE_GROWTH_TOKENS` 调低） | 同 AC-28：每步插件 `notice` ≤ 1 条，Slate 顺延到下一步 |
-| T13 | 新方向 | Strata 提供 v2 `lines()`（Strata 分支或模拟件） | 接力提醒按交接线触发；只装 v1 时整项隐藏（AC-35） |
+| T13 | 新方向 | Strata 提供 v2 `lines()`（Strata 分支或模拟件） | 该写交接了按交接线触发；只装 v1 时整项隐藏（AC-35） |
 
 ### 6.4 分阶段实施拆单
 
@@ -1688,7 +1744,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | M3 | PR-3 右侧栏 UI | §4.2–§4.7，用夹具快照开发；悬停冻结；导航；派发与修复 | M1（可与 M2 并行） | AC-11 至 AC-15，`test:ui-stress` |
 | M4 | PR-4 Dock、设置页与图标 | §4.8–§4.10；`lib/config.js`；`cordis.patch.yml`；热生效 | M1（可与 M2、M3 并行） | AC-17、AC-18、X10、X11 |
 | M5 | PR-5 集成与 Phase 1 实机验收 | 联调 M2–M4；跑完整 `e2e-020`；T1–T5、T8–T10；文档与截图；`TESTING.md` | M2、M3、M4 | AC-01 至 AC-23（Phase 1 范围）全绿，由主控评审 |
-| M6 | PR-6a（Mem0 仓库）+ PR-6b（Slate） | Mem0：`mem0Context` v1 与 milestone 监听（独立 PR，由 Mem0 主控评审）；Slate：项目背景与「存入记忆」 | M5，且 Mem0 已确认 §3.6 | T6、T7；AC-20 中的 Phase 2 各行 |
+| M6 | PR-6a（Mem0 仓库）+ PR-6b（Slate） | Mem0：`mem0Context` v1 与 milestone 监听（独立 PR，由 Mem0 主控评审）；Slate：项目背景与「存入记忆」 | M5，且 Mem0 已按 §3.6.1 M2 实现（方案 2026-12-03 已定） | T6、T7；AC-20 中的 Phase 2 各行 |
 | M7（可选） | PR-7 诊断状态块 | `dshDiagnosisSlate` | M6，且 Mem0 诊断 v3 已合入 main | 共用 fixture 契约测试通过 |
 
 **新方向里程碑（2026-11-29 追加，并入 0.2.0）**。开工前提：SPEC 修订经用户审定。M8、M10 可并行；M9 用夹具快照可与 M8 并行开发，联调依赖 M8 的快照字段；接口以 §5.2 / §5.3 为准。
@@ -1700,7 +1756,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | M10 | Dock 动效 D、配色与设置页 | §4.8.1「未回应」短句与完整句；§4.8.2 家族三色；§4.8.3 动效 D；§4.9 新卡片、4 档设置条（§4.9.4）、自定义、其他会话出问题时、项目板卡；X17 | main（M5）；联调依赖 M8 | AC-17、AC-18、AC-30、AC-31 |
 | M11 | 收件箱与回来摘要 | §4.2.4 就地审批与回答（`src/inbox.js` 适配层，按宿主版本固定）；§2.13 回来摘要与提醒记录分段；§4.4「续跑」；需要确认里的「开新会话接手」按钮 | M9 | AC-33、AC-34 |
 | M12 | 集成验收 | 联调 M8–M11；完整 `e2e-020`（含新方向用例）；T1–T5、T8–T13（T13 无 Strata v2 时用模拟件）；文档、截图与 `TESTING.md`；`HANDOFF.md` 更新 | M8、M9、M10、M11 | AC-01 至 AC-35（Phase 1 范围）全绿，由主控评审；之后交用户亲测 |
-| （Strata 仓库） | `strataBudget` v2 `lines()` | 由 Strata 主控评审与实现（§3.2.1），只增不改 v1 | Strata 主控确认 §3.6 | Strata 自己的测试；Slate T13 用真实 v2 重跑。未就绪时 0.2.0 照常发布，接力提醒隐藏 |
+| （Strata 仓库） | `strataBudget` v2 `lines()` | 由 Strata 主控评审与实现（§3.2.1），只增不改 v1；不单独出 0.5.3，和别的改动一起发 | Strata 主控已定（2026-12-03，§3.6.1 S1） | Strata 自己的测试；Slate T13 用真实 v2 重跑。未就绪时 0.2.0 照常发布，该写交接了隐藏 |
 
 发版门禁：M12（以及选做的 M6）完成后交用户亲测；用户明确下令前，不推 main、不打 tag、不建 Release、不 publish。版本号与 tag 另开单独的 PR。
 
@@ -1715,7 +1771,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 1. **已确认** · **Dock 统计范围**：全部项目中除当前会话以外的会话。备选是只统计当前项目。
 2. **已确认** · **0.1.2 的旧任务、检查、问题**：不进入新界面，只读保留在磁盘上（2026-11-30 起不再导出，见 #17）。备选是在 `当前项目` 显示一行可折叠的只读遗留清单。
 3. **已确认** · **`question`（待回答）状态**：已由 M0 探针确认实现（信号是 `typertGateway.getPendingRemoteEvents()` 的 `user-questions/request` 与 `ask_user_question` 的 `tool/call`，§2.7.2），不做文本猜测。
-4. **已确认** · **Mem0 的 `captureSlateMilestones` 默认开启**：理由是只有用户点击才会触发。最终由 Mem0 主控确认。
+4. **已确认** · **Mem0 的 `captureSlateMilestones` 默认开启**：理由是只有用户点击才会触发。Mem0 主控 2026-12-03 已按此定（§3.6.1 M2）。
 
 ### 7.2 新方向的默认值（已确认）
 
@@ -1723,8 +1779,8 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 
 1. **已确认（用户 2026-11-29）** · **「其他会话出问题时」里的「其他会话」指哪些**：出问题时**没有在运行**的会话（不论用户在看哪个）；正在运行的会话一律按档直接提醒它自己（§2.11.4、§2.11.5）。
 2. **已确认（用户 2026-11-29）** · **「开新会话接手」是否每次先问用户**：先问：在「需要确认」里给按钮，用户点了才开（§2.11.5、§4.2.4）。
-3. **已确认（用户 2026-11-29）** · **积极档唤醒预算**：每个会话每 6 小时最多唤醒 1 次，全局每小时最多 3 次，超出改排队（§2.11.4）。
-4. **已确认（用户 2026-11-29）** · **冲突预警的时间窗**：30 分钟（§2.11.1）。
+3. **已确认（用户 2026-11-29）** · **积极档唤醒预算**：每个会话每 6 小时最多唤醒 1 次，全局每小时最多 3 次，超出改排队（§2.11.4）。（**已被 2026-12-03 取代**：改为按会话的间隔（第一次后隔 30 分钟、每次多隔 30 分钟、最长 6 小时，可调）、每会话最多 5 次、用户发消息清零、全局每小时 6 次，§2.11.4）
+4. **已确认（用户 2026-11-29）** · **改了同一文件的时间窗**：30 分钟（§2.11.1）。
 5. **已确认（用户 2026-11-29）** · **提醒用哪种语言**：跟随该会话最近一条用户消息（含汉字用中文，否则英文）（§2.11.7）。
 6. **已确认（用户 2026-11-29）** · **环境变量名与总开关**：`DSH_SLATE_REMINDERS=off|restrained|standard|active`；总开关关掉等同「关闭」但保留所选档（§2.11.3）。
 7. **已确认（用户 2026-11-29）** · **Dock 短句里「提醒未回应」的位置与文案**：排在 `interrupted` 之后、`running` 之前；`{n} 未回应` / `{n} unanswered`（§4.8.1）。
@@ -1739,4 +1795,4 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 16. **已确认（用户 2026-11-29）** · **强度档的英文名**：`Off / Light / Standard / Active`（§4.9.4）。
 17. **已确认（用户 2026-11-30）** · **「旧版记录」卡片**：去掉。设置页不再列出、导出 0.1.x 旧记录，连同导出代码、RPC、i18n、样式一并删除；旧文件保留在 `~/.dsh/storages/dsh-slate/projects/`，不删不改；迁移不变（§2.9.4、§2.9.6、§4.9.2）。
 
-另有需要兄弟插件回答的事项（不由用户定，仍在等待），编号与退路见 §3.6.1：Strata S1–S3（v2 `lines()` 与交接线、`strata/notice` 标记稳定、Slate notice 在 Strata 里怎么算），Mem0 M1–M3（自动记忆不收录 notice、原有三项、是否在步内追加 notice）。
+另有需要兄弟插件回答的事项（不由用户定），2026-12-03 已全部答复，状态与退路见 §3.6.1：Strata S1 已定、等实现（v2 `lines()`，交接线 `max(0, autoFoldPct − 0.05)`），S2、S3 已确认；Mem0 M1、M3 已确认，M2 方案已定、等实现。

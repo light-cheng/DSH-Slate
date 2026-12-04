@@ -4,8 +4,11 @@
  * This is the ONLY file that registers the reminder host hooks and calls the agent inbox
  * (gate X2): `agent/pre-step` (prepend: outermost, runs after every inner listener),
  * `tools/post-execute` (bookkeeping only: the host's file path; nothing is delivered there,
- * the next step's pre-step appends what is due), `agent/turn-stopping` (active-level
- * gate for a missing check) and `agent/created` (re-inject after a restart, P23).
+ * the next step's pre-step appends what is due), `agent/turn-stopping` (end-of-turn
+ * gate: hold the turn open once for gap / stale / recon, every level but off) and
+ * `agent/created` (re-inject after a restart, P23). It also listens to `agent/status` (a
+ * finishing session's idle, when a waiting call is made) and `agent/disposed` /
+ * `session/disposed` (waiting calls dropped).
  * Allowed inbox calls: queued `inject` and, on the active level within the wake budget,
  * `followup`. Waking with the other inbox call, and `send` with the next-turn target, are
  * never used (P22).
@@ -22,14 +25,29 @@ function sessionIdOf(agentLike) {
 }
 
 /**
- * Host inbox access for the engine. `ctx.agents` is looked up at use time (late service).
- * @param {object} ctx
+ * Fallback for a call that waits for `idle` (user 2026-12-03): after this long without an
+ * `agent/status` idle the call is made anyway and the timeout is reported to the engine,
+ * which writes it to the reminder log.
  */
-export const IDLE_POLL_MS = 100;
-export const IDLE_WAIT_MS = 10000;
+export const IDLE_WAIT_MS = 60000;
 
-export function createDeliverer(ctx, { setTimer = setTimeout } = {}) {
-  const stats = { inject: 0, followup: 0, failed: 0 };
+/**
+ * Host inbox access for the engine. `ctx.agents` is looked up at use time (late service).
+ *
+ * A call for a session whose turn is just ending waits for that session's `agent/status`
+ * `idle` (registered in `mountReminderHooks`, which feeds `onStatus`). Live run (0.2.2-rc.5,
+ * .scratch/status-idle-probe): an inject made while `turn/end` is dispatched never reaches
+ * the next turn, while one made in the idle callback always does (20/20). `inject` runs in
+ * the idle callback; `followup` runs on the next macrotask (`setTimeout(0)`), after checking
+ * the session is still idle — never a microtask (5/5 lost wakes). Queued turns that run back
+ * to back send no idle between them: delivery waits for the whole run (expected).
+ * @param {object} ctx
+ * @param {{ setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} [opts]
+ */
+export function createDeliverer(ctx, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const stats = { inject: 0, followup: 0, failed: 0, idleTimeouts: 0 };
+  /** sessionId → calls waiting for its idle. */
+  const waiting = new Map();
   const agents = () => {
     try {
       return ctx.get?.('agents') || null;
@@ -45,55 +63,144 @@ export function createDeliverer(ctx, { setTimer = setTimeout } = {}) {
       return null;
     }
   }
+  function attempt(sessionId, method, notice) {
+    const a = agentOf(sessionId);
+    if (!a || typeof a[method] !== 'function') return false;
+    try {
+      a[method](notice);
+      stats[method] += 1;
+      return true;
+    } catch {
+      stats.failed += 1;
+      return false;
+    }
+  }
+  const isIdle = (a) => a && (a.status === undefined || a.status === 'idle');
+  function finish(item, ok, info) {
+    if (item.settled) return;
+    item.settled = true;
+    if (item.timer) clearTimer(item.timer);
+    item.timer = null;
+    try {
+      item.done?.(ok, info);
+    } catch {
+      // the engine's bookkeeping never breaks delivery
+    }
+  }
+  function unwait(sessionId, item) {
+    const list = waiting.get(sessionId);
+    if (!list) return;
+    const i = list.indexOf(item);
+    if (i >= 0) list.splice(i, 1);
+    if (!list.length) waiting.delete(sessionId);
+  }
+  function wait(sessionId, item) {
+    let list = waiting.get(sessionId);
+    if (!list) waiting.set(sessionId, (list = []));
+    list.push(item);
+  }
+  /** `followup` on the next macrotask, if the session is still idle; else it waits again. */
+  function followupSoon(sessionId, item) {
+    const t = setTimer(() => {
+      if (item.settled) return;
+      const a = agentOf(sessionId);
+      if (!a) return finish(item, false, { reason: 'gone', method: 'followup' });
+      if (!isIdle(a)) return wait(sessionId, item);
+      finish(item, attempt(sessionId, 'followup', item.notice), { reason: 'idle', method: 'followup' });
+    }, 0);
+    t?.unref?.();
+  }
+  function runIdle(sessionId, item) {
+    if (item.method === 'followup') followupSoon(sessionId, item);
+    else finish(item, attempt(sessionId, item.method, item.notice), { reason: 'idle', method: item.method });
+  }
+  /** The fallback: no idle came in time. A running session takes the reminder as a queued step. */
+  function onTimeout(sessionId, item) {
+    if (item.settled) return;
+    item.timer = null;
+    unwait(sessionId, item);
+    stats.idleTimeouts += 1;
+    const a = agentOf(sessionId);
+    if (!a) return finish(item, false, { reason: 'idle-timeout', method: item.method });
+    // A followup while the session runs does not wake it and waits for the user's next
+    // message (live run): the running session gets it with its next step instead.
+    const method = item.method === 'followup' && !isIdle(a) ? 'inject' : item.method;
+    finish(item, attempt(sessionId, method, item.notice), { reason: 'idle-timeout', method });
+  }
+
   /**
-   * Run an inbox call now, or — for a session whose turn is just ending — once the agent
-   * reports `idle`. Live run (0.2.2-rc.5): an inject made while the `turn/end` event is being
-   * dispatched never reaches the next turn, so calls for a finishing turn wait for `idle`
-   * (polled every 100 ms, at most 10 s). `done(ok)` reports the outcome.
+   * Run an inbox call now, or — `whenIdle` — once the session reports `idle`.
+   * `done(ok, { reason, method })` reports the outcome: reason `now` / `idle` /
+   * `idle-timeout` / `gone`; method is what was finally called.
    */
   function call(sessionId, method, notice, { whenIdle = false, done } = {}) {
-    const attempt = () => {
-      const a = agentOf(sessionId);
-      if (!a || typeof a[method] !== 'function') return false;
-      try {
-        a[method](notice);
-        stats[method] += 1;
-        return true;
-      } catch {
-        stats.failed += 1;
-        return false;
-      }
-    };
     if (!whenIdle) {
-      const ok = attempt();
-      done?.(ok);
+      const ok = attempt(sessionId, method, notice);
+      try {
+        done?.(ok, { reason: 'now', method });
+      } catch {
+        // ignore
+      }
       return ok;
     }
-    let waited = 0;
-    const tick = () => {
-      const a = agentOf(sessionId);
-      if (!a) {
-        done?.(false);
-        return;
-      }
-      if (a.status !== undefined && a.status !== 'idle' && waited < IDLE_WAIT_MS) {
-        waited += IDLE_POLL_MS;
-        const t = setTimer(tick, IDLE_POLL_MS);
-        t?.unref?.();
-        return;
-      }
-      // Not `done?.(attempt())`: an optional call skips its arguments when `done` is absent.
-      const ok = attempt();
-      done?.(ok);
-    };
-    const t = setTimer(tick, IDLE_POLL_MS);
-    t?.unref?.();
+    const a = agentOf(sessionId);
+    if (!a) {
+      done?.(false, { reason: 'gone', method });
+      return false;
+    }
+    const item = { method, notice, done, timer: null, settled: false };
+    // Already idle (or a host without a status): still not on the spot, another
+    // session/event may be dispatching — the next macrotask, after checking again.
+    if (isIdle(a)) {
+      const t = setTimer(() => {
+        if (item.settled) return;
+        const again = agentOf(sessionId);
+        if (!again) return finish(item, false, { reason: 'gone', method });
+        if (!isIdle(again)) return wait(sessionId, item);
+        finish(item, attempt(sessionId, method, notice), { reason: 'idle', method });
+      }, 0);
+      t?.unref?.();
+    } else {
+      wait(sessionId, item);
+    }
+    item.timer = setTimer(() => onTimeout(sessionId, item), IDLE_WAIT_MS);
+    item.timer?.unref?.();
     return true;
+  }
+
+  /** `agent/status` for any agent (global): only the waiting session's own idle counts. */
+  function onStatus(agent, status) {
+    if (status !== 'idle') return;
+    const sid = sessionIdOf(agent);
+    const list = sid ? waiting.get(sid) : null;
+    if (!list) return;
+    // A sub-agent carries its own session id; `agents.get(sid)` must be this very agent.
+    const own = agentOf(sid);
+    if (own && own !== agent) return;
+    waiting.delete(sid);
+    for (const item of list) if (!item.settled) runIdle(sid, item);
+  }
+
+  /** The agent or its session is gone: its waiting calls end unsent. */
+  function onGone(sessionId) {
+    const list = waiting.get(sessionId);
+    if (!list) return;
+    waiting.delete(sessionId);
+    for (const item of list) finish(item, false, { reason: 'gone', method: item.method });
+  }
+
+  function dispose() {
+    for (const sid of [...waiting.keys()]) onGone(sid);
   }
 
   return {
     stats,
     agentOf,
+    onStatus,
+    onGone,
+    dispose,
+    /** Calls waiting for an idle (tests). */
+    waitingCount: () => [...waiting.values()].reduce((n, list) => n + list.length, 0),
     /** Queue for the session's next step; never wakes an idle session (P22). */
     queue: (sessionId, notice, opts) => call(sessionId, 'inject', notice, opts),
     /** Wake an idle session with the reminder (active level only, budgeted by the engine). */
@@ -112,12 +219,14 @@ export function createDeliverer(ctx, { setTimer = setTimeout } = {}) {
 }
 
 /**
- * Register the four reminder hooks on a context that has `connection`.
+ * Register the reminder hooks on a context that has `connection`, plus the `agent/status`,
+ * `agent/disposed` and `session/disposed` listeners the deliverer waits on.
  * @param {object} ctx
  * @param {ReturnType<import('./engine.js').createReminderEngine>} engine
+ * @param {ReturnType<typeof createDeliverer>} [deliverer]
  * @returns {() => void} dispose
  */
-export function mountReminderHooks(ctx, engine) {
+export function mountReminderHooks(ctx, engine, deliverer) {
   const offs = [];
   const on = (name, fn, prepend) => {
     try {
@@ -184,7 +293,37 @@ export function mountReminderHooks(ctx, engine) {
     }
   });
 
+  if (deliverer) {
+    on('agent/status', (payload) => {
+      try {
+        deliverer.onStatus(payload?.agent, payload?.status);
+      } catch {
+        // a missed idle falls back to the timeout
+      }
+    }, { global: true });
+    on('agent/disposed', (payload) => {
+      try {
+        const sid = sessionIdOf(payload?.agent);
+        if (sid) deliverer.onGone(sid);
+      } catch {
+        // ignore
+      }
+    }, { global: true });
+    on('session/disposed', (session) => {
+      try {
+        if (typeof session?.id === 'string') deliverer.onGone(session.id);
+      } catch {
+        // ignore
+      }
+    }, { global: true });
+  }
+
   return () => {
+    try {
+      deliverer?.dispose();
+    } catch {
+      // ignore
+    }
     for (const off of offs.splice(0)) {
       try {
         off();

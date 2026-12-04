@@ -422,3 +422,91 @@ test('settings change (loader/volatile-update): new settings pushed within 1 s, 
     engine.dispose();
   });
 });
+
+// AC-06 (user 2026-12-02): a subagent briefly showed under Running, then under Recently done.
+test('subagents (AC-06): live events make no record, never reach the reminder engine; reconcile drops stale ones; never on the board', async () => {
+  const { createSessionIndex, createTracker } = await import('../src/tracker.js');
+  const { buildSnapshotBody } = await import('../src/snapshot.js');
+  // Tracker alone: the main session is tracked, the child (Host header: parentSession + origin) is not.
+  const index = createSessionIndex();
+  const fed = [];
+  const changed = [];
+  const tracker = createTracker({ get: () => undefined }, { index, setTimer: () => 0, onEvent: (rec) => fed.push(rec.id), onChange: (rec, info) => changed.push(info.type), onUserAction: () => fed.push('acted') });
+  const main = { id: 'session-main', header: { cwd: '/tmp/x' } };
+  const child = { id: 'session-8e24134a', header: { cwd: '/tmp/x', parentSession: 'session-main', origin: 'subagent', delegationDepth: 1 } };
+  tracker.handleEvent(main, ev.turnStart(1, Date.now()));
+  for (const e of [ev.turnStart(1, Date.now()), ev.assistant('调研结论：…'), { type: 'user/message', seq: 3, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'task' }] } }, ev.changes(1), ev.turnEnd({ kind: 'completed' })]) tracker.handleEvent(child, e);
+  assert.equal(index.has('session-8e24134a'), false, 'no record for the subagent');
+  assert.deepEqual(fed, ['session-main'], 'the reminder engine only saw the main session; no user action from the child');
+  // A record left from an older build: the next child event drops it and refreshes the board.
+  index.ensure('session-8e24134a').state = 'done';
+  tracker.handleEvent(child, ev.turnEnd({ kind: 'completed' }));
+  assert.equal(index.has('session-8e24134a'), false);
+  assert.ok(changed.includes('subagent/removed'));
+  // Other header shapes count too.
+  for (const header of [{ origin: 'subagent' }, { parentSession: 'p' }, { parentSessionId: 'p' }]) {
+    tracker.handleEvent({ id: 'session-sub2', header }, ev.turnStart(1, Date.now()));
+    assert.equal(index.has('session-sub2'), false, JSON.stringify(header));
+  }
+  tracker.dispose();
+
+  // Snapshot backstop: a record marked as a subagent is not in sessions (Running, Recently done).
+  const { createRecord } = await import('../src/state-machine.js');
+  const rec = (id, extra) => Object.assign(createRecord(id), { projectId: 'p1', state: 'done', stateAt: Date.now() - 1000, doneAt: Date.now() - 1000, live: true, ...extra });
+  const body = buildSnapshotBody({ records: [rec('session-main'), rec('session-c', { subagent: true }), rec('session-r', { subagent: true, state: 'running', turnOpen: true })], projects: new Map([['p1', { name: 'x', kind: 'git' }]]), settings: { ...DEFAULT_SETTINGS }, capabilities: {}, now: Date.now(), reconciledAt: 0, eventAt: 0 });
+  assert.deepEqual(body.sessions.map((s) => s.id), ['session-main']);
+
+  // S5 (§4.6): snapshot ratio gate follows the sample's Strata v2 thresholds, else 0.65 / 0.75.
+  {
+    const now = Date.now();
+    const build = (records, capabilities = { strata: true }) => buildSnapshotBody({ records, projects: new Map([['p1', { name: 'x', kind: 'git' }]]), settings: { ...DEFAULT_SETTINGS }, capabilities, now, reconciledAt: 0, eventAt: 0 });
+    const r = (id, ratio, extra) => rec(id, { ratio: { ratio, at: now, ...ratio && extra } });
+    const byId = (b) => Object.fromEntries(b.sessions.map((s) => [s.id, s]));
+    const s = byId(build([
+      r('session-v2-shown', 0.46, { showMin: 0.45, redMin: 0.6 }),
+      r('session-v2-hidden', 0.44, { showMin: 0.45, redMin: 0.6 }),
+      r('session-small', 0.031, { showMin: 0, redMin: 0.0312 }),
+      r('session-v1', 0.5),
+      r('session-v1-high', 0.7),
+      r('session-bad', 0.7, { showMin: 0.8, redMin: 0.5 }),
+      rec('session-cold', { live: false, ratio: { ratio: 0.9, at: now, showMin: 0.45, redMin: 0.6 } }),
+    ]));
+    assert.equal(s['session-v2-shown'].ratio, 0.46);
+    assert.equal(s['session-v2-shown'].ratioShowMin, 0.45);
+    assert.equal(s['session-v2-shown'].ratioRedMin, 0.6);
+    assert.equal('ratio' in s['session-v2-hidden'], false);
+    assert.deepEqual([s['session-small'].ratioShowMin, s['session-small'].ratioRedMin], [0, 0.03], 'thresholds rounded like ratio');
+    assert.equal('ratio' in s['session-v1'], false, 'no lines: fixed 0.65');
+    assert.equal(s['session-v1-high'].ratio, 0.7);
+    assert.equal('ratioShowMin' in s['session-v1-high'], false, 'no threshold fields without lines');
+    assert.equal(s['session-bad'].ratio, 0.7);
+    assert.equal('ratioShowMin' in s['session-bad'], false, 'inconsistent pair falls back');
+    assert.equal('ratio' in s['session-cold'], false, 'only live sessions');
+    assert.equal('ratio' in byId(build([r('session-x', 0.9, { showMin: 0.45, redMin: 0.6 })], {}))['session-x'], false, 'no Strata');
+  }
+
+  // Reconcile: a stale subagent record (live child in the Host, or marked by `session/list`) goes.
+  await withHome(async (home) => {
+    const repo = join(home, 'repos', 'Sub');
+    await mkdir(repo, { recursive: true });
+    const liveMain = { id: 'session-main', header: { cwd: repo } };
+    const liveChild = { id: 'session-kid', header: { cwd: repo, parentSession: 'session-main', origin: 'subagent' } };
+    const host = fakeHost({
+      live: [liveMain, liveChild],
+      workspaces: [{ id: 'w', path: repo, sessionIds: ['session-main'] }],
+      list: [
+        { sessionId: 'session-main', updatedAt: Date.now(), cwd: repo, running: true, projections: { values: { title: 'Main' } } },
+        { sessionId: 'session-listed-kid', updatedAt: Date.now(), cwd: repo, parentSessionId: 'session-main', projections: { values: { title: '' } } },
+      ],
+    });
+    const engine = engineFor(host, home);
+    for (const id of ['session-kid', 'session-listed-kid']) Object.assign(engine.index.ensure(id), { live: true, cwd: repo, state: 'done', doneAt: Date.now() });
+    await engine.reconciler.run();
+    assert.equal(engine.index.has('session-kid'), false, 'live child with a subagent header');
+    assert.equal(engine.index.has('session-listed-kid'), false, 'session/list parentSessionId');
+    engine.tracker.handleEvent(liveChild, ev.turnEnd({ kind: 'completed' }));
+    const snap = engine.hub.current();
+    assert.deepEqual(snap.sessions.map((s) => s.id), ['session-main'], 'no subagent under Running or Recently done');
+    engine.dispose();
+  });
+});

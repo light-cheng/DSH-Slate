@@ -12,15 +12,39 @@ export const REMIND_LOOP_THRESHOLD_CHOICES = Object.freeze([2, 3, 4]);
 export const REMIND_MAX_REPEATS_CHOICES = Object.freeze([1, 2, 3]);
 /** The seven reminder kinds, in the §2.11.2 rule 9 priority order. */
 export const REMIND_KINDS = Object.freeze(['gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
+/**
+ * Active level waking (user 2026-12-03, §2.11.4): the first wake is immediate; the k-th
+ * gap between two wakes of one session is min(first + (k − 1) × step, cap) minutes, where
+ * cap = max(maxHours × 60, first) (a cap shorter than the first gap counts as the first gap;
+ * step 0 = a fixed gap). `remindWakeMax` wakes per session; all of it starts over after the
+ * user writes to the session.
+ */
+export const REMIND_WAKE_FIRST_RANGE = Object.freeze([5, 720]);
+export const REMIND_WAKE_STEP_RANGE = Object.freeze([0, 720]);
+export const REMIND_WAKE_HOURS_RANGE = Object.freeze([1, 24]);
+export const REMIND_WAKE_MAX_RANGE = Object.freeze([1, 50]);
+/** Minimum gap (ms) after the k-th wake (k ≥ 1). */
+export function wakeGapMs(wake, k) {
+  const capMin = Math.max(wake.maxHours * 60, wake.first);
+  return Math.min(wake.first + (k - 1) * wake.step, capMin) * 60 * 1000;
+}
+/** Whole number inside an inclusive [min, max] range. */
+export function inRange(value, [min, max]) {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
 /** Environment override of the level (§2.11.3): off | restrained | standard | active. */
 export const REMIND_ENV = 'DSH_SLATE_REMINDERS';
 
 const NONE = Object.freeze({ stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
-/** Level presets (§2.11.3). `relay` is further gated on Strata `strataBudget` v2. */
+/**
+ * Level presets (§2.11.3, user 2026-12-03): Light = gap, stale, loop, conflict, regress;
+ * Standard (default) adds recon and relay; Active adds waking. `relay` is further gated on
+ * Strata `strataBudget` v2.
+ */
 export const REMIND_PRESETS = Object.freeze({
   off: Object.freeze({ types: NONE, loopThreshold: 3, maxRepeats: 2 }),
-  restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true }), loopThreshold: 3, maxRepeats: 2 }),
-  standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true }), loopThreshold: 3, maxRepeats: 2 }),
+  restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true }), loopThreshold: 3, maxRepeats: 2 }),
+  standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 3, maxRepeats: 2 }),
   active: Object.freeze({ types: Object.freeze({ stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
 });
 
@@ -30,13 +54,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
   recentDoneHours: 24,
   dockEnabled: true,
   dockDetails: false,
-  showContextLevel: true,
-  showProjectBackground: true,
   offerSaveToMemory: true,
   remindEnabled: true,
-  remindLevel: 'restrained',
+  remindLevel: 'standard',
   otherSessionAction: 'send',
   awaySummary: true,
+  remindWakeFirstMinutes: 30,
+  remindWakeStepMinutes: 30,
+  remindWakeMaxHours: 6,
+  remindWakeMax: 5,
 });
 
 /**
@@ -64,18 +90,21 @@ export function resolveSettings(raw) {
   const input = unwrapConfig(raw);
   const pickChoice = (key, choices) => (choices.includes(input[key]) ? input[key] : DEFAULT_SETTINGS[key]);
   const pickBool = (key) => (typeof input[key] === 'boolean' ? input[key] : DEFAULT_SETTINGS[key]);
+  const pickRange = (key, range) => (inRange(input[key], range) ? input[key] : DEFAULT_SETTINGS[key]);
   return {
     refreshSeconds: pickChoice('refreshSeconds', REFRESH_SECONDS_CHOICES),
     recentDoneHours: pickChoice('recentDoneHours', RECENT_DONE_HOURS_CHOICES),
     dockEnabled: pickBool('dockEnabled'),
     dockDetails: pickBool('dockDetails'),
-    showContextLevel: pickBool('showContextLevel'),
-    showProjectBackground: pickBool('showProjectBackground'),
     offerSaveToMemory: pickBool('offerSaveToMemory'),
     remindEnabled: pickBool('remindEnabled'),
     remindLevel: pickChoice('remindLevel', REMIND_LEVELS),
     otherSessionAction: pickChoice('otherSessionAction', OTHER_SESSION_ACTIONS),
     awaySummary: pickBool('awaySummary'),
+    remindWakeFirstMinutes: pickRange('remindWakeFirstMinutes', REMIND_WAKE_FIRST_RANGE),
+    remindWakeStepMinutes: pickRange('remindWakeStepMinutes', REMIND_WAKE_STEP_RANGE),
+    remindWakeMaxHours: pickRange('remindWakeMaxHours', REMIND_WAKE_HOURS_RANGE),
+    remindWakeMax: pickRange('remindWakeMax', REMIND_WAKE_MAX_RANGE),
     // Custom reminder keys exist only once the user customises (§4.9.3): absent = follow the level.
     ...pickCustomRemind(input),
   };
@@ -132,7 +161,13 @@ export function effectiveRemind(settings, opts = {}) {
   if (loopThreshold !== preset.loopThreshold || maxRepeats !== preset.maxRepeats) custom = true;
   if (!opts.strataLines) types.relay = false;
   if (!enabled) for (const kind of REMIND_KINDS) types[kind] = false;
-  return { enabled, level: enabled ? level : 'off', chosenLevel: chosen, custom: enabled && custom, envOverride, types, loopThreshold, maxRepeats };
+  const wake = {
+    first: inRange(s.remindWakeFirstMinutes, REMIND_WAKE_FIRST_RANGE) ? s.remindWakeFirstMinutes : DEFAULT_SETTINGS.remindWakeFirstMinutes,
+    step: inRange(s.remindWakeStepMinutes, REMIND_WAKE_STEP_RANGE) ? s.remindWakeStepMinutes : DEFAULT_SETTINGS.remindWakeStepMinutes,
+    maxHours: inRange(s.remindWakeMaxHours, REMIND_WAKE_HOURS_RANGE) ? s.remindWakeMaxHours : DEFAULT_SETTINGS.remindWakeMaxHours,
+    max: inRange(s.remindWakeMax, REMIND_WAKE_MAX_RANGE) ? s.remindWakeMax : DEFAULT_SETTINGS.remindWakeMax,
+  };
+  return { enabled, level: enabled ? level : 'off', chosenLevel: chosen, custom: enabled && custom, envOverride, types, loopThreshold, maxRepeats, wake };
 }
 
 /**
@@ -148,8 +183,6 @@ export function snapshotSettings(settings, opts = {}) {
     recentDoneHours: s.recentDoneHours,
     dockEnabled: s.dockEnabled,
     dockDetails: s.dockDetails,
-    showContextLevel: s.showContextLevel,
-    showProjectBackground: s.showProjectBackground,
     offerSaveToMemory: s.offerSaveToMemory,
     remind,
     otherSessionAction: OTHER_SESSION_ACTIONS.includes(s.otherSessionAction) ? s.otherSessionAction : DEFAULT_SETTINGS.otherSessionAction,
@@ -161,7 +194,7 @@ export function snapshotSettings(settings, opts = {}) {
  * Keys the current settings page edits, in page order (SPEC §4.9.2). The reminder and
  * board cards (M10) extend the page; their keys are in DEFAULT_SETTINGS already.
  */
-export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory']);
+export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory']);
 
 /**
  * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's

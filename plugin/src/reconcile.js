@@ -41,7 +41,7 @@ import {
 } from './discovery.js';
 import { collectGitSnapshot } from './dispatch.js';
 import { migrateProjects } from './legacy.js';
-import { finalizeCold, isMachineSession, replayEvents, summarizeTodos, firstSentence } from './state-machine.js';
+import { finalizeCold, isMachineSession, isSubagentSession, replayEvents, summarizeTodos, firstSentence } from './state-machine.js';
 import { samplePressure } from './interop.js';
 import { redactLine } from './redact.js';
 import { UNASSIGNED_ID } from './identity.js';
@@ -295,6 +295,8 @@ export function createReconciler(deps) {
         if (tail && !tail.tooLarge) {
           if (!(rec.live && rec.seq >= 0)) mergeReplay(rec, replayEvents(rec.id, tail.events, { now: now() }));
           if (tail.header?.cwd && !rec.cwd) rec.cwd = tail.header.cwd;
+          // The log's header line is the session header: a subagent child says so (AC-06).
+          if (isSubagentSession({ header: tail.header })) rec.subagent = true;
           rec.logMtime = tail.mtimeMs;
         }
         rec.logFp = logFp;
@@ -484,13 +486,15 @@ export function createReconciler(deps) {
       const prevQuiet = quietRun;
       quietRun = QUIET_YIELD_EVERY;
       const summary = list.get(id);
-      if (!isListedSessionVisible(id, summary, archived)) {
+      const liveSession = getLiveSession(ctx, id);
+      // Subagents (AC-06, user 2026-12-02): `session/list` says origin / parentSessionId, a
+      // live session says so in its header. A record from an older build or the cache goes.
+      if (!isListedSessionVisible(id, summary, archived) || summary?.parentSessionId || (liveSession && isSubagentSession(liveSession)) || index.get(id)?.subagent) {
         index.delete(id);
         continue;
       }
       const reg = registry.get(id);
       const rec = index.ensure(id);
-      const liveSession = getLiveSession(ctx, id);
       if (liveSession) rec.live = true;
       else if (rec.live && !getLiveSession(ctx, id)) rec.live = false;
       if (reg) {
@@ -518,7 +522,7 @@ export function createReconciler(deps) {
       }
 
       rec.hidden = isMachineSession({ title: rec.listTitle || rec.projcacheTitle || rec.eventTitle, firstUserText: rec.firstUserText });
-      if (!rec.cwd && !reg) {
+      if (rec.subagent || (!rec.cwd && !reg)) {
         index.delete(id);
         continue;
       }

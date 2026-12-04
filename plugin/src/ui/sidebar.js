@@ -348,6 +348,13 @@ function SbChecklistItem({ t, item, ck, next, project, ctx, dispatchOpen, setDis
   const [error, setError] = sbUseState('');
   const isNext = !item.done && item.index === next;
   const canGo = !item.done && !item.dispatched && ctx.canDispatchNew;
+  // §2.12.4 (user 2026-12-02): fill the mounted session's composer, never send. Any item,
+  // checked or not: the point is to correct what the item says.
+  const canEdit = sbCanEditHere({ currentSessionId: ctx.currentSessionId, sessionProjectId: ctx.sessionProjectId, projectId: project.projectId, inputActions: ctx.inputActions });
+  const editHere = () => {
+    setError('');
+    if (!sbInsertIntoComposer(ctx.inputActions, sbEditHereText(t, ck.file, item.text))) setError(t('checklist.editHere.busy'));
+  };
   const open = () => {
     setBrief(t('checklist.dispatch.brief', { file: ck.file || '', n: item.index, text: item.text }));
     setError('');
@@ -380,18 +387,26 @@ function SbChecklistItem({ t, item, ck, next, project, ctx, dispatchOpen, setDis
       'data-index': item.index,
       'data-done': item.done ? 'true' : 'false',
       'data-next': isNext ? 'true' : undefined,
-      tabIndex: canGo ? 0 : undefined,
+      tabIndex: canGo || canEdit ? 0 : undefined,
     },
     h('span', { className: 'sl-ck-box', 'aria-hidden': 'true' }, item.done ? SB_CHECK_SVG() : null),
     h('span', { className: 'sl-ck-text', title: item.text }, item.text),
     h('span', { className: 'sl-visually-hidden' }, item.done ? t('checklist.item.done') : t('checklist.item.open')),
     isNext ? h('span', { className: 'sl-ck-tag is-solid' }, t('checklist.next')) : null,
     item.dispatched ? h('span', { className: 'sl-ck-tag', 'data-tag': 'dispatched' }, t('checklist.dispatched')) : null,
-    canGo && dispatchOpen !== item.index
-      ? h('button', { type: 'button', className: 'sl-ck-go', 'data-action': 'ck-dispatch', onClick: open }, t('checklist.dispatch.open'))
+    (canEdit || canGo) && dispatchOpen !== item.index
+      ? h(
+        'span',
+        { className: 'sl-ck-acts' },
+        canEdit ? h('button', { type: 'button', className: 'sl-ck-edit', 'data-action': 'ck-edit-here', onClick: editHere }, t('checklist.editHere')) : null,
+        canGo ? h('button', { type: 'button', className: 'sl-ck-go', 'data-action': 'ck-dispatch', onClick: open }, t('checklist.dispatch.open')) : null
+      )
       : null
   );
-  if (dispatchOpen !== item.index) return row;
+  const editError = error && dispatchOpen !== item.index
+    ? h('li', { key: `e${item.index}`, className: 'sl-ck-dispatch', 'data-ck-edit-error': item.index }, h('div', { className: 'sl-inline-error', role: 'alert' }, error))
+    : null;
+  if (dispatchOpen !== item.index) return editError ? [row, editError] : row;
   return [
     row,
     h(
@@ -825,42 +840,84 @@ function SbInbox({ t, session, project, ctx }) {
 /* ----------------------------------------------------------- reminder log (§4.2.1 ⑤) */
 
 function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollapsed, away: awayProp }) {
+  // Which problems are opened to show each reminder (user 2026-12-03); not stored.
+  const [opened, setOpened] = sbUseState(() => new Set());
   const on = sbRemindOn(ctx.settings);
-  const log = sbReminderLog(project);
-  if (on && !log.entries.length) return null;
+  const log = sbReminderGroups(project);
+  if (on && !log.groups.length) return null;
   const isCollapsed = collapsed.remindLog === true;
-  const right = on ? t('board.remindLog.sub', { u: log.unanswered, e: log.escalated }) : '';
+  const right = on ? t('board.remindLog.sub', { e: log.forYou, u: log.waiting }) : '';
+  const toggleOpen = (key) =>
+    setOpened((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   // Split into "since you left" / "earlier" only while the come-back banner shows (§2.13).
+  // Same window as the banner (user 2026-12-01): problems last reminded after coming back sit
+  // on top without a heading, the absence gets "since you left", anything before it "earlier".
   const away = awayProp && awayProp.sinceMs ? awayProp : null;
   const rows = [];
   if (!isCollapsed) {
     if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
     else {
       let mode = '';
-      for (const [i, e] of log.entries.entries()) {
+      for (const g of log.groups) {
         if (away) {
-          const m = Date.parse(e.at) >= away.sinceMs ? 'away' : 'earlier';
-          if (m !== mode) {
+          const at = Date.parse(g.at);
+          const m = at > away.untilMs ? 'after' : at >= away.sinceMs ? 'away' : 'earlier';
+          if (m !== mode && m !== 'after') {
             rows.push(h('div', { key: `div-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
-            mode = m;
           }
+          mode = m;
         }
-        const s = sessionsById.get(e.sessionId) || null;
-        const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: e.sessionId || '' });
-        const resp = sbReminderResponse(t, e, ctx.titleOf);
+        const s = sessionsById.get(g.sessionId) || null;
+        const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: g.sessionId || '' });
+        const isOpen = opened.has(g.key);
+        const statusText = g.status === 'handed' ? t('remind.status.handed', { n: g.count }) : t(`remind.status.${g.status}`);
         rows.push(
           h(
-            'button',
-            { key: `${e.at}-${i}`, type: 'button', className: 'sl-rl', 'data-session-id': e.sessionId || '', onClick: () => e.sessionId && ctx.navigate(e.sessionId) },
+            'div',
+            { key: g.key, className: 'sl-rl', 'data-session-id': g.sessionId, 'data-status': g.status, 'data-count': String(g.entries.length) },
             h(
-              'span',
-              { className: 'sl-rl-l1' },
-              h('span', { className: 'sl-rl-time', title: sbFormatClock(e.at, ctx.rowNow) }, sbFormatLogTime(e.at, ctx.rowNow)),
-              h('span', { className: 'sl-rl-kind' }, sbReminderKind(t, e.kind)),
-              h('span', { className: 'sl-rl-arrow', 'aria-hidden': 'true' }, '→'),
-              h('span', { className: 'sl-rl-resp', 'data-tone': resp.tone }, resp.tone === 'escalated' ? '↑ ' : resp.tone === 'none' ? '○ ' : '', resp.text)
+              'button',
+              { type: 'button', className: 'sl-rl-main', onClick: () => g.sessionId && ctx.navigate(g.sessionId) },
+              h(
+                'span',
+                { className: 'sl-rl-l1' },
+                h('span', { className: 'sl-rl-kind' }, sbReminderKind(t, g.kind)),
+                g.subject ? h('span', { className: 'sl-rl-subj', title: g.subject }, g.subject) : null
+              ),
+              h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-resp', 'data-tone': g.status }, g.status === 'handed' ? '↑ ' : '', statusText)),
+              h(
+                'span',
+                { className: 'sl-rl-l3' },
+                h('span', { className: 'sl-rl-who' }, title),
+                h('span', { className: 'sl-rl-times' }, `\u00a0· ${sbReminderTimes(g.entries, ctx.rowNow)}`)
+              )
             ),
-            h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-who' }, title), e.summary ? h('span', { className: 'sl-rl-sum' }, `\u00a0· ${e.summary}`) : null)
+            h(
+              'button',
+              { type: 'button', className: 'sl-rl-more', 'aria-expanded': isOpen ? 'true' : 'false', onClick: () => toggleOpen(g.key) },
+              isOpen ? `▾ ${t('board.remindLog.collapse')}` : `▸ ${t('board.remindLog.expand')}`
+            ),
+            isOpen
+              ? h(
+                  'ol',
+                  { className: 'sl-rl-each' },
+                  g.entries.map((e, i) => {
+                    const resp = sbReminderResponse(t, e, ctx.titleOf);
+                    return h(
+                      'li',
+                      { key: `${e.at}-${i}`, className: 'sl-rl-one' },
+                      h('span', { className: 'sl-rl-one-head' }, t('board.remindLog.nth', { n: i + 1 }), `\u00a0· ${sbFormatClock(e.at, ctx.rowNow)}`),
+                      e.summary ? h('span', { className: 'sl-rl-one-sum' }, e.summary) : null,
+                      resp.text ? h('span', { className: 'sl-rl-one-resp' }, resp.text) : null
+                    );
+                  })
+                )
+              : null
           )
         );
       }
@@ -872,7 +929,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     h(
       'button',
       { type: 'button', className: 'sl-sec-head is-toggle', 'aria-expanded': isCollapsed ? 'false' : 'true', onClick: () => toggleCollapsed('remindLog', !isCollapsed) },
-      h('span', null, t('board.remindLog', { n: on ? log.entries.length : 0 })),
+      h('span', null, t('board.remindLog', { n: on ? log.groups.length : 0 })),
       h('span', { className: 'sl-sec-right' }, right ? h('span', { className: 'sl-sec-sub' }, right) : null, h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, isCollapsed ? '▸' : '▾'))
     ),
     rows
@@ -1412,7 +1469,7 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
  * hovered or focused (§4.5) and catches up 150 ms after both end.
  */
 function SlateSidebar(props) {
-  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker } = props;
+  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker, inputActions } = props;
   const currentSessionId = typeof sessionId === 'string' ? sessionId : '';
 
   const hostById = typeof useSessions === 'function' ? useSessions((s) => s?.byId) : null;
@@ -1657,6 +1714,10 @@ function SlateSidebar(props) {
       if (awayTracker && typeof awayTracker.dismiss === 'function') awayTracker.dismiss();
     },
     uiSessionHolder: uiSessionHolder || null,
+    // §2.12.4 "Edit in this session": the mounted session's project and its composer.
+    sessionProjectId:
+      (Array.isArray(snapshot?.sessions) ? snapshot.sessions.find((x) => x && x.id === currentSessionId)?.projectId : '') || resolvedProjectId || '',
+    inputActions: inputActions || null,
   };
 
   // Checklist writes (§2.12.5): the reply carries the project as the Host now sees it.

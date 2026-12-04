@@ -148,18 +148,33 @@ export function sbLine2(t, session) {
   return { text: '—', empty: true };
 }
 
+/** Fixed board thresholds (§4.6, user 2026-12-01) for sessions without Strata v2 lines. */
+export const SB_RATIO_SHOW_MIN = 0.65;
+export const SB_RATIO_RED_MIN = 0.75;
+
+function sbFraction(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
+}
+
 /**
- * Context level (§4.6): only for other sessions, only when enabled and Strata exists,
- * hidden below 0.65. Returns null (render nothing) or `{ pct, tone }`.
+ * Context level (§4.6): only for other sessions, only when Strata is linked. Shown from
+ * `ratioShowMin`, red from `ratioRedMin` (this session's Strata v2 lines) when the snapshot
+ * carries a consistent pair, else hidden below 0.65 and red from 0.75.
+ * Returns null (render nothing) or `{ pct, tone, at }`.
  */
 export function sbRatio(session, { currentSessionId, settings, capabilities } = {}) {
   if (!session || session.id === currentSessionId) return null;
-  if (settings && settings.showContextLevel === false) return null;
   if (capabilities && capabilities.strata === false) return null;
   const r = session.ratio;
-  if (typeof r !== 'number' || !Number.isFinite(r) || r < 0.65) return null;
+  let showMin = sbFraction(session.ratioShowMin);
+  let redMin = sbFraction(session.ratioRedMin);
+  if (showMin === null || redMin === null || redMin < showMin) {
+    showMin = SB_RATIO_SHOW_MIN;
+    redMin = SB_RATIO_RED_MIN;
+  }
+  if (typeof r !== 'number' || !Number.isFinite(r) || r < 0 || r < showMin) return null;
   const at = typeof session.ratioAt === 'string' && session.ratioAt ? session.ratioAt : null;
-  return { pct: Math.round(r * 100), tone: r >= 0.75 ? 'error' : 'warning', at };
+  return { pct: Math.round(r * 100), tone: r >= redMin ? 'error' : 'warning', at };
 }
 
 /** Branch label: hidden for main / master / detached / empty (§4.3). */
@@ -274,11 +289,10 @@ export function sbCanSaveToMemory(session, project, { settings, capabilities, ph
   return true;
 }
 
-/** Project background (§4.2 #4): Phase 2 only, non-empty, setting on. */
+/** Project background (§4.2 #4): Phase 2 only, non-empty, Mem0 `mem0Context` linked. */
 export function sbBackground(project, { settings, capabilities } = {}) {
   const bg = project?.background;
   if (!bg || !capabilities?.mem0Context) return null;
-  if (settings && settings.showProjectBackground === false) return null;
   const text = typeof bg === 'string' ? bg : typeof bg.text === 'string' ? bg.text : '';
   if (!text.trim()) return null;
   const items = Number.isFinite(bg.items) ? bg.items : Array.isArray(bg.items) ? bg.items.length : 1;
@@ -482,7 +496,7 @@ export function sbReminderLine(t, session, settings, now = Date.now(), titleOf =
   return { kind: sbReminderKind(t, r.kind), resp, title: [clock, summary].filter(Boolean).join(' ') };
 }
 
-/** Reminder log entries (newest first, ≤ 50) and the `{u} 未回应 · {e} 已升级` counts. */
+/** Reminder log entries (newest first, ≤ 50) and the raw unanswered / escalated counts. */
 export function sbReminderLog(project) {
   const list = (Array.isArray(project?.reminderLog) ? project.reminderLog : [])
     .filter((e) => e && typeof e === 'object')
@@ -494,4 +508,141 @@ export function sbReminderLog(project) {
     unanswered: list.filter((e) => e.response === 'none').length,
     escalated: list.filter((e) => e.response === 'escalated').length,
   };
+}
+
+/*
+ * The thing a reminder is about (a file, a command), read back from its board summary with
+ * the same templates the engine fills (src/remind/text.js SUMMARIES; user 2026-12-03). Only
+ * the placeholder in `[]` is captured; `null` when the summary does not match (clipped, or
+ * written by another version), and the row then shows the summary itself.
+ */
+const SB_SUBJECT_TEMPLATES = {
+  stale: ['改了 [files]，还在用改动前 {cmd} 的通过结果', 'Changed [files] after {cmd} passed'],
+  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards'],
+  loop: ['[runner] 换了参数仍失败 {n} 次', '[runner] failed {n} times with new arguments'],
+  conflict: ['和「{other}」同时改了 [file]', 'Also changed [file] in "{other}"'],
+  regress: ['[runner] 在「{other}」通过，这里失败', '[runner] passed in "{other}", fails here'],
+  recon: ['验证通过，提醒勾选 [file]', 'Checks passed, asked to tick [file]'],
+};
+const sbReEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SB_SUBJECT_RE = Object.fromEntries(
+  Object.entries(SB_SUBJECT_TEMPLATES).map(([kind, list]) => [
+    kind,
+    list.map((tpl) => new RegExp(`^${tpl.split(/(\[[a-z]+\]|\{[a-z]+\})/).map((part) => (/^\[/.test(part) ? '(.+?)' : /^\{/.test(part) ? '.*?' : sbReEscape(part))).join('')}$`)),
+  ])
+);
+
+/** What a reminder is about, or '' (relay has none). Falls back to the summary. */
+export function sbReminderSubject(entry) {
+  const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : '';
+  if (entry?.kind === 'relay') return '';
+  for (const re of SB_SUBJECT_RE[entry?.kind] || []) {
+    const m = re.exec(summary);
+    if (m && m[1]) return m[1];
+  }
+  return summary;
+}
+
+/**
+ * Board status of one problem (user 2026-12-03): only three wordings.
+ * - `handed`: reminded up to the limit with no response, now the user's ("转给你了");
+ * - `waiting`: reminded, no answer yet;
+ * - `handled`: answered, or it no longer holds (a response came in, the reminder lapsed).
+ */
+export function sbReminderStatus(entry) {
+  if (entry?.response === 'escalated') return 'handed';
+  if (entry?.response === 'pending' || !entry?.response) return entry?.delivery === 'expired' ? 'handled' : 'waiting';
+  return 'handled';
+}
+
+/** Reminder times `10:50 / 11:20 / 13:30`; a date goes in front only when the day changes and it is not today. */
+export function sbReminderTimes(entries, now = Date.now()) {
+  const out = [];
+  let lastDay = '';
+  const today = new Date(now).toDateString();
+  for (const e of entries) {
+    const ms = toMs(e.at);
+    if (!ms) continue;
+    const d = new Date(ms);
+    const day = d.toDateString();
+    const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    out.push(day !== lastDay && day !== today ? `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}` : hm);
+    lastDay = day;
+  }
+  return out.join(' / ');
+}
+
+/**
+ * The reminder log as one row per problem (user 2026-12-03): entries of the same cause in the
+ * same session (the engine's `causeId`, i.e. session + kind + the key it uses to tell "the same
+ * problem"; older entries without one fall back to session + kind + summary) fold into one
+ * group, oldest first inside it. A cause that was answered or handed over and later comes back
+ * starts a new group. Groups are newest first; `forYou` / `waiting` count groups.
+ */
+export function sbReminderGroups(project) {
+  const asc = sbReminderLog(project).entries.slice().reverse();
+  const open = new Map();
+  const groups = [];
+  for (const e of asc) {
+    const key = `${e.sessionId || ''}\u0000${typeof e.causeId === 'string' && e.causeId ? e.causeId : `${e.kind || ''}\u0000${e.summary || ''}`}`;
+    let g = open.get(key);
+    if (!g || g.closed) {
+      g = { key: `${key}@${e.at}`, entries: [], closed: false };
+      open.set(key, g);
+      groups.push(g);
+    }
+    g.entries.push(e);
+    g.closed = sbReminderStatus(e) !== 'waiting';
+  }
+  const out = groups.map((g) => {
+    const latest = g.entries[g.entries.length - 1];
+    const attempt = Number.isInteger(latest.attempt) ? latest.attempt : 0;
+    return {
+      key: g.key,
+      entries: g.entries,
+      latest,
+      sessionId: latest.sessionId || '',
+      kind: latest.kind,
+      subject: sbReminderSubject(latest),
+      status: sbReminderStatus(latest),
+      count: Math.max(g.entries.length, attempt),
+      at: latest.at,
+    };
+  });
+  out.sort((a, b) => toMs(b.at) - toMs(a.at));
+  return {
+    groups: out,
+    forYou: out.filter((g) => g.status === 'handed').length,
+    waiting: out.filter((g) => g.status === 'waiting').length,
+  };
+}
+
+/**
+ * "Edit in this session" on a checklist item (§2.12.4, user 2026-12-02): only while the
+ * sidebar is mounted on a session of this very project, and only when the Host hands this
+ * tab the session's composer (`inputActions` of the `sidebar.right.pane.tab` slot) with the
+ * two methods used: `captureInsertion()` and `insertText(text, span)`. Slate never sends.
+ * @param {{ currentSessionId?: string, sessionProjectId?: string, projectId?: string, inputActions?: object }} o
+ */
+export function sbCanEditHere({ currentSessionId, sessionProjectId, projectId, inputActions } = {}) {
+  if (!currentSessionId || !projectId || sessionProjectId !== projectId) return false;
+  return Boolean(inputActions && typeof inputActions.captureInsertion === 'function' && typeof inputActions.insertText === 'function');
+}
+
+/** The text put into the composer: `关于 <file> 里这一项：「<item>」——` (the user finishes it). */
+export function sbEditHereText(t, file, text) {
+  return t('checklist.editHere.text', { file: String(file || ''), text: String(text || '').trim() });
+}
+
+/**
+ * Put `text` into the session's composer at the caret, without sending. Returns true when the
+ * Host took it (false: the draft is being submitted, changed in between, or the call threw).
+ */
+export function sbInsertIntoComposer(inputActions, text) {
+  try {
+    const span = inputActions.captureInsertion();
+    return inputActions.insertText(text, span) === true;
+  } catch {
+    return false;
+  }
 }

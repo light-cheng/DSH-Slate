@@ -15,7 +15,7 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 
 - **Nothing wrong, nothing added.** No tools, no system-prompt section, nothing in the runtime context, and Slate never calls a model. Watching costs 0 tokens.
 - **Something wrong, one short reminder** appended to the end of that session: at most about 120 tokens, starting with `[Slate auto-reminder, not from the user]`, facts plus one optional suggestion. The cached prompt prefix stays intact, and there is at most one plugin reminder per step.
-- **Bounded:** the same problem is reminded at most 2 times (3 on Active); after that it moves to *Needs you* on the board, marked `↑`.
+- **Bounded:** the same problem is reminded at most 2 times (3 on Active); after that it is handed to you: the session shows under *Needs you* on the board, marked `↑`.
 - **Hands off:** Slate never edits files, runs tools, approves anything or ticks your checklist. Anything that starts a turn happens only when you click it.
 
 ## Reminder levels
@@ -23,17 +23,17 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 | Level | Reminders |
 |---|---|
 | **Off** | none; problems only show on the board |
-| **Light** (default) | stale check, missing check, going in circles, possible conflict; queued, never wakes an idle session |
-| **Standard** | Light, plus possible regression and hand-off; immediate for running sessions |
-| **Active** | Standard, plus checklist ticks; holds a turn open when done is reported without a check; may wake idle sessions within a budget; up to 3 reminders per problem |
+| **Light** | changed, not tested; changed after testing; going in circles; same file as another session; tests failing again; holds a turn open once before it ends untested; never wakes a stopped session |
+| **Standard** (default) | Light, plus time to tick the checklist and time to write a hand-off; immediate for running sessions |
+| **Active** | Standard, plus waking a stopped session when a problem turns up later (30 minutes, then 30 more each time, up to 6 hours between wakes; 5 wakes per session; all adjustable); up to 3 reminders per problem; uses noticeably more tokens |
 
-*Custom* switches each reminder on or off. The hand-off reminder needs a DSH-Strata release with fold-line support (`strataBudget` v2 `lines()`); without it, it is hidden.
+*Custom* switches each reminder on or off. Time to write a hand-off needs a DSH-Strata release with fold-line support (`strataBudget` v2 `lines()`); without it, it is hidden.
 
 **Turning reminders off:** set the *Reminder level* bar in **Plugins → Slate** to **Off**, or turn off the *Remind the model* switch (your level is kept), or start DSH with `DSH_SLATE_REMINDERS=off` (overrides the settings page). The board keeps showing every session's state either way.
 
 ## What you see
 
-- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items; *Needs you* tags that open into full rows with **Allow once** / **Reject**, answers, **Fix in new session**, **Resume** or **Open session** (approving and answering in place on DSH `0.2.2-rc.5`, otherwise **Open session** only); running sessions; the Slate reminders log; recently done.
+- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items and **Edit in this session** on any item (fills the current session's message box, never sends); *Needs you* tags that open into full rows with **Allow once** / **Reject**, answers, **Fix in new session**, **Resume** or **Open session** (approving and answering in place on DSH `0.2.2-rc.5`, otherwise **Open session** only); running sessions; the Slate reminders log; recently done.
 - **All:** every project's sessions in *Needs attention*, *Running* and *Recently done*.
 - **Status bar:** a short status such as `1 to approve` or `2 running`; the icon turns red on errors and failing checks, ice blue for 8 seconds when a session finishes, and moves gently while sessions run (no animation with *reduce motion*).
 
@@ -41,7 +41,7 @@ Work status across your DeepSeek Harness (DSH) sessions, grouped by project: whi
 
 ![This project board, English, dark](assets/screenshots/02-board-en-dark.png)
 
-![Slate reminders log with different outcomes and one reminder passed to you, English, light](assets/screenshots/04-reminder-log-en-light.png)
+![Slate reminders log with different outcomes and one problem handed to you, English, light](assets/screenshots/04-reminder-log-en-light.png)
 
 ![Come-back summary banner, English, light](assets/screenshots/05-away-summary-en-light.png)
 

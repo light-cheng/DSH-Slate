@@ -19,7 +19,7 @@ Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh
 
 - **No problem, 0 tokens.** Slate makes no model calls of its own. It registers no tools, adds nothing to the system prompt and puts nothing in the conversation. With nothing to report, what DSH sends to the model is exactly the same with or without Slate.
 - **A problem, one short reminder.** Slate appends one note to the end of that session, at most about 120 tokens. Its first line is always `[Slate auto-reminder, not from the user]`. It states what Slate saw (which command, when, which file, which session) and makes one suggestion. Earlier messages are left as they were, so the prompt cache still holds.
-- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and passes it to you: the session moves to **Needs you** on the board with `↑`.
+- **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and hands it to you: the session shows under **Needs you** on the board with `↑`.
 - **Slate never acts on its own.** It does not edit files, run tools, approve anything, roll back or tick the checklist. Buttons you click (Fix in new session, New session from the checklist, Resume, Start a new session to take over) run in the session they target and use that session's tokens.
 
 ## Reminder levels
@@ -29,24 +29,24 @@ Pick a level on the bar at the top of the settings page. The level names are the
 | Level | Reminders | How they arrive |
 |---|---|---|
 | **Off** | None. Problems only show on the board. | — |
-| **Light** (default) | Stale checks, missing checks, going in circles, conflicts | Queued and delivered with the session's next step or turn; never wakes an idle session. At most 2 reminders per problem. |
-| **Standard** | Everything in Light, plus regressions and hand-offs | Running sessions are reminded right away. At most 2 per problem. |
-| **Active** | Everything in Standard, plus checklist ticks | Also holds a turn open when a finish is reported without a check; going in circles is flagged after 2 failures instead of 3; at most 3 per problem; may wake an idle session within a budget (once per session every 6 hours, at most 3 an hour overall). |
+| **Light** | Changed, not tested; changed after testing; going in circles; same file as another session; tests failing again | Before the model ends a turn with code untested or changed after testing, the turn is held open once for a reminder; others are queued for the session's next step or turn. Never wakes a stopped session. At most 2 reminders per problem. |
+| **Standard** (default) | Everything in Light, plus time to tick the checklist and time to write a hand-off | The checklist reminder is also given before the turn ends; running sessions are reminded right away. Never wakes a stopped session. At most 2 per problem. |
+| **Active** | Everything in Standard | Also wakes a session that has already stopped when a problem turns up afterwards: the first wake at once, then at least 30 minutes, 30 more each time after that, up to 6 hours between wakes, and at most 5 wakes per session (all adjustable; counted again after you write to the session; at most 6 wakes an hour overall). Going in circles is flagged after 2 failures instead of 3; at most 3 per problem. Waking runs more turns and uses noticeably more tokens. |
 | **Custom** | Turn each kind on or off, and set "Going in circles: failures before it counts" (2 / 3 / 4) and "Reminders per problem, at most" (1 / 2 / 3) | Follows the level it started from. Matching a level exactly returns to that level. |
 
 The seven kinds:
 
 | Reminder | When |
 |---|---|
-| Stale checks | Code changed after a check passed, and the old result is still being relied on |
-| Missing checks | Code changed and the turn is ending without a check |
+| Changed after testing | Code changed after a check passed, and the old result is still being relied on |
+| Changed, not tested | Code changed and the turn is ending without a check |
 | Going in circles | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
-| Conflicts | Another session in the project changed the same file in the last 30 minutes |
-| Regressions | A check that passed in another session in the last 24 hours fails here |
-| Hand-offs | Context is near DSH-Strata's fold line; ask for a hand-off note |
-| Checklist ticks | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
+| Same file as another session | Another session in the project changed the same file in the last 30 minutes |
+| Tests failing again | A check that passed in another session in the last 24 hours fails here |
+| Time to write a hand-off | Context is near DSH-Strata's fold line; ask for a hand-off note |
+| Time to tick the checklist | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
 
-**Hand-offs need DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, Hand-offs are hidden everywhere: not offered in Custom, not listed in the Standard and Active descriptions, and never sent. The other six kinds work without Strata.
+**Time to write a hand-off needs DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, this reminder is hidden in Custom and never sent; the Standard description says it needs Strata. The other six kinds work without Strata.
 
 A reminder is written in the language of the session's last user message. Only sessions open in this DSH window can be reminded. **When another session has a problem** (one that is not running at that moment) you choose what happens: **Board only**, **Send to that session** (default; queued for its next turn) or **Start a new session** (Slate offers a button under Needs you and only opens the new session when you click it).
 
@@ -69,8 +69,8 @@ Any one of these works. The board keeps showing session status and checks either
 1. **Come-back summary** (after you have been away, below).
 2. **Project card:** project name, branch and session count, then the progress checklist (below). A line of project background will follow once DSH-Mem0 offers its project-background interface (not in Mem0 0.5.0 yet).
 3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or an unanswered reminder marked `↑`). Click a chip to open that session's full row and act on it right there (Inbox, below).
-4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Conflicts → Sent to "Fix login"`.
-5. **Slate reminders (N):** the reminder log, with `{u} unanswered · {e} escalated` beside the title.
+4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Same file as another session → Sent to "Fix login"`.
+5. **Slate reminders (N):** the reminder log, one row per problem, with `{e} for you · {u} waiting for a response` beside the title.
 6. **Recently done N:** one line of titles; click to show the rows.
 
 **All** groups every project's sessions into **Needs attention**, **Running** and **Recently done**, each row prefixed with its project name.
@@ -83,7 +83,7 @@ Sessions from every workspace are included, as well as other DSH processes and `
 
 The project card reads the project's checklist: lines written as `- [ ]` (open) or `- [x]` (done). Nothing else counts. Slate looks in the project root and `docs/`, in this order: a file you chose → `MAINTENANCE.md` → `PROGRESS.md` → `SPEC.md`, and you can narrow it to one section. Slate only reads the file; it never writes it.
 
-The card shows a window of 5 items: the 2 most recently done before the **Next** item, then the next 3 open ones, with `First 10 items done` / `15 more to do` around them and **Show all** to expand. Beside the file name is the count, such as `12/30`, with a thin bar. That bar counts checkboxes only; Slate shows no overall project percentage anywhere. Hover an open item for **New session**: it opens a box with an editable first message ("Finish item {n} in {file}: …") and **Dispatch** starts a new session on it.
+The card shows a window of 5 items: the 2 most recently done before the **Next** item, then the next 3 open ones, with `First 10 items done` / `15 more to do` around them and **Show all** to expand. Beside the file name is the count, such as `12/30`, with a thin bar. That bar counts checkboxes only; Slate shows no overall project percentage anywhere. Hover an open item for **New session**: it opens a box with an editable first message ("Finish item {n} in {file}: …") and **Dispatch** starts a new session on it. When an item is wrong, **Edit in this session** (to its left, shown while the panel is on a session of this project) puts `About this item in PROGRESS.md: "…" — ` into the current session's message box without sending it, for you to finish.
 
 When there is no usable checklist, the card shows one faint line instead, once per project per kind:
 
@@ -99,9 +99,9 @@ When there is no usable checklist, the card shows one faint line instead, once p
 
 ### Slate reminders log
 
-![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one escalated to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
+![Slate reminders log in English light mode: reminders with different responses, such as rerun and passed, stopped and no response, and one handed to you](plugin/assets/screenshots/04-reminder-log-en-light.png)
 
-Each entry shows the time, the kind and what happened next: `Rerun, passed ✓`, `Checked, passed ✓`, `Fixed, passed ✓`, `Stopped`, `Hand-off written ✓`, `Ticked ✓`, `No longer applies`, `No response`, or `No response (2×) → passed to you`. The second line is the session title and the fact Slate saw. Click an entry to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
+One row per problem: reminders about the same thing in the same session share a row. Line 1 is the kind and what it is about (a file, a command); line 2 is where it stands: `Reminded, waiting for a response`, `Handled` (answered, or no longer true) or `Reminded 2×, no response → handed to you`; line 3 is the session and the time of each reminder. **Details** lists every reminder with what Slate saw and what happened. Click a row to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
 
 ### Inbox: approve and answer in place
 
@@ -123,7 +123,7 @@ Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the vers
 
 ![Come-back summary in English light mode: how long you were away, then done, failing, waiting for you, checklist change and reminder count](plugin/assets/screenshots/05-away-summary-en-light.png)
 
-When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. **Got it** (`✕`) closes it until the next time you come back. You can turn it off with **Show a summary when you come back**.
+When every DSH window has been in the background for 30 minutes or more, the board greets you with one banner: `You were away 2 hours`, then `3 done (2 verified) · ✕ 1 failing · 1 waiting for you · Checklist 9 → 12 · 4 reminders (1 unanswered)`. It counts only what happened while you were away, and stays fixed after you are back; if nothing happened, there is no banner (sessions waiting for you do not raise it on their own). Only non-zero parts appear, and only failing and error counts are red. While it shows, the reminder log splits into **Since you left** and **Earlier**. It closes by itself once you send a message, approve or answer in any session, or with **Got it** (`✕`). You can turn it off with **Show a summary when you come back**.
 
 ## Status bar
 
@@ -149,7 +149,7 @@ In DSH, **Plugins → Slate**:
 | Card | Setting | Values | Default |
 |---|---|---|---|
 | Remind the model | Remind the model (switch) | on / off | on |
-| | Reminder level | Off / Light / Standard / Active, plus Custom | Light |
+| | Reminder level | Off / Light / Standard / Active, plus Custom | Standard |
 | | When another session has a problem | Board only / Send to that session / Start a new session | Send to that session |
 | Board | Show a summary when you come back | on / off | on |
 | | Checklist | files you chose per project, with **Clear**; **Restore all checklist hints** | — |
@@ -157,8 +157,7 @@ In DSH, **Plugins → Slate**:
 | | Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
-| Works with | Show context usage (DSH-Strata) | on / off, shown only with Strata | on |
-| | Show project background (DSH-Mem0) / Offer to save finished sessions to memory | on / off; available once DSH-Mem0 offers its project-background interface, hidden until then | on |
+| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, nothing to set: Not installed / Installed / Linked, plus what it adds. Linked automatically when detected | — |
 
 Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
 
@@ -168,7 +167,7 @@ Both are optional; Slate on its own is fully usable.
 
 | Installed | What changes in Slate |
 |---|---|
-| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Hand-offs** need Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
+| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Time to write a hand-off** needs Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
 | [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project names follow the same rules as the Mem0 project chip. Project background on the project card and **Save to memory** on finished sessions become available once DSH-Mem0 offers its project-background interface (Mem0 0.5.0 does not yet); until then nothing about them is shown. |
 | Neither | Those parts do not appear; there are no empty placeholders. |
 

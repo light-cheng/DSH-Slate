@@ -131,7 +131,8 @@ for (const [rel, text] of gateSources) {
 // X4 (dictionary part): banned UI words in zh/en dictionaries and locale metadata.
 // M4: add the one settings-page note key that may say "Token" to X4_TOKEN_ALLOWED_KEYS.
 // M4: the refresh note on the settings page is the plugin's only mention of tokens (SPEC §4.9.2).
-const X4_TOKEN_ALLOWED_KEYS = new Set(['settings.refreshHint']);
+// 2026-12-03: the user's own Active-level warning names tokens (settings.wake.warn).
+const X4_TOKEN_ALLOWED_KEYS = new Set(['settings.refreshHint', 'settings.wake.warn']);
 const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
 const x4Entries = [
   ...Object.entries(zh).map(([k, v]) => [`zh:${k}`, k, v]),
@@ -252,7 +253,7 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
   if (/h\(\s*'img'|SlateGlyph|ICON_(?:DARK|LIGHT)_DATA_URL/.test(page)) m4Failures.push('X11 settings page: image or icon in the page');
   if (/hero|gradient/i.test(page)) m4Failures.push('X11 settings page: hero or gradient');
   if (/pkg\.version|\.version\b|rightbar|Width/i.test(page)) m4Failures.push('X11 settings page: version or width setting');
-  const settingsKeys = ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'showContextLevel', 'showProjectBackground', 'offerSaveToMemory'];
+  const settingsKeys = ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory'];
   for (const [lang, dict] of [['zh', zh], ['en', en]]) {
     for (const [key, value] of Object.entries(dict)) {
       if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;
@@ -261,8 +262,8 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
     }
   }
   // §4.11: no implementation jargon in Dock / settings copy (Token only in the allowed note).
-  // M10: 「清单对账」 is the user-facing name of a reminder kind fixed by SPEC §4.9.4 / §2.11.1; other 对账 stays banned.
-  const JARGON = [/状态机/, /(?<!清单)对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
+  // Kind names are plain words since 2026-12-03 (「该勾清单了」), so 对账 is banned everywhere again.
+  const JARGON = [/状态机/, /对账/, /投影/, /快照/, /指纹/, /证据/, /\bSSE\b/, /\bRPC\b/, /snapshot/i, /reconcil/i];
   for (const [lang, dict] of [['zh', zh], ['en', en]]) {
     for (const [key, value] of Object.entries(dict)) {
       if (!key.startsWith('settings.') && !key.startsWith('dock.')) continue;

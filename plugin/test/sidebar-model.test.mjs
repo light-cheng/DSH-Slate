@@ -6,6 +6,9 @@ import { createTranslator } from '../src/i18n/index.js';
 import zhDict from '../src/i18n/zh.js';
 import enDict from '../src/i18n/en.js';
 import {
+  sbCanEditHere,
+  sbEditHereText,
+  sbInsertIntoComposer,
   sbAllView,
   sbBranch,
   sbCanDispatch,
@@ -26,6 +29,9 @@ import {
   sbChecklistRatio,
   sbReminderLine,
   sbReminderLog,
+  sbReminderGroups,
+  sbReminderSubject,
+  sbReminderTimes,
   sbFormatLogTime,
   sbRemindOn,
 } from '../src/ui/model.js';
@@ -84,12 +90,12 @@ test('reminder line (§4.3): newest only, response / delivery text, hidden when 
   const at = (min) => new Date(now - min * 60_000).toISOString();
   const s = (reminder) => ({ id: 'a', state: 'running', reminder });
   const ok = sbReminderLine(zh, s({ at: at(5), kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓', summary: '改了 store.js' }), {}, now);
-  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['验证过期', '已重跑，通过 ✓', 'ok']);
+  assert.deepEqual([ok.kind, ok.resp.text, ok.resp.tone], ['测过又改', '已重跑，通过 ✓', 'ok']);
   assert.match(ok.title, /改了 store\.js$/);
   // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
   assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');
   assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
-  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒未回应（2 次）→ 已升级给你', tone: 'escalated' });
+  assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2 }), {}, now).resp, { text: '提醒 2 次没回应 → 转给你了', tone: 'escalated' });
   const titles = (id) => ({ a: '修复登录', 'ses-new': '接手：修复登录' })[id] || '';
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'conflict', delivery: 'sent', response: 'pending' }), {}, now, titles).resp.text, '已发给「修复登录」', 'sent names the reminded session');
   assert.equal(sbReminderLine(zh, s({ at: at(5), kind: 'gap', delivery: 'spawned', response: 'pending', spawnedSessionId: 'ses-new' }), {}, now, titles).resp.text, '已开新会话「接手：修复登录」');
@@ -113,6 +119,66 @@ test('reminder log: newest first, ≤ 50, unanswered / escalated counts', () => 
   assert.deepEqual(sbReminderLog({}).entries, []);
 });
 
+test('reminder log, one row per problem: 3 reminders of the same cause fold into 1 row, handed to you (user 2026-12-03)', () => {
+  const day = (h, m) => new Date(2026, 11, 2, h, m).toISOString();
+  const base = { sessionId: 's1', kind: 'gap', causeId: 'cA', summary: '改了 delete-qdrant-collection.ps1，之后没有跑验证' };
+  const log = sbReminderGroups({
+    reminderLog: [
+      { ...base, at: day(13, 30), attempt: 3, delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（3 次）→ 已升级给你' },
+      { ...base, at: day(11, 20), attempt: 2, delivery: 'delivered', response: 'pending' },
+      { ...base, at: day(10, 50), attempt: 1, delivery: 'delivered', response: 'pending' },
+    ],
+  });
+  assert.equal(log.groups.length, 1);
+  const g = log.groups[0];
+  assert.equal(g.entries.length, 3);
+  assert.deepEqual(g.entries.map((e) => e.attempt), [1, 2, 3], 'oldest first inside the row');
+  assert.equal(g.status, 'handed');
+  assert.equal(g.count, 3);
+  assert.equal(g.subject, 'delete-qdrant-collection.ps1');
+  assert.equal(zh('remind.status.handed', { n: g.count }), '提醒 3 次没回应 → 转给你了');
+  assert.equal(en('remind.status.handed', { n: g.count }), 'Reminded 3×, no response → handed to you');
+  assert.equal(log.forYou, 1);
+  assert.equal(log.waiting, 0);
+  assert.equal(zh('board.remindLog.sub', { e: log.forYou, u: log.waiting }), '1 件要你看 · 0 件在等回应');
+  // Today: times only; another day: the date once, in front.
+  assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 2, 18, 0).getTime()), '10:50 / 11:20 / 13:30');
+  assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 3, 9, 0).getTime()), '12-02 10:50 / 11:20 / 13:30');
+});
+
+test('reminder log: different problems stay apart; an answered cause that comes back starts a new row; old entries without causeId still group', () => {
+  const at = (m) => new Date(Date.UTC(2026, 11, 3, 2, m)).toISOString();
+  const log = sbReminderGroups({
+    reminderLog: [
+      { at: at(1), sessionId: 's1', kind: 'gap', causeId: 'cA', summary: '改了 a.js，之后没有跑验证', attempt: 1, response: 'ok', responseCode: 'check-pass' },
+      { at: at(2), sessionId: 's1', kind: 'gap', causeId: 'cB', summary: '改了 b.js，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'delivered' },
+      { at: at(3), sessionId: 's2', kind: 'gap', causeId: 'cC', summary: '改了 a.js，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'queued' },
+      { at: at(4), sessionId: 's1', kind: 'stale', causeId: 'cD', summary: '改了 a.js，还在用改动前 npm test 的通过结果', attempt: 1, response: 'pending', delivery: 'delivered' },
+      { at: at(5), sessionId: 's1', kind: 'gap', causeId: 'cA', summary: '改了 a.js，之后没有跑验证', attempt: 1, response: 'pending', delivery: 'delivered' },
+      // written before causeId existed in the log: session + kind + summary
+      { at: at(6), sessionId: 's3', kind: 'loop', summary: 'npm test 换了参数仍失败 3 次', attempt: 1, response: 'pending', delivery: 'delivered' },
+      { at: at(7), sessionId: 's3', kind: 'loop', summary: 'npm test 换了参数仍失败 3 次', attempt: 2, response: 'none', responseCode: 'none' },
+    ],
+  });
+  assert.equal(log.groups.length, 6);
+  assert.deepEqual(log.groups.map((g) => g.entries.length), [2, 1, 1, 1, 1, 1], 'newest first');
+  assert.deepEqual(log.groups.map((g) => g.status), ['handled', 'waiting', 'waiting', 'waiting', 'waiting', 'handled']);
+  assert.deepEqual(log.groups.map((g) => g.subject), ['npm test', 'a.js', 'a.js', 'a.js', 'b.js', 'a.js']);
+  assert.equal(log.waiting, 4);
+  assert.equal(log.forYou, 0);
+  assert.equal(zh(`remind.status.${log.groups[0].status}`), '已处理');
+  assert.equal(zh(`remind.status.${log.groups[1].status}`), '已提醒，等回应');
+});
+
+test('reminder subject: read back from the summary in either language; falls back to the summary', () => {
+  assert.equal(sbReminderSubject({ kind: 'conflict', summary: '和「整理文档」同时改了 src/a.js' }), 'src/a.js');
+  assert.equal(sbReminderSubject({ kind: 'gap', summary: 'Changed a.js, b.js, no check afterwards' }), 'a.js, b.js');
+  assert.equal(sbReminderSubject({ kind: 'regress', summary: 'npm test passed in "Other", fails here' }), 'npm test');
+  assert.equal(sbReminderSubject({ kind: 'recon', summary: '验证通过，提醒勾选 PROGRESS.md' }), 'PROGRESS.md');
+  assert.equal(sbReminderSubject({ kind: 'relay', summary: '上下文快到折叠线，提醒写交接' }), '');
+  assert.equal(sbReminderSubject({ kind: 'gap', summary: '改了 一个很长的名字…' }), '改了 一个很长的名字…');
+});
+
 test('all view: three groups, idle excluded', () => {
   const v = sbAllView(fixture);
   assert.equal(v.attention.length, 6, '5 attention states + 1 escalated running session');
@@ -123,14 +189,34 @@ test('all view: three groups, idle excluded', () => {
 });
 
 test('ratio: hidden < 0.65, warning >= 0.65, error >= 0.75, never on the current row, off without Strata', () => {
-  const opts = { currentSessionId: 'ses_cur', settings: { showContextLevel: true }, capabilities: { strata: true } };
+  const opts = { currentSessionId: 'ses_cur', capabilities: { strata: true } };
   assert.equal(sbRatio({ id: 'a', ratio: 0.6 }, opts), null);
   assert.deepEqual(sbRatio({ id: 'a', ratio: 0.68 }, opts), { pct: 68, tone: 'warning', at: null });
   assert.deepEqual(sbRatio({ id: 'a', ratio: 0.8 }, opts), { pct: 80, tone: 'error', at: null });
   assert.deepEqual(sbRatio({ id: 'a', ratio: 0.749 }, opts), { pct: 75, tone: 'warning', at: null }, 'threshold uses ratio, not the rounded number');
   assert.equal(sbRatio({ id: 'ses_cur', ratio: 0.9 }, opts), null);
   assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, capabilities: { strata: false } }), null);
-  assert.equal(sbRatio({ id: 'a', ratio: 0.9 }, { ...opts, settings: { showContextLevel: false } }), null);
+});
+
+// S5 (§4.6): Strata v2 lines carried in the snapshot move the thresholds; the badge stays the same.
+test('ratio with Strata v2 thresholds: show from ratioShowMin, red from ratioRedMin; bad or missing pair → 0.65 / 0.75', () => {
+  const opts = { currentSessionId: 'ses_cur', capabilities: { strata: true } };
+  const v2 = { ratioShowMin: 0.45, ratioRedMin: 0.6 };
+  assert.equal(sbRatio({ id: 'a', ratio: 0.44, ...v2 }, opts), null);
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.45, ...v2 }, opts), { pct: 45, tone: 'warning', at: null });
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.6, ...v2 }, opts), { pct: 60, tone: 'error', at: null }, 'red line');
+  // Small window: Strata lowered the lines; the hand-off line floors at 0.
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.02, ratioShowMin: 0, ratioRedMin: 0.04 }, opts), { pct: 2, tone: 'warning', at: null });
+  assert.deepEqual(sbRatio({ id: 'a', ratio: 0.05, ratioShowMin: 0, ratioRedMin: 0.04 }, opts), { pct: 5, tone: 'error', at: null });
+  // Same rules as before for the current row and without Strata.
+  assert.equal(sbRatio({ id: 'ses_cur', ratio: 0.9, ...v2 }, opts), null);
+  assert.equal(sbRatio({ id: 'a', ratio: 0.9, ...v2 }, { ...opts, capabilities: { strata: false } }), null);
+  // No thresholds (other process, cold, Strata v1, lines() failed) or a bad pair → fixed 0.65 / 0.75.
+  for (const bad of [{}, { ratioShowMin: 0.45 }, { ratioShowMin: 'x', ratioRedMin: 0.6 }, { ratioShowMin: 0.7, ratioRedMin: 0.5 }, { ratioShowMin: -1, ratioRedMin: 0.6 }, { ratioShowMin: 0.45, ratioRedMin: 2 }]) {
+    assert.equal(sbRatio({ id: 'a', ratio: 0.5, ...bad }, opts), null, JSON.stringify(bad));
+    assert.deepEqual(sbRatio({ id: 'a', ratio: 0.7, ...bad }, opts), { pct: 70, tone: 'warning', at: null }, JSON.stringify(bad));
+    assert.deepEqual(sbRatio({ id: 'a', ratio: 0.75, ...bad }, opts), { pct: 75, tone: 'error', at: null }, JSON.stringify(bad));
+  }
 });
 
 test('line 2: localized prefixes, milestone prefix normalized, empty renders a dash', () => {
@@ -238,6 +324,49 @@ test('project background (§4.2.3, user 2026-12-01): hidden without mem0Context 
   assert.equal(sbBackground(project, { capabilities: { mem0Context: false } }), null);
   assert.equal(sbBackground(project, { capabilities: {} }), null);
   assert.equal(sbBackground(project, {}), null);
-  assert.equal(sbBackground(project, { capabilities: { mem0Context: true }, settings: { showProjectBackground: false } }), null);
   assert.deepEqual(sbBackground(project, { capabilities: { mem0Context: true } }), { text: '网店前端：商品、购物车与结算。', items: 3 });
+});
+
+// §2.12.4 "Edit in this session" (user 2026-12-02): fill the mounted session's composer, never send.
+test('edit in this session: shown only on a session of this project with the Host composer actions', () => {
+  const actions = { captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }), insertText: () => true, submit: () => { throw new Error('never send'); } };
+  const base = { currentSessionId: 'ses_a', sessionProjectId: 'p1', projectId: 'p1', inputActions: actions };
+  assert.equal(sbCanEditHere(base), true);
+  assert.equal(sbCanEditHere({ ...base, currentSessionId: '' }), false, 'no current session');
+  assert.equal(sbCanEditHere({ ...base, sessionProjectId: 'p2' }), false, 'current session is in another project');
+  assert.equal(sbCanEditHere({ ...base, sessionProjectId: '' }), false, 'current session has no project');
+  assert.equal(sbCanEditHere({ ...base, inputActions: null }), false, 'Host gave no composer (older Host)');
+  assert.equal(sbCanEditHere({ ...base, inputActions: { insertText: () => true } }), false, 'missing captureInsertion');
+  assert.equal(sbCanEditHere({}), false);
+});
+
+test('edit in this session: the text, zh and en, with the real checklist file name', () => {
+  const tz = createTranslator('zh');
+  const te = createTranslator('en');
+  assert.equal(sbEditHereText(tz, 'PROGRESS.md', '确认转靶偏心方向（口述为「偏右」）'), '关于 PROGRESS.md 里这一项：「确认转靶偏心方向（口述为「偏右」）」——');
+  assert.equal(sbEditHereText(tz, 'docs/MAINTENANCE.md', '  补上回滚步骤 '), '关于 docs/MAINTENANCE.md 里这一项：「补上回滚步骤」——');
+  assert.equal(sbEditHereText(te, 'PROGRESS.md', 'Confirm the rotor offset direction'), 'About this item in PROGRESS.md: "Confirm the rotor offset direction" — ');
+});
+
+test('edit in this session: inserts at the caret through captureInsertion + insertText; never submits', () => {
+  const calls = [];
+  const span = { start: 3, end: 3, draftRev: 7 };
+  const actions = {
+    captureInsertion: () => { calls.push('capture'); return span; },
+    insertText: (text, s) => { calls.push(['insert', text, s]); return true; },
+    setDraft: () => calls.push('setDraft'),
+    submit: () => calls.push('submit'),
+  };
+  assert.equal(sbInsertIntoComposer(actions, 'x'), true);
+  assert.deepEqual(calls, ['capture', ['insert', 'x', span]], 'no setDraft (keeps what the user typed), no submit');
+  assert.equal(sbInsertIntoComposer({ captureInsertion: () => span, insertText: () => false }, 'x'), false, 'draft changed / submitting');
+  assert.equal(sbInsertIntoComposer({ captureInsertion: () => { throw new Error('gone'); }, insertText: () => true }, 'x'), false);
+  // The page code only ever calls these two actions.
+});
+
+test('edit in this session: no Slate code sends or replaces the draft through inputActions', async () => {
+  for (const f of ['src/ui/sidebar.js', 'src/ui/model.js', 'src/client.js', 'src/dock.js']) {
+    const src = await readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+    assert.equal(/inputActions\??\.(submit|setDraft|insertQuote|persistDraft|addAttachments)\b/.test(src), false, f);
+  }
 });

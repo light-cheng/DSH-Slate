@@ -24,15 +24,16 @@ import { setEscalated } from '../state-machine.js';
 import { redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
 import { byPriority, causeIdOf, createCauseBook } from './causes.js';
+import { wakeGapMs } from '../settings.js';
 import { buildNotice, detectLang, fallbackTokens, KIND_NAMES, noticeOwner, NOTICE_SOURCE_KIND, renderReminder, renderSummary, responseText } from './text.js';
 
 export const CONFLICT_WINDOW_MS = 30 * 60 * 1000;
 export const REGRESS_WINDOW_MS = 24 * 3600 * 1000;
 export const LOOP_STOP_STEPS = 3;
 export const CONFLICT_STOP_STEPS = 2;
-export const WAKE_SESSION_WINDOW_MS = 6 * 3600 * 1000;
+/** One cap shared by every session, not a setting: at most 6 wakes in any hour. */
 export const WAKE_GLOBAL_WINDOW_MS = 3600 * 1000;
-export const WAKE_GLOBAL_MAX = 3;
+export const WAKE_GLOBAL_MAX = 6;
 export const PROJECT_LOG_SNAPSHOT = 50;
 export const PENDING_RESTORE_MAX_AGE_MS = 24 * 3600 * 1000;
 export const RESTORED_ESCALATION_MS = 7 * 24 * 3600 * 1000;
@@ -64,6 +65,8 @@ export function factsOf(rec) {
       turnCodeEdits: [],
       turnPassed: false,
       turnChecklistEdited: false,
+      /** Causes the turn-stopping gate already held up this turn (each at most once a turn). */
+      gated: new Set(),
       lastCodeEditAt: 0,
       lastCodeEditStep: -1,
       lastGuessEditAt: 0,
@@ -347,18 +350,47 @@ export function createReminderEngine(deps) {
     return Boolean(rec && rec.live && !rec.hidden && rec.projectId && deps.deliverer?.agentOf(rec.id));
   }
 
-  function canWake(sid) {
+  /**
+   * Why a wake may not happen now (null = it may). Per session (user 2026-12-03): the first
+   * wake after the session stopped is immediate; after the k-th wake at least
+   * min(first + (k − 1) × step, cap) minutes pass (`wakeGapMs`), and at most `wake.max` wakes, both counted
+   * again after the user writes to the session. Shared by all sessions: 6 wakes an hour.
+   * @returns {null | 'budget-skipped' | 'global-cap'}
+   */
+  function wakeBlock(sid) {
     const t = now();
+    const w = remind().wake || { first: 30, step: 30, maxHours: 6, max: 5 };
+    const s = wakes.perSession.get(sid);
+    if (s && s.count > 0) {
+      if (s.count >= w.max) return 'budget-skipped';
+      const gap = wakeGapMs(w, s.count);
+      if (t - s.lastAt < gap) return 'budget-skipped';
+    }
     wakes.global = wakes.global.filter((x) => t - x < WAKE_GLOBAL_WINDOW_MS);
-    const last = wakes.perSession.get(sid) || 0;
-    return wakes.global.length < WAKE_GLOBAL_MAX && (!last || t - last >= WAKE_SESSION_WINDOW_MS);
+    if (wakes.global.length >= WAKE_GLOBAL_MAX) return 'global-cap';
+    return null;
   }
 
   function noteWake(sid) {
     const t = now();
     wakes.global.push(t);
-    wakes.perSession.set(sid, t);
+    const s = wakes.perSession.get(sid) || { count: 0, lastAt: 0 };
+    wakes.perSession.set(sid, { count: s.count + 1, lastAt: t, prevAt: s.lastAt });
     if (wakes.perSession.size > 500) wakes.perSession.delete(wakes.perSession.keys().next().value);
+    return t;
+  }
+
+  /** A wake that did not happen after all gives its place back. */
+  function refundWake(sid, at) {
+    const i = wakes.global.lastIndexOf(at);
+    if (i >= 0) wakes.global.splice(i, 1);
+    const s = wakes.perSession.get(sid);
+    if (s && s.lastAt === at) wakes.perSession.set(sid, { count: Math.max(0, s.count - 1), lastAt: s.prevAt || 0, prevAt: 0 });
+  }
+
+  /** The user acted in the session (`isUserAction`): its wake count and spacing start over. */
+  function onUserAction(sid) {
+    if (typeof sid === 'string') wakes.perSession.delete(sid);
   }
 
   /** Whether one of ours is in the host inbox, waiting for the next step. */
@@ -368,7 +400,10 @@ export function createReminderEngine(deps) {
 
   /**
    * Hand the top queued reminder of an idle / restrained session to the host (queue, or
-   * wake on the active level within the budget). Returns the route used.
+   * wake on the active level within the budget). Returns the method used. The log entry of
+   * the reminder handed over records the route (`wake` / `queue`) and, when a wake was
+   * tried, how it ended (`wake`: woken / budget-skipped / global-cap / idle-timeout /
+   * host-error).
    */
   function pushQueued(rec, { allowWake = false } = {}) {
     const sid = rec.id;
@@ -377,19 +412,41 @@ export function createReminderEngine(deps) {
     const top = queued[0];
     if (!top) return null;
     const notice = noticeFor(top);
+    const pid = top.projectId || rec.projectId;
     // A session that is not mid-turn may still be finishing it: hand over once it is idle.
     const whenIdle = !rec.turnOpen;
-    const done = (ok) => {
-      if (!ok && pendingOf(sid).find((e) => e.id === top.id)?.state === 'injected') setPendingState(sid, top.id, 'queued');
+    const backToQueue = () => {
+      if (pendingOf(sid).find((e) => e.id === top.id)?.state === 'injected') setPendingState(sid, top.id, 'queued');
+    };
+    const queueDone = (ok, info = {}) => {
+      if (info.reason === 'idle-timeout') updateEntry(pid, top.id, { wait: 'idle-timeout' });
+      if (!ok) backToQueue();
     };
     let used = null;
-    if (allowWake && canWake(sid)) {
-      if (deps.deliverer.wake(sid, notice, { whenIdle, done })) {
-        noteWake(sid);
-        used = 'followup';
+    if (allowWake) {
+      const block = wakeBlock(sid);
+      if (block) {
+        updateEntry(pid, top.id, { route: 'queue', wake: block });
+      } else {
+        const at = noteWake(sid);
+        const wakeDone = (ok, info = {}) => {
+          const method = info.method || 'followup';
+          if (ok && method === 'followup') {
+            updateEntry(pid, top.id, { route: 'wake', wake: info.reason === 'idle-timeout' ? 'idle-timeout' : 'woken' });
+            return;
+          }
+          refundWake(sid, at);
+          updateEntry(pid, top.id, { route: 'queue', wake: info.reason === 'idle-timeout' ? 'idle-timeout' : 'host-error' });
+          if (!ok) backToQueue();
+        };
+        if (deps.deliverer.wake(sid, notice, { whenIdle, done: wakeDone })) used = 'followup';
+        else {
+          refundWake(sid, at);
+          updateEntry(pid, top.id, { route: 'queue', wake: 'host-error' });
+        }
       }
     }
-    if (!used && deps.deliverer.queue(sid, notice, { whenIdle, done })) used = 'inject';
+    if (!used && deps.deliverer.queue(sid, notice, { whenIdle, done: queueDone })) used = 'inject';
     if (used) setPendingState(sid, top.id, 'injected');
     return used;
   }
@@ -404,21 +461,27 @@ export function createReminderEngine(deps) {
   function issue(rec, cause, params, info) {
     const r = remind();
     const lang = factsOf(rec).lang;
+    // "this turn" only when the gate holds the turn open; anything delivered later says "last turn".
+    params = { ...params, turn: info.via === 'turn-stopping' ? 'this' : 'last' };
     const text = renderReminder(cause.kind, params, lang, countTokens());
     const summary = renderSummary(cause.kind, params, lang);
     const id = randomUUID();
     const running = Boolean(rec.turnOpen);
     const action = deps.getSettings()?.otherSessionAction || 'send';
+    // `route` (written to the log, user 2026-12-03): gate = held the turn open before it
+    // ended; immediate = appended to the running session's next step; queue = waits in the
+    // host inbox for the session's next step or turn; wake = woke the stopped session;
+    // board = only on the board.
     let delivery;
     let route;
     if (info.via === 'turn-stopping') {
       route = 'gate';
       delivery = 'queued';
     } else if (running) {
-      route = r.level === 'restrained' ? 'inject' : 'immediate';
+      route = r.level === 'restrained' ? 'queue' : 'immediate';
       delivery = 'queued';
     } else if (action === 'send') {
-      route = r.level === 'active' ? 'wake' : 'inject';
+      route = r.level === 'active' ? 'wake' : 'queue';
       delivery = 'sent';
     } else {
       route = 'board';
@@ -438,6 +501,7 @@ export function createReminderEngine(deps) {
       summary,
       attempt: info.attempt,
       delivery,
+      route: route === 'wake' ? 'queue' : route,
       response: 'pending',
       lang,
     };
@@ -452,7 +516,7 @@ export function createReminderEngine(deps) {
       setPendingState(rec.id, id, 'injected');
       return { entry, notice };
     }
-    if (route === 'inject') pushQueued(rec);
+    if (route === 'queue') pushQueued(rec);
     else if (route === 'wake') pushQueued(rec, { allowWake: true });
     // 'immediate': the next pre-step (or post-execute) appends it.
     return { entry, notice };
@@ -489,6 +553,9 @@ export function createReminderEngine(deps) {
     if (setEscalated(rec, any, now())) onChange();
   }
 
+  /** While the turn-stopping gate judges: the causes it already held open this turn. */
+  let gateSkip = null;
+
   /**
    * One judging point for a cause that holds.
    * @returns {boolean} whether a reminder was issued
@@ -496,6 +563,7 @@ export function createReminderEngine(deps) {
   function holds(rec, kind, key, params, opts = {}) {
     const r = remind();
     if (!r.enabled || !r.types[kind]) return false;
+    if (gateSkip && gateSkip.has(causeIdOf(rec.id, kind, key))) return false;
     if (!deliverable(rec)) return false;
     if (PAUSED_STATES.has(rec.state)) return false;
     stats.judged += 1;
@@ -608,6 +676,7 @@ export function createReminderEngine(deps) {
     rm.turnShellAt = 0;
     rm.turnPassed = false;
     rm.turnChecklistEdited = false;
+    rm.gated = new Set();
     for (const r of rm.runners.values()) {
       r.turnFails = [];
       r.turnLast = '';
@@ -744,9 +813,16 @@ export function createReminderEngine(deps) {
       }
     }
     if (normalEnd) {
-      judgeGap(rec, collect);
-      judgeStale(rec, collect);
-      judgeRecon(rec, collect);
+      // The fallback for causes the gate did not hold: one it held this turn was let go and
+      // waits for the next turn's judging (user 2026-12-03), not reminded again right away.
+      gateSkip = rm.gated;
+      try {
+        judgeGap(rec, collect);
+        judgeStale(rec, collect);
+        judgeRecon(rec, collect);
+      } finally {
+        gateSkip = null;
+      }
     }
     issueCollected(collect);
     sweepConflicts();
@@ -1040,17 +1116,33 @@ export function createReminderEngine(deps) {
   }
 
   /**
-   * End of turn about to happen (active level only): the gate for a missing check.
+   * The turn is about to end (every level but off, user 2026-12-03): hold it open for one
+   * more step when the turn changed code without a check (gap), changed code after a pass
+   * (stale) or passed checks without ticking the checklist (recon, when the level has it).
+   * One notice per step, gap > stale > recon. Each cause holds a turn open at most once a
+   * turn: a model that still ends is let go, the cause stays "no response" and the
+   * `turn/end` judging (the fallback) and later points remind or escalate as usual.
    * Returns the notice to inject, or null.
    */
   function onTurnStopping(sid) {
     const rec = deps.index.get(sid);
     const r = remind();
-    if (!rec || !r.enabled || r.level !== 'active' || !r.types.gap) return null;
+    if (!rec || !r.enabled || r.level === 'off') return null;
+    if (!r.types.gap && !r.types.stale && !r.types.recon) return null;
+    const rm = factsOf(rec);
     const collect = [];
-    judgeGap(rec, collect, 'turn-stopping');
+    // Causes this turn already held open are let go: not judged again here (no repeat).
+    gateSkip = rm.gated;
+    try {
+      if (r.types.gap) judgeGap(rec, collect, 'turn-stopping');
+      if (r.types.stale) judgeStale(rec, collect);
+      if (r.types.recon) judgeRecon(rec, collect);
+    } finally {
+      gateSkip = null;
+    }
     if (!collect.length) return null;
-    const item = collect[0];
+    const item = collect.sort(byPriority)[0];
+    rm.gated.add(item.cause.id);
     const { notice } = issue(item.rec, item.cause, item.params, { attempt: item.attempt, via: 'turn-stopping' });
     return notice;
   }
@@ -1125,6 +1217,10 @@ export function createReminderEngine(deps) {
     };
     if (e.responseCode) out.responseCode = e.responseCode;
     if (e.spawnedSessionId) out.spawnedSessionId = e.spawnedSessionId;
+    // Delivery route and, for a wake that was tried, its outcome (user 2026-12-03).
+    if (e.route) out.route = e.route;
+    if (e.wake) out.wake = e.wake;
+    if (e.wait) out.wait = e.wait;
     return out;
   }
 
@@ -1226,6 +1322,7 @@ export function createReminderEngine(deps) {
     onToolExecuted,
     planStep,
     onTurnStopping,
+    onUserAction,
     onAgentCreated,
     markDelivered: (sid, id) => {
       const rec = deps.index.get(sid);

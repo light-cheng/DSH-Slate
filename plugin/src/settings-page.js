@@ -6,9 +6,10 @@
  * "Save", through `form.mutate(ops, snapshot.revision)`; a field equal to its
  * default is sent as `unset`, anything else as `set`.
  *
- * Interop toggles are shown only for services the Host reports in the
- * snapshot's `capabilities`; the Client never reads `configForms` for anything
- * else (§4.9.3).
+ * The "Works with" card only shows the family status the Host reports in the
+ * snapshot's `capabilities.family` (no switches; a linked sibling is used
+ * automatically, user 2026-12-01). The Client never reads `configForms` for
+ * anything else (§4.9.3).
  */
 
 const SETTINGS_ENTRY_ID = 'dsh-slate';
@@ -60,6 +61,92 @@ function SlateToggle({ label, hint, checked, onChange, disabled }) {
       'button',
       { type: 'button', className: 'slate-toggle', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'data-on': checked ? 'true' : 'false', disabled, onClick: () => onChange(!checked) },
       h('span')
+    )
+  );
+}
+
+/**
+ * A whole-number field (active-level waking, user 2026-12-03). The typed text stays local
+ * until it is a whole number inside the range; leaving the field puts back the saved value.
+ */
+function SlateNumber({ label, value, unit, parse, onChange, disabled, testid }) {
+  const [text, setText] = React.useState(String(value));
+  React.useEffect(() => setText(String(value)), [value]);
+  return h(
+    'label',
+    { className: 'slate-number' },
+    label ? h('span', { className: 'slate-number-label' }, label) : null,
+    h('input', {
+      type: 'number',
+      inputMode: 'numeric',
+      className: 'slate-number-input',
+      'data-slate-number': testid,
+      value: text,
+      disabled,
+      onChange: (e) => {
+        const next = e.target.value;
+        setText(next);
+        const n = parse(next);
+        if (n !== null) onChange(n);
+      },
+      onBlur: () => setText(String(value)),
+    }),
+    unit ? h('span', { className: 'slate-number-unit' }, unit) : null
+  );
+}
+
+/**
+ * Active level only (user 2026-12-03): the token warning, the spacing between two wakes and
+ * the wakes per session. Not drawn for Light / Standard.
+ */
+function SlateWakeFields({ t, rdraft, setR, disabled }) {
+  const num = (key, testid) =>
+    h(SlateNumber, {
+      testid,
+      value: rdraft[key],
+      parse: (text) => remindWakeNumber(key, text),
+      onChange: (n) => setR({ ...rdraft, [key]: n }),
+      disabled,
+    });
+  return h(
+    'div',
+    { className: 'slate-wake', 'data-slate-wake': 'true' },
+    h('p', { className: 'slate-wake-warn', 'data-slate-wake-warn': 'true' }, t('settings.wake.warn')),
+    h(
+      'div',
+      { className: 'slate-wake-row' },
+      h('span', { className: 'slate-label' }, t('settings.wake.spacing')),
+      h(
+        'div',
+        { className: 'slate-wake-lines' },
+        // One sentence with three numbers (user 2026-12-03): step 0 keeps the gap fixed.
+        h(
+          'div',
+          { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-spacing': 'true' },
+          h('span', null, t('settings.wake.first')),
+          num('remindWakeFirstMinutes', 'first'),
+          h('span', null, t('settings.wake.then')),
+          num('remindWakeStepMinutes', 'step'),
+          h('span', null, t('settings.wake.upTo')),
+          num('remindWakeMaxHours', 'hours'),
+          h('span', null, t('settings.wake.hours'))
+        ),
+        // Right under the spacing, in the same group (user 2026-12-03): one sentence, so it
+        // does not read as a second "at most" beside the per-problem limit.
+        h(
+          'div',
+          { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-max': 'true' },
+          h('span', null, t('settings.wake.max')),
+          h(SlateNumber, {
+            testid: 'max',
+            value: rdraft.remindWakeMax,
+            unit: t('settings.wake.maxUnit'),
+            parse: (text) => remindWakeNumber('remindWakeMax', text),
+            onChange: (n) => setR({ ...rdraft, remindWakeMax: n }),
+            disabled,
+          })
+        )
+      )
     )
   );
 }
@@ -242,6 +329,7 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
       // editable; the change applies after DSH restarts.
       notLoaded ? h('p', { className: 'slate-hint', 'data-slate-remind-unloaded': 'true' }, t('settings.remindNotLoaded')) : null
     ),
+    remindShowsWake(shown) ? h(SlateWakeFields, { t, rdraft, setR, disabled: bodyDisabled }) : null,
     h('p', { className: 'slate-hint' }, t('settings.remindHint')),
     h(
       'div',
@@ -380,6 +468,63 @@ function SlateSwitch({ label, checked, onChange, disabled }) {
   );
 }
 
+/** Family rows on the "Works with" card, in this order (§4.9.2). */
+const SETTINGS_FAMILY = Object.freeze([
+  { key: 'strata', name: 'DSH-Strata' },
+  { key: 'mem0', name: 'DSH-Mem0' },
+  // `mem0Milestone` (save to memory) adds no row in this phase; when it ships, it extends
+  // the DSH-Mem0 description, not a switch (user 2026-12-01).
+]);
+const SETTINGS_FAMILY_STATES = Object.freeze(['linked', 'installed', 'absent']);
+
+/**
+ * Sentences that depend on `detail` (family spec §2.2, Slate's page). Any other detail uses the
+ * state's base sentence: linked v1, installed old, absent. Strata never reports `off`.
+ * "linked v1 + save to memory" waits for Phase 2.
+ */
+const SETTINGS_FAMILY_DETAIL_KEYS = Object.freeze({
+  strata: Object.freeze({ 'linked.v2': 'linkedV2', 'installed.new': 'installedNew', 'installed.error': 'installedError' }),
+  mem0: Object.freeze({ 'installed.off': 'installedOff', 'installed.new': 'installedNew', 'installed.error': 'installedError' }),
+});
+
+/**
+ * Row `{ state, detail }` from the snapshot's `capabilities.family[key]`: the `{ state, detail }`
+ * object, or the older bare state string. Anything else reads as not installed.
+ */
+function settingsFamilyState(caps, key) {
+  const reported = caps?.family?.[key];
+  const state = typeof reported === 'string' ? reported : reported?.state;
+  if (!SETTINGS_FAMILY_STATES.includes(state)) return { state: 'absent', detail: null };
+  const detail = typeof reported?.detail === 'string' ? reported.detail : null;
+  return { state, detail: state === 'absent' ? null : detail };
+}
+
+function settingsFamilyTextKey(key, state, detail) {
+  const variant = detail ? SETTINGS_FAMILY_DETAIL_KEYS[key]?.[`${state}.${detail}`] : null;
+  return `settings.family.${key}.${variant || state}`;
+}
+
+function SlateFamilyRows({ t, caps }) {
+  return h(
+    'ul',
+    { className: 'slate-family' },
+    SETTINGS_FAMILY.map(({ key, name }) => {
+      const { state: st, detail } = settingsFamilyState(caps, key);
+      return h(
+        'li',
+        { key, className: 'slate-family-row', 'data-slate-family': key, 'data-state': st, 'data-detail': detail || undefined },
+        h('span', { className: 'slate-family-name' }, name),
+        h(
+          'span',
+          { className: 'slate-family-status' },
+          h('span', { className: 'slate-family-state', 'data-state': st }, t(`settings.family.state.${st}`)),
+          ` · ${t(settingsFamilyTextKey(key, st, detail))}`
+        )
+      );
+    })
+  );
+}
+
 function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
   const locale = useDockLocale(getLocale, subscribeLocale);
   const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
@@ -485,28 +630,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
 
   const caps = capabilities || {};
   const known = Boolean(capabilities);
-  const interop = [];
-  if (known) {
-    if (caps.strata) {
-      interop.push(h(SlateToggle, { key: 'ctx', label: t('settings.showContextLevel'), checked: draft.showContextLevel, disabled: !writable, onChange: set('showContextLevel') }));
-    } else {
-      interop.push(h('p', { key: 'no-strata', className: 'slate-hint' }, t('settings.noStrata')));
-    }
-    if (caps.mem0Context) {
-      interop.push(h(SlateToggle, { key: 'bg', label: t('settings.showProjectBackground'), checked: draft.showProjectBackground, disabled: !writable, onChange: set('showProjectBackground') }));
-    }
-    // No `mem0Context` v1 (Mem0 ≤ 0.5.0): show nothing. A "not detected" line reads as
-    // "Mem0 isn't installed" to users who have it (user 2026-12-01).
-    if (caps.mem0Milestone) {
-      interop.push(h(SlateToggle, { key: 'mem', label: t('settings.offerSaveToMemory'), checked: draft.offerSaveToMemory, disabled: !writable, onChange: set('offerSaveToMemory') }));
-    }
-  }
 
   return h(
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
-    // Card order (§4.9.2): remind → board → refresh → status bar → works with → earlier records.
+    // Card order (§4.9.2): remind → board → refresh → status bar → works with.
     h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
@@ -538,7 +667,8 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
     ),
-    known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), interop) : null,
+    // Status only, no switches (user 2026-12-01).
+    known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), h(SlateFamilyRows, { t, caps })) : null,
     h(
       'div',
       { className: 'slate-actions' },

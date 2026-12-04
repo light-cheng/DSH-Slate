@@ -39,8 +39,9 @@ export function createEmptySnapshot(options = {}) {
     revision: 0,
     reconciledAt: null,
     eventAt: null,
+    userActedAt: null,
     settings: snapshotSettings({ ...DEFAULT_SETTINGS, ...(options.settings || {}) }),
-    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, coldHistory: false, dispatch: false, remind: false, hostVersion: null },
+    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, remind: false, hostVersion: null },
     projects: [],
     sessions: [],
   };

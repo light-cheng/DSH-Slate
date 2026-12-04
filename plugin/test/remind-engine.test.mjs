@@ -88,7 +88,7 @@ test('gap: code changed with no check afterwards → 1; a later check answers it
     await turn(h, s, [() => s.bash('npm test', 0), () => s.edit('src/a.js')]);
     assert.deepEqual(kinds(h).sort(), ['gap', 'stale'], 'check before the last edit does not cover it (and that pass is now stale)');
     assert.equal(s.agent.inbox.length, 1, 'one reminder handed over; the other waits in Slate\'s queue');
-    assert.match(s.agent.inbox[0].content[0].text, /Missing check/, 'rule 9: gap before stale');
+    assert.match(s.agent.inbox[0].content[0].text, /Changed, not tested/, 'rule 9: gap before stale');
     await turn(h, s, [() => s.bash('npm test', 0)]);
     assert.equal(byKind(h, 'gap')[0].responseText, 'Checked, passed ✓');
     assert.equal(byKind(h, 'stale')[0].responseText, 'Rerun, passed ✓');
@@ -222,7 +222,7 @@ test('conflict: a different project or a different worktree root never conflicts
   }
 });
 
-test('regress (standard+): passed in another session of the project, fails here after a code change → 1; restrained → 0', async () => {
+test('regress (Light and up, user 2026-12-03): passed in another session of the project, fails here after a code change → 1', async () => {
   for (const level of ['restrained', 'standard']) {
     const h = await remindHost({ settings: { remindLevel: level } });
     try {
@@ -237,9 +237,9 @@ test('regress (standard+): passed in another session of the project, fails here 
       await a.step();
       await a.bash('npm test', 1);
       const list = byKind(h, 'regress');
-      assert.equal(list.length, level === 'standard' ? 1 : 0, level);
+      assert.equal(list.length, 1, level);
+      assert.match(list[0].summary, /Release/);
       if (level === 'standard') {
-        assert.match(list[0].summary, /Release/);
         const st = await a.step();
         assert.equal(st.slate.length, 1, 'standard: appended in this very step (immediate)');
         assert.equal(a.agent.inbox.length, 0, 'immediate delivery does not go through the inbox');
@@ -315,11 +315,11 @@ test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 a
     s.user('x');
     await s.step();
     assert.equal(byKind(h, 'relay').length, 0, 'below the line');
-    ratio = 0.52;
+    ratio = 0.46;
     const st = await s.step();
-    assert.equal(byKind(h, 'relay').length, 1, 'at the line');
+    assert.equal(byKind(h, 'relay').length, 1, 'at the line: autoFoldPct 0.5 − 0.05 (S1)');
     assert.equal(st.slate.length, 1, 'standard: judged at step start and appended to that same step');
-    assert.match(st.slate[0].content[0].text, /Hand-off/);
+    assert.match(st.slate[0].content[0].text, /Time to write a hand-off/);
     await s.edit('HANDOFF.md');
     assert.equal(byKind(h, 'relay')[0].responseText, 'Hand-off written ✓');
     await s.step();
@@ -343,7 +343,7 @@ async function withChecklist(h) {
   assert.equal(h.engine.checklistFileOf(PROJECT), 'PROGRESS.md');
 }
 
-test('recon (active): checks passed and code changed without touching the checklist → 1; ticking answers; else "no response" next turn', async () => {
+test('recon (standard and active): checks passed and code changed without touching the checklist → 1; ticking answers; else "no response" next turn', async () => {
   const h = await remindHost({ settings: { remindLevel: 'active' } });
   try {
     // M9: the checklist file comes from the checklist reader (checklistFileOf).
@@ -364,13 +364,13 @@ test('recon (active): checks passed and code changed without touching the checkl
   } finally {
     await h.close();
   }
-  const h2 = await remindHost({ settings: { remindLevel: 'standard' } });
+  const h2 = await remindHost({ settings: { remindLevel: 'restrained' } });
   try {
     // M9: the checklist file comes from the checklist reader (checklistFileOf).
     await withChecklist(h2);
     const s = h2.session('session-a');
     await turn(h2, s, [() => s.edit('src/a.js'), () => s.bash('npm test', 0)], { user: 'x' });
-    assert.equal(byKind(h2, 'recon').length, 0, 'standard has no checklist reminder');
+    assert.equal(byKind(h2, 'recon').length, 0, 'Light has no checklist reminder');
   } finally {
     await h2.close();
   }

@@ -9,6 +9,10 @@
 // - Dock scenarios use the fixture snapshot through a stand-in EventSource for
 //   `api/dsh-slate/events` only; everything else is the real Host.
 // - Screenshots (Mem0 / Strata stand-ins beside the Slate dock) go to M4_SHOTS_DIR.
+// - A stand-in `dsh-mem0` package (no services, like Mem0 0.5.0) is installed next to Slate,
+//   so the settings page's "Works with" card is checked against the real Host loader:
+//   Mem0 installed without mem0Context, Strata not installed (user 2026-12-01).
+//   INTEROP_SHOTS_DIR (optional) keeps the four family cases as screenshots.
 // - Cleanup: stops the server, deletes the runtime, and checks that
 //   ~/.dsh/profiles/{desktop,web}/package.json are unchanged (SHA-256).
 //
@@ -166,7 +170,8 @@ async function main() {
     execFileSync(process.execPath, [join(PLUGIN_ROOT, 'scripts', 'build.mjs')], { stdio: 'ignore' });
     const packOut = execFileSync('npm', ['pack', '--pack-destination', RUN_DIR, '--json'], { cwd: PLUGIN_ROOT, encoding: 'utf8' });
     const tarball = join(RUN_DIR, packOut.match(/"filename":\s*"([^"]+)"/)[1]);
-    execFileSync(DSH_BIN, ['plugin', '--profile', 'web', 'add', tarball, '@deepseek-ai/schemastery@^3.18.5'], { env: { ...process.env, DSH_HOME }, stdio: 'ignore' });
+    const mem0Tarball = await packMem0StandIn();
+    execFileSync(DSH_BIN, ['plugin', '--profile', 'web', 'add', tarball, mem0Tarball, '@deepseek-ai/schemastery@^3.18.5'], { env: { ...process.env, DSH_HOME }, stdio: 'ignore' });
     const patchPath = join(PROFILE_DIR, 'cordis.patch.yml');
     await writeFile(patchPath, PATCH, 'utf8');
     server = await startServer();
@@ -216,8 +221,10 @@ async function main() {
       const cards = await sp.locator('.slate-card-title').allInnerTexts();
       assert.deepEqual(cards, ['Remind the model', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
       const steps = await sp.locator('.slate-step').evaluateAll((els) => els.map((e) => [e.querySelector('.slate-step-name').innerText.replace(/\n+/g, ' '), e.getAttribute('aria-checked'), e.dataset.st, e.tabIndex]));
-      assert.deepEqual(steps, [['Off', 'false', 'done', -1], ['Light Default', 'true', 'current', 0], ['Standard', 'false', 'todo', -1], ['Active', 'false', 'todo', -1]]);
-      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Light: stale checks, missing checks, going in circles, conflicts · queued, never wakes an idle session · at most 2 reminders per problem.');
+      // User 2026-12-03: Standard is the default ("Default" under it).
+      assert.deepEqual(steps, [['Off', 'false', 'done', -1], ['Light', 'false', 'done', -1], ['Standard Default', 'true', 'current', 0], ['Active', 'false', 'todo', -1]]);
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Standard (default): Everything in Light. Also, when the work is done, it reminds the model to tick finished items in a checklist such as PROGRESS.md; when the context is nearly full, it reminds it to write a hand-off first (needs Strata). Problems found while a session is running are reminded right away. At most 2 reminders per problem.');
+      assert.equal(await sp.locator('[data-slate-wake]').count(), 0, 'no waking settings on Standard');
       const other = await sp.locator('[data-slate-remind] .slate-segments [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
       assert.deepEqual(other, [['Board only', 'false'], ['Send to that session (default)', 'true'], ['Start a new session', 'false']]);
       const bar = await sp.evaluate((root) => {
@@ -245,15 +252,23 @@ async function main() {
       assert.equal(bar.pad, '4px 28px 0px');
       assert.equal(bar.height, 58);
       assert.equal(bar.weight, '600');
-      note('AC-18 M10: card order, level bar (current = solid + hollow centre + halo, Default under Light), other-session segments');
+      note('AC-18 M10: card order, level bar (current = solid + hollow centre + halo, Default under Standard), other-session segments');
 
       // Keyboard: arrows / Home / End move between stops; only the current stop is tabbable.
       await sp.locator('.slate-step[data-st=current]').focus();
       await page.keyboard.press('ArrowRight');
-      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
-      assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'standard');
-      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Standard: everything in Light, plus regressions · immediate for running sessions · at most 2.', 'no hand-offs without Strata v2');
-      // The walk: fill moves with grains; 340 + 180 × 3 ms for Standard → Off is not checked to the ms here.
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
+      assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Active: Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Going in circles is flagged after 2 failures. At most 3 reminders per problem.');
+      // Active only (user 2026-12-03): the token warning, one sentence with three numbers, wakes per session.
+      await sp.locator('[data-slate-wake]').waitFor();
+      assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.');
+      assert.equal(await sp.locator('[data-slate-wake] select').count(), 0, 'no drop-down');
+      assert.equal((await sp.locator('[data-slate-wake-spacing]').innerText()).replace(/\s+/g, ' ').trim(), 'After the first, wait minutes, then more minutes each time, up to hours');
+      assert.deepEqual([await sp.locator('[data-slate-number=first]').inputValue(), await sp.locator('[data-slate-number=step]').inputValue(), await sp.locator('[data-slate-number=hours]').inputValue(), await sp.locator('[data-slate-number=max]').inputValue()], ['30', '30', '6', '5']);
+      assert.equal((await sp.locator('[data-slate-wake-max]').innerText()).replace(/\s+/g, ' ').trim(), 'Wake the same session at most times; resets when you message it');
+      await shootSettings(page, sp, join(SHOTS_DIR, 'settings-wake-en-light.png'), '[data-slate-remind]');
+      // The walk: fill moves with grains; 340 + 180 × 3 ms for Active → Off is not checked to the ms here.
       const tWalk = Date.now();
       await page.keyboard.press('Home');
       const grains = await page.evaluate(async () => {
@@ -267,32 +282,41 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=off]')?.dataset.st === 'current');
       const walkMs = Date.now() - tWalk;
       assert.ok(grains >= 1, 'grains trail the moving fill');
-      assert.ok(walkMs >= 600, `walk Standard → Off takes 340 + 180 × 2 ms (saw ${walkMs} ms)`);
+      assert.ok(walkMs >= 600, `walk Active → Off takes 340 + 180 × 3 ms (saw ${walkMs} ms)`);
       assert.equal(await sp.locator('[data-slate-level-line]').innerText(), 'Off: no reminders; problems only show on the board.');
+      assert.equal(await sp.locator('[data-slate-wake]').count(), 0, 'no waking settings on Off');
       await page.keyboard.press('End');
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=active]')?.dataset.st === 'current');
       assert.equal(await page.evaluate(() => document.activeElement?.dataset.level), 'active');
-      note('AC-18 level bar keyboard: ArrowRight / Home / End, focus follows, grains while walking', `Standard → Off in ${walkMs} ms, up to ${grains} grains`);
+      note('AC-18 level bar keyboard: ArrowRight / Home / End, focus follows, grains while walking; waking settings only on Active', `Active → Off in ${walkMs} ms, up to ${grains} grains`);
 
       // Custom: open, flip a kind → "Custom (from Active)"; back to preset.
       await sp.locator('[data-slate-custom-toggle]').click();
       const kinds = await sp.locator('[data-slate-custom] .slate-toggle-label').allInnerTexts();
-      assert.deepEqual(kinds, ['Stale checks', 'Missing checks', 'Going in circles', 'Conflicts', 'Regressions', 'Checklist ticks'], 'hand-offs hidden without Strata v2');
-      await sp.getByRole('switch', { name: 'Checklist ticks' }).click();
-      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): stale checks, missing checks, going in circles, conflicts, regressions · circles after 2 · at most 3\.$/);
+      assert.deepEqual(kinds, ['Changed after testing', 'Changed, not tested', 'Going in circles', 'Same file as another session', 'Tests failing again', 'Time to tick the checklist'], 'hand-offs hidden without Strata v2');
+      await sp.getByRole('switch', { name: 'Time to tick the checklist' }).click();
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): changed after testing; changed, not tested; going in circles; same file as another session; tests failing again · circles after 2 · at most 3\.$/);
       assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
+      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['Hand a problem to you after reminding it']);
       await sp.locator('[data-slate-back-to-preset]').click();
       assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Active: /);
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-custom-en-light.png'), '[data-slate-remind]');
       await sp.locator('[data-slate-custom-toggle]').click();
-      // Back to Light so the save checks below start from the defaults.
-      await sp.locator('.slate-step[data-level=restrained]').click();
-      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=restrained]')?.dataset.st === 'current');
+      // Back to Standard so the save checks below start from the defaults.
+      await sp.locator('.slate-step[data-level=standard]').click();
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'back at the defaults: nothing to save');
       note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
-      assert.ok(text.includes("Install DSH-Strata to show each session's context usage here."), 'interop: Strata hint says what it adds');
-      assert.ok(!/DSH-Mem0|project background|not detected/i.test(text), 'interop: no Mem0 line without mem0Context (user 2026-12-01)');
+      // Works with (user 2026-12-01): status only, read from the real Host loader.
+      assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: { state: 'absent' }, mem0: { state: 'installed', detail: 'old' } }, 'Host loader: stand-in dsh-mem0 found, no Strata');
+      assert.deepEqual(await familyRows(sp), [
+        ['strata', 'absent', 'DSH-Strata', "Not installed · install it to show each session's context usage"],
+        ['mem0', 'installed', 'DSH-Mem0', 'Installed · the project background appears once Mem0 is updated'],
+      ], 'interop: family rows from the live Host');
+      assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, 'interop: no switches');
+      assert.ok(!/not detected/i.test(text), 'interop: never "not detected"');
+      note('Works with (user 2026-12-01): live Host loader tells Mem0 installed (stand-in, no mem0Context) from Strata not installed; status rows, no switches');
       assert.ok(text.includes('On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.'));
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'Save disabled without changes');
       // X11 runtime: header is two lines of text, no hero / gradient / icon / key names / version / width
@@ -304,7 +328,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|showContextLevel|showProjectBackground|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|otherSessionAction|awaySummary)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|remindWakeFirstMinutes|remindWakeStepMinutes|remindWakeMaxHours|remindWakeMax|otherSessionAction|awaySummary)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -386,56 +410,149 @@ async function main() {
           return total;
         };
         const hot = {};
-        await sp.locator('.slate-step[data-level=standard]').click();
+        await sp.locator('.slate-step[data-level=restrained]').click();
         await sp.getByRole('radio', { name: 'Board only' }).click();
         await sp.getByRole('switch', { name: 'Show a summary when you come back' }).click();
-        hot.level = await saveAndWait('level standard', (s) => s.remind?.level === 'standard' && s.remind.types.regress === true && s.remind.types.relay === false && s.remind.custom === false && s.otherSessionAction === 'board' && s.awaySummary === false);
+        hot.level = await saveAndWait('level restrained', (s) => s.remind?.level === 'restrained' && s.remind.types.regress === true && s.remind.types.recon === false && s.remind.types.relay === false && s.remind.custom === false && s.otherSessionAction === 'board' && s.awaySummary === false);
         let patch = await readFile(patchPath, 'utf8');
-        assert.match(patch, /remindLevel: standard/);
+        assert.match(patch, /remindLevel: restrained/);
         assert.match(patch, /otherSessionAction: board/);
         assert.match(patch, /awaySummary: false/);
 
         // Custom: one kind off and the loop threshold changed → remindTypes.gap and remindLoopThreshold.
         await sp.locator('[data-slate-custom-toggle]').click();
-        await sp.getByRole('switch', { name: 'Missing checks' }).click();
+        await sp.getByRole('switch', { name: 'Changed, not tested' }).click();
         await sp.locator('[data-slate-custom] .slate-segment', { hasText: '4 times' }).click();
-        hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'standard');
+        hot.custom = await saveAndWait('custom', (s) => s.remind?.custom === true && s.remind.types.gap === false && s.remind.types.stale === true && s.remind.loopThreshold === 4 && s.remind.level === 'restrained');
         patch = await readFile(patchPath, 'utf8');
         assert.match(patch, /remindTypes:\s*\n\s+gap: false/, `remindTypes.gap written:\n${patch}`);
         assert.match(patch, /remindLoopThreshold: 4/);
 
         // Back to the preset: the overrides are unset, the Host is back on the plain level.
         await sp.locator('[data-slate-back-to-preset]').click();
-        hot.preset = await saveAndWait('back to preset', (s) => s.remind?.custom === false && s.remind.types.gap === true && s.remind.loopThreshold === 3 && s.remind.level === 'standard');
+        hot.preset = await saveAndWait('back to preset', (s) => s.remind?.custom === false && s.remind.types.gap === true && s.remind.loopThreshold === 3 && s.remind.level === 'restrained');
         patch = await readFile(patchPath, 'utf8');
         assert.equal(/gap: false|remindLoopThreshold: 4/.test(patch), false, `overrides unset:\n${patch}`);
         await sp.locator('[data-slate-custom-toggle]').click();
+
+        // Active-level waking (user 2026-12-03): 15 minutes, +0 (fixed), up to 2 hours, 8 wakes.
+        await sp.locator('.slate-step[data-level=active]').click();
+        await sp.locator('[data-slate-number=first]').fill('3');
+        await sp.locator('[data-slate-number=first]').fill('15');
+        await sp.locator('[data-slate-number=step]').fill('0');
+        await sp.locator('[data-slate-number=hours]').fill('2');
+        await sp.locator('[data-slate-number=max]').fill('8');
+        hot.wake = await saveAndWait('waking', (s) => s.remind?.level === 'active' && s.remind.wake?.first === 15 && s.remind.wake.step === 0 && s.remind.wake.maxHours === 2 && s.remind.wake.max === 8);
+        patch = await readFile(patchPath, 'utf8');
+        assert.match(patch, /remindWakeFirstMinutes: 15/);
+        assert.match(patch, /remindWakeStepMinutes: 0/);
+        assert.match(patch, /remindWakeMaxHours: 2/);
+        assert.match(patch, /remindWakeMax: 8/);
+        // Back to restrained for the switch-off check (the wake keys stay saved, hidden).
+        await sp.locator('.slate-step[data-level=restrained]').click();
+        assert.equal(await sp.locator('[data-slate-wake]').count(), 0);
 
         // Master switch off: reminders off on the Host, the chosen level kept.
         await sp.getByRole('switch', { name: 'Remind the model' }).click();
         hot.off = await saveAndWait('switch off', (s) => s.remind?.enabled === false && s.remind.level === 'off' && Object.values(s.remind.types).every((on) => on === false));
         assert.match(await readFile(patchPath, 'utf8'), /remindEnabled: false/);
-        assert.match(await readFile(patchPath, 'utf8'), /remindLevel: standard/, 'the chosen level is kept');
+        assert.match(await readFile(patchPath, 'utf8'), /remindLevel: restrained/, 'the chosen level is kept');
 
         const reset2 = sp.locator('[data-slate-reset]');
         await reset2.click();
         await reset2.click();
-        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'restrained' && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
+        assert.notEqual(await waitSettings((s) => s.remind?.enabled === true && s.remind.level === 'standard' && s.remind.wake?.first === 30 && s.remind.wake.step === 30 && s.remind.wake.maxHours === 6 && s.remind.wake.max === 5 && s.otherSessionAction === 'send' && s.awaySummary === true), null, 'restore defaults reaches the Host');
         patch = await readFile(patchPath, 'utf8');
-        assert.equal(/remindEnabled: false|remindLevel: standard|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
-        note('M10 × M8 hot settings: level, custom, back to preset, switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.off} ms after Save`);
+        assert.equal(/remindEnabled: false|remindLevel: restrained|otherSessionAction: board|awaySummary: false|remindTypes|remindLoopThreshold|remindWakeFirstMinutes: 15|remindWakeStepMinutes: 0|remindWakeMaxHours: 2|remindWakeMax: 8/.test(patch), false, `restore defaults unsets the reminder keys:\n${patch}`);
+        note('M10 × M8 hot settings: level, custom, back to preset, waking (Active), switch off, restore defaults reach settings.remind on the Host', `${hot.level} / ${hot.custom} / ${hot.preset} / ${hot.wake} / ${hot.off} ms after Save`);
       }
 
       // Screenshots of the settings page (en light here; zh light / dark below).
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-en-light.png'));
       await page.context().close();
     }
+    // ================================================================ Works with: the four family cases
+    {
+      // Keyed by `${state}.${detail}`; a bare state string reads as its base sentence.
+      const zhStrata = {
+        absent: '未安装 · 安装后显示每个会话的上下文用量', 'installed.old': '已安装 · 上下文用量等 Strata 更新后自动显示', 'linked.v1': '已联动 · 看板显示每个会话的上下文用量',
+        'linked.v2': '已联动 · 看板显示每个会话的上下文用量，快到折叠线时提醒写交接', 'installed.new': '已安装 · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示', 'installed.error': '已安装 · 暂时读不到 Strata，下次刷新再试',
+      };
+      const zhMem0 = {
+        absent: '未安装 · 安装后显示项目背景', 'installed.old': '已安装 · 项目背景等 Mem0 更新后自动显示', 'linked.v1': '已联动 · 看板显示项目背景',
+        'installed.off': '已安装 · Mem0 关着或不是按项目分区的本地存储，不显示项目背景', 'installed.new': '已安装 · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示', 'installed.error': '已安装 · 暂时读不到 Mem0，下次刷新再试',
+      };
+      const enStrata = {
+        absent: "Not installed · install it to show each session's context usage", 'installed.old': 'Installed · context usage appears once Strata is updated', 'linked.v1': "Linked · the board shows each session's context usage",
+        'linked.v2': "Linked · the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold", 'installed.new': "Installed · this Slate can't read the newer Strata; update Slate to show context usage", 'installed.error': 'Installed · Strata could not be read; it is checked again on the next refresh',
+      };
+      const enMem0 = {
+        absent: 'Not installed · install it to show the project background', 'installed.old': 'Installed · the project background appears once Mem0 is updated', 'linked.v1': 'Linked · the board shows the project background',
+        'installed.off': 'Installed · Mem0 is off or not on per-project local storage, so no project background', 'installed.new': "Installed · this Slate can't read the newer Mem0; update Slate to show the project background", 'installed.error': 'Installed · Mem0 could not be read; it is checked again on the next refresh',
+      };
+      const BASE = { absent: 'absent', installed: 'installed.old', linked: 'linked.v1' };
+      const textKey = (f) => (typeof f === 'string' ? BASE[f] : f.state === 'absent' ? 'absent' : `${f.state}.${f.detail}`);
+      const stateOf = (f) => (typeof f === 'string' ? f : f.state);
+      const rowsFor = (locale, fam) => [
+        ['strata', stateOf(fam.strata), 'DSH-Strata', (locale === 'zh' ? zhStrata : enStrata)[textKey(fam.strata)]],
+        ['mem0', stateOf(fam.mem0), 'DSH-Mem0', (locale === 'zh' ? zhMem0 : enMem0)[textKey(fam.mem0)]],
+      ];
+      const dir = process.env.INTEROP_SHOTS_DIR || '';
+      if (dir) await mkdir(dir, { recursive: true });
+      for (const [locale, colorScheme] of [['zh', 'light'], ['en', 'light'], ['zh', 'dark'], ['en', 'dark']]) {
+        const page = await newPage({ colorScheme, locale, fakeSse: true, height: 2400, deviceScaleFactor: 2 });
+        const sp = await openSettings(page);
+        for (const [name, { mayWrap, ...caps }] of Object.entries(FAMILY_CASES)) {
+          await page.evaluate((snap) => window.__slateEmit(snap), snapshotWith((snap) => ({ ...snap, capabilities: { ...snap.capabilities, ...caps } })));
+          const want = rowsFor(locale, caps.family);
+          await page.waitForFunction((txt) => [...document.querySelectorAll('[data-slate-family] .slate-family-status')].map((el) => el.innerText).join('\n') === txt, want.map((r) => r[3]).join('\n'));
+          assert.deepEqual(await familyRows(sp), want, `${locale} ${name}`);
+          // Family spec §3: 已联动 label-primary 600; 已安装 / 未安装 label-secondary 500.
+          const weights = await sp.locator('.slate-family-state').evaluateAll((els) => els.map((el) => getComputedStyle(el).fontWeight));
+          assert.deepEqual(weights, want.map((r) => (r[1] === 'linked' ? '600' : '500')), `${locale} ${name}: state word weights`);
+          assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, `${name}: no switches`);
+          const card = await sp.locator('[data-slate-interop]').evaluate((el) => {
+            const rows = [...el.querySelectorAll('[data-slate-family]')].map((r) => r.getBoundingClientRect());
+            const names = [...el.querySelectorAll('.slate-family-name')].map((n) => n.getBoundingClientRect());
+            const status = [...el.querySelectorAll('.slate-family-status')].map((n) => n.getBoundingClientRect().left);
+            return { rows: rows.length, oneLine: rows.every((r) => r.height < 24), aligned: Math.abs(status[0] - status[1]) < 0.5, gap: status[0] - names[0].right };
+          });
+          assert.deepEqual([card.rows, mayWrap || card.oneLine, card.aligned], [2, true, true], `${locale} ${name}: two one-line rows, statuses aligned`);
+          assert.ok(card.gap >= 8, `${locale} ${name}: name and status apart (${card.gap}px)`);
+          if (dir) await shootSettings(page, sp, join(dir, `after-${name}-${locale}-${colorScheme}.png`), '[data-slate-interop]');
+        }
+        await page.context().close();
+      }
+      note('Works with: nine family cases (none / Strata installed / Strata linked / Mem0 installed without mem0Context / both linked / Strata v2 + Mem0 off / both newer / both unreadable / older string snapshot), zh + en, light + dark; statuses aligned, linked 600 / others 500, no switches', dir || '(no screenshots)');
+    }
+
     for (const colorScheme of ['light', 'dark']) {
       const page = await newPage({ colorScheme, locale: 'zh', height: 2400 });
       const sp = await openSettings(page);
       assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
+      // User 2026-12-03: the three level lines and the Active-only waking block (draft only).
+      for (const level of ['restrained', 'active']) {
+        await sp.locator(`.slate-step[data-level=${level}]`).click();
+        await page.waitForFunction((l) => document.querySelector(`.slate-step[data-level=${l}]`)?.dataset.st === 'current', level);
+        await page.waitForTimeout(900);
+        assert.equal(await sp.locator('[data-slate-wake]').count(), level === 'active' ? 1 : 0, `zh ${level}: waking block only on Active`);
+        await shootSettings(page, sp, join(SHOTS_DIR, `settings-level-${level}-zh-${colorScheme}.png`), '[data-slate-remind]');
+      }
+      assert.equal(await sp.locator('[data-slate-wake-warn]').innerText(), '⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。');
+      assert.equal((await sp.locator('[data-slate-wake-spacing]').innerText()).replace(/\s+/g, ''), '第一次后隔分钟，之后每次多隔分钟，最长小时');
+      // User 2026-12-03: the wake count sits in the spacing group; the per-problem limit says where it goes.
+      assert.equal((await sp.locator('[data-slate-wake-max]').innerText()).replace(/\s+/g, ''), '同一会话最多叫醒次，你给它发消息后重新计');
+      await sp.locator('[data-slate-custom-toggle]').click();
+      assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['同一问题提醒几次后，转给你']);
+      await shootSettings(page, sp, join(SHOTS_DIR, `settings-custom-zh-${colorScheme}.png`), '[data-slate-remind]');
+      await sp.locator('[data-slate-custom-toggle]').click();
+      await sp.locator('.slate-step[data-level=standard]').click();
+      await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
+      await page.waitForTimeout(900);
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^标准（默认）：包括克制的全部。/);
+      await shootSettings(page, sp, join(SHOTS_DIR, `settings-level-standard-zh-${colorScheme}.png`), '[data-slate-remind]');
       // The two M10 interactions confirmed by the user (2026-11-30, SPEC §4.9.4), in the draft
       // only (nothing is saved): master switch off → the controls below dim and lock; level Off →
       // the custom area keeps one line. REVIEW_SHOTS_DIR (optional) keeps a screenshot of each.
@@ -527,6 +644,10 @@ async function main() {
     {
       // One real session so a composer (and its dock) exists. Dummy model: no tokens.
       const page = await newPage({ fakeSse: true });
+      // §2.13 rule 3 (user 2026-12-01) on the real Host: userActedAt is null until the user acts.
+      const actedAt = async () => (await rpc(page, 'getSnapshot')).value.userActedAt;
+      assert.equal(await actedAt(), null, 'userActedAt: null before any user action');
+      const typedAt = Date.now();
       await page.locator('[contenteditable], textarea').first().click();
       await page.keyboard.type('m4 dock check');
       await page.keyboard.press('Enter');
@@ -534,6 +655,16 @@ async function main() {
       await dock.waitFor({ timeout: 20_000 });
       const sessionTitleInList = page.getByText('m4 dock check').first();
       await sessionTitleInList.waitFor();
+      let acted = null;
+      for (let i = 0; i < 40 && !acted; i += 1) {
+        acted = await actedAt();
+        if (!acted) await page.waitForTimeout(250);
+      }
+      assert.ok(acted && Date.parse(acted) >= typedAt - 1000, `userActedAt set by the message the user sent (saw ${acted})`);
+      // The (dummy) model keeps going on its own — retries, errors, turn end — without moving it.
+      await page.waitForTimeout(4000);
+      assert.equal(await actedAt(), acted, 'the model running on its own does not move userActedAt');
+      note('§2.13 rule 3 on the real Host: a composer message sets userActedAt; the model running on its own does not', acted);
       const label = () => page.locator('.slate-dock-text').innerText();
       const emit = (snap) => page.evaluate((s) => window.__slateEmit(s), snap);
 
@@ -1111,6 +1242,55 @@ async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
   await shot('9-unavailable');
   await page.unroute('**/api/dsh-slate/rpc');
   await page.context().close();
+}
+
+/**
+ * "Works with" cases (user 2026-12-01): board flags plus `capabilities.family`. Each sibling
+ * appears as not installed, installed (no contract) and linked; plus neither and both linked.
+ */
+const FAM = {
+  absent: { state: 'absent' },
+  v1: { state: 'linked', detail: 'v1' },
+  v2: { state: 'linked', detail: 'v2' },
+  old: { state: 'installed', detail: 'old' },
+  new: { state: 'installed', detail: 'new' },
+  off: { state: 'installed', detail: 'off' },
+  error: { state: 'installed', detail: 'error' },
+};
+const FAMILY_CASES = {
+  none: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.absent, mem0: FAM.absent } },
+  strataInstalled: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.old, mem0: FAM.absent } },
+  strataOnly: { strata: true, strataLines: false, mem0Context: false, family: { strata: FAM.v1, mem0: FAM.absent } },
+  mem0NoContext: { strata: true, strataLines: false, mem0Context: false, family: { strata: FAM.v1, mem0: FAM.old } },
+  both: { strata: true, strataLines: false, mem0Context: true, family: { strata: FAM.v1, mem0: FAM.v1 } },
+  // Family spec §2.2 (2026-12-03): sentences picked by detail. Longer sentences may wrap.
+  strataV2Mem0Off: { strata: true, strataLines: true, mem0Context: false, family: { strata: FAM.v2, mem0: FAM.off }, mayWrap: true },
+  bothNew: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.new, mem0: FAM.new }, mayWrap: true },
+  bothError: { strata: false, strataLines: false, mem0Context: false, family: { strata: FAM.error, mem0: FAM.error }, mayWrap: true },
+  // An older Host's bare state strings still read.
+  legacyStrings: { strata: true, strataLines: false, mem0Context: false, family: { strata: 'linked', mem0: 'installed' } },
+};
+
+/** `[key, state, name, status text]` per family row on the settings page. */
+function familyRows(sp) {
+  return sp.locator('[data-slate-family]').evaluateAll((els) => els.map((el) => [el.dataset.slateFamily, el.dataset.state, el.querySelector('.slate-family-name').innerText, el.querySelector('.slate-family-status').innerText]));
+}
+
+/**
+ * A stand-in for DSH-Mem0 0.5.0 as the Host sees it: package `dsh-mem0`, one profile entry,
+ * no services. Packed into RUN_DIR; nothing outside the temp DSH_HOME is touched.
+ */
+async function packMem0StandIn() {
+  const dir = join(RUN_DIR, 'mem0-stand-in');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'dsh-mem0', version: '0.5.0', type: 'module', main: './index.js', keywords: ['dsh-plugin'],
+    files: ['index.js', 'cordis.patch.yml'], engines: { dsh: '>=0.2.1-rc.5 <0.3.0' }, dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }, null, 2));
+  await writeFile(join(dir, 'index.js'), "export const name = 'dsh-mem0';\nexport function apply() {}\n");
+  await writeFile(join(dir, 'cordis.patch.yml'), '- insert:\n    - id: dsh-mem0\n      name: dsh-mem0\n');
+  const out = execFileSync('npm', ['pack', '--pack-destination', RUN_DIR, '--json'], { cwd: dir, encoding: 'utf8' });
+  return join(RUN_DIR, out.match(/"filename":\s*"([^"]+)"/)[1]);
 }
 
 /** Screenshot the settings section (or one card): wait for the interop card, scroll into view, clip by its box. */

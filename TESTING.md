@@ -10,6 +10,74 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 提醒记录一个问题一行，统一「转给你」（用户 2026-12-03，同一分支）
+
+起因：同一会话里同一个问题被提醒 3 次，看板上出现 3 行一模一样的记录，只有日期没有时间；看板写「已升级」，设置页写「转到项目板」「需要确认」。只改显示，不改提醒逻辑、次数、去重和存储格式。
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 318 项全过（i18n 342 键，31 个测试套件）。`sidebar-model.test` 新增 3 项：同一原因 3 次提醒合成 1 行，状态「提醒 3 次没回应 → 转给你了」，顶上「1 件要你看 · 0 件在等回应」，时间今天只显示时:分、别的日子前面加日期；不同问题（不同文件、不同会话、不同种类）分开，已处理后同一原因再出现另起一行，没有 causeId 的旧记录按会话 + 种类 + 摘要合并；从中英摘要里取出对象，取不到时显示摘要 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0。提醒记录改为按问题断言：行数 = 问题数，每行三行高，状态只出现三种说法；`ses_fail0` 的 3 次提醒只占 1 行（存的仍是旧文字「已升级给你」，界面按 code 显示新说法）；「展开」列出 3 次，收起后消失 |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变；「自定义」里最后一项改为「同一问题提醒几次后，转给你」/ "Hand a problem to you after reminding it" |
+
+README 截图 01、02、04、08、09（中英）已重拍。
+
+## 0.2.0 亲测小修（二）：提醒档位重排、收尾前拦截、积极档叫醒设置、日志补记、改用 agent/status 投递（用户 2026-12-03，同一分支）
+
+起因：Windows 积极档实机日志，11:55「验证缺口」唤醒用掉了这个会话 6 小时内唯一一次额度，11:58 的「清单对账」排到 13:30、13:43 的「验证过期」排到次日 08:41 才送到。
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 315 项全过（i18n 336 键，31 个测试套件）。新增 `remind-gate.test` 12 项：档位内容与默认标准（已保存的档不动）；克制 / 标准 / 积极三档收尾前拦截按 gap > stale > recon 一步一条、每个原因每轮一次、拦过放行且本轮 `turn/end` 兜底不重复；关闭档不拦；被拦后不理的原因下一轮再提醒、到上限升级；「这一轮」/「上一轮」中英措辞，7 个模板只经 `{turn}` 出现这个词；叫醒逐步拉长（30 → 60 分钟）、固定 10 分钟、每会话 5 次、用户发消息清零；叫醒设置键的取值范围、默认相同发 unset、只在积极档显示；日志 `route`（gate / immediate / queue / board / wake）、`wake`（woken / budget-skipped / idle-timeout）、`wait: idle-timeout`，jsonl 里同样有；Windows 时间线回归（11:55 gap 叫醒，11:58 recon 和 13:43 stale 都在各自那一轮收尾前拦截时送到，不用叫醒）。`remind-deliver.test` 改写：全局每小时 6 次（`global-cap` 写进日志）；idle 时投递、只认本会话 id（别的会话和同 id 子代理的 idle 不算）、`followup` 走 `setTimeout(0)` 且调用前再确认 idle、源码里没有 `queueMicrotask` 和 `IDLE_POLL_MS`；60 秒超时兜底（运行中的会话改成 inject）；会话销毁时清掉等待。`zero-token.test`（AC-01）：钩子列表多了 `agent/status` / `agent/disposed` / `session/disposed`（global），仍然 0 工具、0 提示词 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（看板里的提醒行改用新名称「改了没测」） |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变。改动的断言：「默认」在「标准」下方，默认说明为标准档原文；标准、关闭、克制档不显示叫醒设置，积极档显示提示、下拉（两项）、次数 5，选固定才出现分钟框；真实宿主上保存「积极 + 固定 15 分钟 + 8 次」1 秒内进快照 `settings.remind.wake`，恢复默认后全部 unset 回到标准；自定义列表用新名称 |
+
+截图（主控过目用）放在共享笔记目录 `remind-levels-shots/`：`settings-level-{restrained,standard,active}-zh-{light,dark}.png`、`settings-wake-en-light.png`（积极 + 固定间隔）。
+
+**跟进（同日，主控转用户确认）：叫醒间隔改成一行三个数字，README / RELEASE 改新档位和新名称。** 去掉 `remindWakeSpacing` / `remindWakeMinutes` 和下拉框，改为 `remindWakeFirstMinutes`（5–720，默认 30）、`remindWakeStepMinutes`（0–720，默认 30，0 = 固定）、`remindWakeMaxHours`（1–24，默认 6），第 k 次间隔 = min(第一次后隔 + (k−1) × 每次多隔, max(最长, 第一次后隔))。
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 315 项全过。`remind-gate.test` 的设置项改写：默认 30 / +30 / 6 小时 → 间隔 30、60 … 360、360；每次多隔 0 = 固定；「最长」短于「第一次后隔」按「第一次后隔」算；四个键的范围、整数校验、默认相同发 unset；step 0 的固定 10 分钟叫醒、5 次上限、用户发消息清零照旧通过 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0 |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变。积极档：没有下拉框，一行文字中英逐字核对，四个数字框默认 30 / 30 / 6 / 5；真实宿主上保存 15 / 0 / 2 小时 / 8 次 1 秒内进快照 `settings.remind.wake`，恢复默认全部 unset |
+
+新截图在主检出 `.scratch/remind-levels-shots/`：`settings-wake-zh-light.png`、`settings-wake-en-light.png`。
+
+## 0.2.0 亲测小修（二）：「联动」卡片改为家族状态展示（用户 2026-12-01，分支 `claude/interop-family-card-443321`）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 288 项全过（i18n 326 键）。`interop.test` 覆盖宿主 `loader` 判断（带 scope 的包名、停用算没装、没有 / 抛错的 loader 算没装）和两个插件各三种状态（未安装 / 已安装 / 已联动）外加都没装、都联动；`settings-remind.test` 核对六行中英文案、旧 key 和两个设置项已删、页面没有开关、不写「未检测到」；`showContextLevel` / `showProjectBackground` 删除后，看板只按 `capabilities.strata` / `mem0Context` 显示 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（模拟快照去掉两个设置项、补上 `family`，看板断言不变） |
+| `node scripts/dock-ui-test.mjs` | 30 项全过。临时 profile 里另装一个假 `dsh-mem0` 包（没有任何服务，相当于 Mem0 0.5.0），真实宿主快照给出 `family = { strata: absent, mem0: installed }`；再用模拟快照跑五种情况（都没装 / Strata 已安装 / Strata 已联动 / Mem0 已安装 / 都联动，中英 × 亮暗），每行一行高、状态列对齐、没有开关；`~/.dsh` profile 哈希不变 |
+
+截图：`test-results/interop-family-card/`。`after-<情况>-<语言>-<亮暗>.png` 是最终样子（五种情况 × 中英 × 亮暗，共 20 张）；`before-*` 是改之前（`main` `3bc893f`，同一份夹具、同一套模拟快照）；`compare-*` 把前后上下拼在一起（「Strata 已安装」改前与「都没装」相同，没有单独的对比图）。
+
+## 0.2.0 亲测小修（二）：清单条目「在此会话中修改」（用户 2026-12-02，同一分支）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 300 项全过（i18n 329 键）。`sidebar-model.test` 新增 4 项：显示条件（有 / 无当前会话、当前会话在别的项目或没有项目、宿主没给输入框接口）；中英文案和实际清单文件名；只调 `captureInsertion` + `insertText`、不调 `setDraft` / `submit`；源码里不出现 `inputActions.submit / setDraft / insertQuote` |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0（新增「在此会话中修改」：按钮位置、已勾条目只有它、真实宿主输入框填入后原文保留、不发送、没有派发 RPC） |
+| `node scripts/dock-ui-test.mjs` | 31 项全过，`~/.dsh` profile 哈希不变（没加新项，原因见下） |
+
+ui-stress 跑的是真实宿主 web 客户端，侧栏拿到的是宿主真实的 `inputActions`：悬停时「在此会话中修改」排在「派发新会话」左边，已勾条目只有它；先在输入框里打「先说一句：」再点，输入框变成「先说一句：关于 PROGRESS.md 里这一项：「修复登录态过期后快照 401」——」，原文保留、没有发送、没有任何派发 RPC。dock-ui 没有加：它不打开 Slate 侧栏，ui-stress 已在真实宿主输入框上验证了「填入不发送」。
+
+截图：`test-results/checklist-send-current/`（README 展示夹具 shop-web）。`before/hover-*` 是改之前（提交 `7405278`），`after/hover-*` 是悬停时的两个按钮，`after/filled-*` 是点了之后的输入框，`compare-*` 拼在一起；中英 × 亮暗。
+
+## 0.2.0 亲测小修（二）：回来摘要三条规则（用户 2026-12-01，同一分支）
+
+| 命令 | 结果 |
+|---|---|
+| `npm run verify` | 294 项全过。`away.test` 新增：离开期间什么都没发生 → 不显示；只有「等你处理」→ 不显示；回来后才完成 / 未通过 / 报错 / 提醒（用户 09:27→12:46、12:49 完成的例子）→ 不计入；横幅内容固定、清单用回来时的计数；`userActedAt` 晚于回来时刻 → 收起；Host 端 `isUserAction`：模型自己跑、Slate followup / 排队、Strata notice、runtime-context、`cancelled` / `unavailable` 审批、机器维护会话和子会话都不算，用户发消息、批准 / 拒绝、回答问题算 |
+| `npm run test:ui-stress` | 68 项全过，浏览器报错 0。新增：离开期间没事（夹具里有待审批 / 待回答会话）→ 不出横幅、不分段；快照 `userActedAt` 早于回来时刻 → 横幅留着；晚于回来时刻 → 横幅收起，存储里记为已关闭 |
+| `node scripts/dock-ui-test.mjs` | 31 项全过。新增真实宿主检查：发消息前 `userActedAt` 为 null；在输入框发一条消息后有值；之后（假模型）自己重试、报错 4 秒，值不变。`~/.dsh` profile 哈希不变 |
+
+截图：`test-results/away-summary-fix/`。`before/` 是改之前（提交 `2f7ba3e`），`after/` 是改之后，同一个场景：离开 3 小时 39 分、期间什么都没发生，一个会话在回来 3 分钟后完成：改前出现「你离开了 3 小时 · 完成 1（1 个已验证）· 2 等你处理」，改后没有横幅。`compare-quiet-absence-*` 把前后左右拼在一起。README 的 `05-away-summary-*` 改前改后逐像素一致（展示夹具的事件都在离开期间），没有重拍。
+
+补修（同日）：回来时的清单数按项目逐个记，宿主刚启动、清单还没加载（`checklist: null`）的项目继续等。`npm run verify` 295 项全过（`away.test` 新增：第一份快照未加载 → 不记录、不出横幅、不拿当前数代替；第二份加载后 → 记 11、报「9 → 11」；落在「没有复选框」提示 → 记为没有数；全部有结果后不再记；收起后不再记）。`npm run test:ui-stress` 68 项全过，浏览器报错 0（新增端到端：只有清单变化、第一份快照清单为 null → 没横幅、存储里没记；加载后 → 横幅出现「清单 9 → 12」）。`node scripts/dock-ui-test.mjs` 31 项全过。README `05-away-summary-*` 与上一版逐像素一致。
+
 ## 去掉「旧版记录」卡片（用户 2026-11-30 决定，分支 `claude/legacy-card-case-5d6337`）
 
 | 命令 | 结果 |
