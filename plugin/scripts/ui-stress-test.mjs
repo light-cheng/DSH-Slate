@@ -1338,7 +1338,36 @@ async function main() {
         await logFailRow.locator('.sl-rl-acts [data-action="ack"]').click();
         await page.waitForTimeout(300);
         assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeReminder').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: g0.groups.find((g) => g.sessionId === 'ses_fail0').latest.causeId }], '知道了 sends ids only');
-        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
+        // §4.5: the Host pushes the answered snapshot (rpc.js flushNow); it shows at once although
+        // the pointer is still on the list, which stays frozen for anything after it.
+        {
+          const latest = g0.groups.find((g) => g.sessionId === 'ses_fail0').latest;
+          const acked = base();
+          const entry = acked.projects[0].reminderLog.find((e) => e.sessionId === 'ses_fail0' && e.causeId === latest.causeId && e.at === latest.at);
+          Object.assign(entry, { response: 'acknowledged', respondedAt: new Date().toISOString() });
+          const ses = acked.sessions.find((x) => x.id === 'ses_fail0');
+          if (ses) ses.escalated = false;
+          const g1 = sbReminderGroups(acked.projects[0]);
+          assert.equal(await root.locator('.sl-body').evaluate((el) => el.matches(':hover')), true, 'pointer still on the list');
+          await push(acked);
+          await logSec.locator('.sl-rl[data-session-id="ses_fail0"][data-done="true"]').waitFor({ timeout: 1000 });
+          assert.equal(await root.locator('.sl-body').getAttribute('data-frozen'), 'true', 'applied through the freeze, not after it');
+          const ackedRow = logSec.locator('.sl-rl[data-session-id="ses_fail0"]');
+          assert.match(await ackedRow.locator('.sl-rl-st > .sl-tag').textContent(), t(/^✓你已确认 · [\d:\- ]+$/, /^✓Marked as seen · [\d:\- ]+$/));
+          assert.equal(await ackedRow.locator('[data-action="ack"]').count(), 0);
+          assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${g1.groups.length})`, `Slate reminders (${g1.groups.length})`));
+          assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${g1.forYou} 件要你看 · ${g1.waiting} 件在等模型`, `${g1.forYou} for you · ${g1.waiting} waiting on the model`));
+          const order1 = await logSec.locator('.sl-rl, .sl-rl-group').evaluateAll((els) => els.map((el) => (el.classList.contains('sl-rl-group') ? `group:${el.textContent}` : el.dataset.sessionId)));
+          const head = order1.findIndex((x) => x.startsWith('group:'));
+          assert.equal(order1[head], `group:${t(`已处理 ${g1.done}`, `Handled ${g1.done}`)}`);
+          assert.ok(order1.indexOf('ses_fail0') > head, `acked row sits under 已处理: ${order1}`);
+          // Only that one snapshot passes: the next one waits for the pointer to leave.
+          await push(base());
+          await page.waitForTimeout(300);
+          assert.equal(await logSec.locator('.sl-rl[data-session-id="ses_fail0"][data-done="true"]').count(), 1, 'frozen again after the one pass');
+          await settle();
+          await logSec.locator('.sl-rl[data-session-id="ses_fail0"]:not([data-done])').waitFor({ timeout: 3000 });
+        }
         assert.match(await logFailRow.locator('.sl-rl-times').textContent(), /^\u00a0· \d{2}:\d{2} \/ \d{2}:\d{2} \/ \d{2}:\d{2}$/);
         // "名称 · 时间": a visible space on both sides of the dot (user 2026-12-01).
         const sepGaps = await logSec.locator('.sl-rl-meta').evaluateAll((els) => els.map((el) => {
@@ -1659,8 +1688,28 @@ async function main() {
         await failInbox.locator('[data-action="ack"]').click();
         await page.waitForTimeout(300);
         assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeReminder').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: ibSnap.sessions.find((x) => x.id === 'ses_fail0').reminder.causeId }]);
-        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
         assert.equal(rpc.calls.some((c) => c.endpoint === 'spawnTakeover'), false, 'nothing opens by itself');
+        // §4.5: the answered snapshot shows at once with the pointer still on the list; then
+        // the original one is put back (after leaving) for the take-over steps below.
+        {
+          const acked = structuredClone(ibSnap);
+          acked.revision = ++revision;
+          const ses = acked.sessions.find((x) => x.id === 'ses_fail0');
+          ses.escalated = false;
+          ses.reminder = { ...ses.reminder, response: 'acknowledged', respondedAt: new Date().toISOString() };
+          assert.equal(await root.locator('.sl-body').evaluate((el) => el.matches(':hover')), true, 'pointer still on the list');
+          await push(acked);
+          await page.waitForFunction(() => !document.querySelector('.sl-inbox[data-inbox-for="ses_fail0"] [data-inbox="escalated"]'), null, { timeout: 1000 });
+          assert.equal(await root.locator('.sl-body').getAttribute('data-frozen'), 'true', 'applied through the freeze, not after it');
+          assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="ack"]').count(), 0);
+          await settle();
+          const back = structuredClone(ibSnap);
+          back.revision = ++revision;
+          await push(back);
+          await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
+          if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
+          await failInbox.locator('[data-inbox="escalated"]').waitFor({ state: 'visible', timeout: 3000 });
+        }
         await auditView(page, `${combo}-inbox-escalated`, { view: 'current', currentId });
         await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });
         await panel.screenshot({ path: join(shotsDir, `m11-${combo}-inbox-escalated.png`) });

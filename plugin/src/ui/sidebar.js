@@ -13,6 +13,8 @@ const {
 const SB_VIEW_KEY = 'dsh-slate:view';
 const SB_COLLAPSED_KEY = 'dsh-slate:collapsed';
 const SB_FREEZE_RELEASE_MS = 150;
+// 知道了 lets the next newer snapshot through a hover freeze (§4.5); the pass lapses after this.
+const SB_ACK_PASS_MS = 3000;
 const SB_TICK_MS = 30_000;
 const SB_REFRESH_ERROR_MS = 3000;
 const SB_NOTICE_MS = 4000;
@@ -731,10 +733,13 @@ function SbInbox({ t, session, project, ctx }) {
     if (busy) return;
     setBusy(true);
     setError('');
+    const ack = endpoint === 'acknowledgeReminder';
+    if (ack) ctx.letNextThrough?.();
     try {
       const res = await ctx.callRpc(endpoint, payload);
       if (res && typeof res.sessionId === 'string' && res.sessionId) ctx.navigate(res.sessionId, { force: true });
     } catch (err) {
+      if (ack) ctx.letNextThrough?.(false);
       setError(t('sidebar.action.failed', { message: sbErrorMessage(t, err) }));
     } finally {
       setBusy(false);
@@ -888,9 +893,11 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     if (acking.has(causeId)) return;
     setAckError(null);
     setAcking((prev) => new Set(prev).add(causeId));
+    ctx.letNextThrough?.();
     try {
       await ctx.callRpc('acknowledgeReminder', { sessionId: g.sessionId, causeId });
     } catch (err) {
+      ctx.letNextThrough?.(false);
       setAckError({ key: g.key, text: t('sidebar.action.failed', { message: sbErrorMessage(t, err) }) });
     } finally {
       setAcking((prev) => {
@@ -1619,9 +1626,19 @@ function SlateSidebar(props) {
   // Follow the feed unless frozen. Nothing shown yet means nothing to hold still.
   const shownRef = sbUseRef(shown);
   shownRef.current = shown;
+  // One-shot pass (§4.5): after 知道了 the snapshot carrying the answer shows at once, even
+  // with the pointer still on the list; the freeze then holds as before.
+  const passRef = sbUseRef(null);
   sbUseEffect(() => {
-    if (!frozenRef.current || !shownRef.current) setShown(feedState.snapshot);
+    const pass = passRef.current;
+    if (pass && Date.now() > pass.until) passRef.current = null;
+    const through = Boolean(passRef.current) && (Number(feedState.snapshot?.revision) || 0) > passRef.current.revision;
+    if (through) passRef.current = null;
+    if (!frozenRef.current || !shownRef.current || through) setShown(feedState.snapshot);
   }, [feedState.snapshot]);
+  const letNextThrough = (on = true) => {
+    passRef.current = on ? { revision: Number(latestRef.current?.revision) || 0, until: Date.now() + SB_ACK_PASS_MS } : null;
+  };
 
   const clearRelease = () => {
     if (releaseTimer.current !== null) {
@@ -1772,6 +1789,7 @@ function SlateSidebar(props) {
   const ctx = {
     callRpc,
     navigate,
+    letNextThrough,
     expandedId,
     setExpandedId,
     menuId,
