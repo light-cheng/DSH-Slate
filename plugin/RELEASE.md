@@ -6,6 +6,15 @@ See the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/bl
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+## v0.2.1 (2026-12-04) — Got it, a clearer reminder log, plainer names
+
+- **Got it:** open problems in the reminder log and `↑` rows under *Needs you* have a **Got it** button. The row moves under "Handled" as "Marked as seen", a queued reminder of it is withdrawn, and the session's `↑` and the status bar's count go too if that was the only reason. Slate never reminds you of that problem again, even after a restart. The click takes effect at once, even while the board holds still under the pointer.
+- **Reminder log in three layers:** kind and file name; a status tag with one sentence (`↑ For you`, `◷ Waiting on model`, grey `✓ Handled` / `✓ Marked as seen` / `↩ You replied in the session`); how it clears by itself, then session and times. Ordered for you → waiting on the model → "Handled N".
+- **Names:** the status bar says `{n} for you` (was `{n} unanswered`); a reminder the model let pass reads `○ Model didn't respond`. Four kinds renamed: Not retested after changes; No tests run; Retrying over and over; Same file, several sessions.
+- **Replying counts:** writing in a session answers the problems you could see there. A reminder still queued stays open.
+- **Handed over in the same turn:** if the model ignores the last reminder and ends its turn, the problem is handed to you in that turn.
+- **Survives a restart:** reminders still waiting for an answer come back after DSH restarts and are reminded again or handed to you. A waiting reminder written by 0.2.0 is handed to you after the upgrade. Problems you closed stay closed.
+
 ## v0.2.0 — Work status across sessions, with short reminders
 
 A rewrite: Slate watches sessions from the host side. Nothing is added to any request unless a session runs into a problem, and then only one short reminder.
