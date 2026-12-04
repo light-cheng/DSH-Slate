@@ -43,7 +43,7 @@ The seven kinds:
 | Going in circles | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
 | Same file as another session | Another session in the project changed the same file in the last 30 minutes |
 | Tests failing again | A check that passed in another session in the last 24 hours fails here |
-| Time to write a hand-off | Context is near DSH-Strata's fold line; ask for a hand-off note |
+| Time to write a hand-off | Context has reached the hand-off line, 5 percentage points before DSH-Strata's auto-fold line for that session; ask for a hand-off note |
 | Time to tick the checklist | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
 
 **Time to write a hand-off needs DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, this reminder is hidden in Custom and never sent; the Standard description says it needs Strata. The other six kinds work without Strata.
@@ -140,9 +140,9 @@ The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and 
 
 ## Settings
 
-![Settings page, Remind the model card in English light mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/08-settings-strength-en-light.png)
+![Settings page, Remind the model card in English light mode: the Off / Light / Standard / Active reminder level bar, Standard by default](plugin/assets/screenshots/08-settings-strength-en-light.png)
 
-![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Light by default](plugin/assets/screenshots/09-settings-strength-en-dark.png)
+![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Standard by default](plugin/assets/screenshots/09-settings-strength-en-dark.png)
 
 In DSH, **Plugins → Slate**:
 
@@ -157,7 +157,7 @@ In DSH, **Plugins → Slate**:
 | | Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
-| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, nothing to set: Not installed / Installed / Linked, plus what it adds. Linked automatically when detected | — |
+| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, no switches: **Linked**, Installed or Not installed, plus one sentence. Linked says what it adds (with Strata version 2, also hand-off reminders); Installed says why it is not linked: the plugin is older or newer than this Slate can read, Mem0 is off or not on per-project local storage, or it could not be read this time. Linked automatically when detected | — |
 
 Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
 
@@ -167,7 +167,7 @@ Both are optional; Slate on its own is fully usable.
 
 | Installed | What changes in Slate |
 |---|---|
-| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use from 65% (amber) and 75% (red); context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Time to write a hand-off** needs Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
+| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | Another session's row shows its context use. With Strata's per-session fold lines (`strataBudget` version 2 `lines()`), it appears in amber from that session's hand-off line (Strata's auto-fold line minus 5 percentage points) and turns red at Strata's forced fold line; without them, amber from 65% and red from 75%. Context folds show as phases in its details. Reminder length is counted with Strata's token counter. Slate holds its reminder for a step when Strata has just added its own note. **Time to write a hand-off** needs Strata's per-session fold lines (`strataBudget` version 2); without them that reminder is hidden. |
 | [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | Project names follow the same rules as the Mem0 project chip. Project background on the project card and **Save to memory** on finished sessions become available once DSH-Mem0 offers its project-background interface (Mem0 0.5.0 does not yet); until then nothing about them is shown. |
 | Neither | Those parts do not appear; there are no empty placeholders. |
 
