@@ -810,16 +810,22 @@ function SbInbox({ t, session, project, ctx }) {
   // "start a new session", the take-over button. Slate never opens one by itself.
   if (sbIsEscalated(session) && session.reminder) {
     const r = session.reminder;
-    const n = Number.isInteger(r.attempt) && r.attempt > 0 ? r.attempt : 1;
+    // 0.2.1: the same three layers as the reminder log (kind + summary; 「↑ 要你看」 + what
+    // happened → what to do; how it goes away), then 打开会话 → 知道了 → 开新会话接手.
+    const w = sbReminderWording(t, r, { status: 'handed', where: 'inbox' });
+    const summary = sbSummaryParts(r);
     blocks.push(
       h(
         'div',
-        { key: 'esc', className: 'sl-ib-block sl-ib-text', 'data-inbox': 'escalated' },
-        h('span', { className: 'sl-ib-kind' }, sbReminderKind(t, r.kind)),
-        r.summary ? ` · ${r.summary}` : '',
-        h('span', { className: 'sl-ib-count' }, ` · ${sbPlural(t, 'inbox.reminded', n)}`)
+        { key: 'esc', className: 'sl-ib-block', 'data-inbox': 'escalated' },
+        h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, sbReminderKind(t, r.kind)), sbRenderParts(summary)),
+        w ? h('div', { className: 'sl-rl-st' }, h(SbTag, { tone: 'handed', t }), h('span', { className: 'sl-rl-lead' }, sbRenderParts(w.lead)), ' ', sbRenderParts(w.ask)) : null,
+        w ? h('div', { className: 'sl-rl-hint' }, sbRenderParts(w.hint)) : null
       )
     );
+    if (sbCanAcknowledge(r)) {
+      buttons.push(h('button', { key: 'ack', type: 'button', className: 'sl-btn-sm', 'data-action': 'ack', disabled: busy, onClick: () => void call('acknowledgeReminder', { sessionId: session.id, causeId: r.causeId }) }, t('board.remindLog.ack')));
+    }
     if (session.takenOverBy) {
       blocks.push(h('div', { key: 'took', className: 'sl-ib-note' }, t('remind.takenOverBy', { title: ctx.titleOf(session.takenOverBy) || session.takenOverBy })));
     } else if (ctx.settings?.otherSessionAction === 'spawn' && session.live === true && typeof r.causeId === 'string' && r.causeId && ctx.canDispatchNew) {
@@ -839,12 +845,61 @@ function SbInbox({ t, session, project, ctx }) {
 
 /* ----------------------------------------------------------- reminder log (§4.2.1 ⑤) */
 
+/** Display parts (model `sbFillParts`) as nodes: commands in `.sl-code`, files by base name in `.sl-file`. */
+function sbRenderParts(parts) {
+  return (parts || []).map((p, i) => {
+    if (p.type === 'code') return h('code', { key: i, className: 'sl-code', title: p.title || p.text }, p.text);
+    if (p.type === 'file') return h('span', { key: i, className: 'sl-file', title: p.title || p.text }, p.text);
+    return p.text;
+  });
+}
+
+/** The clock glyph of 「在等模型」: inline SVG in currentColor (⏳ is a colour emoji on macOS). */
+function SbClockIcon() {
+  return h(
+    'svg',
+    { viewBox: '0 0 12 12', width: 11, height: 11, 'aria-hidden': 'true' },
+    h('circle', { cx: 6, cy: 6, r: 4.6, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3 }),
+    h('path', { d: 'M6 3.5V6l1.7 1.1', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' })
+  );
+}
+
+/**
+ * Status tag (0.2.1): 「↑ 要你看」 filled, 「◷ 在等模型」 outlined, done ones only an icon and
+ * grey text (`done` = sbReminderDoneTag).
+ */
+function SbTag({ tone, t, done = null }) {
+  if (tone === 'handed') return h('span', { className: 'sl-tag', 'data-tone': 'handed' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, '↑'), t('remind.tag.handed'));
+  if (tone === 'waiting') return h('span', { className: 'sl-tag', 'data-tone': 'waiting' }, h(SbClockIcon), t('remind.tag.waiting'));
+  return h('span', { className: 'sl-tag', 'data-tone': 'handled', 'data-done': done?.kind || 'handled' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, done?.icon || '✓'), done?.text || t('remind.tag.handled'));
+}
+
 function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollapsed, away: awayProp }) {
   // Which problems are opened to show each reminder (user 2026-12-03); not stored.
   const [opened, setOpened] = sbUseState(() => new Set());
+  // 知道了 in flight (cause ids) and the last failure, per problem.
+  const [acking, setAcking] = sbUseState(() => new Set());
+  const [ackError, setAckError] = sbUseState(null);
   const on = sbRemindOn(ctx.settings);
   const log = sbReminderGroups(project);
   if (on && !log.groups.length) return null;
+  const acknowledge = async (g) => {
+    const causeId = g.latest.causeId;
+    if (acking.has(causeId)) return;
+    setAckError(null);
+    setAcking((prev) => new Set(prev).add(causeId));
+    try {
+      await ctx.callRpc('acknowledgeReminder', { sessionId: g.sessionId, causeId });
+    } catch (err) {
+      setAckError({ key: g.key, text: t('sidebar.action.failed', { message: sbErrorMessage(t, err) }) });
+    } finally {
+      setAcking((prev) => {
+        const next = new Set(prev);
+        next.delete(causeId);
+        return next;
+      });
+    }
+  };
   const isCollapsed = collapsed.remindLog === true;
   const right = on ? t('board.remindLog.sub', { e: log.forYou, u: log.waiting }) : '';
   const toggleOpen = (key) =>
@@ -862,64 +917,30 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   if (!isCollapsed) {
     if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
     else {
+      // Order (user 2026-12-04): for you → waiting for the model → 「已处理 N」 and the done ones.
+      // The come-back split runs inside each open status; the done group has its own heading.
       let mode = '';
+      let bucket = '';
+      let groupShown = false;
       for (const g of log.groups) {
-        if (away) {
+        const done = sbReminderDone(g.status);
+        if (done && !groupShown) {
+          rows.push(h('div', { key: 'done-group', className: 'sl-rl-group' }, t('board.remindLog.done', { n: log.done })));
+          groupShown = true;
+        }
+        if (bucket !== g.status) {
+          bucket = g.status;
+          mode = '';
+        }
+        if (away && !done) {
           const at = Date.parse(g.at);
           const m = at > away.untilMs ? 'after' : at >= away.sinceMs ? 'away' : 'earlier';
           if (m !== mode && m !== 'after') {
-            rows.push(h('div', { key: `div-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
+            rows.push(h('div', { key: `div-${g.status}-${m}`, className: 'sl-rl-div' }, m === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
           }
           mode = m;
         }
-        const s = sessionsById.get(g.sessionId) || null;
-        const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: g.sessionId || '' });
-        const isOpen = opened.has(g.key);
-        const statusText = g.status === 'handed' ? t('remind.status.handed', { n: g.count }) : t(`remind.status.${g.status}`);
-        rows.push(
-          h(
-            'div',
-            { key: g.key, className: 'sl-rl', 'data-session-id': g.sessionId, 'data-status': g.status, 'data-count': String(g.entries.length) },
-            h(
-              'button',
-              { type: 'button', className: 'sl-rl-main', onClick: () => g.sessionId && ctx.navigate(g.sessionId) },
-              h(
-                'span',
-                { className: 'sl-rl-l1' },
-                h('span', { className: 'sl-rl-kind' }, sbReminderKind(t, g.kind)),
-                g.subject ? h('span', { className: 'sl-rl-subj', title: g.subject }, g.subject) : null
-              ),
-              h('span', { className: 'sl-rl-l2' }, h('span', { className: 'sl-rl-resp', 'data-tone': g.status }, g.status === 'handed' ? '↑ ' : '', statusText)),
-              h(
-                'span',
-                { className: 'sl-rl-l3' },
-                h('span', { className: 'sl-rl-who' }, title),
-                h('span', { className: 'sl-rl-times' }, `\u00a0· ${sbReminderTimes(g.entries, ctx.rowNow)}`)
-              )
-            ),
-            h(
-              'button',
-              { type: 'button', className: 'sl-rl-more', 'aria-expanded': isOpen ? 'true' : 'false', onClick: () => toggleOpen(g.key) },
-              isOpen ? `▾ ${t('board.remindLog.collapse')}` : `▸ ${t('board.remindLog.expand')}`
-            ),
-            isOpen
-              ? h(
-                  'ol',
-                  { className: 'sl-rl-each' },
-                  g.entries.map((e, i) => {
-                    const resp = sbReminderResponse(t, e, ctx.titleOf);
-                    return h(
-                      'li',
-                      { key: `${e.at}-${i}`, className: 'sl-rl-one' },
-                      h('span', { className: 'sl-rl-one-head' }, t('board.remindLog.nth', { n: i + 1 }), `\u00a0· ${sbFormatClock(e.at, ctx.rowNow)}`),
-                      e.summary ? h('span', { className: 'sl-rl-one-sum' }, e.summary) : null,
-                      resp.text ? h('span', { className: 'sl-rl-one-resp' }, resp.text) : null
-                    );
-                  })
-                )
-              : null
-          )
-        );
+        rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
       }
     }
   }
@@ -933,6 +954,72 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
       h('span', { className: 'sl-sec-right' }, right ? h('span', { className: 'sl-sec-sub' }, right) : null, h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, isCollapsed ? '▸' : '▾'))
     ),
     rows
+  );
+}
+
+/**
+ * One problem of the reminder log, in three layers (0.2.1, user 2026-12-04):
+ * 1. kind + subject (file names, full path on hover);
+ * 2. status tag + one sentence (waiting: what the model is asked to do, the command on its own
+ *    line; for you: bold "what happened →" + what to do; done: the grey tag only);
+ * 3. how it goes away (open ones), then session · times with 知道了 / ▸ 展开 on the right.
+ * Opened: each reminder in a light inset block, and the closing tag when the user answered.
+ */
+function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, acknowledge, acking, error }) {
+  const s = sessionsById.get(g.sessionId) || null;
+  const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: g.sessionId || '' });
+  const done = sbReminderDone(g.status);
+  const doneTag = done ? sbReminderDoneTag(t, g.latest, ctx.rowNow) : null;
+  const w = done ? null : sbReminderWording(t, { ...g.latest, attempt: g.count }, { status: g.status });
+  const canAck = !done && sbCanAcknowledge(g.latest);
+  let status;
+  if (g.status === 'handed') {
+    status = h('span', { className: 'sl-rl-st' }, h(SbTag, { tone: 'handed', t }), w ? h('span', { className: 'sl-rl-lead' }, sbRenderParts(w.lead)) : null, w ? ' ' : null, w ? sbRenderParts(w.ask) : null);
+  } else if (g.status === 'waiting') {
+    status = h('span', { className: 'sl-rl-st' }, h(SbTag, { tone: 'waiting', t }), w ? sbRenderParts(w.sentence) : null);
+  } else {
+    status = h('span', { className: 'sl-rl-st' }, h(SbTag, { tone: 'handled', t, done: doneTag }));
+  }
+  const answered = doneTag && doneTag.kind !== 'handled';
+  return h(
+    'div',
+    { key: g.key, className: 'sl-rl', 'data-session-id': g.sessionId, 'data-status': doneTag && doneTag.kind !== 'handled' ? doneTag.kind : g.status, 'data-done': done ? 'true' : undefined, 'data-count': String(g.entries.length) },
+    h(
+      'button',
+      { type: 'button', className: 'sl-rl-main', onClick: () => g.sessionId && ctx.navigate(g.sessionId) },
+      h('span', { className: 'sl-rl-l1' }, h('span', { className: 'sl-rl-kind' }, sbReminderKind(t, g.kind)), g.subject ? h('span', { className: 'sl-rl-subj' }, sbRenderParts(sbSubjectParts(g.latest))) : null),
+      status,
+      w && w.cmd ? h('span', { className: 'sl-rl-cmd' }, h('code', { className: 'sl-code', title: w.cmd }, w.cmd)) : null,
+      w ? h('span', { className: 'sl-rl-hint' }, sbRenderParts(w.hint)) : null
+    ),
+    h(
+      'div',
+      { className: 'sl-rl-foot' },
+      h('span', { className: 'sl-rl-meta' }, h('span', { className: 'sl-rl-who' }, title), h('span', { className: 'sl-rl-times' }, ` · ${sbReminderTimes(g.entries, ctx.rowNow)}`)),
+      h(
+        'span',
+        { className: 'sl-rl-acts' },
+        canAck ? h('button', { type: 'button', className: 'sl-btn-sm', 'data-action': 'ack', disabled: acking, onClick: () => void acknowledge(g) }, t('board.remindLog.ack')) : null,
+        h('button', { type: 'button', className: 'sl-rl-more', 'aria-expanded': isOpen ? 'true' : 'false', onClick: () => toggleOpen(g.key) }, isOpen ? `▾ ${t('board.remindLog.collapse')}` : `▸ ${t('board.remindLog.expand')}`)
+      )
+    ),
+    error ? h('div', { className: 'sl-inline-error sl-rl-err', role: 'alert' }, error) : null,
+    isOpen
+      ? h(
+          'ol',
+          { className: 'sl-rl-each' },
+          g.entries.map((e, i) => {
+            const resp = sbReminderResponse(t, e, ctx.titleOf);
+            return h(
+              'li',
+              { key: `${e.at}-${i}`, className: 'sl-rl-one' },
+              h('span', { className: 'sl-rl-one-head' }, h('span', null, `${t('board.remindLog.nth', { n: i + 1 })} · ${sbFormatClock(e.at, ctx.rowNow)}`), resp.text ? h('span', { className: 'sl-rl-one-resp' }, resp.text) : null),
+              e.summary ? h('span', { className: 'sl-rl-one-sum' }, sbRenderParts(sbSummaryParts(e))) : null
+            );
+          }),
+          answered ? h('li', { key: 'end', className: 'sl-rl-one is-end' }, h(SbTag, { tone: 'handled', t, done: doneTag })) : null
+        )
+      : null
   );
 }
 

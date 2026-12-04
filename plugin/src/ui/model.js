@@ -490,7 +490,12 @@ export function sbReminderLine(t, session, settings, now = Date.now(), titleOf =
   if (!r || typeof r !== 'object' || !sbRemindOn(settings)) return null;
   const at = toMs(r.at);
   if (r.delivery === 'expired' && (!at || now - at > SB_HOUR)) return null;
-  const resp = sbReminderResponse(t, { sessionId: session.id, ...r }, titleOf);
+  let resp = sbReminderResponse(t, { sessionId: session.id, ...r }, titleOf);
+  // 0.2.1: handed to you reads "提醒 2 次模型没补跑 → 请你看一下" (what happened, then the ask).
+  if (resp.tone === 'escalated') {
+    const w = sbReminderWording(t, r, { status: 'handed' });
+    if (w) resp = { text: `${sbPartsText(w.lead)} ${t('remind.lookPlease')}`, tone: 'escalated' };
+  }
   const summary = typeof r.summary === 'string' ? r.summary.trim() : '';
   const clock = sbFormatClock(r.at, now);
   return { kind: sbReminderKind(t, r.kind), resp, title: [clock, summary].filter(Boolean).join(' ') };
@@ -543,14 +548,187 @@ export function sbReminderSubject(entry) {
   return summary;
 }
 
+/*
+ * 0.2.1 three-layer log (user 2026-12-04): the placeholders of a board summary read back by
+ * name (`cmd`, `runner`, `files`, `file`, `other`, `n`), with the template they came from.
+ * The snapshot carries no placeholders (they stay on the Host), so the summary is the source.
+ */
+const SB_SUMMARY_TEMPLATES = {
+  stale: ['改了 {files}，还在用改动前 {cmd} 的通过结果', 'Changed {files} after {cmd} passed'],
+  gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards'],
+  loop: ['{runner} 换了参数仍失败 {n} 次', '{runner} failed {n} times with new arguments'],
+  conflict: ['和「{other}」同时改了 {file}', 'Also changed {file} in "{other}"'],
+  regress: ['{runner} 在「{other}」通过，这里失败', '{runner} passed in "{other}", fails here'],
+  recon: ['验证通过，提醒勾选 {file}', 'Checks passed, asked to tick {file}'],
+};
+const SB_SUMMARY_RE = Object.fromEntries(
+  Object.entries(SB_SUMMARY_TEMPLATES).map(([kind, list]) => [
+    kind,
+    list.map((tpl) => {
+      const names = [];
+      const src = tpl.split(/(\{[a-z]+\})/).map((part) => {
+        const m = /^\{([a-z]+)\}$/.exec(part);
+        if (!m) return sbReEscape(part);
+        names.push(m[1]);
+        return '(.+?)';
+      }).join('');
+      return { tpl, names, re: new RegExp(`^${src}$`) };
+    }),
+  ])
+);
+
+/** `{ tpl, values }` of a summary, or null when it matches no template (clipped, or another version). */
+export function sbSummaryParse(entry) {
+  const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : '';
+  for (const { tpl, names, re } of SB_SUMMARY_RE[entry?.kind] || []) {
+    const m = re.exec(summary);
+    if (!m) continue;
+    const values = {};
+    names.forEach((n, i) => {
+      values[n] = m[i + 1];
+    });
+    return { tpl, values };
+  }
+  return null;
+}
+
+/** The last path segment: `a/b/detector_gui.py` → `detector_gui.py`. */
+export function sbPathBase(path) {
+  const s = String(path || '');
+  const parts = s.split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : s;
+}
+
+/**
+ * A file list as the engine writes it (`a、b 等 3 个文件` / `a, b and 1 more`) → parts: each
+ * file shows its base name and keeps the full path for the hover title.
+ */
+function sbFileListParts(text) {
+  const s = String(text || '');
+  const zhMore = /^(.*?)( 等 \d+ 个文件)$/.exec(s);
+  const enMore = /^(.*?)( and \d+ more)$/.exec(s);
+  const head = zhMore ? zhMore[1] : enMore ? enMore[1] : s;
+  const tail = zhMore ? zhMore[2] : enMore ? enMore[2] : '';
+  const sep = head.includes('、') ? '、' : ', ';
+  const out = [];
+  head.split(sep).forEach((f, i) => {
+    if (i) out.push({ type: 'text', text: sep });
+    out.push({ type: 'file', text: sbPathBase(f), title: f });
+  });
+  if (tail) out.push({ type: 'text', text: tail });
+  return out;
+}
+
+/**
+ * A template (`…{cmd}…{file}…`) filled into display parts: commands and runners become
+ * monospace chips (`code`), files show their base name (`file`, full path in `title`).
+ * A placeholder without a value becomes empty text.
+ * @returns {{ type: 'text'|'code'|'file', text: string, title?: string }[]}
+ */
+export function sbFillParts(template, values = {}) {
+  const out = [];
+  for (const part of String(template || '').split(/(\{[a-z]+\})/)) {
+    const m = /^\{([a-z]+)\}$/.exec(part);
+    if (!m) {
+      if (part) out.push({ type: 'text', text: part });
+      continue;
+    }
+    const v = values[m[1]];
+    if (v === undefined || v === null || v === '') {
+      // No value: drop the space it leaves behind (`重试  →`).
+      const prev = out[out.length - 1];
+      if (prev && prev.type === 'text') prev.text = prev.text.replace(/ $/, '');
+      continue;
+    }
+    if (m[1] === 'cmd' || m[1] === 'runner') out.push({ type: 'code', text: String(v), title: String(v) });
+    else if (m[1] === 'files') out.push(...sbFileListParts(v));
+    else if (m[1] === 'file') out.push({ type: 'file', text: sbPathBase(v), title: String(v) });
+    else out.push({ type: 'text', text: String(v) });
+  }
+  return out;
+}
+
+/** A summary as display parts (files by base name, commands as chips); plain text when it matches no template. */
+export function sbSummaryParts(entry) {
+  const parsed = sbSummaryParse(entry);
+  if (parsed) return sbFillParts(parsed.tpl, parsed.values);
+  const summary = typeof entry?.summary === 'string' ? entry.summary.trim() : '';
+  return summary ? [{ type: 'text', text: summary }] : [];
+}
+
+/** The subject (layer 1) as display parts: file names with their full path on hover. */
+export function sbSubjectParts(entry) {
+  const parsed = sbSummaryParse(entry);
+  if (parsed) {
+    const v = parsed.values;
+    if (entry.kind === 'stale' || entry.kind === 'gap') return sbFillParts('{files}', v);
+    if (entry.kind === 'conflict' || entry.kind === 'recon') return sbFillParts('{file}', v);
+    return [{ type: 'text', text: v.runner || '' }];
+  }
+  const subject = sbReminderSubject(entry);
+  return subject ? [{ type: 'text', text: subject }] : [];
+}
+
+/**
+ * Layer 2 and the hint of an open problem (user 2026-12-04, wording table in the 0.2.1 spec).
+ * - waiting: `{ sentence, cmd, hint }`: the sentence after 「◷ 在等模型」; stale puts its command
+ *   on a line of its own (`cmd`);
+ * - handed: `{ lead, ask, hint }`: bold "what happened →", then what to do.
+ * Each text is a list of display parts. `where` is `log` or `inbox` (shorter hint).
+ */
+export function sbReminderWording(t, entry, { status = sbReminderStatus(entry), where = 'log' } = {}) {
+  const kind = SB_REMIND_KINDS.includes(entry?.kind) ? entry.kind : '';
+  if (!kind) return null;
+  const v = { ...(sbSummaryParse(entry)?.values || {}) };
+  if (!v.other) v.other = t('remind.otherSession');
+  const bare = kind === 'stale' && !v.cmd;
+  const k = bare ? 'staleBare' : kind;
+  const n = Number.isInteger(entry?.attempt) && entry.attempt > 0 ? entry.attempt : 1;
+  const when = t(`remind.when.${k}`);
+  if (status === 'handed') {
+    return {
+      lead: sbFillParts(t(`remind.lead.${kind}`, { n }), v),
+      ask: sbFillParts(t(`remind.ask.${k}`), v),
+      hint: sbFillParts(t(where === 'inbox' ? 'remind.hint.inbox' : 'remind.hint.handed', { when }), v),
+    };
+  }
+  if (status === 'waiting') {
+    return {
+      sentence: sbFillParts(t(`remind.wait.${k}`), kind === 'stale' ? {} : v),
+      cmd: kind === 'stale' && v.cmd ? v.cmd : '',
+      hint: sbFillParts(t('remind.hint.waiting', { when }), v),
+    };
+  }
+  return null;
+}
+
+/**
+ * The grey tag of a problem in the "已处理" group: `✓ 你已确认 · 18:02`,
+ * `↩ 你已在会话里回应 · 17:49` (U+FE0E keeps ↩ a text glyph), else `✓ 已处理`.
+ * @returns {{ icon: string, text: string, kind: 'acked'|'replied'|'handled' }}
+ */
+export function sbReminderDoneTag(t, entry, now = Date.now()) {
+  const time = sbFormatClock(entry?.respondedAt || entry?.at, now);
+  if (entry?.response === 'acknowledged') return { icon: '✓', text: t('remind.tag.acked', { time }), kind: 'acked' };
+  if (entry?.response === 'replied') return { icon: '↩︎', text: t('remind.tag.replied', { time }), kind: 'replied' };
+  return { icon: '✓', text: t('remind.tag.handled'), kind: 'handled' };
+}
+
+/** Plain text of display parts (titles, the session row's reminder line). */
+export function sbPartsText(parts) {
+  return (parts || []).map((p) => p.text).join('');
+}
+
 /**
  * Board status of one problem (user 2026-12-03): only three wordings.
  * - `handed`: reminded up to the limit with no response, now the user's ("转给你了");
  * - `waiting`: reminded, no answer yet;
- * - `handled`: answered, or it no longer holds (a response came in, the reminder lapsed).
+ * - `handled`: answered, or it no longer holds (a response came in, the reminder lapsed);
+ * - `acked` (0.2.1): the user pressed 知道了. Counted with `handled` (`sbReminderDone`).
  */
 export function sbReminderStatus(entry) {
   if (entry?.response === 'escalated') return 'handed';
+  if (entry?.response === 'acknowledged') return 'acked';
   // The user wrote to the session: answered, grey (user 2026-12-04).
   if (entry?.response === 'replied') return 'handled';
   if (entry?.response === 'pending' || !entry?.response) return entry?.delivery === 'expired' ? 'handled' : 'waiting';
@@ -611,12 +789,27 @@ export function sbReminderGroups(project) {
       at: latest.at,
     };
   });
-  out.sort((a, b) => toMs(b.at) - toMs(a.at));
+  // 0.2.1 (user 2026-12-04): for you → waiting for the model → done; newest first in each.
+  out.sort((a, b) => (SB_STATUS_ORDER[a.status] - SB_STATUS_ORDER[b.status]) || (toMs(b.at) - toMs(a.at)));
   return {
     groups: out,
     forYou: out.filter((g) => g.status === 'handed').length,
     waiting: out.filter((g) => g.status === 'waiting').length,
+    done: out.filter((g) => sbReminderDone(g.status)).length,
   };
+}
+
+const SB_STATUS_ORDER = { handed: 0, waiting: 1, handled: 2, acked: 2 };
+
+/** Whether a problem sits in the "已处理 N" group at the bottom of the log. */
+export function sbReminderDone(status) {
+  return status === 'handled' || status === 'acked';
+}
+
+/** Whether 知道了 is offered for a problem: still open (for you or waiting), and the Host knows its cause. */
+export function sbCanAcknowledge(entry) {
+  const s = sbReminderStatus(entry);
+  return (s === 'handed' || s === 'waiting') && typeof entry?.causeId === 'string' && /^c[0-9a-f]{16}$/.test(entry.causeId);
 }
 
 /**

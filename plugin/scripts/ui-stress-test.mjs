@@ -536,7 +536,7 @@ async function auditView(page, label, { view, currentId }) {
       chromeText: (() => {
         const clone = root.cloneNode(true);
         clone
-          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-subj, .sl-rl-l3, .sl-remind-resp, .sl-rl-resp, .sl-done-titles, input, textarea')
+          .querySelectorAll('.sl-title, .sl-line2, .sl-proj-prefix, .sl-branch, .sl-ev-text, .sl-output-box, .sl-path-list, .sl-todo-text, [data-block="folds"] li, .sl-bg-body, .sl-pc-bg-v, .sl-pc-name, .sl-pc-meta, .sl-ck-text, .sl-ck-file, .sl-chip-t, .sl-rl-subj, .sl-rl-meta, .sl-code, .sl-file, .sl-remind-resp, .sl-done-titles, input, textarea')
           .forEach((el) => el.remove());
         // §4.11 #6: "Slate" only in the reminder-log title and the reminder line prefix.
         clone.querySelectorAll('.sl-remind-pre').forEach((el) => el.remove());
@@ -645,7 +645,8 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
   const items = texts.map(([zh, en], i) => ({ index: i + 1, text: t(zh, en), done: i < 9, dispatched: i === 10 }));
   const checklist = ckField(items);
   const entry = (sessionId, agoMin, kind, delivery, responseCode, summary, extra = {}) => ({
-    at: iso(agoMin * MIN), sessionId, causeId: `c${sessionId}${kind}`.padEnd(17, '0').slice(0, 17), kind, delivery, attempt: 1, summary,
+    // A cause id the Host would accept (c + 16 hex), so 知道了 shows (0.2.1).
+    at: iso(agoMin * MIN), sessionId, causeId: `c${createHash('sha256').update(`${sessionId}\u0000${kind}`).digest('hex').slice(0, 16)}`, kind, delivery, attempt: 1, summary,
     response: responseCode ? (responseCode === 'escalated' ? 'escalated' : responseCode === 'none' ? 'none' : 'ok') : 'pending',
     responseCode: responseCode || undefined, responseText: '', ...extra,
   });
@@ -897,6 +898,7 @@ async function main() {
           else if (endpoint === 'dispatchFix') value = { sessionId: rpc.currentId };
           else if (endpoint === 'dispatchSession') value = { sessionId: payload.targetSessionId || rpc.currentId, reused: true };
           else if (endpoint === 'spawnTakeover') value = { sessionId: rpc.currentId };
+          else if (endpoint === 'acknowledgeReminder') value = { acknowledged: true, escalated: false };
           else return route.fulfill({ json: { ok: false, error: { code: 'slate/unknown-endpoint', message: endpoint } } });
           return route.fulfill({ json: { ok: true, value } });
         });
@@ -1272,7 +1274,7 @@ async function main() {
         await openRow.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
         assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
-        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 改了没测 → ↑ 提醒 2 次没回应 → 转给你了$/, /^Slate · Changed, not tested → ↑ Reminded 2×, no response → handed to you$/));
+        assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 没跑测试 → ↑ 提醒 2 次模型没补跑 → 请你看一下$/, /^Slate · No tests run → ↑ Reminded 2×, model didn't run a check → take a look$/));
         await chip('ses_esc0').click();
         assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
         const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');
@@ -1299,23 +1301,47 @@ async function main() {
         const g0 = sbReminderGroups(snap0.projects[0]);
         assert.ok(g0.groups.length < log0.length, 'fixture: some reminders fold together');
         assert.equal(await logSec.locator('.sl-sec-head > span').first().textContent(), t(`Slate 提醒记录 (${g0.groups.length})`, `Slate reminders (${g0.groups.length})`));
-        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${g0.forYou} 件要你看 · ${g0.waiting} 件在等回应`, `${g0.forYou} for you · ${g0.waiting} waiting for a response`));
+        assert.equal(await logSec.locator('.sl-sec-sub').textContent(), t(`${g0.forYou} 件要你看 · ${g0.waiting} 件在等模型`, `${g0.forYou} for you · ${g0.waiting} waiting on the model`));
         assert.equal(await logSec.locator('.sl-rl').count(), g0.groups.length);
-        const entryHeights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
-        assert.ok(entryHeights.every((hh) => hh >= 67 && hh <= 71), `every problem is three lines (20 + 18 + 18 + padding), got ${entryHeights}`);
-        // Only the three wordings on the status line.
-        const statuses = await logSec.locator('.sl-rl-resp').allTextContents();
-        const statusRe = t(/^(?:已提醒，等回应|已处理|↑ 提醒 \d+ 次没回应 → 转给你了)$/, /^(?:Reminded, waiting for a response|Handled|↑ Reminded \d+×, no response → handed to you)$/);
-        for (const x of statuses) assert.match(x, statusRe);
-        // ses_fail0: 3 reminders → 1 row, "handed to you", three times on line 3.
+        // 0.2.1 (user 2026-12-04): 要你看 → 在等模型 → 「已处理 N」 → done; done rows compact.
+        const order = await logSec.locator('.sl-rl, .sl-rl-group').evaluateAll((els) => els.map((el) => (el.classList.contains('sl-rl-group') ? `group:${el.textContent}` : el.dataset.done === 'true' ? 'done' : el.dataset.status)));
+        const rank = (x) => (x === 'handed' ? 0 : x === 'waiting' ? 1 : 2);
+        for (let i = 1; i < order.length; i++) assert.ok(rank(order[i - 1]) <= rank(order[i]), `log order: ${order}`);
+        if (g0.done) {
+          assert.equal(order.find((x) => x.startsWith('group:')), `group:${t(`已处理 ${g0.done}`, `Handled ${g0.done}`)}`);
+          assert.equal(order.findIndex((x) => x === 'done') - 1, order.findIndex((x) => x.startsWith('group:')), 'the heading sits right above the first done row');
+        }
+        const heights = await logSec.locator('.sl-rl').evaluateAll((els) => els.map((el) => ({ done: el.dataset.done === 'true', h: Math.round(el.getBoundingClientRect().height) })));
+        const doneMax = Math.max(0, ...heights.filter((x) => x.done).map((x) => x.h));
+        assert.ok(heights.filter((x) => !x.done).every((x) => x.h > doneMax), `open problems are taller than done ones, got ${JSON.stringify(heights)}`);
+        // Status tags: filled 要你看, outlined 在等模型, grey 已处理 / 你已确认 / 你已在会话里回应.
+        const tags = await logSec.locator('.sl-rl-st > .sl-tag').allTextContents();
+        const tagRe = t(/^(?:↑要你看|在等模型|✓已处理|✓你已确认 · [\d:\- ]+|↩\uFE0E你已在会话里回应 · [\d:\- ]+)$/, /^(?:↑For you|Waiting on model|✓Handled|✓Marked as seen · [\d:\- ]+|↩\uFE0EYou replied in the session · [\d:\- ]+)$/);
+        for (const x of tags) assert.match(x, tagRe);
+        assert.equal(tags.length, g0.groups.length);
+        // Open rows say how they go away and offer 知道了; done rows have neither.
+        assert.equal(await logSec.locator('.sl-rl[data-done="true"] .sl-rl-hint').count(), 0);
+        assert.equal(await logSec.locator('.sl-rl[data-done="true"] [data-action="ack"]').count(), 0);
+        assert.equal(await logSec.locator('.sl-rl:not([data-done]) .sl-rl-hint').count(), g0.forYou + g0.waiting);
+        // ses_fail0: 3 reminders → 1 row, "handed to you", three times in the foot.
         const logFailRow = logSec.locator('.sl-rl[data-session-id="ses_fail0"]');
         assert.equal(await logFailRow.count(), 1, '3 reminders of one problem: one row');
         assert.equal(await logFailRow.getAttribute('data-count'), '3');
-        assert.equal(await logFailRow.locator('.sl-rl-kind').textContent(), t('改了没测', 'Changed, not tested'));
-        assert.equal(await logFailRow.locator('.sl-rl-resp').textContent(), t('↑ 提醒 3 次没回应 → 转给你了', '↑ Reminded 3×, no response → handed to you'));
+        assert.equal(await logFailRow.getAttribute('data-status'), 'handed');
+        assert.equal(await logFailRow.locator('.sl-rl-kind').textContent(), t('没跑测试', 'No tests run'));
+        assert.equal(await logFailRow.locator('.sl-rl-lead').textContent(), t('提醒 3 次模型没补跑 →', 'Reminded 3×, model didn\'t run a check →'));
+        assert.match(await logFailRow.locator('.sl-rl-st').textContent(), t(/→ 让它补跑测试或构建$/, /→ ask it to run a test or build$/));
+        assert.equal(await logFailRow.evaluate((el) => getComputedStyle(el).boxShadow.includes('inset')), true, 'handed: the 2px rail');
+        assert.equal(await logFailRow.locator('.sl-rl-acts [data-action="ack"]').textContent(), t('知道了', 'Got it'));
+        assert.equal(await logFailRow.locator('.sl-rl-acts [data-action="ack"]').getAttribute('class'), 'sl-btn-sm');
+        rpc.calls.length = 0;
+        await logFailRow.locator('.sl-rl-acts [data-action="ack"]').click();
+        await page.waitForTimeout(300);
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeReminder').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: g0.groups.find((g) => g.sessionId === 'ses_fail0').latest.causeId }], '知道了 sends ids only');
+        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
         assert.match(await logFailRow.locator('.sl-rl-times').textContent(), /^\u00a0· \d{2}:\d{2} \/ \d{2}:\d{2} \/ \d{2}:\d{2}$/);
         // "名称 · 时间": a visible space on both sides of the dot (user 2026-12-01).
-        const sepGaps = await logSec.locator('.sl-rl-l3').evaluateAll((els) => els.map((el) => {
+        const sepGaps = await logSec.locator('.sl-rl-meta').evaluateAll((els) => els.map((el) => {
           const who = el.querySelector('.sl-rl-who').getBoundingClientRect();
           const node = el.querySelector('.sl-rl-times').firstChild;
           const at = node.textContent.indexOf('·');
@@ -1330,7 +1356,7 @@ async function main() {
         await logFailRow.locator('.sl-rl-more').click();
         assert.equal(await logFailRow.locator('.sl-rl-more').getAttribute('aria-expanded'), 'true');
         assert.equal(await logFailRow.locator('.sl-rl-one').count(), 3);
-        assert.deepEqual(await logFailRow.locator('.sl-rl-one-head').allTextContents().then((xs) => xs.map((x) => x.replace(/\u00a0· .*$/, ''))), t(['第 1 次', '第 2 次', '第 3 次'], ['Reminder 1', 'Reminder 2', 'Reminder 3']));
+        assert.deepEqual(await logFailRow.locator('.sl-rl-one-head > span:first-child').allTextContents().then((xs) => xs.map((x) => x.replace(/ · .*$/, ''))), t(['第 1 次', '第 2 次', '第 3 次'], ['Reminder 1', 'Reminder 2', 'Reminder 3']));
         assert.equal(await logFailRow.locator('.sl-rl-one-sum').first().textContent(), 'npm test -- auth 一直失败，两次提醒没有回应');
         await auditView(page, `${combo}-log-open`, { view: 'current', currentId });
         await logFailRow.locator('.sl-rl-more').click();
@@ -1620,8 +1646,20 @@ async function main() {
         await chip('ses_fail0').click();
         const failInbox = root.locator('.sl-inbox[data-inbox-for="ses_fail0"]');
         await failInbox.waitFor({ state: 'visible', timeout: 3000 });
-        assert.deepEqual(await failInbox.locator('.sl-ib-actions button').allTextContents(), [t('新建会话修复', 'Fix in new session'), t('打开会话', 'Open session'), t('开新会话接手', 'Start a new session to take over')]);
-        assert.match(await failInbox.locator('[data-inbox="escalated"]').textContent(), t(/提醒 2 次$/, /reminded 2 times$/));
+        // 0.2.1: 打开会话 → 知道了 → 开新会话接手, all .sl-btn-sm; the block in three layers.
+        assert.deepEqual(await failInbox.locator('.sl-ib-actions button').allTextContents(), [t('新建会话修复', 'Fix in new session'), t('打开会话', 'Open session'), t('知道了', 'Got it'), t('开新会话接手', 'Start a new session to take over')]);
+        const escBlock = failInbox.locator('[data-inbox="escalated"]');
+        assert.equal(await escBlock.locator('.sl-ib-kind').textContent(), t('没跑测试', 'No tests run'));
+        assert.equal(await escBlock.locator('.sl-tag[data-tone="handed"]').textContent(), t('↑要你看', '↑For you'));
+        assert.equal(await escBlock.locator('.sl-rl-lead').textContent(), t('提醒 2 次模型没补跑 →', 'Reminded 2×, model didn\'t run a check →'));
+        assert.equal(await escBlock.locator('.sl-rl-hint').textContent(), t('模型补跑测试或构建，或你在会话里回复，都会自动消失', 'Clears once the model runs a test or build, or when you reply in the session'));
+        // 320px panel (user 2026-12-04): the tag + sentence line measured here for the report.
+        console.log(`[0.2.1] inbox handed sentence: ${await escBlock.locator('.sl-rl-st').evaluate((el) => `${Math.round(el.getBoundingClientRect().height)}px high, ${Math.round(el.getBoundingClientRect().width)}px wide`)}`);
+        rpc.calls.length = 0;
+        await failInbox.locator('[data-action="ack"]').click();
+        await page.waitForTimeout(300);
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeReminder').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: ibSnap.sessions.find((x) => x.id === 'ses_fail0').reminder.causeId }]);
+        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
         assert.equal(rpc.calls.some((c) => c.endpoint === 'spawnTakeover'), false, 'nothing opens by itself');
         await auditView(page, `${combo}-inbox-escalated`, { view: 'current', currentId });
         await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });
