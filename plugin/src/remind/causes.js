@@ -57,6 +57,19 @@ export function createCauseBook(opts = {}) {
   }
 
   /**
+   * A cause read back from the reminder log after a restart (its latest entry still
+   * `pending`): active, with the attempts the log shows. Its id is the logged one (the key
+   * in the log is redacted, so the id is not recomputed). Nothing happens when the book
+   * already holds the cause.
+   */
+  function restore({ id, sessionId, kind, key, attempts, lastEntryId, data = {} }) {
+    if (typeof id !== 'string' || !id || causes.has(id)) return causes.get(id) || null;
+    const c = { id, sessionId, kind, key: String(key ?? ''), state: 'active', attempts: Math.max(1, Number(attempts) || 1), lastRemindStep: -Infinity, lastJudgeAt: 0, judgesSinceRemind: 0, createdAt: now(), escalatedAt: 0, lastEntryId: lastEntryId || '', data: { ...data } };
+    causes.set(id, c);
+    return c;
+  }
+
+  /**
    * The cause holds at a judging point. Returns what to do:
    * `remind` (attempt number), `escalate`, or `wait` (too soon / already escalated).
    * @param {object} c cause
@@ -116,5 +129,5 @@ export function createCauseBook(opts = {}) {
     for (const [id, c] of causes) if (c.sessionId === sessionId) causes.delete(id);
   }
 
-  return { get, ensure, judge, reminded, escalate, resolve, close, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
+  return { get, ensure, restore, judge, reminded, escalate, resolve, close, forSession, open, dropSession, all: () => causes.values(), get size() { return causes.size; } };
 }
