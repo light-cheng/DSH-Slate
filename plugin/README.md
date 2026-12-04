@@ -53,7 +53,7 @@ More screenshots (dark mode for the status bar and settings, the three checklist
 
 ## Works with DSH-Strata and DSH-Mem0
 
-Both are optional. With [DSH-Strata](https://github.com/light-cheng/dsh-strata), another live session's row shows its context use from 65% (amber) and 75% (red), and Slate's reminder steps aside when Strata has a notice for the same step. Project names follow the same rules as [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0). When either is missing, its parts do not appear at all.
+Both are optional. With [DSH-Strata](https://github.com/light-cheng/dsh-strata), another live session's row shows its context use: in amber from 5 percentage points before Strata's auto-fold line and red at its forced fold line when Strata provides per-session fold lines (`strataBudget` v2 `lines()`), otherwise amber from 65% and red from 75%; and Slate's reminder steps aside when Strata has a notice for the same step. Project names follow the same rules as [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0). When either is missing, its parts do not appear at all.
 
 ## Install
 
@@ -68,7 +68,7 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## Settings
 
-In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with*. Changes apply after **Save**, without a restart.
+In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with* (status only, no switches: Linked, Installed or Not installed for DSH-Strata and DSH-Mem0, with one sentence on what linking adds or why it is not linked). Changes apply after **Save**, without a restart.
 
 ## Upgrading from 0.1.x
 

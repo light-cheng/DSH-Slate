@@ -43,7 +43,7 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 | 原地打转 | 同一条验证换了参数仍失败，或连续几轮都失败（完全相同的命令重复，交给 DSH 自带的重复提醒） |
 | 改了同一文件 | 同项目的另一个会话在 30 分钟内也改了同一个文件 |
 | 测试又失败 | 别的会话里 24 小时内通过的验证，这里失败了 |
-| 该写交接了 | 上下文快到 DSH-Strata 的折叠线时，提醒写交接 |
+| 该写交接了 | 上下文到了交接线（该会话 DSH-Strata 自动折叠线提前 5 个百分点）时，提醒写交接 |
 | 该勾清单了 | 验证通过收尾、但没动清单文件时，提醒勾选清单 |
 
 **「该写交接了」需要 DSH-Strata 提供每个会话的折叠线**（`strataBudget` 第 2 版的 `lines()`）。没有它时，自定义里不出现这一项，也不会发出；标准档的说明里写着「需要装 Strata」。其余六种不依赖 Strata。
@@ -140,9 +140,9 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 ## 设置
 
-![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/08-settings-strength-zh-light.png)
+![设置页「提醒模型」卡片（中文浅色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认标准](plugin/assets/screenshots/08-settings-strength-zh-light.png)
 
-![设置页「提醒模型」卡片（中文深色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认克制](plugin/assets/screenshots/09-settings-strength-zh-dark.png)
+![设置页「提醒模型」卡片（中文深色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认标准](plugin/assets/screenshots/09-settings-strength-zh-dark.png)
 
 在 DSH 里打开 **插件 → Slate**：
 
@@ -157,7 +157,7 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 | | 近期完成保留 | 2 小时 / 24 小时 / 3 天 | 24 小时 |
 | 底部栏 | 在底部栏显示 | 开 / 关 | 开 |
 | | 底部栏显示详情 | 开 / 关 | 关 |
-| 联动 | DSH-Strata、DSH-Mem0 各一行状态 | 只显示，不用设置：未安装 / 已安装 / 已联动，后面写明装上能多什么。检测到就自动联动 | — |
+| 联动 | DSH-Strata、DSH-Mem0 各一行状态 | 只显示，没有开关：**已联动**、已安装或未安装，后面跟一句话。已联动写明多了什么（Strata 第 2 版还会提醒写交接）；已安装写明为什么没联动：对方版本比这版 Slate 能读的旧或新、Mem0 关着或不是按项目分区的本地存储、这次没读到。检测到就自动联动 | — |
 
 强度条下方有一行说明，写明所选档会做什么。点 **保存** 后生效，无需重启。**恢复默认** 会再确认一次。
 
@@ -167,7 +167,7 @@ DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按�
 
 | 已安装 | Slate 多了什么 |
 |---|---|
-| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | 其他会话的行显示上下文用量，65% 起为琥珀色、75% 起为红色；上下文折叠作为「阶段」出现在详情里。提醒长度用 Strata 的计数器核算。Strata 刚追加了自己的提醒时，Slate 顺延一步。**该写交接了**需要 Strata 的每会话折叠线（`strataBudget` 第 2 版）；没有时这一项隐藏。 |
+| [DSH-Strata](https://github.com/light-cheng/dsh-strata) | 其他会话的行显示上下文用量。有 Strata 的每会话折叠线（`strataBudget` 第 2 版的 `lines()`）时，从该会话的交接线（Strata 自动折叠线提前 5 个百分点）起显示为琥珀色，到 Strata 的强制折叠线变红；没有时 65% 起为琥珀色、75% 起为红色。上下文折叠作为「阶段」出现在详情里。提醒长度用 Strata 的计数器核算。Strata 刚追加了自己的提醒时，Slate 顺延一步。**该写交接了**需要 Strata 的每会话折叠线（`strataBudget` 第 2 版）；没有时这一项隐藏。 |
 | [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0) | 项目名与 Mem0 的项目 chip 规则相同。项目卡上的项目背景和已完成会话的 **存入记忆**，在 DSH-Mem0 提供项目背景接口后可用（Mem0 0.5.0 还没有）；在此之前界面上不出现与它们有关的任何内容。 |
 | 都没装 | 这些部分直接不出现，没有空白占位。 |
 
