@@ -6,7 +6,7 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
 - Publishable root: `plugin/` (`private: false`)
-- Latest published version: `0.1.2` (see `plugin/package.json`)
+- Latest published version: `0.2.1` (see `plugin/package.json`)
 - License: `MIT` ([LICENSE](LICENSE))
 - Keywords include `dsh-plugin`
 - `dsh.bundle.patch` points to `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -29,7 +29,7 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 4. **Push & publish GitHub Release**:
    - Update `plugin/package.json` `version`, `RELEASE.md`, and `plugin/RELEASE.md`, then push `main` to `origin`.
    - Publish a GitHub Release tagged `vX.Y.Z` matching `plugin/package.json`'s `version`.
-   - `.github/workflows/release.yml` verifies `TAG#v == version`, runs `npm run verify` inside `plugin/`, and executes `npm publish --access public --tag latest` with automatic provenance via OIDC (`v0.1.0`–`v0.1.2` already published).
+   - `.github/workflows/release.yml` verifies `TAG#v == version`, runs `npm run verify` inside `plugin/`, and executes `npm publish --access public --tag latest` with automatic provenance via OIDC (`v0.1.0`–`v0.2.1` already published).
 
 ## awesome-dsh-plugin Submission
 

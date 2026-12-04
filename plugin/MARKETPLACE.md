@@ -3,7 +3,7 @@
 Package metadata for DSH Marketplace & npm publishing:
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
-- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (latest release `0.1.2`)
+- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (latest release `0.2.1`)
 - Marketplace submission PR: <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699>
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)

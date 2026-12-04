@@ -8,7 +8,7 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
-### v0.2.1 (unreleased) — Got it, a clearer reminder log, plainer names
+### v0.2.1 (2026-12-04) — Got it, a clearer reminder log, plainer names
 
 - **Got it:** problems in the reminder log that are still open (waiting on the model, or for you) have a **Got it** button, and so does a `↑` row under *Needs you* (Open session → Got it → Start a new session to take over). The row moves under "Handled" as "Marked as seen · 18:02", a reminder of it still queued is withdrawn, and if it was the only reason the session was flagged, the flag and the status bar's "for you" count go too. Slate never reminds you of that problem again, even after DSH restarts. A new problem is reminded from 1 as usual.
 - **Got it takes effect at once:** the board holds still while the pointer is over it, but a **Got it** click still updates the row right away.
@@ -73,7 +73,7 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
 
-### v0.2.1（未发布）— 知道了、更好读的提醒记录、更直白的名字
+### v0.2.1（2026-12-04）— 知道了、更好读的提醒记录、更直白的名字
 
 - **知道了：**提醒记录里还没处理完的问题（在等模型、要你看）右侧有 **知道了**，「需要确认」里带 `↑` 的行也有（打开会话 → 知道了 → 开新会话接手）。点了这一行归到「已处理」，写「你已确认 · 18:02」；还在排队的提醒撤下；会话只因为它带 `↑` 时一并去掉，底部栏「要你看」跟着减。同一个问题以后不再提醒，宿主重启后也一样；出现新问题照常从第 1 次提醒。
 - **点了马上生效：**鼠标停在项目板上时列表保持不动，但点 **知道了** 后这一行立刻更新。
