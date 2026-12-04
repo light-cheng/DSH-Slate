@@ -1341,10 +1341,12 @@ async function main() {
         // §4.5: the Host pushes the answered snapshot (rpc.js flushNow); it shows at once although
         // the pointer is still on the list, which stays frozen for anything after it.
         {
-          const latest = g0.groups.find((g) => g.sessionId === 'ses_fail0').latest;
+          // base() stamps `at` from Date.now() on every call, so match within this snapshot:
+          // the group's `latest` is the log entry object itself (sbReminderLog only slices).
           const acked = base();
-          const entry = acked.projects[0].reminderLog.find((e) => e.sessionId === 'ses_fail0' && e.causeId === latest.causeId && e.at === latest.at);
-          Object.assign(entry, { response: 'acknowledged', respondedAt: new Date().toISOString() });
+          const entry = sbReminderGroups(acked.projects[0]).groups.find((g) => g.sessionId === 'ses_fail0').latest;
+          assert.ok(acked.projects[0].reminderLog.includes(entry), 'fixture: latest is the stored entry');
+          Object.assign(entry,{ response: 'acknowledged', respondedAt: new Date().toISOString() });
           const ses = acked.sessions.find((x) => x.id === 'ses_fail0');
           if (ses) ses.escalated = false;
           const g1 = sbReminderGroups(acked.projects[0]);
