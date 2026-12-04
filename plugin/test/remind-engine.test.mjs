@@ -88,7 +88,7 @@ test('gap: code changed with no check afterwards → 1; a later check answers it
     await turn(h, s, [() => s.bash('npm test', 0), () => s.edit('src/a.js')]);
     assert.deepEqual(kinds(h).sort(), ['gap', 'stale'], 'check before the last edit does not cover it (and that pass is now stale)');
     assert.equal(s.agent.inbox.length, 1, 'one reminder handed over; the other waits in Slate\'s queue');
-    assert.match(s.agent.inbox[0].content[0].text, /Changed, not tested/, 'rule 9: gap before stale');
+    assert.match(s.agent.inbox[0].content[0].text, /No tests run/, 'rule 9: gap before stale');
     await turn(h, s, [() => s.bash('npm test', 0)]);
     assert.equal(byKind(h, 'gap')[0].responseText, 'Checked, passed ✓');
     assert.equal(byKind(h, 'stale')[0].responseText, 'Rerun, passed ✓');

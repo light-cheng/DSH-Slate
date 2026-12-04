@@ -1,4 +1,4 @@
-// User report 2026-12-04 (0.2.0): a 测过又改 (stale) problem reminded twice, both delivered;
+// User report 2026-12-04 (0.2.0): a 改后没重测 (stale) problem reminded twice, both delivered;
 // the model never reran the check and said it was done; the user chatted two more turns
 // without code changes. The board kept saying 已提醒，等回应 (1 未回应) for good.
 // 0.2.1 (user 2026-12-04): the user writing to the session answers what they can see
@@ -155,7 +155,7 @@ test('stale after a restart, below the cap: reminded again with the same facts, 
     assert.equal(log[0].attempt, 2);
     assert.equal(log[0].causeId, log[1].causeId, 'the same problem: one row on the board');
     const notice = s.agent.inbox.at(-1);
-    assert.match(notice?.content?.[0]?.text || '', /测过又改：`npm test` 在 .* 通过后，你又改了 src\/start\.js/);
+    assert.match(notice?.content?.[0]?.text || '', /改后没重测：`npm test` 在 .* 通过后，你又改了 src\/start\.js/);
     await userTurn(h, s, null);
     assert.equal(staleOf(h)[0].response, 'escalated');
     assert.equal(h.log().some((e) => 'params' in e), false, 'placeholders stay out of the snapshot');

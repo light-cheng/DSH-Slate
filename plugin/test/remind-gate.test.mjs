@@ -145,14 +145,14 @@ test('wording: the gate says "this turn"; a reminder delivered with a later turn
     await zh.step();
     await zh.edit('src/a.js');
     const gated = zh.turnStopping();
-    assert.match(textOf(gated[0]), /改了没测：这一轮改了 src\/a\.js/);
+    assert.match(textOf(gated[0]), /没跑测试：这一轮改了 src\/a\.js/);
     zh.turnEnd();
     await turn(h, zh, [() => zh.edit('src/b.js')], { user: '继续' });
     const queued = zh.agent.inbox.at(-1);
-    assert.match(textOf(queued), /改了没测：上一轮改了 src\/b\.js/, 'fallback at the turn end, read with the next turn');
+    assert.match(textOf(queued), /没跑测试：上一轮改了 src\/b\.js/, 'fallback at the turn end, read with the next turn');
     const en = h.session('session-en');
     await turn(h, en, [() => en.edit('src/c.js')], { user: 'fix the cart' });
-    assert.match(textOf(en.agent.inbox.at(-1)), /Changed, not tested: src\/c\.js changed last turn/);
+    assert.match(textOf(en.agent.inbox.at(-1)), /No tests run: src\/c\.js changed last turn/);
     en.turnStart();
     await en.step();
     await en.edit('src/d.js');
@@ -380,7 +380,7 @@ test('regression (Windows, Active): 11:55 gap wakes; 11:58 recon and 13:43 stale
     await s.step();
     const stale = s.turnStopping();
     assert.equal(stale.length, 1, 'stale held this turn open (before: queued until 08:41 the next day)');
-    assert.match(textOf(stale[0]), /测过又改/);
+    assert.match(textOf(stale[0]), /改后没重测/);
     assert.equal(byKind(h, 'stale')[0].route, 'gate');
     assert.equal((await s.step()).slate.length, 1);
     while (s.turnStopping().length) await s.step(); // the host asks again after each held step
