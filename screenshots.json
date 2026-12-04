@@ -10,7 +10,7 @@
     },
     {
       "path": "plugin/assets/screenshots/04-reminder-log-en-light.png",
-      "alt": "Slate reminders log in English light mode: reminders with different outcomes (rerun and passed, stopped, no response) and one passed to you"
+      "alt": "Slate reminders log in English light mode: reminders with different outcomes (rerun and passed, stopped, model didn't respond) and one passed to you"
     },
     {
       "path": "plugin/assets/screenshots/05-away-summary-en-light.png",

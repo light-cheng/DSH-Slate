@@ -14,6 +14,7 @@ Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm a
 - **Got it takes effect at once:** the board holds still while the pointer is over it, but a **Got it** click still updates the row right away.
 - **Reminder log in three layers:** kind and file name (hover for the full path); a status tag with one sentence (`↑ For you` filled, `◷ Waiting on model` outlined, grey `✓ Handled` / `✓ Marked as seen` / `↩ You replied in the session`); a small line on how it clears by itself, then session and times. Order: for you → waiting on the model → "Handled N", compact and grey. Commands show in a monospace chip. Details sit in a light inset block.
 - **"For you" everywhere:** the status bar says `{n} for you` (was `{n} unanswered`), the log title reads "N for you · N waiting on the model", and a session handed to you shows `↑` on its row and under *Needs you*.
+- **"Model didn't respond":** a reminder the model let pass, closed when the turn ended, reads `○ Model didn't respond` on the session row and as a grey tag under "Handled" in the log (was "No response" / `✓ Handled`); the come-back banner says `(1 model didn't respond)`.
 - **Four kinds renamed:** Changed after testing → Not retested after changes; Changed, not tested → No tests run; Going in circles → Retrying over and over; Same file as another session → Same file, several sessions.
 - **Replying counts:** when you write in a session, the problems you could see there (handed to you, or reminded in the conversation) count as answered: "You replied in the session · 17:49". A reminder still queued has not reached you yet, so it stays open.
 - **Handed over in the same turn:** if the model ignores the last reminder and ends its turn anyway, the problem is handed to you in that turn, not the next one.
@@ -78,6 +79,7 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 - **点了马上生效：**鼠标停在项目板上时列表保持不动，但点 **知道了** 后这一行立刻更新。
 - **提醒记录分三层：**种类和文件名（悬停看完整路径）；状态标签加一句话（实心 `↑ 要你看`、描边 `◷ 在等模型`、灰色 `✓ 已处理` / `✓ 你已确认` / `↩ 你已在会话里回应`）；一行小字写怎么会自动消失，最后是会话名和时间。排序：要你看 → 在等模型 → 「已处理 N」（压紧、变灰）。命令放在等宽小块里，展开的详情放在浅底块里。
 - **统一叫「要你看」：**底部栏 `{n} 未回应` 改成 `{n} 要你看`，提醒记录标题写「N 件要你看 · N 件在等模型」，转给你的会话在会话行和「需要确认」里带 `↑`。
+- **统一叫「模型未回应」：**模型没理会、本轮结束时关掉的提醒，会话行写 `○ 模型未回应`，提醒记录「已处理」组里的灰色标签也写 `○ 模型未回应`（原来分别是「未回应」和 `✓ 已处理`）；回来横幅写「（1 模型未回应）」。
 - **四种提醒改名：**测过又改 → 改后没重测；改了没测 → 没跑测试；原地打转 → 反复重试；改了同一文件 → 多个会话改同一文件。
 - **回复也算：**你在会话里发消息，就算回应了你在那里看得到的问题（已转给你的，或提醒已送进对话的），显示「你已在会话里回应 · 17:49」。还在排队、没送到的提醒不算，照常送出。
 - **当轮转给你：**最后一次提醒发出后模型仍然收尾，这一轮就转给你，不再等下一轮。

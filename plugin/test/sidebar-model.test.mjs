@@ -104,7 +104,7 @@ test('reminder line (§4.3): newest only, response / delivery text, hidden when 
   assert.match(ok.title, /改了 store\.js$/);
   // M8 sends a locale-neutral responseCode: an English UI never shows the Host's Chinese text.
   assert.equal(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'ok', responseCode: 'check-pass', responseText: '已补跑，通过 ✓' }), {}, now).resp.text, 'Checked, passed ✓');
-  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: 'No response', tone: 'none' });
+  assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'none', responseCode: 'none' }), {}, now).resp, { text: "Model didn't respond", tone: 'none' });
   // 0.2.1: handed to you says what happened, then 「请你看一下」.
   assert.deepEqual(sbReminderLine(zh, s({ at: at(5), kind: 'loop', response: 'escalated', responseCode: 'escalated', attempt: 2, summary: 'npm test 换了参数仍失败 2 次' }), {}, now).resp, { text: '提醒 2 次模型还在重试 npm test → 请你看一下', tone: 'escalated' });
   assert.deepEqual(sbReminderLine(en, s({ at: at(5), kind: 'gap', response: 'escalated', responseCode: 'escalated', attempt: 3 }), {}, now).resp, { text: 'Reminded 3×, model didn\'t run a check → take a look', tone: 'escalated' });
@@ -262,6 +262,11 @@ test('reminder log (0.2.1): 知道了 → acked, counted with the done ones; ord
   assert.deepEqual(sbReminderDoneTag(zh, acked, now), { icon: '✓', text: '你已确认 · 17:52', kind: 'acked' });
   assert.deepEqual(sbReminderDoneTag(zh, { response: 'replied', respondedAt: at(49) }, now), { icon: '↩︎', text: '你已在会话里回应 · 17:49', kind: 'replied' });
   assert.deepEqual(sbReminderDoneTag(en, { response: 'ok' }, now), { icon: '✓', text: 'Handled', kind: 'handled' });
+  // response none (user 2026-12-04): grey ○ 模型未回应 in the done group, same wording as the session row.
+  assert.deepEqual(sbReminderDoneTag(zh, { response: 'none' }, now), { icon: '○', text: '模型未回应', kind: 'none' });
+  assert.deepEqual(sbReminderDoneTag(en, { response: 'none' }, now), { icon: '○', text: "Model didn't respond", kind: 'none' });
+  assert.equal(sbReminderStatus({ response: 'none' }), 'handled');
+  assert.equal(sbReminderDone(sbReminderStatus({ response: 'none' })), true);
   // Subject and details: file base names, full path on hover; commands as chips.
   assert.deepEqual(sbSubjectParts(acked), [
     { type: 'file', text: '启动.bat', title: 'a/启动.bat' },

@@ -194,7 +194,7 @@ function ckField(items, extra = {}) {
 
 const REMIND_RESPONSES = [
   { kind: 'stale', delivery: 'delivered', response: 'ok', responseCode: 'rerun-pass', responseText: '已重跑，通过 ✓' },
-  { kind: 'loop', delivery: 'delivered', response: 'none', responseCode: 'none', responseText: '未回应' },
+  { kind: 'loop', delivery: 'delivered', response: 'none', responseCode: 'none', responseText: '模型未回应' },
   { kind: 'conflict', delivery: 'sent', response: 'pending', responseText: '' },
   // Old wording on purpose: the board reads the code, not the stored text (user 2026-12-03).
   { kind: 'gap', delivery: 'delivered', response: 'escalated', responseCode: 'escalated', responseText: '提醒未回应（2 次）→ 已升级给你' },
@@ -1318,7 +1318,7 @@ async function main() {
         assert.ok(heights.filter((x) => !x.done).every((x) => x.h > doneMax), `open problems are taller than done ones, got ${JSON.stringify(heights)}`);
         // Status tags: filled 要你看, outlined 在等模型, grey 已处理 / 你已确认 / 你已在会话里回应.
         const tags = await logSec.locator('.sl-rl-st > .sl-tag').allTextContents();
-        const tagRe = t(/^(?:↑要你看|在等模型|✓已处理|✓你已确认 · [\d:\- ]+|↩\uFE0E你已在会话里回应 · [\d:\- ]+)$/, /^(?:↑For you|Waiting on model|✓Handled|✓Marked as seen · [\d:\- ]+|↩\uFE0EYou replied in the session · [\d:\- ]+)$/);
+        const tagRe = t(/^(?:↑要你看|在等模型|✓已处理|○模型未回应|✓你已确认 · [\d:\- ]+|↩\uFE0E你已在会话里回应 · [\d:\- ]+)$/, /^(?:↑For you|Waiting on model|✓Handled|○Model didn't respond|✓Marked as seen · [\d:\- ]+|↩\uFE0EYou replied in the session · [\d:\- ]+)$/);
         for (const x of tags) assert.match(x, tagRe);
         assert.equal(tags.length, g0.groups.length);
         // Open rows say how they go away and offer 知道了; done rows have neither.

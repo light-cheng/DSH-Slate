@@ -704,13 +704,15 @@ export function sbReminderWording(t, entry, { status = sbReminderStatus(entry), 
 
 /**
  * The grey tag of a problem in the "已处理" group: `✓ 你已确认 · 18:02`,
- * `↩ 你已在会话里回应 · 17:49` (U+FE0E keeps ↩ a text glyph), else `✓ 已处理`.
- * @returns {{ icon: string, text: string, kind: 'acked'|'replied'|'handled' }}
+ * `↩ 你已在会话里回应 · 17:49` (U+FE0E keeps ↩ a text glyph), `○ 模型未回应`
+ * (response none, user 2026-12-04), else `✓ 已处理`.
+ * @returns {{ icon: string, text: string, kind: 'acked'|'replied'|'none'|'handled' }}
  */
 export function sbReminderDoneTag(t, entry, now = Date.now()) {
   const time = sbFormatClock(entry?.respondedAt || entry?.at, now);
   if (entry?.response === 'acknowledged') return { icon: '✓', text: t('remind.tag.acked', { time }), kind: 'acked' };
   if (entry?.response === 'replied') return { icon: '↩︎', text: t('remind.tag.replied', { time }), kind: 'replied' };
+  if (entry?.response === 'none') return { icon: '○', text: t('remind.response.none'), kind: 'none' };
   return { icon: '✓', text: t('remind.tag.handled'), kind: 'handled' };
 }
 

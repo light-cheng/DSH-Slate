@@ -358,7 +358,7 @@ test('recon (standard and active): checks passed and code changed without touchi
     await turn(h, s, [() => s.bash('npm run lint', 0)]);
     const latest = byKind(h, 'recon')[0];
     assert.equal(latest.response, 'none');
-    assert.equal(latest.responseText, 'No response');
+    assert.equal(latest.responseText, "Model didn't respond");
     await turn(h, s, [() => s.edit('src/c.js'), () => s.bash('npm test', 0), () => s.edit('PROGRESS.md')]);
     assert.equal(byKind(h, 'recon').length, 2, 'ticked in the same turn → no reminder');
   } finally {
