@@ -262,7 +262,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     // S5 (§4.6): Strata v2 lines in the snapshot move the thresholds; same badge, same tones.
     add(mk('ses_lvl046v2', p0, 'done', 43 * 60_000, { title: 'Level 0.46 session (Strata v2 lines)', ratio: 0.46, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
     add(mk('ses_lvl061v2', p0, 'done', 44 * 60_000, { title: 'Level 0.61 session (Strata v2 lines)', ratio: 0.61, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
-    add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true }));
+    add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true, failure: { command: 'npm test -- auth', exitCode: 1, at: iso(6 * 60_000), nth: 1 } }));
     add(mk('ses_appr0', p0, 'approval', 2 * 60_000, { title: '修复 Desktop 协议下 SSE 断连', ratio: 0.68 }));
     add(mk('ses_esc0', p0, 'done', 25 * 60_000, { title: '更新 README 截图', escalated: true, reminder: remind(3, 26 * 60_000, '说「截图已更新」，但没跑 e2e') }));
     add(mk('ses_done0', p0, 'done', 3 * 3_600_000, { title: 'Done session that can receive a task', reminder: remind(4, 3 * 3_600_000, '补跑 npm run verify') }));
