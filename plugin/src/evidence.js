@@ -611,14 +611,15 @@ export function normalizeCommandLoose(cmd) {
 
 /**
  * Coarse runner identity (e.g. `npm test`, `node --test`, `python -m pytest`) for
- * "failed then passed with the same runner" comparisons.
+ * "failed then passed with the same runner" comparisons. Takes one loose command; for a
+ * compound shell line use `runnerSigOf` (observer.js), which first picks the real command.
  * @param {string} looseCmd
  * @returns {string}
  */
 export function runnerSignature(looseCmd) {
   const tokens = String(looseCmd || '').trim().split(/\s+/).filter(Boolean);
   let idx = 0;
-  while (idx < tokens.length && (/^[a-z_][a-z0-9_]*=/.test(tokens[idx]) || tokens[idx] === 'env')) {
+  while (idx < tokens.length && (/^[a-z_][a-z0-9_]*=/.test(tokens[idx]) || /^\$env:/.test(tokens[idx]) || tokens[idx] === 'env')) {
     idx += 1;
   }
   const rawHead = tokens[idx] || '';

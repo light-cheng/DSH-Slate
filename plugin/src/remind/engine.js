@@ -18,8 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { normalizeCommandLoose, runnerSignature } from '../evidence.js';
-import { shellCommandOf } from '../observer.js';
+import { countsAsCheck, isPrefixRunnerKey, runnerSigOf, shellCommandOf } from '../observer.js';
 import { setEscalated } from '../state-machine.js';
 import { redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
@@ -65,8 +64,9 @@ function textOfContent(content) {
   return content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
 }
 
+/** Runner key of a command: the real command of a compound line (§2.7.3 rule 8). */
 function sigOf(command) {
-  return runnerSignature(normalizeCommandLoose(command));
+  return runnerSigOf(command);
 }
 
 /** Facts the engine keeps on a live record (`rec.rm`). */
@@ -220,6 +220,8 @@ export function createReminderEngine(deps) {
         }
         if (mine.length) pending.set(sid, mine);
       }
+      // Before anything is read back: old runner causes keyed on a setup prefix lapse (D4).
+      lapsePrefixRunnerCauses(now());
       // An escalation outlives a restart: the latest entry of a session says "escalated" (≤ 7 days).
       const t2 = now();
       for (const list of logs.values()) {
@@ -243,6 +245,32 @@ export function createReminderEngine(deps) {
     }
     onChange();
   }
+  /**
+   * 0.2.2 (failing-fix, D4): before 0.2.2 a compound line's runner was its first word, so
+   * `cd X && npm test` keyed loop / stale / regress on `cd` (also `pushd`, `set`, `$env:…`,
+   * `set-location`, …). No result is keyed that way any more, so such a cause read back from
+   * the log could never be answered. Its latest entry, still waiting or handed to the user,
+   * is marked lapsed right away (response `ok`, code `lapsed`: 已失效, shown under 已处理),
+   * a queued copy is expired (delivery `expired`), and the cause is not restored.
+   */
+  function lapsePrefixRunnerCauses(t) {
+    for (const [pid, list] of logs) {
+      const latest = new Map();
+      for (const e of list) if (e.causeId && e.sessionId) latest.set(`${e.sessionId}\u0000${e.causeId}`, e);
+      for (const e of latest.values()) {
+        if (e.kind !== 'loop' && e.kind !== 'stale' && e.kind !== 'regress') continue;
+        if (e.response !== 'pending' && e.response !== 'escalated') continue;
+        if (!isPrefixRunnerKey(e.causeKey)) continue;
+        const patch = { response: 'ok', responseCode: 'lapsed', responseText: responseText('lapsed', e.lang || 'en'), respondedAt: t };
+        if (e.delivery === 'queued' || e.delivery === 'sent') patch.delivery = 'expired';
+        updateEntry(e.projectId || pid, e.id, patch);
+        for (const p of pendingOf(e.sessionId)) {
+          if (p.causeId === e.causeId && (p.state === 'queued' || p.state === 'injected')) setPendingState(e.sessionId, p.id, 'expired');
+        }
+      }
+    }
+  }
+
   /**
    * A problem still waiting for its answer outlives a restart (user report 2026-12-04): the
    * cause book is in memory only, so without this the log entry would say "pending" until it
@@ -1146,7 +1174,8 @@ export function createReminderEngine(deps) {
             }
           } else {
             const ev = (rec.evidence || []).find((e) => e.callId === callId);
-            if (ev && ev.interesting) onShellResult(rec, ev, collect);
+            // Tier-A results and B-tier passes only: a failing file-name guess is no check (§2.7.3 rule 2).
+            if (ev && countsAsCheck(ev)) onShellResult(rec, ev, collect);
           }
           issueCollected(collect);
           break;

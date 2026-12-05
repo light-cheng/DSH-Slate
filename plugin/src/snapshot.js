@@ -10,6 +10,7 @@
 
 import { compactCommandTitle } from './legacy.js';
 import { displayRank, effectiveState, needsAttention } from './state-machine.js';
+import { countsAsCheck } from './observer.js';
 import { snapshotSettings } from './settings.js';
 import { RATIO_SHOW_MIN, RATIO_RED_MIN } from './interop.js';
 import { UNASSIGNED_ID } from './identity.js';
@@ -39,7 +40,7 @@ export function line2Of(rec, state) {
   if (state === 'question') return { kind: 'question', text: rec.question?.text || '' };
   if (state === 'error') return { kind: 'error', text: rec.error?.message || rec.error?.code || '' };
   if (state === 'failing') {
-    const failed = [...rec.evidence].reverse().find((e) => e.status === 'failed' && e.interesting) || [...rec.evidence].reverse().find((e) => e.status === 'failed');
+    const failed = [...rec.evidence].reverse().find((e) => e.status === 'failed' && countsAsCheck(e)) || [...rec.evidence].reverse().find((e) => e.status === 'failed');
     if (failed) {
       const code = typeof failed.exitCode === 'number' ? `exit ${failed.exitCode} · ` : '';
       return { kind: 'failing', text: `${code}${shortCommand(failed.command)}` };
