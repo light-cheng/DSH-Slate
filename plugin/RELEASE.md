@@ -8,13 +8,14 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
-### v0.2.2 — 未发布 / Unreleased
+### v0.2.2 — 2026-12-05
 
 Slate gives the model a chance to fix a failed check before asking you to step in. When a session needs you, you can dismiss the issue or send a follow-up to that session from the board. This release also improves how Slate identifies the command that ran and reads its result.
 
 #### Upgrading from 0.2.1
 
-1. **Reminders that named a setup step or a wrapper no longer apply.** Reminders 0.2.1 keyed by `cd`, `pushd`, `set`, `$env:…`, `Set-Location`, `npx vitest`, `sudo`, `time` and the like show as "No longer applies" under "Handled", and a session flagged only because of one loses the `↑`.
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **Reminders that named a setup step or a wrapper no longer apply.** Reminders 0.2.1 keyed by `cd`, `pushd`, `set`, `$env:…`, `Set-Location`, `npx vitest`, `sudo`, `time` and the like show as "No longer applies" under "Handled", and a session flagged only because of one loses the `↑`.
 
 #### What changes for you
 
@@ -54,7 +55,7 @@ Slate gives the model a chance to fix a failed check before asking you to step i
 
 #### Included PRs
 
-#23 no false "failing" from compound commands and ad-hoc check scripts · #25 failing reminded in-turn first, inbox actions, exit codes from echo and PIPESTATUS
+#23 no false "failing" from compound commands and ad-hoc check scripts · #25 failing reminded in-turn first, inbox actions, exit codes from echo and PIPESTATUS · #TBD release 0.2.2
 
 ### v0.2.1 — 2026-12-04
 
@@ -131,13 +132,14 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
 
-### v0.2.2 — 未发布 / Unreleased
+### v0.2.2 — 2026-12-05
 
 验证失败时，Slate 会在收尾前给模型一次修复机会。会话需要你介入时，可以在项目板上确认该问题，或把处理要求发回原会话。这一版也改进了 Slate 识别实际执行的命令和读取退出码的方式。
 
 #### 从 0.2.1 升级
 
-1. **点名准备步骤或包装命令的提醒不再适用。** 0.2.1 以 `cd`、`pushd`、`set`、`$env:…`、`Set-Location`、`npx vitest`、`sudo`、`time` 等为键的提醒，升级后在「已处理」里显示「已失效」；会话只因为它带 `↑` 的，一并去掉。
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **点名准备步骤或包装命令的提醒不再适用。** 0.2.1 以 `cd`、`pushd`、`set`、`$env:…`、`Set-Location`、`npx vitest`、`sudo`、`time` 等为键的提醒，升级后在「已处理」里显示「已失效」；会话只因为它带 `↑` 的，一并去掉。
 
 #### 有什么变化
 
@@ -177,7 +179,7 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 #### 包含的 PR
 
-#23 复合命令和临时检查脚本不再误报「测试未通过」 · #25 测试未通过先在当轮提醒、收件箱操作、读取 echo 与 PIPESTATUS 回显的退出码
+#23 复合命令和临时检查脚本不再误报「测试未通过」 · #25 测试未通过先在当轮提醒、收件箱操作、读取 echo 与 PIPESTATUS 回显的退出码 · #TBD release 0.2.2
 
 ### v0.2.1 — 2026-12-04
 
