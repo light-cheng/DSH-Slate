@@ -358,6 +358,89 @@ test('host temp path: a v1 sessions cache (summaries from before 0.2.3) is disca
   }
 });
 
+// M13 (0.2.3, AC-37): after a restart only the last turn's checks are in the session's
+// evidence; an earlier turn's evidence id is looked up in the log.
+test('M13 / AC-37: getEvidenceOutput reads an earlier turn\'s output from the log after a restart, redacted', async () => {
+  const { writeSessionLog } = await import('./helpers/session-log.mjs');
+  const { createColdLog } = await import('../src/coldlog.js');
+  const { evidenceId } = await import('../src/state-machine.js');
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-hist-')));
+  try {
+    const repo = join(home, 'repos', 'Hist');
+    await mkdir(repo, { recursive: true });
+    const t = Date.now() - 3600e3;
+    const turn1 = `not ok 1 - login rejects a bad password\n  token: ${FAKE_SK}\n  home ${home}/repos/Hist/src/login.js\n${hostNotice(14512)}\n[exit code: 1]`;
+    const huge = `${'y'.repeat(70 * 1024)}\n[exit code: 1]`;
+    await writeSessionLog(home, repo, 'session-h', [
+      ev.turnStart(1, t), ev.bash('t1', 'npm test', t), ev.result('t1', turn1, { time: t }), ev.turnEnd({ kind: 'completed' }, t, 1),
+      ev.turnStart(2, t), ev.bash('t2', 'npm test -- --big', t), ev.result('t2', huge, { time: t }), ev.turnEnd({ kind: 'completed' }, t, 2),
+      ev.turnStart(3, t), ev.bash('t3', 'npm run lint', t), ev.result('t3', 'clean\n[exit code: 0]', { time: t }), ev.turnEnd({ kind: 'completed' }, t, 3),
+    ], { perFrame: 1 });
+    await writeSessionLog(home, repo, 'session-o', [ev.turnStart(1, t), ev.bash('o1', 'npm test', t), ev.result('o1', 'other\n[exit code: 0]', { time: t }), ev.turnEnd({ kind: 'completed' }, t)]);
+    const host = fakeHost({
+      workspaces: [{ id: 'w', path: repo, sessionIds: ['session-h', 'session-o'] }],
+      list: ['session-h', 'session-o'].map((sessionId) => ({ sessionId, updatedAt: t, cwd: repo, projections: { values: {} } })),
+    });
+    const cold = createColdLog();
+    let lookups = 0;
+    const coldlog = { ...cold, findEvidenceCall: (...args) => { lookups += 1; return cold.findEvidenceCall(...args); } };
+    let clock = Date.now();
+    const engine = createSlateEngine(host.ctx, { getSettings: () => DEFAULTS, dshHome: home, coldlog, now: () => clock, git: async () => ({ stdout: '', error: 'failed' }), branchOf: async () => ({}) });
+    try {
+      await engine.reconciler.run();
+      const rec = engine.index.get('session-h');
+      const turn1Id = evidenceId('session-h', 't1');
+      assert.deepEqual(rec.evidence.map((e) => e.callId), ['t3'], 'only the last turn is replayed');
+      const rpc = createRpcDispatcher({ store: engine.store, getSnapshot: () => engine.hub.current(), extraEndpoints: engine.endpoints });
+
+      const out = await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: turn1Id });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      assert.ok(out.value.content.includes('login rejects a bad password'));
+      assert.equal(out.value.content.includes(FAKE_SK), false, 'token redacted');
+      assert.equal(out.value.content.includes('/var/folders'), false, 'no host temp path');
+      assert.equal(out.value.content.includes(home), false, 'no absolute home path');
+      assert.ok(out.value.content.includes(KEPT_NOTICE(14512)));
+      assert.equal(out.value.truncated, false);
+
+      clock += 1000;
+      const big = await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: evidenceId('session-h', 't2') });
+      assert.equal(big.value.truncated, true, '> 64 KiB is cut');
+      assert.ok(Buffer.byteLength(big.value.content) <= 64 * 1024);
+
+      // Forged and cross-session ids: not found; the miss is remembered for 10 minutes.
+      clock += 1000;
+      const forged = 'e0123456789abcdef';
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: forged })).error.code, 'slate/evidence-not-found');
+      clock += 1000;
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: evidenceId('session-o', 'o1') })).error.code, 'slate/evidence-not-found', 'cross-session id');
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-o', evidenceId: turn1Id })).error.code, 'slate/evidence-not-found', 'cross-session id');
+      const n = lookups;
+      clock += 5 * 60e3;
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: forged })).error.code, 'slate/evidence-not-found');
+      assert.equal(lookups, n, 'within 10 minutes the miss is answered without decoding');
+      clock += 6 * 60e3;
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: forged })).error.code, 'slate/evidence-not-found');
+      assert.equal(lookups, n + 1, 'after 10 minutes it is looked up again');
+
+      // At most 2 log lookups a second per client.
+      clock += 1000;
+      const codes = [];
+      for (let i = 0; i < 3; i += 1) codes.push((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: `e${String(i).repeat(16)}`, clientId: 'w1' })).error.code);
+      assert.deepEqual(codes, ['slate/evidence-not-found', 'slate/evidence-not-found', 'slate/output-unavailable']);
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: 'e3333333333333333', clientId: 'w2' })).error.code, 'slate/evidence-not-found', 'another client has its own budget');
+      clock += 1000;
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: turn1Id, clientId: 'w1' })).ok, true, 'next second: allowed again');
+
+      // Endpoints other than getEvidenceOutput still accept only the session's own evidence.
+      assert.equal((await rpc('dispatchFix', { sessionId: 'session-h', evidenceId: turn1Id })).error.code, 'slate/evidence-not-found');
+    } finally {
+      engine.dispose();
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('host temp path: fix in a new session and fix in place (send and preview) carry the placeholder only', async () => {
   await withEngine(async ({ engine, host, a, rpc }) => {
     const out = `FAIL test/a.test.js\n${hostNotice(42)}\nsee /tmp/dsh/log.txt\n[exit code: 1]`;

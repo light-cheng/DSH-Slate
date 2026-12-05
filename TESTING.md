@@ -10,6 +10,16 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.3 候选：重启后历史轮次的「查看输出」（M13，2026-12-05，分支 claude/m13-history-output）
+
+起因：重启后冷读只重放最后一轮，更早一轮的证据 id 不在会话证据里，`getEvidenceOutput` 直接报 `evidence-not-found`。计划 `.scratch/cli-runs/m13-plan-snapshot.md` 第 8 节、AC-37。
+
+| 命令 | 结果 |
+|---|---|
+| `node scripts/verify.mjs` | 492 项全过（i18n 423 键，39 个测试套件）。新增 9 项：`coldlog.test` 8 项（≥ 50 帧、按 160 字节切帧的夹具里第 1 轮 / 中间轮 / 最后一轮都能读到，调用与结果分在不同帧、行跨帧；伪造 / 跨会话 id / 没有日志 → 没找到；解码上限内找不到 → `unavailable`、再查从上次停下处继续、不重复扫帧；> 64 MiB 不解码；`callId` 重复取离文件尾最近的一次（一次写入、先建索引后追加两种）；扫描中追加 3 帧：本次按快照回答，下次只补扫这 3 帧（索引帧数、解码帧数各 +3，重建 0）；末尾半帧不入索引、补齐后找到；最后一行还没写完且长过一帧；替换（新 inode）/ 截短 / 同大小改写末帧各重建 1 次且结果正确；2100 条调用超过每文件 2000 条上限仍全部找得到）；`rpc.test` 1 项（重启后读第 1 轮输出：含测试名、token 脱敏、无 `/var/folders` 与绝对路径、宿主截断提示保留字节数；> 64 KiB 截断；伪造与跨会话 id 为 `evidence-not-found`，10 分钟内同一伪造 id 不再解码、过期后再查；每 Client 每秒 2 次冷查找、不同 Client 分开计；`dispatchFix` 仍只认会话证据）。其他测试套件没有改断言 |
+| `E2E_ONLY=ac16 node scripts/e2e-020.mjs` | 待主控跑。AC-16 第 1 部分改为：第 1 轮失败测试，再跑 `node --version`、`git status --short` 两轮，重启后断言第 1 轮证据不在详情里、`getEvidenceOutput` 能读到、脱敏、无绝对 / 临时路径、伪造 id 被拒 |
+| `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` | 待主控跑。界面代码没改 |
+
 ## 0.2.3 候选：宿主临时路径脱敏（2026-12-05，分支 claude/redact-host-paths）
 
 起因：探针 Q（Codex 报告 `.scratch/cli-runs/probe-q-codex-last.md`）发现宿主截断大工具结果时末行的 `(Omitted N bytes. Full formatted result stored at: /var/folders/…)` 进了证据摘要、`cache/sessions.json`、会话详情、查看输出和两种修复提示词；同样文字在宿主错误里时进快照 `line2`。

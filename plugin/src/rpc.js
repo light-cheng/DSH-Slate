@@ -238,6 +238,11 @@ export const REFRESH_MIN_INTERVAL_MS = 3000;
 export const BRIEF_MAX_CHARS = 2000;
 export const MOUNTED_PROJECTS_MAX = 32;
 export const MOUNTED_PROJECT_TTL_MS = 30 * 60 * 1000;
+/** `getEvidenceOutput` (SPEC §5.2): output cap, and the M13 log lookup guards. */
+export const OUTPUT_MAX_BYTES = 64 * 1024;
+export const COLD_MISS_TTL_MS = 10 * 60 * 1000;
+export const COLD_MISS_MAX = 500;
+export const COLD_LOOKUPS_PER_SECOND = 2;
 
 function rpcError(code, message) {
   const err = new Error(message);
@@ -297,13 +302,24 @@ export function createEngineEndpoints(engine) {
     return engine.projects.get(projectId) || { name: '', kind: 'cwd', goal: null, revision: 0 };
   }
 
-  function findEvidence(rec, evidenceId) {
+  function checkEvidenceId(evidenceId) {
     if (typeof evidenceId !== 'string' || !/^e[0-9a-f]{16}$/.test(evidenceId)) {
       throw rpcError('slate/invalid-params', 'evidenceId is invalid');
     }
+  }
+
+  function findEvidence(rec, evidenceId) {
+    checkEvidenceId(evidenceId);
     const ev = rec.evidence.find((e) => e.id === evidenceId);
     if (!ev) throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
     return ev;
+  }
+
+  function resultText(event) {
+    const content = event?.data?.message?.content;
+    return typeof content === 'string'
+      ? content
+      : (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => String(b.text || '')).join('\n') : '');
   }
 
   async function outputOf(rec, ev) {
@@ -315,11 +331,47 @@ export function createEngineEndpoints(engine) {
     if (!rec.logPath || !engine.coldlog.available) throw rpcError('slate/output-unavailable', 'Output is not available');
     const found = await engine.coldlog.findToolResult(rec.logPath, ev.callId);
     if (!found.found) throw rpcError('slate/output-unavailable', 'Output is not available');
-    const content = found.event?.data?.message?.content;
-    const text = typeof content === 'string'
-      ? content
-      : (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => String(b.text || '')).join('\n') : '');
-    return engine.redactBlock(text, 64 * 1024);
+    return engine.redactBlock(resultText(found.event), OUTPUT_MAX_BYTES);
+  }
+
+  // M13 (0.2.3, AC-37): an evidence id that is not in the session's current evidence (an
+  // earlier turn, after a restart) is looked up in the session log by id. "Not in the log"
+  // is remembered for 10 minutes per (session, id), and each client gets at most 2 log
+  // lookups a second, so a forged id cannot make the Host decode over and over.
+  const coldMisses = new Map();
+  const coldLookups = new Map();
+
+  function coldLookupAllowed(clientId) {
+    const key = typeof clientId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(clientId) ? clientId : '';
+    const t = now();
+    const recent = (coldLookups.get(key) || []).filter((at) => t - at < 1000);
+    if (recent.length >= COLD_LOOKUPS_PER_SECOND) {
+      coldLookups.set(key, recent);
+      return false;
+    }
+    recent.push(t);
+    coldLookups.delete(key);
+    coldLookups.set(key, recent);
+    while (coldLookups.size > 200) coldLookups.delete(coldLookups.keys().next().value);
+    return true;
+  }
+
+  async function coldOutputOf(rec, evidenceId, clientId) {
+    if (!rec.logPath || !engine.coldlog.available || typeof engine.coldlog.findEvidenceCall !== 'function') {
+      throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
+    }
+    const missKey = `${rec.id}\u0000${evidenceId}`;
+    const t = now();
+    const missAt = coldMisses.get(missKey);
+    if (missAt !== undefined && t - missAt < COLD_MISS_TTL_MS) throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
+    if (missAt !== undefined) coldMisses.delete(missKey);
+    if (!coldLookupAllowed(clientId)) throw rpcError('slate/output-unavailable', 'Too many lookups; try again');
+    const found = await engine.coldlog.findEvidenceCall(rec.logPath, rec.id, evidenceId);
+    if (found.found) return engine.redactBlock(resultText(found.event), OUTPUT_MAX_BYTES);
+    if (found.unavailable) throw rpcError('slate/output-unavailable', 'Output is not available');
+    coldMisses.set(missKey, t);
+    while (coldMisses.size > COLD_MISS_MAX) coldMisses.delete(coldMisses.keys().next().value);
+    throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
   }
 
   return {
@@ -350,8 +402,11 @@ export function createEngineEndpoints(engine) {
 
     async getEvidenceOutput(payload) {
       const rec = requireSession(payload.sessionId);
-      const ev = findEvidence(rec, payload.evidenceId);
-      return outputOf(rec, ev);
+      checkEvidenceId(payload.evidenceId);
+      const ev = rec.evidence.find((e) => e.id === payload.evidenceId);
+      if (ev) return outputOf(rec, ev);
+      // An earlier turn's check (only this endpoint; dispatchFix etc. still need rec.evidence).
+      return coldOutputOf(rec, payload.evidenceId, payload.clientId);
     },
 
     /**
