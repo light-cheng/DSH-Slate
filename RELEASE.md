@@ -12,7 +12,7 @@ Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm a
 
 #### What changes for you
 
-- **Host temp-file paths no longer show up in Slate.** When DSH cuts a long tool result, it adds a last line naming a temp file (`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`). Slate now keeps the byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests (new session and in place, including the hover preview) and the board’s second line. Other temp-directory paths (`/tmp/…`, `/var/folders/…`, `%TEMP%\…`, `C:\Users\…\AppData\Local\Temp\…` and the like) show as `[temp path]`; when a command sent to the model carries one, the prompt says the path is hidden, so the model uses the command it actually ran instead of copying the placeholder. Saved check summaries from earlier versions are rebuilt from the session logs once after the upgrade.
+- **Host temp-file paths no longer show up in Slate.** When DSH cuts a long tool result, it adds a last line naming a temp file (`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`). Slate now keeps the byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests (new session and in place, including the hover preview) and the board’s second line. Other temp-directory paths (`/tmp/…`, `/var/folders/…`, `%TEMP%\…`, `C:\Users\…\AppData\Local\Temp\…` and the like) show as `[temp path]`; when a command sent to the model carries one, the prompt says the path is hidden, so the model uses the command it actually ran instead of copying the placeholder. Saved check summaries from earlier versions are rebuilt from the session logs once after the upgrade. Slate's session cache no longer stores working directories or other absolute paths; they are looked up again after a restart.
 
 #### Included PRs
 
@@ -186,7 +186,7 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 #### 有什么变化
 
-- **Slate 不再显示宿主的临时文件路径。** DSH 截断较长的工具结果时，会在最后一行写上临时文件路径（`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`）。现在 Slate 保留省略的字节数，把路径换成 `[host temp file]`，验证记录摘要、「查看输出」、两种修复（新建会话修复、在原会话修复，含悬停预览）和看板第二行都是如此。其他临时目录路径（`/tmp/…`、`/var/folders/…`、`%TEMP%\…`、`C:\Users\…\AppData\Local\Temp\…` 等）显示为 `[temp path]`；发给模型的命令里有占位时，提示词会说明路径已隐去，模型改用它实际跑过的命令，不照抄占位。旧版本保存的验证摘要会在升级后从会话日志重建一次。
+- **Slate 不再显示宿主的临时文件路径。** DSH 截断较长的工具结果时，会在最后一行写上临时文件路径（`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`）。现在 Slate 保留省略的字节数，把路径换成 `[host temp file]`，验证记录摘要、「查看输出」、两种修复（新建会话修复、在原会话修复，含悬停预览）和看板第二行都是如此。其他临时目录路径（`/tmp/…`、`/var/folders/…`、`%TEMP%\…`、`C:\Users\…\AppData\Local\Temp\…` 等）显示为 `[temp path]`；发给模型的命令里有占位时，提示词会说明路径已隐去，模型改用它实际跑过的命令，不照抄占位。旧版本保存的验证摘要会在升级后从会话日志重建一次。Slate 的会话缓存也不再保存工作目录和其他绝对路径，重启后重新查找。
 
 #### 包含的 PR
 
