@@ -300,7 +300,7 @@ test('evidence: exit-code protocol (M0 [exit code: N]), abort, masking and pure 
 // M2: counts recognition and the synchronous live-track pairer (SPEC §2.8)
 // ---------------------------------------------------------------------------
 import { parseTestCounts } from '../src/evidence.js';
-import { classifyExecution, createShellPairer, isAbortedToolResult } from '../src/observer.js';
+import { classifyExecution, createShellPairer, isAbortedToolResult, runnerSigOf } from '../src/observer.js';
 
 test('parseTestCounts recognises common runner tallies, else null', () => {
   const cases = [
@@ -389,4 +389,94 @@ test('0.2.2: `; echo …$?…` forms report the previous command\'s exit code', 
   assert.deepEqual(p('', 'npm test; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
   // A plain command keeps its usual reading; a non-zero host marker still wins.
   assert.deepEqual(parseShellOutputStatus('[exit: 0]\n[exit code: 3]', false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 3 });
+});
+
+test('a trailing echo recovers the indexed Bash or Zsh pipeline exit code', () => {
+  const cases = [
+    ['npm test 2>&1 | tail -60; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=1\n[exit code: 0]', 1, 'npm test 2>&1'],
+    ['npm test 2>&1 | tail -60; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=0\n[exit code: 0]', 0, 'npm test 2>&1'],
+    ['npm test 2>&1 | tail -60; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=1', 1, 'npm test 2>&1'],
+    ['npm test | tail; echo EXIT_CODE=${PIPESTATUS[0]}', 'earlier [exit code: 2]\nEXIT_CODE=0', 0, 'npm test'],
+    ['npm test | tail; echo "[exit code: ${PIPESTATUS[0]}]"', '[exit code: 1]\n[exit code: 0]', 1, 'npm test'],
+    ['npm test | tail; echo EXIT_CODE=${PIPESTATUS[1]}', 'EXIT_CODE=0', 0, 'tail'],
+    ['npm test |& tail\necho EXIT_CODE=$pipestatus[1]', 'EXIT_CODE=1', 1, 'npm test'],
+    ['npm test | tail | cat; echo "EXIT_CODE=${pipestatus[2]}"', 'EXIT_CODE=0', 0, 'tail'],
+    ['npm run lint; npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=1', 1, 'npm test'],
+    ['npm test | (tail || true); echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=1', 1, 'npm test'],
+    ['set -e -o pipefail; npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=0', 0, 'npm test'],
+  ];
+  for (const [command, output, exitCode, reportedCommand] of cases) {
+    assert.deepEqual(parseShellOutputStatus(`log\n${output}`, false, command), {
+      status: exitCode === 0 ? 'passed' : 'failed',
+      exitCode,
+      reportedCommand,
+    }, command);
+  }
+});
+
+test('a pipeline status echo must report one unmasked segment of the preceding pipeline', () => {
+  const commands = [
+    'npm test || true | tail; echo EXIT_CODE=${PIPESTATUS[0]}',
+    '(npm test || true) | tail; echo EXIT_CODE=${PIPESTATUS[0]}',
+    'npm test | tail; echo EXIT_CODE=${PIPESTATUS[2]}',
+    'npm test | tail; echo EXIT_CODE=$pipestatus[0]',
+    "npm test | tail; echo 'EXIT_CODE=${PIPESTATUS[0]}'",
+    'npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]} $EXTRA"',
+    'npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]} $?"',
+    'npm test | tail; echo "EXIT_CODE=\\${PIPESTATUS[0]}"',
+    'npm test | tail; echo EXIT_CODE=${PIPESTATUS[0]}; echo done',
+    'npm test | tail; cd .; echo EXIT_CODE=${PIPESTATUS[0]}',
+    'npm test | tail; echo done && echo EXIT_CODE=${PIPESTATUS[0]}',
+    'npm test | tail; (echo ok; echo EXIT_CODE=${PIPESTATUS[0]})',
+  ];
+  for (const command of commands) {
+    assert.deepEqual(parseShellOutputStatus('EXIT_CODE=1\n[exit code: 0]', false, command), {
+      status: 'masked', exitCode: null,
+    }, command);
+  }
+  const command = 'npm test | tail; echo EXIT_CODE=${PIPESTATUS[0]}';
+  assert.deepEqual(parseShellOutputStatus('EXIT_CODE=1\nmore\n[exit code: 0]', false, command), {
+    status: 'masked', exitCode: null,
+  });
+  assert.deepEqual(parseShellOutputStatus('EXIT_CODE=0\n[exit code: 3]', false, command), {
+    status: 'failed', exitCode: 3,
+  });
+});
+
+test('pipeline evidence and runner signatures use the segment reported by the echo', () => {
+  const pairer = createShellPairer();
+  const run = (index, code) => {
+    const command = `npm run lint; npm test 2>&1 | tail -60; echo "EXIT_CODE=\${PIPESTATUS[${index}]}"`;
+    const call = { callId: 'a', name: 'bash', arguments: JSON.stringify({ command }) };
+    const result = { message: { toolCallId: 'a', content: `EXIT_CODE=${code}\n[exit code: 0]` } };
+    pairer.onCall('s', call);
+    const execution = pairer.onResult('s', result);
+    const [replayed] = extractShellPairs([{ type: 'tool/call', data: call }, { type: 'tool/result', data: result }]);
+    assert.equal(replayed.command, execution.command);
+    assert.equal(replayed.status, execution.status);
+    return execution;
+  };
+
+  const failed = run(0, 1);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.evidence, true);
+  assert.equal(failed.tier, 'A');
+  assert.equal(failed.command, 'npm test 2>&1');
+  assert.equal(runnerSigOf(failed.command), 'npm test');
+
+  const passed = run(0, 0);
+  assert.equal(passed.status, 'passed');
+  assert.equal(passed.evidence, true);
+  assert.equal(runnerSigOf(passed.command), 'npm test');
+
+  const tail = run(1, 0);
+  assert.equal(tail.command, 'tail -60');
+  assert.equal(tail.evidence, false);
+});
+
+test('PIPESTATUS echo missing from cut-short output keeps the pipefail result', async () => {
+  const { parseShellOutputStatus } = await import('../src/evidence.js');
+  const cmd = 'set -e -o pipefail; npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]}"';
+  assert.deepEqual(parseShellOutputStatus('ok\n[exit code: 0]', false, cmd), { status: 'passed', exitCode: 0 });
+  assert.deepEqual(parseShellOutputStatus('ok\n[exit code: 0]', false, 'npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]}"'), { status: 'masked', exitCode: null });
 });

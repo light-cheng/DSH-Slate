@@ -1167,10 +1167,11 @@ export function createPassiveObserver(ctx, sink = {}) {
 
       if (parsed.status === 'running' || parsed.status === 'masked') return;
 
-      const interesting = isInterestingShellCommand(call.command);
+      const command = parsed.reportedCommand ?? call.command;
+      const interesting = isInterestingShellCommand(command);
       const shouldPersist =
         (parsed.status === 'passed' && interesting) ||
-        (parsed.status === 'failed' && (interesting || !isPureInspectionCommand(call.command)));
+        (parsed.status === 'failed' && (interesting || !isPureInspectionCommand(command)));
       if (!shouldPersist) return;
 
       const workspacePath = resolveWorkspacePath(ctx, session, event, call, sessionId);
@@ -1185,7 +1186,7 @@ export function createPassiveObserver(ctx, sink = {}) {
         callId: call.callId,
         sessionId,
         toolName: call.toolName,
-        command: call.command,
+        command,
         status: parsed.status,
         exitCode: parsed.exitCode,
         outputSummary: summarizeOutput(outputText),
@@ -1375,11 +1376,12 @@ export function createShellPairer(options = {}) {
     const isError = Boolean(msg?.isError || data?.error);
     const outputText = rawText || (data?.error ? formatErrorFallback(data.error) : '');
     const parsed = parseShellOutputStatus(outputText, isError, call.command);
-    const verdict = classifyExecution(call.command, parsed, { aborted: isAbortedToolResult(outputText, isError) });
+    const command = parsed.reportedCommand ?? call.command;
+    const verdict = classifyExecution(command, parsed, { aborted: isAbortedToolResult(outputText, isError) });
     return {
       callId,
       toolName: call.toolName,
-      command: call.command,
+      command,
       status: parsed.status,
       exitCode: parsed.exitCode,
       outputText,

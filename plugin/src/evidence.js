@@ -336,28 +336,9 @@ function extractNestedShellCommand(segment) {
   return null;
 }
 
-/**
- * Quote-aware top-level shell tokenizer that strips unquoted comments and splits
- * sequential statements (`;`, `\n`), fail-fast chains (`&&`), pipes (`|`, `|&`),
- * logical fallbacks (`||`), background `&`, subshells `(...)`, brace groups `{...}`,
- * and nested `bash -c` / `pwsh -Command` invocations.
- *
- * @param {string} command
- * @param {{ depth?: number, initialErrexit?: boolean, initialPipefail?: boolean }} [opts]
- * @returns {{
- *   masked: boolean,
- *   statements: Array<string>,
- *   exitCodeSegments: Array<string>,
- *   allSegments: Array<string>
- * }}
- */
-export function analyzeShellCommand(command, opts = {}) {
+// Keep the top-level operators so callers can distinguish a pipeline from a logical chain.
+function splitShellStatements(command) {
   const src = stripShellComments(stripHeredocBodies(String(command || ''))).trim();
-  const depth = Number(opts.depth || 0);
-  if (!src) {
-    return { masked: false, statements: [], exitCodeSegments: [], allSegments: [] };
-  }
-
   const statements = [];
   let currentParts = [];
   let buf = '';
@@ -487,6 +468,23 @@ export function analyzeShellCommand(command, opts = {}) {
     buf += ch;
   }
   flushStatement();
+  return statements;
+}
+
+/**
+ * Analyze top-level shell statements and nested groups or shell invocations for exit masking.
+ * @param {string} command
+ * @param {{ depth?: number, initialErrexit?: boolean, initialPipefail?: boolean }} [opts]
+ * @returns {{
+ *   masked: boolean,
+ *   statements: Array<string>,
+ *   exitCodeSegments: Array<string>,
+ *   allSegments: Array<string>
+ * }}
+ */
+export function analyzeShellCommand(command, opts = {}) {
+  const statements = splitShellStatements(command);
+  const depth = Number(opts.depth || 0);
 
   let masked = false;
   let errexitActive = Boolean(opts.initialErrexit);
@@ -603,46 +601,63 @@ export function hasMaskedExitCode(command) {
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * `cmd; echo "[exit: $?]"` (also `exit=$?`, `EXIT: $?`, any echo text with one `$?`):
- * the trailing echo reports the previous statement's exit code. Returns that echo's
- * output template as a RegExp with one capture group for the number, plus the command
- * without the echo, or null when the command does not end in such an echo.
- * Single-quoted `$?` does not expand and is not accepted.
+ * A trailing echo can report the previous statement's status (`$?`) or a segment
+ * of the preceding pipeline (Bash `PIPESTATUS` or Zsh `pipestatus`). The pattern
+ * matches its output with one capture group for the exit code.
  * @param {string} command
- * @returns {{ rest: string, pattern: RegExp } | null}
+ * @returns {{ rest: string, pattern: RegExp, reportedCommand?: string } | null}
  */
 export function trailingExitEcho(command) {
   const src = String(command || '').replace(/\s+$/, '').replace(/;$/, '').replace(/\s+$/, '');
   const m = /(^|[;\n])[ \t]*echo[ \t]+(?:-[neE]+[ \t]+)?((?:"[^"]*"|[^\s;&|<>'"`]+)(?:[ \t]+(?:"[^"]*"|[^\s;&|<>'"`]+))*)$/.exec(src);
   if (!m || !m[1]) return null;
   const arg = m[2];
-  if ((arg.match(/\$(?:\?|\{\?\})/g) || []).length !== 1) return null;
   const rest = src.slice(0, m.index).trim();
   if (!rest) return null;
-  // The echo must be its own top-level statement (not inside a group, loop or `&&` chain).
-  const parsed = analyzeShellCommand(src);
-  const lastStmt = parsed.statements[parsed.statements.length - 1] || '';
-  if (!/^echo\b/.test(lastStmt) || !/\$(?:\?|\{\?\})/.test(lastStmt)) return null;
   const words = [...arg.matchAll(/"([^"]*)"|([^\s"]+)/g)].map((w) => (w[1] !== undefined ? w[1] : w[2]));
   const text = words.join(' ').trim().replace(/\s+/g, ' ');
-  const parts = text.split(/\$(?:\?|\{\?\})/);
+  const reference = /\$(?:\?|\{\?\}|\{PIPESTATUS\[(0|[1-9]\d*)\]\}|\{pipestatus\[(0|[1-9]\d*)\]\}|pipestatus\[(0|[1-9]\d*)\])/.exec(text);
+  if (!reference) return null;
+  const before = text.slice(0, reference.index);
+  const after = text.slice(reference.index + reference[0].length);
   // Other expansions (`$x`, `$(…)`) make the printed text unpredictable.
-  if (parts.length !== 2 || /[$`\\]/.test(parts.join(''))) return null;
+  if (/[$`\\]/.test(before + after)) return null;
   const lit = (s) => escapeRegExp(s).replace(/ /g, '\\s+');
-  return { rest, pattern: new RegExp(`^${lit(parts[0])}(-?\\d+)${lit(parts[1])}$`) };
+  const pattern = new RegExp(`^${lit(before)}(-?\\d+)${lit(after)}$`);
+  const statements = splitShellStatements(src);
+  const last = statements.at(-1) || [];
+  const [, bashIndex, zshBracedIndex, zshIndex] = reference;
+  if (bashIndex === undefined && zshBracedIndex === undefined && zshIndex === undefined) {
+    const lastStmt = last.filter((part) => part.kind === 'seg').map((part) => part.text).join(' ');
+    if (!/^echo\b/.test(lastStmt) || !/\$(?:\?|\{\?\})/.test(lastStmt)) return null;
+    return { rest, pattern };
+  }
+
+  if (last.length !== 1 || last[0].text !== src.slice(m.index + 1).trim()) return null;
+  const pipeline = statements.at(-2);
+  // A logical chain can skip the pipeline or mask a failure. Read only a standalone pipeline.
+  if (!pipeline || pipeline.length < 3 || pipeline.length % 2 === 0 || !pipeline.every(
+    (part, i) => i % 2 === 0 ? part.kind === 'seg' : part.op === '|'
+  )) return null;
+  const index = bashIndex !== undefined ? Number(bashIndex) : Number(zshBracedIndex ?? zshIndex) - 1;
+  const reportedCommand = pipeline[index * 2]?.text;
+  if (!reportedCommand || hasMaskedExitCode(reportedCommand)) return null;
+  return { rest, pattern, reportedCommand };
 }
 
 /**
- * When the command ends in an explicit `echo …$?…` and the output's last line (before the
- * host's own marker) is exactly what that echo printed, return the echoed number. The rest
- * of the command must not mask its own exit code (`a; b; echo $?` still hides `a`).
+ * Read a trailing echo's number from the final output line before the host marker.
  * @param {string} text
  * @param {string} command
  * @returns {number | null}
  */
 export function echoedExitCode(text, command) {
-  const echo = trailingExitEcho(command);
-  if (!echo || hasMaskedExitCode(echo.rest)) return null;
+  return matchExitEcho(text, trailingExitEcho(command));
+}
+
+function matchExitEcho(text, echo) {
+  // For `$?`, the whole preceding command must preserve its exit code.
+  if (!echo || (!echo.reportedCommand && hasMaskedExitCode(echo.rest))) return null;
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
   // Drop the host marker dsh-tool-bash appends after the command's own output.
   if (lines.length && /^\[exit code:\s*-?\d+\]$/.test(lines[lines.length - 1])) lines.pop();
@@ -657,7 +672,7 @@ export function echoedExitCode(text, command) {
  * @param {string} text
  * @param {boolean} isError
  * @param {string} [command]
- * @returns {{ status: 'passed' | 'failed' | 'running' | 'masked', exitCode: number | null }}
+ * @returns {{ status: 'passed' | 'failed' | 'running' | 'masked', exitCode: number | null, reportedCommand?: string }}
  */
 export function parseShellOutputStatus(text, isError, command = '') {
   // dsh-tool-bash appends its marker after the command's own output, so the host's
@@ -687,19 +702,25 @@ export function parseShellOutputStatus(text, isError, command = '') {
       exitCode: parsedExitCode !== null && parsedExitCode !== 0 ? parsedExitCode : null,
     };
   }
-  // `cmd; echo "[exit: $?]"`: the echoed number is cmd's exit code, so it is no longer masked.
-  const unmasked = () => {
-    const code = echoedExitCode(text, command);
-    return code === null ? { status: 'masked', exitCode: null } : { status: code === 0 ? 'passed' : 'failed', exitCode: code };
-  };
-  if (parsedExitCode !== null) {
-    if (parsedExitCode === 0 && hasMaskedExitCode(command)) {
-      return unmasked();
-    }
-    return { status: parsedExitCode === 0 ? 'passed' : 'failed', exitCode: parsedExitCode };
+  const echo = trailingExitEcho(command);
+  // With a pipeline echo, a marker earlier in unwrapped output belongs to the command's log.
+  if (parsedExitCode !== null && parsedExitCode !== 0 && (
+    !echo?.reportedCommand || /(?:^|\n)[ \t]*\[exit code:\s*-?\d+\]$/.test(text.trimEnd())
+  )) {
+    return { status: 'failed', exitCode: parsedExitCode };
   }
-  if (hasMaskedExitCode(command)) {
-    return unmasked();
+  if (echo?.reportedCommand || hasMaskedExitCode(command)) {
+    const code = matchExitEcho(text, echo);
+    if (code !== null) {
+      return {
+        status: code === 0 ? 'passed' : 'failed',
+        exitCode: code,
+        ...(echo.reportedCommand ? { reportedCommand: echo.reportedCommand } : {}),
+      };
+    }
+    // No echo line (output cut short): a command that keeps its own exit code anyway
+    // (`set -o pipefail`) reads as before; anything else stays masked.
+    if (hasMaskedExitCode(command)) return { status: 'masked', exitCode: null };
   }
   return { status: 'passed', exitCode: 0 };
 }
@@ -779,7 +800,7 @@ export function extractShellPairs(events) {
         callId: call.callId,
         seq: event.seq ?? call.seq,
         toolName: call.toolName,
-        command: call.command,
+        command: parsed.reportedCommand ?? call.command,
         cwd: typeof event.data.meta?.cwd === 'string' ? event.data.meta.cwd : call.workdir,
         status: parsed.status,
         exitCode: parsed.exitCode,
