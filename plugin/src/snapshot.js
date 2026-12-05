@@ -48,7 +48,8 @@ export function line2Of(rec, state) {
     return { kind: 'failing', text: '' };
   }
   if (state === 'interrupted') return { kind: 'interrupted', text: '' };
-  const last = rec.evidence[rec.evidence.length - 1];
+  // A failed non-check (probe, temp script, B-tier guess) is not the row's evidence line.
+  const last = rec.evidence.filter((e) => e.interesting !== false).slice(-1)[0];
   if (last) {
     const head = last.counts
       ? `${last.counts.passed}/${last.counts.total} ${last.status === 'passed' ? 'PASS' : 'FAIL'}`

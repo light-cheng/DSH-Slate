@@ -327,7 +327,9 @@ export function createEngineEndpoints(engine) {
     getSessionDetail(payload) {
       const rec = requireSession(payload.sessionId);
       const out = {
-        evidence: rec.evidence.slice().reverse().map((e) => ({
+        // 验证记录 lists checks only (§2.7.3 rule 2): a failed probe, temp script or other
+        // non-check command stays stored (dispatchFix, output) but is not a verification row.
+        evidence: rec.evidence.filter((e) => e.interesting !== false).reverse().map((e) => ({
           id: e.id,
           status: e.status,
           exitCode: e.exitCode,
