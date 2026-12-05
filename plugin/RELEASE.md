@@ -8,6 +8,16 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.2.3 — Unreleased
+
+#### What changes for you
+
+- **Host temp-file paths no longer show up in Slate.** The note DSH adds to a cut tool result keeps its byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests and the board; other temp-directory paths show as `[temp path]`. Saved summaries from earlier versions are rebuilt once after the upgrade.
+
+#### Included PRs
+
+#TBD
+
 ### v0.2.2 — 2026-12-05
 
 Slate gives the model a chance to fix a failed check before asking you to step in. When a session needs you, you can dismiss the issue or send a follow-up to that session from the board. This release also improves how Slate identifies the command that ran and reads its result.
@@ -131,6 +141,16 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.3 — 未发布
+
+#### 有什么变化
+
+- **Slate 不再显示宿主的临时文件路径。** DSH 截断工具结果时加的那行提示保留省略字节数，路径显示为 `[host temp file]`，验证记录摘要、「查看输出」、两种修复和看板都是如此；其他临时目录路径显示为 `[temp path]`。旧版本保存的摘要升级后重建一次。
+
+#### 包含的 PR
+
+#TBD
 
 ### v0.2.2 — 2026-12-05
 

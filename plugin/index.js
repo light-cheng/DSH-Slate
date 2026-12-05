@@ -6,7 +6,7 @@ import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
 import { interopCapabilities, readRelay, strataLines } from './src/interop.js';
 import { hostVersion } from './src/host-version.js';
 import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
-import { redactBlock, redactSecrets } from './src/redact.js';
+import { redactBlock, redactSecrets, stripHostTempPaths } from './src/redact.js';
 import { buildSnapshotBody, createSnapshotHub, titleOf } from './src/snapshot.js';
 import { createRootResolver } from './src/files.js';
 import { createReminderEngine } from './src/remind/engine.js';
@@ -311,7 +311,9 @@ export function createSlateEngine(ctx, options) {
     getSettings,
     refreshNow: () => scheduler.refreshNow(),
     dispatch,
-    redact: redactSecrets,
+    // Prompts (fix in a new session / in place, previews, task briefs): secrets and host
+    // temp paths (SPEC §5.6).
+    redact: (text) => stripHostTempPaths(redactSecrets(text)),
     redactBlock,
     effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, reminders.stateAckOf(rec)),
     // 0.2.2 「知道了」 on a state (`acknowledgeState`) checks the state as it is before the ack.

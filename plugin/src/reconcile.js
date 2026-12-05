@@ -52,7 +52,9 @@ export const BRANCH_TTL_MS = 60 * 1000;
 export const BRANCH_WINDOW_MS = 24 * 3600 * 1000;
 export const PRESENCE_TTL_MS = 150 * 1000;
 export const BACKLOG_DELAY_MS = 1000;
-export const SESSIONS_CACHE_VERSION = 1;
+// 2: 0.2.3 drops host temp paths from evidence summaries (SPEC §5.6); a v1 cache may still
+// hold them, so it is discarded and rebuilt from the logs.
+export const SESSIONS_CACHE_VERSION = 2;
 export const CACHE_WRITE_INTERVAL_MS = 60 * 1000;
 export const MIGRATE_CONCURRENCY = 8;
 export const QUIET_YIELD_EVERY = 16;

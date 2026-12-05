@@ -1627,7 +1627,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 - `failingOwned`（0.2.2，只加字段，向后兼容）：只在 `state === 'failing'` 时可能为真。为真且 `escalated` 为假时，项目计数把它算进 `done` 而不是 `attention`，会话排序与 `done` 相同。提醒记录的 `responseCode` 新增 `model-replied`（§2.11.6）。
 - `failure`（0.2.2，只加字段）：会话 `state === 'failing'`，或带升级标记且最新一条提醒是 `failing`（状态可能已变）时，取最后一条算作验证的失败证据：`command` 是完整命令（收件箱等宽块最多折 3 行，§4.2.4），`exitCode` 为整数或 `null`，`at` 是失败时刻，`nth` 是这条命令（按 runner 签名）在本轮第几次失败（不知道时为 0；≥ 2 时界面写「本轮第 N 次」）。没有失败证据时不带这个字段。
 - `ackedState` / `ackedAt`（0.2.2，只加字段）：用户对这个会话的 `failing` / `error` 点了「知道了」（`acknowledgeState`，§5.2）、确认仍生效（会话停在同一次状态上）时，`state` 读作 `idle`，`ackedState` 是被确认的状态（`failing` 或 `error`），`ackedAt` 是点击时刻；`line2` 仍按被确认的状态写（「全部」视图灰行第二行用）。只在点击后不超过 `recentDoneHours` 时带；超时或会话开始下一轮后不再带，会话照普通 `idle` 处理。裁剪时带 `ackedAt` 的 `idle` 会话不先砍。
-- 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。
+- 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。宿主 / 系统临时目录路径（含宿主截断提示里的结果文件路径）按 §5.6 替换成占位；`buildSnapshotBody` 在输出边界对会话的 `title`、`line2.text`、`failure.command` 再做一次同样的替换兜底（0.2.3）。
 - `ratio` 只在 Strata 存在、会话在本进程内存中、且到了该会话的显示门槛时出现（门槛见 §4.6：有 v2 `lines()` 时为交接线，否则 0.65）；`ratioAt` 是它的采样时刻。`ratioShowMin` / `ratioRedMin` 只在这次采样从 v2 `lines()` 拿到合法门槛时随 `ratio` 一起出现；没有时 Client 用固定 0.65 / 0.75。
 - 体积上限 64 KiB。超出时按以下顺序裁剪：先砍 `idle`，再砍各项目 `reminderLog` 到 20 条，再砍超过 30 条的 `done`，最后截断各项目会话列表；同时置 `truncated: true`。
 - 推送节流：同一 revision 不重复推送，250ms 内的多次变化合并为一次。另有 20s keepalive。
@@ -1672,6 +1672,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
   - 快照与 SSE 不含绝对路径；
   - 详情中的改动路径相对于项目根目录；
   - 必须显示路径时，home 目录用 `~` 代替（vendor 的 `displayPath`）。
+  - 宿主 / 系统临时目录路径不保留（0.2.3，`stripHostTempPaths`，`redactLine` / `redactBlock` 与修复提示词都经过）。宿主截断大工具结果时末行写的 `(Omitted N bytes. Full formatted result stored at: <路径>)` 保留省略字节数，路径换成 `[host temp file]`；其他临时路径（`/var/folders/…`、`/private/var/folders/…`、`/tmp/…`、`/private/tmp/…`、`/var/tmp/…`、`C:\Users\<名>\AppData\Local\Temp\…`、`C:\Windows\Temp\…`、字面 `%TEMP%\…` / `%TMP%\…` / `$env:TEMP\…` / `$TMPDIR/…`、UNC `\\server\share\…`）换成 `[temp path]`。只换路径本身，同行其他文字和后续行（退出码等）保留；两个占位中英文界面都不翻译。证据摘要在截短之前先做这一步（`summarizeOutput`）。派生缓存 `cache/sessions.json` 的 `cacheVersion` 升到 2，旧摘要丢弃后从日志重建。
 - Strata 的 `summary`、Mem0 的摘要原文都不落盘；项目背景只存在于内存和快照中。
 - 新方向：提醒正文、提醒记录摘要、接手简报、清单条目文字都经过脱敏；提醒正文与简报只用项目相对路径。提醒记录不存模型的回复原文，只存「回应」判定结果。
 - 测试遵循隔离规则：临时 `DSH_HOME` 和 Profile；不碰 `~/.dsh` 下的 `desktop` / `web`；Mem0 使用测试 user id，不写、不删真实记忆；Magpie 凭据只通过临时进程环境传入。

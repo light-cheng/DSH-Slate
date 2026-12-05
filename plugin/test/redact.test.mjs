@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { homedir } from 'node:os';
-import { clampLine, homeToTilde, redactBlock, redactLine, redactSecrets } from '../src/redact.js';
+import { clampLine, homeToTilde, redactBlock, redactLine, redactSecrets, stripHostTempPaths, HOST_TEMP_FILE, TEMP_PATH } from '../src/redact.js';
 
 const CASES = [
   ['OpenAI key', 'key sk-proj-abcdefghijklmnop1234', 'sk-proj-abcdefghijklmnop1234'],
@@ -53,4 +53,78 @@ test('home directory shows as ~; lines are collapsed and clamped; blocks are byt
   assert.ok(Buffer.byteLength(block.content) <= 51);
   assert.equal(block.content, 'é'.repeat(25));
   assert.deepEqual(redactBlock('ok\nfine', 100), { content: 'ok\nfine', bytes: 7, truncated: false });
+});
+
+// 0.2.3: host / system temp paths (SPEC §5.6). Probe Q: the host's truncation notice put a
+// `/var/folders/…` path into evidence summaries, outputs and fix prompts.
+const notice = (n, path) => `(Omitted ${n} bytes. Full formatted result stored at: ${path})`;
+const HOST_NOTICE_PATHS = [
+  ['/var/folders', '/var/folders/ab/cd1234/T/dsh-tool-result-1.txt'],
+  ['/private/var/folders', '/private/var/folders/ab/cd1234/T/dsh-tool-result-2.txt'],
+  ['/tmp', '/tmp/dsh/result-3.txt'],
+  ['/private/tmp', '/private/tmp/dsh/result-4.txt'],
+  ['Windows drive', 'C:\\Users\\alice\\AppData\\Local\\Temp\\dsh\\result-5.txt'],
+  ['Windows, spaces in the expanded %TEMP%', 'C:\\Users\\Alice Smith\\AppData\\Local\\Temp\\dsh results\\result 6.txt'],
+  ['Windows, parentheses', 'C:\\Program Files (x86)\\dsh\\tmp\\result-7.txt'],
+  ['literal %TEMP%', '%TEMP%\\dsh\\result-8.txt'],
+  ['UNC', '\\\\fileserver\\scratch\\dsh\\result-9.txt'],
+];
+
+test('host truncation notice: byte count kept, path replaced, neighbouring lines and exit code kept', () => {
+  for (const [label, path] of HOST_NOTICE_PATHS) {
+    const input = `FAIL test/a.test.js\n  expected 1 got 2\n${notice('14,512', path)}\n[exit code: 1]\nnext line`;
+    const want = `FAIL test/a.test.js\n  expected 1 got 2\n(Omitted 14,512 bytes. Full formatted result stored at: ${HOST_TEMP_FILE})\n[exit code: 1]\nnext line`;
+    assert.equal(stripHostTempPaths(input), want, label);
+    const block = redactBlock(input, 64 * 1024);
+    assert.equal(block.content, want, `${label}: redactBlock`);
+    assert.equal(block.truncated, false);
+    const line = redactLine(input, 360);
+    assert.equal(line.includes(path), false, `${label}: redactLine`);
+    assert.ok(line.includes(`stored at: ${HOST_TEMP_FILE}) [exit code: 1] next line`), `${label}: ${line}`);
+  }
+  // Text after the closing parenthesis on the same line stays; a notice cut before its `)` loses the path only.
+  assert.equal(stripHostTempPaths(`${notice(42, '/var/folders/x/T/r.txt')} (exit 1)`), `${notice(42, HOST_TEMP_FILE)} (exit 1)`);
+  assert.equal(stripHostTempPaths('(Omitted 42 bytes. Full formatted result stored at: /var/folders/x/T/r.t\n[exit code: 2]'),
+    `(Omitted 42 bytes. Full formatted result stored at: ${HOST_TEMP_FILE}\n[exit code: 2]`);
+  assert.equal(stripHostTempPaths(stripHostTempPaths(notice(1, '/tmp/a'))), notice(1, HOST_TEMP_FILE), 'idempotent');
+});
+
+test('temp-directory paths anywhere in a line: only the path is replaced', () => {
+  const cases = [
+    ['/var/folders', 'cat /var/folders/ab/cd/T/x.log failed', `cat ${TEMP_PATH} failed`],
+    ['/private/var/folders', 'see /private/var/folders/ab/cd/T/x.log.', `see ${TEMP_PATH}.`],
+    ['/tmp with line:col', 'Error at /tmp/build/x.js:12:3', `Error at ${TEMP_PATH}:12:3`],
+    ['/private/tmp quoted', 'open "/private/tmp/a.txt" now', `open "${TEMP_PATH}" now`],
+    ['/var/tmp', 'wrote /var/tmp/cache.bin', `wrote ${TEMP_PATH}`],
+    ['assignment', 'WORK=/tmp/cd && npm test', `WORK=${TEMP_PATH} && npm test`],
+    ['Windows Users temp', 'open C:\\Users\\me\\AppData\\Local\\Temp\\x\\y.txt now', `open ${TEMP_PATH} now`],
+    ['Windows user name with a space', 'at C:\\Users\\Alice Smith\\AppData\\Local\\Temp\\y.txt ok', `at ${TEMP_PATH} ok`],
+    ['Windows forward slashes', 'C:/Users/me/AppData/Local/Temp/z.log ok', `${TEMP_PATH} ok`],
+    ['Windows system temp', 'del d:\\windows\\temp\\z.log', `del ${TEMP_PATH}`],
+    ['home-relative Windows temp', 'in ~\\AppData\\Local\\Temp\\z.log', `in ${TEMP_PATH}`],
+    ['literal %TEMP%', 'copy %TEMP%\\dsh\\a.txt to out', `copy ${TEMP_PATH} to out`],
+    ['literal %TMP% / $env:TEMP / $TMPDIR', 'a %TMP%/b c $env:TEMP\\d e $TMPDIR/f g', `a ${TEMP_PATH} c ${TEMP_PATH} e ${TEMP_PATH} g`],
+    ['UNC', 'read \\\\fileserver\\share\\dir\\f.txt end', `read ${TEMP_PATH} end`],
+  ];
+  for (const [label, input, want] of cases) {
+    assert.equal(stripHostTempPaths(input), want, label);
+    assert.equal(redactLine(input, 200), want, `${label}: redactLine`);
+    assert.equal(redactBlock(input, 1000).content, want, `${label}: redactBlock`);
+  }
+});
+
+test('ordinary paths, URLs and text are not touched by the temp-path rules', () => {
+  const home = homedir();
+  for (const text of [
+    'npm test', 'src/app/tmp/x.js', './tmp/x', 'a/tmp/b', '~/tmp/d', 'cd /tmp && ls', '/tmpfoo/bar',
+    'http://host/tmp/x', 'file:///tmp/offline.html', '/etc/hosts', '/Users/me/proj/test/a.js',
+    'C:\\Users\\me\\proj\\b.js', 'C:\\Temp2\\x', 'echo %TEMP%', 'Temporary files: 3', 'the /var/log/app.log file',
+    'Omitted 5 bytes. nothing stored', '1/2 passed',
+  ]) {
+    assert.equal(stripHostTempPaths(text), text, text);
+  }
+  // Home → ~ is unchanged.
+  assert.equal(redactLine(`tests in ${home}/a`, 120), 'tests in ~/a');
+  assert.equal(stripHostTempPaths(null), '');
+  assert.equal(stripHostTempPaths(''), '');
 });

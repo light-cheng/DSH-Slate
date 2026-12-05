@@ -8,6 +8,16 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.3 — Unreleased
+
+#### What changes for you
+
+- **Host temp-file paths no longer show up in Slate.** When DSH cuts a long tool result, it adds a last line naming a temp file (`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`). Slate now keeps the byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests (new session and in place, including the hover preview) and the board’s second line. Other temp-directory paths (`/tmp/…`, `/var/folders/…`, `%TEMP%\…`, `C:\Users\…\AppData\Local\Temp\…` and the like) show as `[temp path]`. Saved check summaries from earlier versions are rebuilt from the session logs once after the upgrade.
+
+#### Included PRs
+
+#TBD
+
 ### v0.2.2 — 2026-12-05
 
 Slate gives the model a chance to fix a failed check before asking you to step in. When a session needs you, you can dismiss the issue or send a follow-up to that session from the board. This release also improves how Slate identifies the command that ran and reads its result.
@@ -171,6 +181,16 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.3 — 未发布
+
+#### 有什么变化
+
+- **Slate 不再显示宿主的临时文件路径。** DSH 截断较长的工具结果时，会在最后一行写上临时文件路径（`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`）。现在 Slate 保留省略的字节数，把路径换成 `[host temp file]`，验证记录摘要、「查看输出」、两种修复（新建会话修复、在原会话修复，含悬停预览）和看板第二行都是如此。其他临时目录路径（`/tmp/…`、`/var/folders/…`、`%TEMP%\…`、`C:\Users\…\AppData\Local\Temp\…` 等）显示为 `[temp path]`。旧版本保存的验证摘要会在升级后从会话日志重建一次。
+
+#### 包含的 PR
+
+#TBD
 
 ### v0.2.2 — 2026-12-05
 

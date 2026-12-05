@@ -10,6 +10,15 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.3 候选：宿主临时路径脱敏（2026-12-05，分支 claude/redact-host-paths）
+
+起因：探针 Q（Codex 报告 `.scratch/cli-runs/probe-q-codex-last.md`）发现宿主截断大工具结果时末行的 `(Omitted N bytes. Full formatted result stored at: /var/folders/…)` 进了证据摘要、`cache/sessions.json`、会话详情、查看输出和两种修复提示词；同样文字在宿主错误里时进快照 `line2`。
+
+| 命令 | 结果 |
+|---|---|
+| `node scripts/verify.mjs` | 483 项全过（i18n 423 键，39 个测试套件）。新增 10 项：`redact.test` 3 项（宿主截断提示 9 种路径形式保留字节数、相邻行与 `[exit code: 1]`；`/var/folders`、`/private/var/folders`、`/tmp`、`/private/tmp`、`/var/tmp`、Windows 用户 / 系统临时目录、`~\AppData\Local\Temp`、`%TEMP%` / `%TMP%` / `$env:TEMP` / `$TMPDIR`、UNC 只换路径；相对路径、URL、项目路径、`/etc`、home 转 `~` 不变）；`state-machine.test` 2 项（长输出末行带提示，实时 / 冷回放摘要都只有占位；`turn/end` 错误同样）；`rpc.test` 4 项（详情、环形缓冲、短输出、冷读；v1 缓存丢弃并从日志重建、同内容 v2 缓存会被原样采信作对照；新建修复、摘要回退、原会话修复预览与发送）；`snapshot-hub.test` 1 项（错误 `line2`、未清理旧记录的标题 / `line2`、`failure.command` 在快照边界兜底）。其他测试套件没有改断言 |
+| `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` / `e2e-*` | 待主控跑。界面代码没改 |
+
 ## 0.2.2 候选：命令识别修复，少报 failing 和反复重试（用户 2026-12-05，分支 claude/failing-diag）
 
 起因：用户截图（5.png / 7.png）里，模型在迁移目录时跑 `cd "C:/…/Detector" && python check_backup.py …`，脚本故意失败，会话被标 `failing`、还收到「反复重试：`cd` 已经失败 2 次」。诊断方案 `.scratch/failing-diag/plan.md`，用户 D1 / D2 / D4 都按推荐，D3（failing / error 加知道了）这次不做。

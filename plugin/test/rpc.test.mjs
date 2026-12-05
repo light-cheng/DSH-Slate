@@ -265,6 +265,132 @@ test('cold output: the tool/result is read back from the session log by call id'
   }
 });
 
+// 0.2.3 (SPEC §5.6, probe Q): the host's truncation notice names a temp file; no RPC result or
+// fix prompt carries that path.
+const HOST_PATH = '/var/folders/aa/bb1234/T/dsh-tool-results/call_x.txt';
+const hostNotice = (n) => `(Omitted ${n} bytes. Full formatted result stored at: ${HOST_PATH})`;
+const KEPT_NOTICE = (n) => `(Omitted ${n} bytes. Full formatted result stored at: [host temp file])`;
+
+test('host temp path: getSessionDetail and getEvidenceOutput (ring buffer, short output) carry the placeholder only', async () => {
+  await withEngine(async ({ engine, a, rpc }) => {
+    // Longer than the short-output limit, within the ring buffer's 64 KiB.
+    const long = `${'not ok - case failed with a long reason\n'.repeat(400)}${hostNotice(14512)}\n[exit code: 1]`;
+    const short = `${hostNotice(42)}\n[exit code: 1]`;
+    for (const e of [ev.turnStart(), ev.bash('c1', 'npm test'), ev.result('c1', long), ev.bash('c2', 'npm run lint'), ev.result('c2', short), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
+    const detail = await rpc('getSessionDetail', { sessionId: 'session-a' });
+    assert.equal(JSON.stringify(detail.value).includes('/var/folders'), false, JSON.stringify(detail.value));
+    const [lint, testEv] = detail.value.evidence;
+    assert.ok(testEv.summary.endsWith(`${KEPT_NOTICE(14512)} [exit code: 1]`), testEv.summary);
+    const ring = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: testEv.id });
+    assert.equal(engine.index.get('session-a').evidence.find((e) => e.id === testEv.id).output, undefined, 'long output lives in the ring buffer');
+    assert.equal(ring.value.truncated, false);
+    assert.ok(ring.value.content.endsWith(`${KEPT_NOTICE(14512)}\n[exit code: 1]`), ring.value.content.slice(-200));
+    assert.equal(ring.value.content.includes('/var/folders'), false);
+    const shortOut = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: lint.id });
+    assert.equal(typeof engine.index.get('session-a').evidence.find((e) => e.id === lint.id).output, 'string', 'short output is kept on the evidence');
+    assert.equal(shortOut.value.content, `${KEPT_NOTICE(42)}\n[exit code: 1]`);
+  });
+});
+
+test('host temp path: cold output read back from the session log carries the placeholder only', async () => {
+  const { writeSessionLog } = await import('./helpers/session-log.mjs');
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-cold-tmp-')));
+  try {
+    const repo = join(home, 'repos', 'Cold');
+    await mkdir(repo, { recursive: true });
+    const t = Date.now() - 3600e3;
+    const big = `${'x'.repeat(500)}\n${hostNotice(14512)}\n[exit code: 2]`;
+    await writeSessionLog(home, repo, 'session-c', [ev.turnStart(1, t), ev.bash('k', 'make test', t), ev.result('k', big, { time: t }), ev.turnEnd({ kind: 'completed' }, t)]);
+    const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ['session-c'] }], list: [{ sessionId: 'session-c', updatedAt: t, cwd: repo, projections: { values: {} } }] });
+    const engine = createSlateEngine(host.ctx, { getSettings: () => DEFAULTS, dshHome: home, git: async () => ({ stdout: '', error: 'failed' }), branchOf: async () => ({}) });
+    await engine.reconciler.run();
+    const detail = await engine.endpoints.getSessionDetail({ sessionId: 'session-c' });
+    assert.equal(detail.evidence[0].source, 'log');
+    assert.equal(JSON.stringify(detail).includes('/var/folders'), false);
+    const out = await engine.endpoints.getEvidenceOutput({ sessionId: 'session-c', evidenceId: detail.evidence[0].id });
+    assert.equal(out.content, `${'x'.repeat(500)}\n${KEPT_NOTICE(14512)}\n[exit code: 2]`);
+    engine.dispose();
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('host temp path: a v1 sessions cache (summaries from before 0.2.3) is discarded and rebuilt from the log', async () => {
+  const { writeSessionLog } = await import('./helpers/session-log.mjs');
+  const { SESSIONS_CACHE_VERSION } = await import('../src/reconcile.js');
+  assert.equal(SESSIONS_CACHE_VERSION, 2);
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-rpc-cache-')));
+  try {
+    const repo = join(home, 'repos', 'Cached');
+    await mkdir(repo, { recursive: true });
+    const t = Date.now() - 3600e3;
+    await writeSessionLog(home, repo, 'session-k', [ev.turnStart(1, t), ev.bash('k', 'npm test', t), ev.result('k', `${hostNotice(42)}\n[exit code: 1]`, { time: t }), ev.turnEnd({ kind: 'completed' }, t)]);
+    const host = fakeHost({ workspaces: [{ id: 'w', path: repo, sessionIds: ['session-k'] }], list: [{ sessionId: 'session-k', updatedAt: t, cwd: repo, projections: { values: {} } }] });
+    const open = async () => {
+      const engine = createSlateEngine(host.ctx, { getSettings: () => DEFAULTS, dshHome: home, git: async () => ({ stdout: '', error: 'failed' }), branchOf: async () => ({}) });
+      await engine.reconciler.run();
+      return engine;
+    };
+    const first = await open();
+    const cachePath = first.store.paths.sessionsCachePath;
+    first.dispose();
+    const written = JSON.parse(await readFile(cachePath, 'utf8'));
+    assert.equal(written.cacheVersion, 2);
+    assert.equal(JSON.stringify(written).includes('/var/folders'), false, 'the rebuilt cache holds no temp path');
+
+    // The same cache as 0.2.2 wrote it: summary with the path, unchanged fingerprints.
+    const stale = structuredClone(written);
+    stale.sessions['session-k'].evidence[0].summary = `${hostNotice(42)} [exit code: 1]`;
+    const summaryOf = async (cache) => {
+      await writeFile(cachePath, JSON.stringify(cache));
+      const engine = await open();
+      const s = (await engine.endpoints.getSessionDetail({ sessionId: 'session-k' })).evidence[0].summary;
+      engine.dispose();
+      return s;
+    };
+    assert.ok((await summaryOf({ ...stale, cacheVersion: 2 })).includes('/var/folders'), 'control: a current-version cache is trusted as is');
+    const rebuilt = await summaryOf({ ...stale, cacheVersion: 1 });
+    assert.equal(rebuilt.includes('/var/folders'), false, rebuilt);
+    assert.ok(rebuilt.includes(KEPT_NOTICE(42)), rebuilt);
+    assert.equal(JSON.parse(await readFile(cachePath, 'utf8')).cacheVersion, 2, 'rewritten at the new version');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('host temp path: fix in a new session and fix in place (send and preview) carry the placeholder only', async () => {
+  await withEngine(async ({ engine, host, a, rpc }) => {
+    const out = `FAIL test/a.test.js\n${hostNotice(42)}\nsee /tmp/dsh/log.txt\n[exit code: 1]`;
+    for (const e of [ev.turnStart(), ev.bash('c', 'npm test'), ev.result('c', out), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
+    const fix = await rpc('dispatchFix', { sessionId: 'session-a' });
+    assert.equal(fix.ok, true, JSON.stringify(fix));
+    const fixPrompt = host.state.invokes.find((r) => r.method === 'prompt').args.request.content[0].text;
+    assert.ok(fixPrompt.includes(KEPT_NOTICE(42)), fixPrompt);
+    assert.equal(/\/var\/folders|\/tmp\//.test(fixPrompt), false, fixPrompt);
+
+    // The summary fallback (output unreadable: a short output not on the evidence, no log) is clean too.
+    const rec = engine.index.get('session-a');
+    const ev0 = rec.evidence.at(-1);
+    delete ev0.output;
+    const before = host.state.invokes.length;
+    await rpc('dispatchFix', { sessionId: 'session-a', evidenceId: ev0.id });
+    const fallback = host.state.invokes.slice(before).find((r) => r.method === 'prompt').args.request.content[0].text;
+    assert.equal(/\/var\/folders|\/tmp\//.test(fallback), false, fallback);
+
+    ev0.output = out; // as an older record could hold it: the prompt is cleaned at the boundary
+    const preview = await rpc('dispatchFixInPlace', { sessionId: 'session-a', preview: true, locale: 'en' });
+    assert.equal(preview.ok, true, JSON.stringify(preview));
+    assert.equal(/\/var\/folders|\/tmp\//.test(preview.value.prompt), false, preview.value.prompt);
+    assert.ok(preview.value.prompt.includes('[host temp file]'), preview.value.prompt);
+    const sentBefore = host.state.invokes.length;
+    const sent = await rpc('dispatchFixInPlace', { sessionId: 'session-a', locale: 'en' });
+    assert.equal(sent.ok, true, JSON.stringify(sent));
+    const inPlace = host.state.invokes.slice(sentBefore).find((r) => r.method === 'prompt').args.request.content[0].text;
+    assert.equal(/\/var\/folders|\/tmp\//.test(inPlace), false, inPlace);
+    assert.equal(inPlace, preview.value.prompt);
+  });
+});
+
 test('refresh is limited to once per 3 s per client; presence validates clientId; saveMilestone is Phase 2', async () => {
   await withEngine(async ({ engine, rpc }) => {
     const first = await rpc('refresh', { clientId: 'win-1' });

@@ -225,3 +225,25 @@ test('evidence window keeps the last 5, counts recognised, commands redacted', (
   assert.deepEqual(rec.evidence.at(-1).counts, { passed: 6, total: 6 });
   assert.match(rec.evidence[0].id, /^e[0-9a-f]{16}$/);
 });
+
+// 0.2.3 (SPEC §5.6, probe Q): the host's truncation notice on the last line of a long
+// output must not put its temp path into the evidence summary, live or cold.
+test('host truncation notice at the end of a long output: evidence summary keeps the byte count, not the path', () => {
+  const path = '/var/folders/aa/bb1234567890/T/dsh-tool-results/call_cf8f1ff00aa04862aeaf6b22.txt';
+  const long = `${Array.from({ length: 80 }, (_, i) => `not ok ${i + 1} - case ${i + 1} failed with a long reason`).join('\n')}\n(Omitted 14512 bytes. Full formatted result stored at: ${path})\n[exit code: 1]`;
+  const events = [ev.turnStart(), ev.bash('c1', 'npm test'), ev.result('c1', long), ev.turnEnd()];
+  const short = [ev.turnStart(), ev.bash('c2', 'npm test'), ev.result('c2', `(Omitted 42 bytes. Full formatted result stored at: ${path})\n[exit code: 1]`), ev.turnEnd()];
+  for (const [label, rec] of [['live', run(events)], ['cold', replayEvents('session-cold', events)], ['cold, short', replayEvents('session-cold-2', short)]]) {
+    const [item] = rec.evidence;
+    assert.equal(item.status, 'failed', label);
+    assert.equal(item.exitCode, 1, label);
+    assert.equal(item.summary.includes('/var/folders'), false, `${label}: ${item.summary}`);
+    assert.match(item.summary, /Omitted (14512|42) bytes\. Full formatted result stored at: \[host temp file\]\) \[exit code: 1\]$/, `${label}: ${item.summary}`);
+  }
+});
+
+test('host temp path in a turn/end error message: the error line carries the placeholder', () => {
+  const rec = run([ev.turnStart(), ev.turnEnd({ kind: 'error', error: { code: 'tool_failed', message: 'Tool failed (Omitted 9 bytes. Full formatted result stored at: /private/var/folders/x/T/r.txt) see /tmp/dsh/log.txt' } })]);
+  assert.equal(rec.state, 'error');
+  assert.equal(rec.error.message, 'Tool failed (Omitted 9 bytes. Full formatted result stored at: [host temp file]) see [temp path]');
+});
