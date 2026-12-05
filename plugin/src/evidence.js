@@ -3,6 +3,8 @@
  * detection, output summaries and pure tool/call <-> tool/result pairing.
  */
 
+import { isWindowsPathQuoteEnd } from './shell-command.js';
+
 const SHELL_TOOL_NAMES = new Set([
   'bash',
   'pwsh',
@@ -43,25 +45,6 @@ function extractResultText(content) {
     .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text)
     .join('\n');
-}
-
-/**
- * Inside double quotes `\"` normally escapes the quote. A Windows path ending in a backslash
- * (`cd "C:\proj\" && npm test`) would then swallow the rest of the line, so when `\"` is
- * followed by whitespace, the end, or a shell operator, the backslash is literal and the
- * quote closes (§2.7.3 rule 8). Only when the quoted text so far looks like a Windows path
- * (starts with a drive `C:` or already holds a `\` separator), so `"a \"b\" c"` keeps its
- * escaped quotes.
- * @param {string} text
- * @param {number} i index of the backslash
- * @param {number} quoteStart index of the opening quote
- */
-export function isWindowsPathQuoteEnd(text, i, quoteStart) {
-  if (text[i + 1] !== '"') return false;
-  const after = text[i + 2];
-  if (!(after === undefined || /[\s&|;)]/.test(after))) return false;
-  const inside = text.slice(quoteStart + 1, i);
-  return /^[A-Za-z]:/.test(inside) || /\\[^"]/.test(inside);
 }
 
 const HEREDOC_WORD_RE = /^[A-Za-z_][A-Za-z0-9_.-]*/;

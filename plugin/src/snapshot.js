@@ -9,6 +9,7 @@
  */
 
 import { compactCommandTitle } from './legacy.js';
+import { stripLeadingDirectoryCommands } from './shell-command.js';
 import { displayRank, effectiveState, needsAttention } from './state-machine.js';
 import { countsAsCheck, runnerSigOf } from './observer.js';
 import { snapshotSettings } from './settings.js';
@@ -23,7 +24,7 @@ export const REMINDER_LOG_ON_TRIM = 20;
 const iso = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
 
 function shortCommand(cmd) {
-  return compactCommandTitle(cmd || '', 48);
+  return compactCommandTitle(stripLeadingDirectoryCommands(String(cmd || '')), 48);
 }
 
 /** Display title by §2.5.1 priority ('' when none is known). */

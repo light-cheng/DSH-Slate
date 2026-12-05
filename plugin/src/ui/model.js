@@ -3,6 +3,8 @@
 // scripts/build.mjs (ESM syntax stripped). Every top-level name starts with `sb` or `SB_`
 // so it cannot collide with other concatenated client sources.
 
+import { stripLeadingDirectoryCommands } from '../shell-command.js';
+
 export const SB_STATES = ['error', 'approval', 'question', 'failing', 'interrupted', 'running', 'done', 'idle'];
 export const SB_ATTENTION = new Set(['error', 'approval', 'question', 'failing', 'interrupted']);
 export const SB_GLYPHS = {
@@ -107,12 +109,11 @@ export function sbPlural(t, key, n, vars = {}) {
 }
 
 /**
- * Shorten a shell command for one-line display (§4.3 `compactCommandTitle(cmd, 48)`):
- * collapse whitespace, drop a leading `cd … &&`, then cut at `max` with an ellipsis.
+ * Shorten a command in the expanded Checks list using the same directory-prefix
+ * rule as the snapshot's second line (§4.3).
  */
 export function sbCompactCommand(cmd, max = 48) {
-  let s = String(cmd ?? '').replace(/\s+/g, ' ').trim();
-  s = s.replace(/^cd\s+\S+\s*&&\s*/, '');
+  const s = stripLeadingDirectoryCommands(String(cmd ?? '')).replace(/\s+/g, ' ').trim();
   if (s.length <= max) return s;
   return `${s.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
 }

@@ -433,6 +433,27 @@ test('plural and command compaction', () => {
   assert.ok(c.length <= 48 && c.endsWith('…') && !c.startsWith('cd '));
 });
 
+test('expanded Checks strips only leading directory changes', () => {
+  const cases = [
+    [`cd /${'很长/路径/'.repeat(12)} && npm test`, 'npm test'],
+    ['cd a && cd b && npm test -- --x', 'npm test -- --x'],
+    ['pushd a && npm test', 'npm test'],
+    ['Set-Location "C:\\dir; name"; npm test && npm run lint', 'npm test && npm run lint'],
+    ['cd "dir && name"; CI=1 bash -c "npm test"', 'CI=1 bash -c "npm test"'],
+    ['npm test && cd a && npm run lint', 'npm test && cd a && npm run lint'],
+    ['cd a && cd b', 'cd a && cd b'],
+    ['cd a || npm test', 'cd a || npm test'],
+    ['cd a # && npm test', 'cd a # && npm test'],
+    ['CI=1 && cd a && npm test', 'CI=1 && cd a && npm test'],
+    ['WORK=/tmp/cd && npm test', 'WORK=/tmp/cd && npm test'],
+    ['npm test -- --test-name-pattern "cart totals round half up"', 'npm test -- --test-name-pattern "cart totals ro…'],
+  ];
+
+  for (const [command, shown] of cases) {
+    assert.equal(sbEvidenceText({ command, status: 'passed', exitCode: 0 }), `exit 0 · ${shown}`, command);
+  }
+});
+
 test('sidebar.* keys: same set and placeholders in zh and en, no implementation terms or product name', () => {
   const zk = Object.keys(zhDict).filter((k) => k.startsWith('sidebar.')).sort();
   const ek = Object.keys(enDict).filter((k) => k.startsWith('sidebar.')).sort();
