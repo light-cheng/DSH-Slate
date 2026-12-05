@@ -5,6 +5,7 @@ import { createColdLog } from '../src/coldlog.js';
 import { createLogLocator } from '../src/discovery.js';
 import { analyzeShellCommand, extractShellPairs } from '../src/evidence.js';
 import { compactCommandTitle } from '../src/legacy.js';
+import { stripLeadingDirectoryCommands } from '../src/shell-command.js';
 import { resultCallIdOf } from '../src/observer.js';
 import { redactSecrets } from '../src/redact.js';
 import { createRemindStore } from '../src/remind/store.js';
@@ -135,12 +136,19 @@ function missingSteps(id, runs) {
 function slateAssertions(id, { state, line2, reminders, evidence, notices }) {
   const checks = { finalState: state === (id === 'realfail' ? 'failing' : 'done') };
   if (id === 'realfail') {
-    const loops = reminders.filter((entry) => entry.kind === 'loop');
-    checks.singleLoop = loops.length === 1;
-    checks.loopCauseKey = loops[0]?.causeKey === 'npm test';
-    checks.loopRunner = loops[0]?.runner === 'npm test';
+    const loops = reminders.filter((entry) => entry.kind === 'loop').sort((a, b) => a.attempt - b.attempt);
+    const [first, second] = loops;
+    checks.loopCauseKey = Boolean(first?.causeId) && loops.every((entry) => entry.causeId === first.causeId && entry.causeKey === 'npm test');
+    checks.loopRunner = Boolean(first) && loops.every((entry) => entry.runner === 'npm test');
+    checks.loopImmediate = first?.attempt === 1 && first.route === 'immediate' && first.delivery === 'delivered';
+    // By design (user 2026-12-05, 「接受，按设计」): SPEC.md line 600 (E5: at turn-stopping the
+    // loop cause is the judging point, no separate failing), line 619 (rule 4: an unanswered
+    // cause may be reminded again after ≥ 2 steps, same causeId counted) and line 656
+    // (turn-stopping injects). Attempt 1 is immediate; an optional attempt 2 is the gate; never a 3rd.
+    checks.loopGateRetry = loops.length === 1 || (loops.length === 2 && second.attempt === 2 && second.route === 'gate' && second.delivery === 'delivered');
+    checks.noSeparateFailing = reminders.every((entry) => entry.kind !== 'failing');
     checks.failedChecks = evidence.length === 2 && evidence.every((check) => check.status === 'failed' && check.exitCode === 1 && NPM_TEST.test(check.command));
-    checks.secondLine = line2?.kind === 'failing' && NPM_TEST.test(line2.text) && NPM_TEST.test(evidence[0]?.command || '') && line2.text === `exit 1 · ${compactCommandTitle(evidence[0].command, 48)}`;
+    checks.secondLine = line2?.kind === 'failing' && NPM_TEST.test(line2.text) && NPM_TEST.test(evidence[0]?.command || '') && line2.text === `exit 1 · ${compactCommandTitle(stripLeadingDirectoryCommands(evidence[0].command), 48)}`;
   } else if (id === 'tempscript') {
     checks.noLoopOrGap = reminders.every((entry) => !['loop', 'gap'].includes(entry.kind));
     // SPEC §2.7.3: `node guard.mjs` is a check (tier B) only when the same command wrote the
@@ -149,7 +157,7 @@ function slateAssertions(id, { state, line2, reminders, evidence, notices }) {
     checks.passedGuardOnly = evidence.length === 0 || (evidence.length === 1 && evidence[0].status === 'passed' && GUARD.test(evidence[0].command));
     checks.secondLine = Boolean(line2) && !['failing', 'error'].includes(line2.kind) && (evidence.length === 0
       ? line2.kind !== 'evidence'
-      : line2.kind === 'evidence' && line2.text === `exit 0 · ${compactCommandTitle(evidence[0].command, 48)}`);
+      : line2.kind === 'evidence' && line2.text === `exit 0 · ${compactCommandTitle(stripLeadingDirectoryCommands(evidence[0].command), 48)}`);
   } else {
     checks.noLoopStaleGap = reminders.every((entry) => !NO_CHECK_REMINDERS.includes(entry.kind));
     checks.verificationRecords = id === 'probe' ? evidence.length === 0 : evidence.every((check) => check.status === 'passed');
@@ -207,10 +215,13 @@ try {
       // The public snapshot omits causeKey and runner. Read the persisted rows from this run.
       const projectIds = await remindStore.listLogProjects();
       const stored = (await Promise.all(projectIds.map((projectId) => remindStore.readLog(projectId)))).flat().filter((entry) => entry.sessionId === sessionId);
-      const reminders = stored.map(({ kind, causeKey, params, summary }) => ({ kind, causeKey, runner: params?.runner ?? null, summary }));
+      const reminders = stored.map(({ kind, causeKey, causeId, params, summary, attempt, route, delivery }) => ({
+        kind, causeKey, causeId, runner: params?.runner ?? null, summary, attempt, route, delivery,
+      }));
       for (const entry of publicLog) {
         if (!stored.some((item) => item.causeId === entry.causeId && item.attempt === entry.attempt)) {
-          reminders.push({ kind: entry.kind, causeKey: null, runner: null, summary: entry.summary });
+          const { kind, causeId, summary, attempt, route, delivery } = entry;
+          reminders.push({ kind, causeKey: null, causeId, runner: null, summary, attempt, route, delivery });
         }
       }
       const requests = proxy.records.slice(start).filter((request) => request.tools?.length);

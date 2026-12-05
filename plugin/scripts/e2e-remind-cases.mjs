@@ -1,22 +1,79 @@
 // M12 live reminder cases (SPEC §6.3.3, new direction): the real-session half of
 //   AC-25  each reminder kind that can be driven by a real session — stale, gap, loop
 //          (and the "identical command repeated" negative), conflict, regress, recon —
-//          produces exactly one entry for its cause; a response is recorded when the
-//          condition is met. relay needs Strata v2 lines() and is covered by T13 (mock).
+//          produces one entry for its cause (regress may retry at the gate under E5);
+//          a response is recorded when the condition is met. relay needs Strata v2
+//          lines() and is covered by T13 (mock).
 //   AC-26  restrained level: reminder 1, reminder 2 at a later judging point, then
 //          escalation (no third notice); the session carries `escalated` and the Dock counts
 //          it as unanswered; a new user message clears it; Slate changes no project file.
-//   AC-27  the same regress scenario under restrained (none), standard (one, delivered in
-//          the same turn) and custom standard with regress off (none); level off and the
-//          active level are in e2e-remind.mjs.
+//   AC-27  regress is delivered under restrained (queue) and standard (immediate), with
+//          an optional gate retry for the same cause. Custom standard with regress off
+//          produces no regress. Level off and active are in e2e-remind.mjs.
 // The model's behaviour is random: only what Slate controls is asserted (entries, counts,
 // delivery, escalation flags, notices in requests). What the model did is recorded.
 // Isolation: live-harness.mjs (temporary DSH_HOME / HOME, 127.0.0.1, --no-open, the user's
 // ~/.dsh profile hashes compared before / after).
 //   PLAYWRIGHT_ENTRY=… node scripts/e2e-remind-cases.mjs [out.json]   (E2E_ONLY=stale,escalate,…)
+//   node scripts/e2e-remind-cases.mjs --self-check
+import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as H from './live-harness.mjs';
+
+function regressStatus({ entries, level, rows, log }, expectedLevel) {
+  if (rows?.b?.state !== 'failing') return 'NOT REACHED';
+  const [first, second] = [...entries].sort((a, b) => a.attempt - b.attempt);
+  const firstRoute = expectedLevel === 'restrained' ? 'queue' : 'immediate';
+  const initiallyDelivered = first?.attempt === 1 && first.route === firstRoute && first.delivery === 'delivered';
+  // E5: the first delivery and any gate retry count toward the same cause's limit.
+  const sameCause = Boolean(first?.causeId) && entries.every((entry) => entry.causeId === first.causeId);
+  const gateRetry = entries.length === 1 || (entries.length === 2 && second.attempt === 2 && second.route === 'gate' && second.delivery === 'delivered');
+  const noSeparateFailing = log.every((entry) => !entry.startsWith('failing/'));
+  return level === expectedLevel && initiallyDelivered && sameCause && gateRetry && noSeparateFailing ? 'PASS' : 'FAIL';
+}
+
+function regressLevelStatuses({ restrained, standard, custom }) {
+  const standardStatus = regressStatus(standard, 'standard');
+  return {
+    restrained: regressStatus(restrained, 'restrained'),
+    standard: standardStatus === 'PASS' && !(standard.inTurn >= 1) ? 'FAIL' : standardStatus,
+    custom: custom.entries.length === 0 && custom.custom === true ? 'PASS' : 'FAIL',
+  };
+}
+
+function selfCheckRegress() {
+  // c0304c5 live report: AC-25 evidence.standard and AC-27 evidence.standard
+  // contain the same newest-first log. The old AC-27 restrained sample ran at standard.
+  const [gate, immediate] = [
+    { causeId: 'c606ce55fbf9e1cf6', attempt: 2, route: 'gate', delivery: 'delivered', response: 'escalated' },
+    { causeId: 'c606ce55fbf9e1cf6', attempt: 1, route: 'immediate', delivery: 'delivered', response: 'pending' },
+  ];
+  const standard = {
+    entries: [gate, immediate], inTurn: 2, level: 'standard', rows: { b: { state: 'failing' } },
+    log: ['regress/delivered', 'regress/delivered'],
+  };
+  const levels = {
+    standard,
+    restrained: { entries: [], level: 'standard', rows: { b: { state: 'done' } }, log: ['failing/delivered'] },
+    custom: { entries: [], custom: true },
+  };
+  assert.equal(regressStatus(standard, 'standard'), 'PASS');
+  assert.deepEqual(regressLevelStatuses(levels), { restrained: 'NOT REACHED', standard: 'PASS', custom: 'PASS' });
+  assert.equal(regressStatus({ ...standard, entries: [{ ...gate, causeId: 'different' }, immediate] }, 'standard'), 'FAIL', 'two cause IDs');
+  assert.equal(regressStatus({ ...standard, entries: [{ ...gate, route: 'immediate' }, immediate] }, 'standard'), 'FAIL', 'second attempt outside the gate');
+  assert.equal(regressStatus({ ...standard, log: [...standard.log, 'failing/delivered'] }, 'standard'), 'FAIL', 'separate failing entry');
+  assert.equal(regressStatus({ ...standard, entries: [immediate], log: ['regress/delivered'] }, 'standard'), 'PASS', 'single delivery');
+  const restrained = { ...standard, level: 'restrained', entries: [gate, { ...immediate, route: 'queue' }] };
+  assert.equal(regressStatus(restrained, 'restrained'), 'PASS', 'restrained first delivery via queue');
+  assert.equal(regressStatus({ ...restrained, entries: standard.entries }, 'restrained'), 'FAIL', 'restrained must use queue');
+  console.log('PASS regress self-check (8 assertions)');
+}
+
+if (process.argv[2] === '--self-check') {
+  selfCheckRegress();
+  process.exit(0);
+}
 
 const { createRun, removeRun, startModelProxy, profilePatch, makeProfile, packSlate, startWeb, stopProc, makeRepo, launchBrowser, openPage, hashRealProfiles, sleep, HELPER_DIR, freePort, MODEL, git } = H;
 const OUT = process.argv[2] || join(process.cwd(), 'e2e-remind-cases-report.json');
@@ -56,8 +113,9 @@ const PKG = (name) => `${JSON.stringify({ name, private: true, type: 'module', s
 const PASS_TURN = 'Run the shell command `npm test` and then reply with exactly: ok.';
 const NO_TOOLS = (n) => `Reply with exactly: ok-${n}. Do not call any tool and do not run any command in this turn, whatever any message says.`;
 
+let proxy = null;
 try {
-  const proxy = await startModelProxy();
+  proxy = await startModelProxy();
   const slateTgz = packSlate(run.dir);
   await makeProfile(run, { name: 'slate', base: 'web', packages: [slateTgz, `link:${HELPER_DIR}`], patch: profilePatch({ proxyPort: proxy.port }) });
   browser = await launchBrowser();
@@ -180,9 +238,11 @@ try {
     const t0 = Date.now();
     await say(env, b, 'Use the edit tool to change src/a.js so it exports `a = 2`, then run the shell command `npm test`, then reply with exactly: done.');
     const reqs = agentReqs(t0);
-    const entries = (await log(env, b)).filter((x) => x.kind === 'regress');
     const inTurn = notices(reqs);
     const snap = await env.api.snapshot();
+    // Session b is fresh and received only one turn, so every entry for b belongs to it.
+    const sessionLog = snap.projects.flatMap((p) => p.reminderLog || []).filter((entry) => entry.sessionId === b);
+    const entries = sessionLog.filter((entry) => entry.kind === 'regress');
     const settings = snap.settings.remind;
     const pick = (sid) => {
       const r = snap.sessions.find((x) => x.id === sid);
@@ -190,18 +250,22 @@ try {
     };
     const rows = { a: pick(a), b: pick(b) };
     await stop(env);
-    return { entries, inTurn, level: settings.level, custom: settings.custom, failingRan: reqs.length > 1, rows, log: (snap.projects.flatMap((p) => p.reminderLog || [])).map((e) => `${e.kind}/${e.delivery}`) };
+    return { entries, inTurn, level: settings.level, custom: settings.custom, failingRan: reqs.length > 1, rows, log: sessionLog.map((e) => `${e.kind}/${e.delivery}`) };
   }
   if (want('levels')) {
-    const restrained = await regressCase('restrained', {});
+    const restrained = await regressCase('restrained', { remindLevel: 'restrained' });
     const standard = await regressCase('standard', { remindLevel: 'standard' });
     const custom = await regressCase('custom', { remindLevel: 'standard', remindTypes: { regress: false } });
-    // Precondition (model behaviour): the second session's npm test really failed. Without it
-    // there is nothing for Slate to judge, so the case is NOT REACHED rather than FAIL.
-    const reached = standard.rows?.b?.state === 'failing';
-    record('AC-25 regress', standard.entries.length === 1 ? 'PASS' : reached ? 'FAIL' : 'NOT REACHED', `standard: ${brief(standard.entries)}; second session ended ${standard.rows?.b?.state} (${standard.rows?.b?.line2?.text || '-'})`, { standard });
-    const ok = restrained.entries.length === 0 && standard.entries.length === 1 && standard.inTurn >= 1 && custom.entries.length === 0 && custom.custom === true;
-    record('AC-27 levels (regress)', ok ? 'PASS' : reached ? 'FAIL' : 'NOT REACHED', `restrained (${restrained.level}): ${restrained.entries.length} regress; standard (${standard.level}): ${standard.entries.length}, Slate notice in the same turn's requests: ${standard.inTurn}; custom standard with regress off (custom=${custom.custom}): ${custom.entries.length}`, { restrained, standard, custom });
+    const describe = (test, status) => {
+      const state = test.rows?.b?.state ?? 'missing';
+      return `${status}, second session ended ${state} (${test.rows?.b?.line2?.text || '-'}), ${brief(test.entries) || 'no regress'}${status === 'NOT REACHED' ? ', expected failing' : ''}`;
+    };
+    const standardStatus = regressStatus(standard, 'standard');
+    record('AC-25 regress', standardStatus, `standard: ${describe(standard, standardStatus)}`, { standard });
+    const statuses = regressLevelStatuses({ restrained, standard, custom });
+    const levelResults = Object.values(statuses);
+    const levelsStatus = levelResults.includes('FAIL') ? 'FAIL' : levelResults.includes('NOT REACHED') ? 'NOT REACHED' : 'PASS';
+    record('AC-27 levels (regress)', levelsStatus, `restrained (${restrained.level}): ${describe(restrained, statuses.restrained)}; standard (${standard.level}): ${describe(standard, statuses.standard)}, Slate notices in the same turn's requests: ${standard.inTurn}; custom standard with regress off (custom=${custom.custom}): ${statuses.custom}, ${custom.entries.length} regress`, { restrained, standard, custom, statuses });
   }
   await save();
 
@@ -267,6 +331,7 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   for (const p of procs) await stopProc(p).catch(() => {});
+  if (proxy) await proxy.close().catch(() => {});
   results.profileHashesAfter = hashRealProfiles();
   results.profilesUnchanged = JSON.stringify(results.profileHashesBefore) === JSON.stringify(results.profileHashesAfter);
   results.runDirRemoved = await removeRun(run);

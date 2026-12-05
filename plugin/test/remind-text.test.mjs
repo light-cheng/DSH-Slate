@@ -73,7 +73,10 @@ test('templates match §2.11.7 word for word (zh / en); the head is the kind nam
   for (const L of ['zh', 'en']) {
     for (const kind of REMIND_KINDS) assert.ok(TEMPLATES[L][kind].startsWith(`${KIND_NAMES[L][kind]}${L === 'zh' ? '：' : ': '}`), `${L} ${kind}`);
   }
-  assert.deepEqual(KIND_NAMES.zh, { stale: '改后没重测', gap: '没跑测试', loop: '反复重试', conflict: '多个会话改同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' });
+  assert.equal(TEMPLATES.zh.failing, '测试未通过：`{runner}` {time} 失败（exit {code}），之后没有再通过。请先看失败原因，修好后重跑；如果这次失败在预期之内，请直接说明。');
+  assert.equal(TEMPLATES.en.failing, 'Tests not passing: `{runner}` failed at {time} (exit {code}) and has not passed since. Read the failure, fix it and rerun; if the failure is expected, say so.');
+  assert.equal(KIND_NAMES.en.failing, 'Tests not passing');
+  assert.deepEqual(KIND_NAMES.zh, { failing: '测试未通过', stale: '改后没重测', gap: '没跑测试', loop: '反复重试', conflict: '多个会话改同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' });
   assert.deepEqual(Object.keys(TEMPLATES.zh).sort(), [...REMIND_KINDS].sort());
   assert.deepEqual(Object.keys(TEMPLATES.en).sort(), [...REMIND_KINDS].sort());
   assert.equal(DECLARATION.zh, '【Slate 自动提醒，不是用户发的】');
@@ -95,6 +98,22 @@ test('「这一轮」 at the end-of-turn gate, 「上一轮」 when delivered wi
       assert.equal(/这一轮|上一轮|this turn|last turn/.test(t), false, `${L} ${kind} has no fixed turn word`);
       assert.equal(t.includes('{turn}'), kind === 'gap' || kind === 'recon', `${L} ${kind}`);
     }
+  }
+});
+
+test('gap afterCheck (user 2026-12-05): "after the last check" body and summary, same head; other kinds ignore it', async () => {
+  const files = ['templates/c.json'];
+  assert.equal(renderReminder('gap', { files, turn: 'last', afterCheck: true }, 'zh').split('\n')[1], '没跑测试：上一轮最后一次验证之后又改了 templates/c.json，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。');
+  assert.equal(renderReminder('gap', { files, turn: 'last', afterCheck: true }, 'en').split('\n')[1], 'No tests run: templates/c.json changed last turn after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed.');
+  assert.equal(renderSummary('gap', { files, afterCheck: true }, 'zh'), '最后一次验证之后又改了 templates/c.json');
+  assert.equal(renderSummary('gap', { files, afterCheck: true }, 'en'), 'Changed templates/c.json after the last check');
+  assert.equal(renderReminder('stale', { cmd: 'npm test', files, afterCheck: true }, 'en'), renderReminder('stale', { cmd: 'npm test', files }, 'en'));
+  const { AFTER_CHECK_TEMPLATES } = await import('../src/remind/text.js');
+  for (const L of ['zh', 'en']) assert.ok(AFTER_CHECK_TEMPLATES[L].gap.startsWith(`${KIND_NAMES[L].gap}${L === 'zh' ? '：' : ': '}`));
+  const { sbSummaryParse, sbSubjectParts } = await import('../src/ui/model.js');
+  for (const summary of ['最后一次验证之后又改了 templates/c.json', 'Changed templates/c.json after the last check']) {
+    assert.equal(sbSummaryParse({ kind: 'gap', summary })?.values.files, 'templates/c.json', summary);
+    assert.equal(sbSubjectParts({ kind: 'gap', summary })[0].text, 'c.json');
   }
 });
 

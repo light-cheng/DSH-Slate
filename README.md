@@ -22,7 +22,7 @@ Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh
 - **No problem, 0 tokens.** Slate makes no model calls of its own. It registers no tools, adds nothing to the system prompt and puts nothing in the conversation. With nothing to report, what DSH sends to the model is exactly the same with or without Slate.
 - **A problem, one short reminder.** Slate appends one note to the end of that session, at most about 120 tokens. Its first line is always `[Slate auto-reminder, not from the user]`. It states what Slate saw (which command, when, which file, which session) and makes one suggestion. Earlier messages are left as they were, so the prompt cache still holds.
 - **Bounded.** At most one Slate reminder per step, and Slate waits a step if DSH-Strata has just added a note of its own. The same problem is reminded once; if it goes unanswered, Slate tries again a limited number of times, then stops and hands it to you: the session shows under **Needs you** on the board with `↑`, and the status bar and reminder log call it "for you".
-- **Slate never acts on its own.** It does not edit files, run tools, approve anything, roll back or tick the checklist. Buttons you click (Fix in new session, New session from the checklist, Resume, Start a new session to take over) run in the session they target and use that session's tokens.
+- **Slate never acts on its own.** It does not edit files, run tools, approve anything, roll back or tick the checklist. Buttons you click (Fix in this session, Handle in this session, Fix in new session, New session from the checklist, Resume, Start a new session to take over) run in the session they target and use that session's tokens.
 
 ## Reminder levels
 
@@ -31,15 +31,16 @@ Pick a level on the bar at the top of the settings page. The level names are the
 | Level | Reminders | How they arrive |
 |---|---|---|
 | **Off** | None. Problems only show on the board. | — |
-| **Light** | No tests run; not retested after changes; retrying over and over; same file, several sessions; tests failing again | Before the model ends a turn with code untested or changed after testing, the turn is held open once for a reminder; others are queued for the session's next step or turn. Never wakes a stopped session. At most 2 reminders per problem. |
+| **Light** | No tests run; Tests not passing; not retested after changes; retrying over and over; same file, several sessions; tests failing again | Before the model ends a turn with code untested, a check still failing, or code changed after testing, the turn is held open once for a reminder; others are queued for the session's next step or turn. Never wakes a stopped session. At most 2 reminders per problem. |
 | **Standard** (default) | Everything in Light, plus time to tick the checklist and time to write a hand-off | The checklist reminder is also given before the turn ends; running sessions are reminded right away. Never wakes a stopped session. At most 2 per problem. |
 | **Active** | Everything in Standard | Also wakes a session that has already stopped when a problem turns up afterwards: the first wake at once, then at least 30 minutes, 30 more each time after that, up to 6 hours between wakes, and at most 5 wakes per session (all adjustable; counted again after you write to the session; at most 6 wakes an hour overall). Retrying over and over is flagged after 2 failures instead of 3; at most 3 per problem. Waking runs more turns and uses noticeably more tokens. |
 | **Custom** | Turn each kind on or off, and set "Retrying over and over: failures before it counts" (2 / 3 / 4) and "Reminders per problem, at most" (1 / 2 / 3) | Follows the level it started from. Matching a level exactly returns to that level. |
 
-The seven kinds:
+The eight kinds:
 
 | Reminder | When |
 |---|---|
+| Tests not passing | A test, build, lint or type check failed and has not passed when the turn is about to end |
 | Not retested after changes | Code changed after a check passed, and the old result is still being relied on |
 | No tests run | Code changed and the turn is ending without a check |
 | Retrying over and over | The same check keeps failing with new arguments, or across turns (an identical command repeated is left to DSH's own repeat warning) |
@@ -48,7 +49,7 @@ The seven kinds:
 | Time to write a hand-off | Context has reached the hand-off line, 5 percentage points before DSH-Strata's auto-fold line for that session; ask for a hand-off note |
 | Time to tick the checklist | Checks passed at the end of a turn and the checklist file was not touched; ask to tick it |
 
-**Time to write a hand-off needs DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, this reminder is hidden in Custom and never sent; the Standard description says it needs Strata. The other six kinds work without Strata.
+**Time to write a hand-off needs DSH-Strata's per-session fold lines** (the `lines()` reading of `strataBudget` version 2). Without it, this reminder is hidden in Custom and never sent; the Standard description says it needs Strata. The other seven kinds work without Strata.
 
 A reminder is written in the language of the session's last user message. Only sessions open in this DSH window can be reminded. **When another session has a problem** (one that is not running at that moment) you choose what happens: **Board only**, **Send to that session** (default; queued for its next turn) or **Start a new session** (Slate offers a button under Needs you and only opens the new session when you click it).
 
@@ -70,14 +71,14 @@ Any one of these works. The board keeps showing session status and checks either
 
 1. **Come-back summary** (after you have been away, below).
 2. **Project card:** project name, branch and session count, then the progress checklist (below). A line of project background will follow once DSH-Mem0 offers its project-background interface (not in Mem0 0.5.0 yet).
-3. **Needs you (N):** one chip per session that needs you (error, failing check, approval, question, interrupted run, or a reminder marked `↑` that is now for you). Click a chip to open that session's full row and act on it right there (Inbox, below).
+3. **Needs you (N):** one chip per session that needs you (error, a failing check that Slate handed to you, approval, question, interrupted run, or a reminder marked `↑` that is now for you). Click a chip to open that session's full row and act on it right there (Inbox, below).
 4. **Running (N):** running sessions, each with its latest Slate reminder underneath, for example `Slate · Same file, several sessions → Sent to "Fix login"`.
 5. **Slate reminders (N):** the reminder log, one row per problem, with `{e} for you · {u} waiting on the model` beside the title.
 6. **Recently done N:** one line of titles; click to show the rows.
 
 **All** groups every project's sessions into **Needs attention**, **Running** and **Recently done**, each row prefixed with its project name.
 
-Each session row has two lines: the title (with branch, context use and time), then what matters now: a command waiting for approval, an error, a failing check (`exit 1 · npm test`), `Last run did not finish`, the latest check (`55/55 PASS · npm test`), the current to-do, or the last progress line. A third line shows the latest Slate reminder when there is one. Click a row for its details: **Checks** with full output (copyable, at most 64 KiB, secrets masked), changed files, to-dos, phases and the session's last 5 reminders, plus **Open session**, **Fix in new session** (error or failing), **Send to this session…** (idle or done) and **Resume** (interrupted). The list holds still while the pointer is over it.
+Each session row has two lines: the title (with branch, context use and time), then what matters now: a command waiting for approval, an error, a failing check (`exit 1 · npm test`), `Last run did not finish`, the latest check (`55/55 PASS · npm test`), the current to-do, or the last progress line. A third line shows the latest Slate reminder when there is one. Click a row for its details: **Checks** with full output (copyable, at most 64 KiB, secrets masked), changed files, to-dos, phases and the session's last 5 reminders, plus **Open session**, **Send to this session…** (idle or done) and **Resume** (interrupted). Rows for errors and failing checks that need you also offer **Got it**, **Fix in this session** and **Fix in new session**. Their **Open session** action is in the ⋯ menu. The list holds still while the pointer is over it.
 
 Sessions from every workspace are included, as well as other DSH processes and `dsh headless` runs. Worktrees of one repository count as one project, named the same way as the DSH-Mem0 project chip. Sessions in your home folder or the DSH default workspace go under **No project**. Machine-maintained sessions, subagents, blank drafts and archived sessions are left out. Idle sessions are not shown.
 
@@ -107,19 +108,19 @@ One row per problem: reminders about the same thing in the same session share a 
 
 Open rows have **Got it** on the right: the row moves under "Handled" as "Marked as seen · time", and if that problem was the only reason the session sat under **Needs you**, it leaves there and the status bar's "for you" count drops. The same problem is not reminded again, also after DSH restarts; a new problem (say, code changed and left untested in a later turn) is reminded from 1 as usual. Replying in that session works like **Got it**, except that the count starts over once the problem is really fixed (for example the tests pass again). **Details** lists every reminder with what Slate saw and what happened. Click a row to open the session. The log keeps the last 7 days (at most 200 entries per project). With reminders off, it shows a single line saying so.
 
-### Inbox: approve and answer in place
+### Inbox
 
-Open a chip under **Needs you** to act on it without switching sessions:
+Open a chip under **Needs you** to see the available actions. Click a failing, error or ↑ reminder row to open its session. **Got it** moves the item under **Handled**. While Slate is still handling a failing check, the session appears under **Recently done** with a ✕.
 
 | Session | Shown | Buttons |
 |---|---|---|
 | Needs approval | `Waiting for approval: <tool>` and the command | **Allow once** · **Reject** · **Open session** |
 | Needs answer | The questions and their options | **Submit** · **Skip** · **Open session** (free-text answers or more than 3 questions: **Open session to answer**) |
-| Error / failing | The error or the failing command | **Fix in new session** · **Open session** |
+| Error / failing | The error or the failing command | **Got it** · **Fix in this session** · **Fix in new session** |
 | Last run did not finish | — | **Resume** · **Open session** |
-| For you (a reminder marked `↑`) | The latest reminder, what to do and how it clears by itself | **Open session** · **Got it** · **Start a new session to take over** (when that option is chosen) |
+| For you (other reminders marked `↑`) | The latest reminder, what to do and how it clears by itself | **Got it** · **Handle in this session** · **Start a new session to take over** (when that option is chosen) |
 
-Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the version it was tested on; a newer DSH version is added in a later release once it passes the same tests. On any other DSH version, and for sessions in another DSH process or `dsh headless`, the chip offers **Open session** instead. You always click; Slate never approves or answers by itself. If nothing changes within 3 seconds, the row says "That did not take effect. Open the session to handle it."
+Approving and answering in place is enabled only on **DSH 0.2.2-rc.5**, the version it was tested on; a newer DSH version is added in a later release once it passes the same tests. For approvals and questions on any other DSH version or in another DSH process or `dsh headless`, the chip offers **Open session** instead. You always click; Slate never approves or answers by itself. If nothing changes within 3 seconds, the row says "That did not take effect. Open the session to handle it."
 
 **Resume** sends the interrupted session a fixed request: check how far it got, finish the rest and run the relevant checks.
 
@@ -139,7 +140,7 @@ Next to the composer, Slate shows one short status about your other sessions: `1
 
 The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and DSH-Strata:
 
-- **Colours:** the foreground colour when ready, running or waiting for you; red while any other session has an error or failing check; ice blue for 8 seconds after a session finishes. No yellow.
+- **Colours:** the foreground colour when ready, running or waiting for you; red while another session has an error or a failing check that needs your attention; ice blue for 8 seconds after a session finishes. No yellow.
 - **Motion:** while sessions run, a light sweeps along the middle track. A new error makes the node knock left twice. A new approval, question, interruption or reminder for you makes the node lift and stay hollow until it is handled. A finished session stretches the middle track out to the node. When a problem clears, the tracks ripple once. Motion stops when your system asks for reduced motion; the colours and the hollow node stay.
 
 ## Settings

@@ -3,12 +3,12 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
-    const STYLE_CSS = "/* DSH-Slate 0.2.0 — right sidebar \"Projects\" tab (SPEC §4.1–§4.7). M3-owned.\n   Host variable names as DSH 0.2.2-rc.5 defines them (same as DSH-Strata / DSH-Mem0):\n   --dsw-alias-state-error-primary, --dsw-alias-state-warn-primary, --dsw-alias-label-dimmed.\n   verify.mjs rejects any --dsw-* name the host does not define.\n   Graphite only: DSH host tokens with grey fallbacks. No green, no blue (gate X5),\n   no forced mid-word breaks (X6), no progress bars (X7) except the checklist's\n   2px `.slate-ck-bar` in the project card (SPEC §2.12.3, §4.1). Red / yellow only through\n   --dsw-alias-state-error-primary / --dsw-alias-state-warn-primary. */\n\n.slate-root {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  height: 100%;\n  min-height: 0;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif);\n  font-size: 14px;\n  line-height: 1.45;\n  overflow-wrap: anywhere;\n  word-break: normal;\n}\n\n.slate-root *,\n.slate-root *::before,\n.slate-root *::after {\n  box-sizing: border-box;\n}\n\n.slate-root button {\n  font-family: inherit;\n}\n\n.slate-root :focus-visible {\n  outline: 2px solid var(--dsw-alias-border-l3, #9a9a9a);\n  outline-offset: -2px;\n}\n\n/* ---------------------------------------------------------------- header (32px) */\n\n.sl-head {\n  height: 32px;\n  flex: none;\n  padding: 0 10px 0 12px;\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-seg {\n  display: inline-flex;\n  align-items: center;\n  flex: none;\n  padding: 2px;\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border: 1px solid var(--dsw-alias-border-l1, #ececec);\n}\n\n.sl-seg-btn {\n  border: 0;\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-size: 12px;\n  line-height: 18px;\n  padding: 0 9px;\n  border-radius: 5px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-seg-btn:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-seg-btn[data-active=\"true\"] {\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  font-weight: 500;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);\n}\n\n.sl-head-right {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-updated {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-updated[data-error=\"true\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-refresh-btn {\n  width: 22px;\n  height: 22px;\n  flex: none;\n  border: 0;\n  padding: 0;\n  background: transparent;\n  border-radius: 5px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  display: grid;\n  place-items: center;\n}\n\n.sl-refresh-btn:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n@keyframes sl-spin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n\n.sl-refresh-btn[aria-busy=\"true\"] svg {\n  animation: sl-spin 0.7s linear infinite;\n}\n\n/* ---------------------------------------------------------------- body */\n\n.sl-body {\n  flex: 1;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  display: flex;\n  flex-direction: column;\n}\n\n.sl-view {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-empty {\n  padding: 18px 12px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ---------------------------------------------------------------- inputs and buttons */\n\n.sl-input,\n.sl-textarea {\n  width: 100%;\n  min-width: 0;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 5px 8px;\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n\n.sl-textarea {\n  resize: vertical;\n  min-height: 72px;\n  line-height: 1.5;\n}\n\n.sl-input:focus,\n.sl-textarea:focus {\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n}\n\n.sl-input::placeholder,\n.sl-textarea::placeholder {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-inline-error {\n  margin-top: 4px;\n  font-size: 12px;\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n/* ---------------------------------------------------------------- buttons */\n\n.sl-btn-sm {\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  border-radius: 6px;\n  padding: 2px 9px;\n  font-size: 12px;\n  line-height: 18px;\n  cursor: pointer;\n  white-space: nowrap;\n  flex: none;\n}\n\n.sl-btn-sm:hover:not(:disabled) {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-btn-sm.is-primary {\n  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f));\n  border-color: transparent;\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n}\n\n.sl-btn-sm.is-primary:hover:not(:disabled) {\n  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f)));\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n}\n\n.sl-btn-sm:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n\n.sl-text-btn {\n  border: 0;\n  background: transparent;\n  padding: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  text-decoration: underline;\n  text-underline-offset: 2px;\n  cursor: pointer;\n  flex: none;\n  white-space: nowrap;\n}\n\n.sl-text-btn:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* ---------------------------------------------------------------- sections */\n\n.sl-sec {\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-sec:last-child {\n  border-bottom: 0;\n}\n\n.sl-sec-head {\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 8px 12px 4px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  font-size: 12px;\n  font-weight: 500;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  text-align: left;\n}\n\n.sl-sec-head.is-toggle {\n  cursor: pointer;\n}\n\n.sl-sec-head.is-toggle:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-chev {\n  font-size: 10px;\n}\n\n.sl-more-rows {\n  display: block;\n  width: 100%;\n  border: 0;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  background: transparent;\n  padding: 7px 12px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n}\n\n.sl-more-rows:hover {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n/* ---------------------------------------------------------------- session row (2 lines, 54px) */\n\n.sl-row-wrap {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  border-left: 2px solid transparent;\n  min-width: 0;\n}\n\n.sl-sec-head + .sl-row-wrap {\n  border-top: 0;\n}\n\n.sl-row-wrap[data-attention=\"error\"] {\n  border-left-color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-row-wrap[data-attention=\"warning\"] {\n  border-left-color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n.sl-row {\n  height: 54px;\n  padding: 7px 12px 7px 10px;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  gap: 2px;\n  cursor: pointer;\n  min-width: 0;\n  overflow: hidden;\n}\n\n.sl-row:hover,\n.sl-row[aria-expanded=\"true\"] {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-line1 {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  height: 20px;\n  min-width: 0;\n}\n\n.sl-glyph {\n  width: 14px;\n  flex: none;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-glyph[data-s=\"error\"],\n.sl-glyph[data-s=\"failing\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-glyph[data-s=\"approval\"],\n.sl-glyph[data-s=\"question\"],\n.sl-glyph[data-s=\"interrupted\"] {\n  color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n.sl-glyph[data-s=\"done\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-glyph[data-s=\"idle\"] {\n  color: var(--dsw-alias-label-dimmed, #b5b5b5);\n}\n\n.sl-proj-prefix {\n  flex: 0 1 auto;\n  max-width: 34%;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-title {\n  flex: 1 1 0;\n  min-width: 48px;\n  font-size: 14px;\n  line-height: 20px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-branch {\n  flex: 0 1 auto;\n  max-width: 28%;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ratio {\n  flex: none;\n  font-size: 12px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-ratio[data-tone=\"warning\"] {\n  color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n.sl-ratio[data-tone=\"error\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-time {\n  flex: none;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-line2 {\n  height: 18px;\n  line-height: 18px;\n  padding-left: 20px;\n  padding-right: 22px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-line2[data-empty=\"true\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ⋯ overflow button: visible on hover / keyboard focus */\n.sl-more-btn {\n  position: absolute;\n  right: 8px;\n  top: 28px;\n  width: 24px;\n  height: 20px;\n  border: 0;\n  padding: 0;\n  border-radius: 5px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  line-height: 1;\n  opacity: 0;\n  transition: opacity 0.12s;\n}\n\n.sl-row-wrap:hover .sl-more-btn,\n.sl-row-wrap:focus-within .sl-more-btn,\n.sl-more-btn[aria-expanded=\"true\"] {\n  opacity: 1;\n}\n\n.sl-more-btn:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-menu {\n  position: absolute;\n  right: 8px;\n  top: 50px;\n  z-index: 40;\n  min-width: 128px;\n  max-width: calc(100% - 16px);\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);\n  padding: 4px;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n\n.sl-menu-item {\n  border: 0;\n  background: transparent;\n  padding: 5px 8px;\n  border-radius: 5px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-menu-item:hover:not(:disabled) {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-menu-item:disabled {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: default;\n}\n\n.sl-row-notice {\n  padding: 0 12px 7px 30px;\n  font-size: 12px;\n  color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n/* ---------------------------------------------------------------- expanded detail (≤320px) */\n\n.sl-detail {\n  max-height: 320px;\n  overflow-y: auto;\n  overflow-x: hidden;\n  padding: 8px 12px 10px 30px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  font-size: 12px;\n  min-width: 0;\n}\n\n.sl-detail-block {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n\n.sl-detail-label {\n  font-size: 12px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-detail-note {\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ev {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-ev-row {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-ev-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ev-text[data-s=\"failed\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-ev-text[data-s=\"passed\"] .sl-ev-mark {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-output {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-output-box {\n  margin: 4px 0 0;\n  max-height: 240px;\n  overflow: auto;\n  padding: 8px 10px;\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 11.5px;\n  line-height: 1.5;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n.sl-output-bar {\n  display: flex;\n  justify-content: flex-end;\n  align-items: baseline;\n  gap: 10px;\n  margin-top: 4px;\n  min-width: 0;\n}\n\n.sl-output-bar.is-left {\n  justify-content: flex-start;\n}\n\n.sl-output-trunc {\n  margin-right: auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-path-list,\n.sl-plain-list {\n  margin: 0;\n  padding: 0;\n  list-style: none;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  min-width: 0;\n}\n\n.sl-path-list li,\n.sl-plain-list li {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-path-list li {\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 11.5px;\n}\n\n.sl-todo {\n  display: flex;\n  gap: 8px;\n}\n\n.sl-todo-status {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-todo[data-status=\"in_progress\"] .sl-todo-status {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-todo-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-todo[data-status=\"completed\"] .sl-todo-text {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-detail-actions {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  padding-top: 2px;\n}\n\n.sl-dispatch-box {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n}\n\n/* ---------------------------------------------------------------- project background (Phase 2) */\n\n.sl-bg-body {\n  padding: 2px 12px 10px;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: pre-line;\n}\n\n.sl-bg-src {\n  margin-top: 6px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ---------------------------------------------------------------- tab title */\n\n.sl-tab-title {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  line-height: 1;\n}\n\n.sl-tab-icon {\n  width: 16px;\n  height: 16px;\n  flex: none;\n  display: block;\n  object-fit: contain;\n}\n\n.sl-tab-icon-dark {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-light {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-dark {\n  display: block;\n}\n\n/* ---------------------------------------------------------------- M9: monitoring desk P4 (§4.2.1, §4.3) */\n\n/* Session row with the reminder line: 2 lines + 1 = 74px ±1 (X15). */\n.sl-row[data-remind=\"true\"] {\n  height: 74px;\n}\n\n.sl-remind {\n  height: 18px;\n  line-height: 18px;\n  padding-left: 20px;\n  padding-right: 22px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-remind {\n  display: flex;\n  min-width: 0;\n}\n\n.sl-remind-pre,\n.sl-remind-kind,\n.sl-remind-arrow {\n  flex: none;\n  white-space: pre;\n}\n\n.sl-remind-resp {\n  flex: 1 1 0;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-remind-kind {\n  font-weight: 500;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-remind-resp[data-tone=\"escalated\"] {\n  font-weight: 600;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-up {\n  flex: none;\n  font-size: 12px;\n  font-weight: 700;\n  line-height: 1;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-row-wrap[data-attention=\"escalated\"] {\n  border-left-color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-visually-hidden {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  overflow: hidden;\n  clip: rect(0 0 0 0);\n  white-space: nowrap;\n}\n\n/* ① away summary banner (data from M11) */\n.sl-away {\n  margin: 8px 10px 2px;\n  padding: 8px 8px 8px 10px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  display: flex;\n  gap: 8px;\n  align-items: flex-start;\n  min-width: 0;\n}\n\n.sl-away-main {\n  flex: 1;\n  min-width: 0;\n}\n\n.sl-away-title {\n  font-size: 13px;\n  font-weight: 500;\n  line-height: 18px;\n}\n\n.sl-away-sum {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-away-num {\n  font-variant-numeric: tabular-nums;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-away-err,\n.sl-away-err .sl-away-num {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-away-x {\n  flex: none;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: 5px;\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  font-size: 13px;\n  line-height: 1;\n}\n\n.sl-away-x:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* ② project card */\n.sl-pcard {\n  padding: 10px 12px 8px;\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-pc-top {\n  display: flex;\n  align-items: baseline;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-pc-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  font-size: 14px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-pc-meta {\n  flex: 1 1 0;\n  min-width: 0;\n  display: flex;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-pc-branch {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.sl-pc-sep,\n.sl-pc-count {\n  flex: none;\n}\n\n.sl-pc-sep {\n  white-space: pre;\n}\n\n.sl-ck-prog {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  margin-top: 6px;\n  font-size: 12px;\n  min-width: 0;\n}\n\n.sl-ck-count {\n  flex: none;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* The only bar allowed in the plugin (X7 whitelist): 2px, checkbox counts only. */\n.slate-ck-bar {\n  flex: 1 1 0;\n  min-width: 40px;\n  height: 2px;\n  border-radius: 1px;\n  background: var(--dsw-alias-border-l2, #dcdcdc);\n  overflow: hidden;\n}\n\n.slate-ck-bar > i {\n  display: block;\n  height: 100%;\n  border-radius: 1px;\n  background: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ck-file {\n  flex: 0 1 auto;\n  min-width: 0;\n  max-width: 96px;\n  font-family: \"SF Mono\", ui-monospace, Menlo, monospace;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ck-prog .sl-text-btn {\n  flex: none;\n}\n\n.sl-ck-list {\n  list-style: none;\n  margin: 6px -6px 0;\n  padding: 0;\n  min-width: 0;\n}\n\n.sl-ck-list.is-all {\n  max-height: 300px;\n  overflow-y: auto;\n}\n\n.sl-ck-item {\n  position: relative;\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-height: 26px;\n  padding: 3px 6px;\n  border-radius: 6px;\n  font-size: 13px;\n  line-height: 18px;\n  min-width: 0;\n}\n\n.sl-ck-item:hover,\n.sl-ck-item:focus-within,\n.sl-ck-item.is-next {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-ck-box {\n  flex: none;\n  width: 12px;\n  height: 12px;\n  border-radius: 3px;\n  border: 1px solid var(--dsw-alias-label-tertiary, #8a8a8a);\n  display: grid;\n  place-items: center;\n}\n\n.sl-ck-box svg {\n  width: 9px;\n  height: 9px;\n}\n\n.sl-ck-item[data-done=\"true\"] .sl-ck-box {\n  background: var(--dsw-alias-label-tertiary, #8a8a8a);\n  border-color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  color: var(--dsw-alias-bg-layer-1, #ffffff);\n}\n\n.sl-ck-item.is-next .sl-ck-box {\n  border: 1.5px solid var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ck-text {\n  flex: 1 1 0;\n  min-width: 0;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ck-item[data-done=\"true\"] .sl-ck-text {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ck-item.is-next .sl-ck-text {\n  font-weight: 600;\n}\n\n.sl-ck-tag {\n  flex: none;\n  font-size: 11px;\n  line-height: 16px;\n  padding: 0 5px;\n  border-radius: 4px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: nowrap;\n}\n\n.sl-ck-tag.is-solid {\n  background: var(--dsw-alias-label-primary, #1f1f1f);\n  border-color: transparent;\n  color: var(--dsw-alias-bg-layer-1, #ffffff);\n}\n\n.sl-ck-acts {\n  position: absolute;\n  right: 4px;\n  top: 50%;\n  transform: translateY(-50%);\n  display: flex;\n  gap: 4px;\n  opacity: 0;\n  pointer-events: none;\n  transition: opacity 0.12s;\n}\n\n.sl-ck-item:hover .sl-ck-acts,\n.sl-ck-item:focus-within .sl-ck-acts {\n  opacity: 1;\n  pointer-events: auto;\n}\n\n.sl-ck-go,\n.sl-ck-edit {\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 0 8px;\n  font-size: 12px;\n  line-height: 20px;\n  white-space: nowrap;\n  cursor: pointer;\n}\n\n.sl-ck-go:hover,\n.sl-ck-edit:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n}\n\n.sl-ck-gap-li {\n  list-style: none;\n}\n\n.sl-ck-gap {\n  display: block;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 2px 6px;\n  text-align: left;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n}\n\n.sl-ck-gap:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ck-dispatch {\n  list-style: none;\n  margin: 2px 0 6px 20px;\n  padding: 8px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  min-width: 0;\n}\n\n.sl-ck-dispatch-label {\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ck-dispatch-actions,\n.sl-ck-source-actions {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  align-items: center;\n}\n\n.sl-ck-source {\n  margin-top: 6px;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  min-width: 0;\n}\n\n.sl-ck-note {\n  list-style: none;\n  margin-top: 4px;\n  padding: 0 6px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n/* checklist hint: one faint line with inline text buttons (§2.12.5) */\n.sl-ck-hint-wrap {\n  margin-top: 6px;\n  min-width: 0;\n}\n\n.sl-ck-hint {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ck-hint .sl-code {\n  font-family: \"SF Mono\", ui-monospace, Menlo, monospace;\n  font-size: 11px;\n}\n\n.sl-ck-hint-btn {\n  border: 0;\n  padding: 0;\n  background: transparent;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  text-decoration: underline;\n  text-decoration-color: var(--dsw-alias-border-l3, #9a9a9a);\n  text-underline-offset: 2px;\n  cursor: pointer;\n}\n\n.sl-ck-hint-btn:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ck-hint-btn:disabled {\n  cursor: default;\n  text-decoration: none;\n  color: var(--dsw-alias-label-dimmed, #b5b5b5);\n}\n\n.sl-ck-hint-dot {\n  margin: 0 5px;\n  color: var(--dsw-alias-label-dimmed, #b5b5b5);\n}\n\n/* project background line (Phase 2) */\n.sl-pc-bg {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  width: 100%;\n  margin-top: 8px;\n  padding: 5px 0 0;\n  border: 0;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  background: transparent;\n  font-size: 12px;\n  text-align: left;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-pc-bg-k,\n.sl-pc-bg-src {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-pc-bg-src {\n  font-size: 11px;\n}\n\n.sl-pc-bg-v {\n  flex: 1 1 0;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-pc-bg-wrap .sl-bg-body {\n  padding: 4px 0 2px;\n}\n\n/* ③ needs you: chips */\n.sl-need {\n  padding-bottom: 8px;\n}\n\n.sl-chips {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 5px;\n  padding: 0 12px;\n  min-width: 0;\n}\n\n.sl-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  max-width: 100%;\n  min-width: 0;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 1px 8px 1px 6px;\n  font-size: 12px;\n  line-height: 20px;\n  white-space: nowrap;\n  cursor: pointer;\n}\n\n.sl-chip:hover,\n.sl-chip[aria-expanded=\"true\"] {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n}\n\n.sl-chip .sl-glyph {\n  width: 12px;\n}\n\n.sl-chip-t {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.sl-chip-open {\n  margin-top: 8px;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n}\n\n.sl-chip-open .sl-row-wrap {\n  border-top: 0;\n}\n\n/* ③ inbox: in-place actions under the open \"Needs you\" row (§4.2.4, M11). Grey only. */\n.sl-inbox {\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  padding: 6px 12px 8px 30px;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-width: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ib-block {\n  min-width: 0;\n}\n\n/* 0.2.1: the escalated block uses the reminder log's three layers (.sl-rl-st, .sl-rl-hint). */\n.sl-ib-block[data-inbox=\"escalated\"] {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n\n.sl-ib-l1 {\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-l1 .sl-ib-kind {\n  font-weight: 600;\n  margin-right: 6px;\n}\n\n.sl-ib-label {\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n  font-weight: 500;\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-text {\n  line-height: 18px;\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-kind {\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n  font-weight: 500;\n}\n\n.sl-ib-count {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ib-reason {\n  margin: 2px 0 0;\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 12px;\n  line-height: 18px;\n  max-height: 54px;\n  overflow: hidden;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ib-reason.is-open {\n  max-height: 240px;\n  overflow: auto;\n}\n\n.sl-ib-q {\n  margin: 0 0 6px;\n  padding: 0;\n  border: 0;\n  min-width: 0;\n}\n\n.sl-ib-qt {\n  padding: 0;\n  margin-bottom: 4px;\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-qh {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ib-opts {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n\n.sl-ib-opt {\n  font: inherit;\n  font-size: 12px;\n  line-height: 20px;\n  padding: 0 8px;\n  max-width: 100%;\n  border-radius: 6px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ib-opt:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n}\n\n.sl-ib-opt[aria-checked=\"true\"] {\n  border-color: var(--dsw-alias-label-primary, #1a1a1a);\n  background: var(--dsw-alias-bg-layer-2, #f4f4f4);\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n}\n\n.sl-ib-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  max-width: 100%;\n  cursor: pointer;\n}\n\n.sl-ib-check input {\n  accent-color: var(--dsw-alias-label-primary, #1a1a1a);\n  margin: 0;\n}\n\n.sl-ib-actions {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n}\n\n.sl-ib-note {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ⑤ reminder log */\n.sl-sec-right {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-sec-sub {\n  font-weight: 400;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n/* 0.2.1 (user 2026-12-04, third mock-up): three layers.\n   1 = kind + subject (13px; kind 600 label-primary, subject label-secondary);\n   2 = status tag + one sentence (12px; tag 500, 「要你看」 600);\n   3 = how it goes away, session · times (11px, label-tertiary).\n   Order: for you → waiting for the model → 「已处理 N」 → done (compact, grey, no opacity). */\n.sl-rl {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-sec-head + .sl-rl,\n.sl-rl-div + .sl-rl,\n.sl-rl-group + .sl-rl {\n  border-top: 0;\n}\n\n/* handed to you: the escalation rail of the session row ([data-attention=\"escalated\"]), inset so nothing shifts */\n.sl-rl[data-status=\"handed\"] {\n  box-shadow: inset 2px 0 0 var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-rl-main {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 10px 12px 0;\n  text-align: left;\n  color: inherit;\n  font: inherit;\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-rl-main:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-rl-l1 {\n  display: flex;\n  align-items: baseline;\n  gap: 8px;\n  min-width: 0;\n  font-size: 13px;\n  line-height: 20px;\n}\n\n.sl-rl-kind {\n  flex: none;\n  font-weight: 600;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  white-space: nowrap;\n}\n\n.sl-rl-subj {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl-st {\n  display: block;\n  font-size: 12px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl-st > .sl-tag {\n  margin-right: 6px;\n}\n\n.sl-rl-lead {\n  font-weight: 600;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 20px;\n  padding: 0 7px;\n  border: 1px solid transparent;\n  border-radius: 5px;\n  font-size: 12px;\n  font-weight: 500;\n  line-height: 18px;\n  white-space: nowrap;\n  vertical-align: top;\n}\n\n.sl-tag-ic {\n  font-size: 11px;\n  line-height: 1;\n}\n\n.sl-tag svg {\n  flex: none;\n}\n\n/* strongest: filled, the same fill / foreground as .sl-btn-sm.is-primary */\n.sl-tag[data-tone=\"handed\"] {\n  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f));\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n  font-weight: 600;\n}\n\n/* middle: outlined */\n.sl-tag[data-tone=\"waiting\"] {\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* weakest: no box, icon + grey text */\n.sl-tag[data-tone=\"handled\"] {\n  padding: 0;\n  font-weight: 400;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-variant-numeric: tabular-nums;\n}\n\n/* commands: a monospace chip; the host's markdown code family, else a system stack.\n   Scoped: the checklist hint keeps its own plain .sl-code. */\n.sl-rl .sl-code,\n.sl-ib-block .sl-code {\n  display: inline-block;\n  max-width: 100%;\n  vertical-align: top;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, \"SF Mono\", Menlo, Consolas, monospace);\n  font-size: 11px;\n  line-height: 16px;\n  padding: 1px 5px;\n  border: 1px solid var(--dsw-alias-border-l1, #ececec);\n  border-radius: 4px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-rl-cmd {\n  display: block;\n  min-width: 0;\n  line-height: 0;\n}\n\n/* file names: base name shown, full path in the title; the dotted underline says \"hover me\" */\n.sl-file {\n  text-decoration: underline dotted var(--dsw-alias-border-l3, #9a9a9a);\n  text-underline-offset: 3px;\n}\n\n.sl-rl-hint {\n  display: block;\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-foot {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  min-height: 24px;\n  padding: 4px 12px 10px;\n  min-width: 0;\n}\n\n.sl-rl-meta {\n  display: flex;\n  min-width: 0;\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-rl-who {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.sl-rl-times {\n  flex: none;\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-rl-acts {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n\n.sl-rl-more {\n  border: 0;\n  border-radius: 4px;\n  background: transparent;\n  padding: 0 4px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-rl-more:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl-err {\n  padding: 0 12px 8px;\n}\n\n/* 「已处理 N」: after every open problem; its rows compact and grey */\n.sl-rl-group {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  padding: 10px 12px 0;\n  font-size: 11px;\n  line-height: 16px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-main {\n  padding-top: 6px;\n  gap: 0;\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-kind {\n  font-weight: 500;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-subj {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-foot {\n  padding-top: 0;\n  padding-bottom: 6px;\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-st {\n  line-height: 18px;\n}\n\n.sl-rl[data-done=\"true\"] .sl-tag {\n  height: 18px;\n}\n\n/* details: a light inset block, 12px between reminders */\n.sl-rl-each {\n  list-style: none;\n  margin: 0 12px 10px;\n  padding: 10px;\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n}\n\n.sl-rl-one {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n  font-size: 12px;\n  line-height: 18px;\n}\n\n.sl-rl-one-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-rl-one-resp {\n  flex: none;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-one-sum {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow-wrap: anywhere;\n}\n\n.sl-rl-each .sl-code {\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  vertical-align: -3px;\n}\n\n.sl-rl-one.is-end {\n  padding-top: 10px;\n  border-top: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n}\n\n.sl-rl-off {\n  padding: 4px 12px 10px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-div {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 12px 2px;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-div::before,\n.sl-rl-div::after {\n  content: \"\";\n  flex: 1;\n  height: 1px;\n  background: var(--dsw-alias-border-l1, #ececec);\n}\n\n/* ⑥ recently done: one line */\n.sl-done-line {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 8px 12px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-done-line:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-done-n {\n  flex: none;\n  font-weight: 500;\n}\n\n.sl-done-titles {\n  flex: 1 1 0;\n  min-width: 0;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n/* ---------------------------------------------------------------- reduced motion */\n\n@media (prefers-reduced-motion: reduce) {\n  .sl-refresh-btn[aria-busy=\"true\"] svg {\n    animation: none;\n  }\n\n  .sl-more-btn,\n  .sl-ck-acts {\n    transition: none;\n  }\n}\n";
+    const STYLE_CSS = "/* DSH-Slate 0.2.0 — right sidebar \"Projects\" tab (SPEC §4.1–§4.7). M3-owned.\n   Host variable names as DSH 0.2.2-rc.5 defines them (same as DSH-Strata / DSH-Mem0):\n   --dsw-alias-state-error-primary, --dsw-alias-state-warn-primary, --dsw-alias-label-dimmed.\n   verify.mjs rejects any --dsw-* name the host does not define.\n   Graphite only: DSH host tokens with grey fallbacks. No green, no blue (gate X5),\n   no forced mid-word breaks (X6), no progress bars (X7) except the checklist's\n   2px `.slate-ck-bar` in the project card (SPEC §2.12.3, §4.1). Red / yellow only through\n   --dsw-alias-state-error-primary / --dsw-alias-state-warn-primary. */\n\n.slate-root {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  height: 100%;\n  min-height: 0;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, \"PingFang SC\", sans-serif);\n  font-size: 14px;\n  line-height: 1.45;\n  overflow-wrap: anywhere;\n  word-break: normal;\n}\n\n.slate-root *,\n.slate-root *::before,\n.slate-root *::after {\n  box-sizing: border-box;\n}\n\n.slate-root button {\n  font-family: inherit;\n}\n\n.slate-root :focus-visible {\n  outline: 2px solid var(--dsw-alias-border-l3, #9a9a9a);\n  outline-offset: -2px;\n}\n\n/* ---------------------------------------------------------------- header (32px) */\n\n.sl-head {\n  height: 32px;\n  flex: none;\n  padding: 0 10px 0 12px;\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-seg {\n  display: inline-flex;\n  align-items: center;\n  flex: none;\n  padding: 2px;\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border: 1px solid var(--dsw-alias-border-l1, #ececec);\n}\n\n.sl-seg-btn {\n  border: 0;\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-size: 12px;\n  line-height: 18px;\n  padding: 0 9px;\n  border-radius: 5px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-seg-btn:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-seg-btn[data-active=\"true\"] {\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  font-weight: 500;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);\n}\n\n.sl-head-right {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-updated {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-updated[data-error=\"true\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-refresh-btn {\n  width: 22px;\n  height: 22px;\n  flex: none;\n  border: 0;\n  padding: 0;\n  background: transparent;\n  border-radius: 5px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  display: grid;\n  place-items: center;\n}\n\n.sl-refresh-btn:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n@keyframes sl-spin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n\n.sl-refresh-btn[aria-busy=\"true\"] svg {\n  animation: sl-spin 0.7s linear infinite;\n}\n\n/* ---------------------------------------------------------------- body */\n\n.sl-body {\n  flex: 1;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  display: flex;\n  flex-direction: column;\n}\n\n.sl-view {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-empty {\n  padding: 18px 12px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ---------------------------------------------------------------- inputs and buttons */\n\n.sl-input,\n.sl-textarea {\n  width: 100%;\n  min-width: 0;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 5px 8px;\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n\n.sl-textarea {\n  resize: vertical;\n  min-height: 72px;\n  line-height: 1.5;\n}\n\n.sl-input:focus,\n.sl-textarea:focus {\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n}\n\n.sl-input::placeholder,\n.sl-textarea::placeholder {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-inline-error {\n  margin-top: 4px;\n  font-size: 12px;\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n/* ---------------------------------------------------------------- buttons */\n\n.sl-btn-sm {\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  border-radius: 6px;\n  padding: 2px 9px;\n  font-size: 12px;\n  line-height: 18px;\n  cursor: pointer;\n  white-space: nowrap;\n  flex: none;\n}\n\n.sl-btn-sm:hover:not(:disabled) {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-btn-sm.is-primary {\n  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f));\n  border-color: transparent;\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n}\n\n.sl-btn-sm.is-primary:hover:not(:disabled) {\n  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f)));\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n}\n\n.sl-btn-sm:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n\n.sl-text-btn {\n  border: 0;\n  background: transparent;\n  padding: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  text-decoration: underline;\n  text-underline-offset: 2px;\n  cursor: pointer;\n  flex: none;\n  white-space: nowrap;\n}\n\n.sl-text-btn:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* ---------------------------------------------------------------- sections */\n\n.sl-sec {\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-sec:last-child {\n  border-bottom: 0;\n}\n\n.sl-sec-head {\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 8px 12px 4px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  font-size: 12px;\n  font-weight: 500;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  text-align: left;\n}\n\n.sl-sec-head.is-toggle {\n  cursor: pointer;\n}\n\n.sl-sec-head.is-toggle:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-chev {\n  font-size: 10px;\n}\n\n.sl-more-rows {\n  display: block;\n  width: 100%;\n  border: 0;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  background: transparent;\n  padding: 7px 12px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n}\n\n.sl-more-rows:hover {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n/* ---------------------------------------------------------------- session row (2 lines, 54px) */\n\n.sl-row-wrap {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  border-left: 2px solid transparent;\n  min-width: 0;\n}\n\n.sl-sec-head + .sl-row-wrap {\n  border-top: 0;\n}\n\n.sl-row-wrap[data-attention=\"error\"] {\n  border-left-color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-row-wrap[data-attention=\"warning\"] {\n  border-left-color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n.sl-row {\n  height: 54px;\n  padding: 7px 12px 7px 10px;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  gap: 2px;\n  cursor: pointer;\n  min-width: 0;\n  overflow: hidden;\n}\n\n.sl-row:hover,\n.sl-row[aria-expanded=\"true\"] {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-line1 {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  height: 20px;\n  min-width: 0;\n}\n\n.sl-glyph {\n  width: 14px;\n  flex: none;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-glyph[data-s=\"error\"],\n.sl-glyph[data-s=\"failing\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-glyph[data-s=\"approval\"],\n.sl-glyph[data-s=\"question\"],\n.sl-glyph[data-s=\"interrupted\"] {\n  color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n.sl-glyph[data-s=\"done\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-glyph[data-s=\"idle\"] {\n  color: var(--dsw-alias-label-dimmed, #b5b5b5);\n}\n\n.sl-proj-prefix {\n  flex: 0 1 auto;\n  max-width: 34%;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-title {\n  flex: 1 1 0;\n  min-width: 48px;\n  font-size: 14px;\n  line-height: 20px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-branch {\n  flex: 0 1 auto;\n  max-width: 28%;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ratio {\n  flex: none;\n  font-size: 12px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-ratio[data-tone=\"warning\"] {\n  color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n.sl-ratio[data-tone=\"error\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-time {\n  flex: none;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-line2 {\n  height: 18px;\n  line-height: 18px;\n  padding-left: 20px;\n  padding-right: 22px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-line2[data-empty=\"true\"] {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ⋯ overflow button: visible on hover / keyboard focus */\n.sl-more-btn {\n  position: absolute;\n  right: 8px;\n  top: 28px;\n  width: 24px;\n  height: 20px;\n  border: 0;\n  padding: 0;\n  border-radius: 5px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  line-height: 1;\n  opacity: 0;\n  transition: opacity 0.12s;\n}\n\n.sl-row-wrap:hover .sl-more-btn,\n.sl-row-wrap:focus-within .sl-more-btn,\n.sl-more-btn[aria-expanded=\"true\"] {\n  opacity: 1;\n}\n\n.sl-more-btn:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-menu {\n  position: absolute;\n  right: 8px;\n  top: 50px;\n  z-index: 40;\n  min-width: 128px;\n  max-width: calc(100% - 16px);\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);\n  padding: 4px;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n\n.sl-menu-item {\n  border: 0;\n  background: transparent;\n  padding: 5px 8px;\n  border-radius: 5px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-menu-item:hover:not(:disabled) {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-menu-item:disabled {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: default;\n}\n\n.sl-row-notice {\n  padding: 0 12px 7px 30px;\n  font-size: 12px;\n  color: var(--dsw-alias-state-warn-primary, #c98a1b);\n}\n\n/* ---------------------------------------------------------------- expanded detail (≤320px) */\n\n.sl-detail {\n  max-height: 320px;\n  overflow-y: auto;\n  overflow-x: hidden;\n  padding: 8px 12px 10px 30px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  font-size: 12px;\n  min-width: 0;\n}\n\n.sl-detail-block {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n\n.sl-detail-label {\n  font-size: 12px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-detail-note {\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ev {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-ev-row {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-ev-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ev-text[data-s=\"failed\"] {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-ev-text[data-s=\"passed\"] .sl-ev-mark {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-output {\n  display: flex;\n  flex-direction: column;\n  min-width: 0;\n}\n\n.sl-output-box {\n  margin: 4px 0 0;\n  max-height: 240px;\n  overflow: auto;\n  padding: 8px 10px;\n  border-radius: 7px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 11.5px;\n  line-height: 1.5;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n.sl-output-bar {\n  display: flex;\n  justify-content: flex-end;\n  align-items: baseline;\n  gap: 10px;\n  margin-top: 4px;\n  min-width: 0;\n}\n\n.sl-output-bar.is-left {\n  justify-content: flex-start;\n}\n\n.sl-output-trunc {\n  margin-right: auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-path-list,\n.sl-plain-list {\n  margin: 0;\n  padding: 0;\n  list-style: none;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  min-width: 0;\n}\n\n.sl-path-list li,\n.sl-plain-list li {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-path-list li {\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 11.5px;\n}\n\n.sl-todo {\n  display: flex;\n  gap: 8px;\n}\n\n.sl-todo-status {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-todo[data-status=\"in_progress\"] .sl-todo-status {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-todo-text {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-todo[data-status=\"completed\"] .sl-todo-text {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-detail-actions {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  padding-top: 2px;\n}\n\n.sl-dispatch-box {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n}\n\n/* ---------------------------------------------------------------- project background (Phase 2) */\n\n.sl-bg-body {\n  padding: 2px 12px 10px;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: pre-line;\n}\n\n.sl-bg-src {\n  margin-top: 6px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ---------------------------------------------------------------- tab title */\n\n.sl-tab-title {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  line-height: 1;\n}\n\n.sl-tab-icon {\n  width: 16px;\n  height: 16px;\n  flex: none;\n  display: block;\n  object-fit: contain;\n}\n\n.sl-tab-icon-dark {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-light {\n  display: none;\n}\n\nbody[data-ds-dark-theme] .sl-tab-icon-dark {\n  display: block;\n}\n\n/* ---------------------------------------------------------------- M9: monitoring desk P4 (§4.2.1, §4.3) */\n\n/* Session row with the reminder line: 2 lines + 1 = 74px ±1 (X15). */\n.sl-row[data-remind=\"true\"] {\n  height: 74px;\n}\n\n.sl-remind {\n  height: 18px;\n  line-height: 18px;\n  padding-left: 20px;\n  padding-right: 22px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-remind {\n  display: flex;\n  min-width: 0;\n}\n\n.sl-remind-pre,\n.sl-remind-kind,\n.sl-remind-arrow {\n  flex: none;\n  white-space: pre;\n}\n\n.sl-remind-resp {\n  flex: 1 1 0;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-remind-kind {\n  font-weight: 500;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-remind-resp[data-tone=\"escalated\"] {\n  font-weight: 600;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-up {\n  flex: none;\n  font-size: 12px;\n  font-weight: 700;\n  line-height: 1;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-row-wrap[data-attention=\"escalated\"] {\n  border-left-color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-visually-hidden {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  overflow: hidden;\n  clip: rect(0 0 0 0);\n  white-space: nowrap;\n}\n\n/* ① away summary banner (data from M11) */\n.sl-away {\n  margin: 8px 10px 2px;\n  padding: 8px 8px 8px 10px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  display: flex;\n  gap: 8px;\n  align-items: flex-start;\n  min-width: 0;\n}\n\n.sl-away-main {\n  flex: 1;\n  min-width: 0;\n}\n\n.sl-away-title {\n  font-size: 13px;\n  font-weight: 500;\n  line-height: 18px;\n}\n\n.sl-away-sum {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-away-num {\n  font-variant-numeric: tabular-nums;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-away-err,\n.sl-away-err .sl-away-num {\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n}\n\n.sl-away-x {\n  flex: none;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: 5px;\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  font-size: 13px;\n  line-height: 1;\n}\n\n.sl-away-x:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* ② project card */\n.sl-pcard {\n  padding: 10px 12px 8px;\n  border-bottom: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-pc-top {\n  display: flex;\n  align-items: baseline;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-pc-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  font-size: 14px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-pc-meta {\n  flex: 1 1 0;\n  min-width: 0;\n  display: flex;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-pc-branch {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.sl-pc-sep,\n.sl-pc-count {\n  flex: none;\n}\n\n.sl-pc-sep {\n  white-space: pre;\n}\n\n.sl-ck-prog {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  margin-top: 6px;\n  font-size: 12px;\n  min-width: 0;\n}\n\n.sl-ck-count {\n  flex: none;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* The only bar allowed in the plugin (X7 whitelist): 2px, checkbox counts only. */\n.slate-ck-bar {\n  flex: 1 1 0;\n  min-width: 40px;\n  height: 2px;\n  border-radius: 1px;\n  background: var(--dsw-alias-border-l2, #dcdcdc);\n  overflow: hidden;\n}\n\n.slate-ck-bar > i {\n  display: block;\n  height: 100%;\n  border-radius: 1px;\n  background: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ck-file {\n  flex: 0 1 auto;\n  min-width: 0;\n  max-width: 96px;\n  font-family: \"SF Mono\", ui-monospace, Menlo, monospace;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ck-prog .sl-text-btn {\n  flex: none;\n}\n\n.sl-ck-list {\n  list-style: none;\n  margin: 6px -6px 0;\n  padding: 0;\n  min-width: 0;\n}\n\n.sl-ck-list.is-all {\n  max-height: 300px;\n  overflow-y: auto;\n}\n\n.sl-ck-item {\n  position: relative;\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-height: 26px;\n  padding: 3px 6px;\n  border-radius: 6px;\n  font-size: 13px;\n  line-height: 18px;\n  min-width: 0;\n}\n\n.sl-ck-item:hover,\n.sl-ck-item:focus-within,\n.sl-ck-item.is-next {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-ck-box {\n  flex: none;\n  width: 12px;\n  height: 12px;\n  border-radius: 3px;\n  border: 1px solid var(--dsw-alias-label-tertiary, #8a8a8a);\n  display: grid;\n  place-items: center;\n}\n\n.sl-ck-box svg {\n  width: 9px;\n  height: 9px;\n}\n\n.sl-ck-item[data-done=\"true\"] .sl-ck-box {\n  background: var(--dsw-alias-label-tertiary, #8a8a8a);\n  border-color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  color: var(--dsw-alias-bg-layer-1, #ffffff);\n}\n\n.sl-ck-item.is-next .sl-ck-box {\n  border: 1.5px solid var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ck-text {\n  flex: 1 1 0;\n  min-width: 0;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ck-item[data-done=\"true\"] .sl-ck-text {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ck-item.is-next .sl-ck-text {\n  font-weight: 600;\n}\n\n.sl-ck-tag {\n  flex: none;\n  font-size: 11px;\n  line-height: 16px;\n  padding: 0 5px;\n  border-radius: 4px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: nowrap;\n}\n\n.sl-ck-tag.is-solid {\n  background: var(--dsw-alias-label-primary, #1f1f1f);\n  border-color: transparent;\n  color: var(--dsw-alias-bg-layer-1, #ffffff);\n}\n\n.sl-ck-acts {\n  position: absolute;\n  right: 4px;\n  top: 50%;\n  transform: translateY(-50%);\n  display: flex;\n  gap: 4px;\n  opacity: 0;\n  pointer-events: none;\n  transition: opacity 0.12s;\n}\n\n.sl-ck-item:hover .sl-ck-acts,\n.sl-ck-item:focus-within .sl-ck-acts {\n  opacity: 1;\n  pointer-events: auto;\n}\n\n.sl-ck-go,\n.sl-ck-edit {\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 0 8px;\n  font-size: 12px;\n  line-height: 20px;\n  white-space: nowrap;\n  cursor: pointer;\n}\n\n.sl-ck-go:hover,\n.sl-ck-edit:hover {\n  background: var(--dsw-alias-bg-layer-3, #ebebeb);\n}\n\n.sl-ck-gap-li {\n  list-style: none;\n}\n\n.sl-ck-gap {\n  display: block;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 2px 6px;\n  text-align: left;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n}\n\n.sl-ck-gap:hover {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ck-dispatch {\n  list-style: none;\n  margin: 2px 0 6px 20px;\n  padding: 8px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  min-width: 0;\n}\n\n.sl-ck-dispatch-label {\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ck-dispatch-actions,\n.sl-ck-source-actions {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  align-items: center;\n}\n\n.sl-ck-source {\n  margin-top: 6px;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  min-width: 0;\n}\n\n.sl-ck-note {\n  list-style: none;\n  margin-top: 4px;\n  padding: 0 6px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n/* checklist hint: one faint line with inline text buttons (§2.12.5) */\n.sl-ck-hint-wrap {\n  margin-top: 6px;\n  min-width: 0;\n}\n\n.sl-ck-hint {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ck-hint .sl-code {\n  font-family: \"SF Mono\", ui-monospace, Menlo, monospace;\n  font-size: 11px;\n}\n\n.sl-ck-hint-btn {\n  border: 0;\n  padding: 0;\n  background: transparent;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  text-decoration: underline;\n  text-decoration-color: var(--dsw-alias-border-l3, #9a9a9a);\n  text-underline-offset: 2px;\n  cursor: pointer;\n}\n\n.sl-ck-hint-btn:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-ck-hint-btn:disabled {\n  cursor: default;\n  text-decoration: none;\n  color: var(--dsw-alias-label-dimmed, #b5b5b5);\n}\n\n.sl-ck-hint-dot {\n  margin: 0 5px;\n  color: var(--dsw-alias-label-dimmed, #b5b5b5);\n}\n\n/* project background line (Phase 2) */\n.sl-pc-bg {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  width: 100%;\n  margin-top: 8px;\n  padding: 5px 0 0;\n  border: 0;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  background: transparent;\n  font-size: 12px;\n  text-align: left;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-pc-bg-k,\n.sl-pc-bg-src {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-pc-bg-src {\n  font-size: 11px;\n}\n\n.sl-pc-bg-v {\n  flex: 1 1 0;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-pc-bg-wrap .sl-bg-body {\n  padding: 4px 0 2px;\n}\n\n/* ③ needs you: chips */\n.sl-need {\n  padding-bottom: 8px;\n}\n\n.sl-chips {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 5px;\n  padding: 0 12px;\n  min-width: 0;\n}\n\n.sl-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  max-width: 100%;\n  min-width: 0;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  padding: 1px 8px 1px 6px;\n  font-size: 12px;\n  line-height: 20px;\n  white-space: nowrap;\n  cursor: pointer;\n}\n\n.sl-chip:hover,\n.sl-chip[aria-expanded=\"true\"] {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n}\n\n.sl-chip .sl-glyph {\n  width: 12px;\n}\n\n.sl-chip-t {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.sl-chip-open {\n  margin-top: 8px;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n}\n\n.sl-chip-open .sl-row-wrap {\n  border-top: 0;\n}\n\n/* ③ inbox: in-place actions under the open \"Needs you\" row (§4.2.4, M11). Grey only. */\n.sl-inbox {\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  padding: 6px 12px 8px 30px;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-width: 0;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ib-block {\n  min-width: 0;\n}\n\n/* 0.2.1: the escalated block uses the reminder log's three layers (.sl-rl-st, .sl-rl-hint). */\n.sl-ib-block[data-inbox=\"escalated\"] {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n\n.sl-ib-l1 {\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-l1 .sl-ib-kind {\n  font-weight: 600;\n  margin-right: 6px;\n}\n\n.sl-ib-label {\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n  font-weight: 500;\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-text {\n  line-height: 18px;\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-kind {\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n  font-weight: 500;\n}\n\n.sl-ib-count {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ib-reason {\n  margin: 2px 0 0;\n  font-family: \"SF Mono\", ui-monospace, Menlo, Consolas, monospace;\n  font-size: 12px;\n  line-height: 18px;\n  max-height: 54px;\n  overflow: hidden;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-ib-reason.is-open {\n  max-height: 240px;\n  overflow: auto;\n}\n\n.sl-ib-q {\n  margin: 0 0 6px;\n  padding: 0;\n  border: 0;\n  min-width: 0;\n}\n\n.sl-ib-qt {\n  padding: 0;\n  margin-bottom: 4px;\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n  overflow-wrap: anywhere;\n}\n\n.sl-ib-qh {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-ib-opts {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n\n.sl-ib-opt {\n  font: inherit;\n  font-size: 12px;\n  line-height: 20px;\n  padding: 0 8px;\n  max-width: 100%;\n  border-radius: 6px;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-ib-opt:hover:not(:disabled) {\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n}\n\n.sl-ib-opt[aria-checked=\"true\"] {\n  border-color: var(--dsw-alias-label-primary, #1a1a1a);\n  background: var(--dsw-alias-bg-layer-2, #f4f4f4);\n  color: var(--dsw-alias-label-primary, #1a1a1a);\n}\n\n.sl-ib-check {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  max-width: 100%;\n  cursor: pointer;\n}\n\n.sl-ib-check input {\n  accent-color: var(--dsw-alias-label-primary, #1a1a1a);\n  margin: 0;\n}\n\n.sl-ib-actions {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n}\n\n.sl-ib-note {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n/* ⑤ reminder log */\n.sl-sec-right {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n\n.sl-sec-sub {\n  font-weight: 400;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n/* 0.2.1 (user 2026-12-04, third mock-up): three layers.\n   1 = kind + subject (13px; kind 600 label-primary, subject label-secondary);\n   2 = status tag + one sentence (12px; tag 500, 「要你看」 600);\n   3 = how it goes away, session · times (11px, label-tertiary).\n   Order: for you → waiting for the model → 「已处理 N」 → done (compact, grey, no opacity). */\n.sl-rl {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  min-width: 0;\n}\n\n.sl-sec-head + .sl-rl,\n.sl-rl-div + .sl-rl,\n.sl-rl-group + .sl-rl {\n  border-top: 0;\n}\n\n/* handed to you: the escalation rail of the session row ([data-attention=\"escalated\"]), inset so nothing shifts */\n.sl-rl[data-status=\"handed\"] {\n  box-shadow: inset 2px 0 0 var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-rl-main {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 10px 12px 0;\n  text-align: left;\n  color: inherit;\n  font: inherit;\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-rl-main:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-rl-l1 {\n  display: flex;\n  align-items: baseline;\n  gap: 8px;\n  min-width: 0;\n  font-size: 13px;\n  line-height: 20px;\n}\n\n.sl-rl-kind {\n  flex: none;\n  font-weight: 600;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  white-space: nowrap;\n}\n\n.sl-rl-subj {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl-st {\n  display: block;\n  font-size: 12px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl-st > .sl-tag {\n  margin-right: 6px;\n}\n\n.sl-rl-lead {\n  font-weight: 600;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 20px;\n  padding: 0 7px;\n  border: 1px solid transparent;\n  border-radius: 5px;\n  font-size: 12px;\n  font-weight: 500;\n  line-height: 18px;\n  white-space: nowrap;\n  vertical-align: top;\n}\n\n.sl-tag-ic {\n  font-size: 11px;\n  line-height: 1;\n}\n\n.sl-tag svg {\n  flex: none;\n}\n\n/* strongest: filled, the same fill / foreground as .sl-btn-sm.is-primary */\n.sl-tag[data-tone=\"handed\"] {\n  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #1f1f1f));\n  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1, #ffffff));\n  font-weight: 600;\n}\n\n/* middle: outlined */\n.sl-tag[data-tone=\"waiting\"] {\n  border-color: var(--dsw-alias-border-l3, #9a9a9a);\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n/* weakest: no box, icon + grey text */\n.sl-tag[data-tone=\"handled\"] {\n  padding: 0;\n  font-weight: 400;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-variant-numeric: tabular-nums;\n}\n\n/* commands: a monospace chip; the host's markdown code family, else a system stack.\n   Scoped: the checklist hint keeps its own plain .sl-code. */\n.sl-rl .sl-code,\n.sl-ib-block .sl-code {\n  display: inline-block;\n  max-width: 100%;\n  vertical-align: top;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, \"SF Mono\", Menlo, Consolas, monospace);\n  font-size: 11px;\n  line-height: 16px;\n  padding: 1px 5px;\n  border: 1px solid var(--dsw-alias-border-l1, #ececec);\n  border-radius: 4px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n}\n\n.sl-rl-cmd {\n  display: block;\n  min-width: 0;\n  line-height: 0;\n}\n\n/* file names: base name shown, full path in the title; the dotted underline says \"hover me\" */\n.sl-file {\n  text-decoration: underline dotted var(--dsw-alias-border-l3, #9a9a9a);\n  text-underline-offset: 3px;\n}\n\n.sl-rl-hint {\n  display: block;\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-foot {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  min-height: 24px;\n  padding: 4px 12px 10px;\n  min-width: 0;\n}\n\n.sl-rl-meta {\n  display: flex;\n  min-width: 0;\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  white-space: nowrap;\n}\n\n.sl-rl-who {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.sl-rl-times {\n  flex: none;\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-rl-acts {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n}\n\n.sl-rl-more {\n  border: 0;\n  border-radius: 4px;\n  background: transparent;\n  padding: 0 4px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  cursor: pointer;\n  white-space: nowrap;\n}\n\n.sl-rl-more:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl-err {\n  padding: 0 12px 8px;\n}\n\n/* 「已处理 N」: after every open problem; its rows compact and grey */\n.sl-rl-group {\n  position: relative;\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  padding: 10px 12px 0;\n  font-size: 11px;\n  line-height: 16px;\n  font-weight: 500;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-main {\n  padding-top: 6px;\n  gap: 0;\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-kind {\n  font-weight: 500;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-subj {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-foot {\n  padding-top: 0;\n  padding-bottom: 6px;\n}\n\n.sl-rl[data-done=\"true\"] .sl-rl-st {\n  line-height: 18px;\n}\n\n.sl-rl[data-done=\"true\"] .sl-tag {\n  height: 18px;\n}\n\n/* details: a light inset block, 12px between reminders */\n.sl-rl-each {\n  list-style: none;\n  margin: 0 12px 10px;\n  padding: 10px;\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n}\n\n.sl-rl-one {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n  font-size: 12px;\n  line-height: 18px;\n}\n\n.sl-rl-one-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-rl-one-resp {\n  flex: none;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-one-sum {\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow-wrap: anywhere;\n}\n\n.sl-rl-each .sl-code {\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  vertical-align: -3px;\n}\n\n.sl-rl-one.is-end {\n  padding-top: 10px;\n  border-top: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n}\n\n.sl-rl-off {\n  padding: 4px 12px 10px;\n  font-size: 12px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-div {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 12px 2px;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-rl-div::before,\n.sl-rl-div::after {\n  content: \"\";\n  flex: 1;\n  height: 1px;\n  background: var(--dsw-alias-border-l1, #ececec);\n}\n\n/* ⑥ recently done: one line */\n.sl-done-line {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 8px 12px;\n  text-align: left;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-done-line:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-done-n {\n  flex: none;\n  font-weight: 500;\n}\n\n.sl-done-titles {\n  flex: 1 1 0;\n  min-width: 0;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n/* ---------------------------------------------------------------- reduced motion */\n\n@media (prefers-reduced-motion: reduce) {\n  .sl-refresh-btn[aria-busy=\"true\"] svg {\n    animation: none;\n  }\n\n  .sl-more-btn,\n  .sl-ck-acts {\n    transition: none;\n  }\n}\n\n/* ---------------------------------------------------------------- 0.2.2: failing / error rows\n   (NOTES 「知道了」「在原会话修复」, user 2026-12-05). Red only on the state tag text. */\n\n.sl-fail {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n\n.sl-tag[data-tone=\"fail\"] {\n  border-color: var(--dsw-alias-border-l2, #dcdcdc);\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  color: var(--dsw-alias-state-error-primary, #d23c3c);\n  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, \"SF Mono\", Menlo, Consolas, monospace);\n  font-weight: 400;\n}\n\n.sl-rl-when {\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  font-variant-numeric: tabular-nums;\n}\n\n/* the whole command / error text, wrapped, at most 3 lines */\n.sl-ib-block .sl-code.is-wrap {\n  display: -webkit-box;\n  -webkit-box-orient: vertical;\n  -webkit-line-clamp: 3;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  text-overflow: clip;\n  font-size: 12px;\n  line-height: 18px;\n  padding: 2px 6px;\n}\n\n.sl-fix {\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n}\n\n.sl-fix-note {\n  font-size: 11px;\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-fix-more {\n  position: relative;\n  display: inline-flex;\n}\n\n.sl-fix-menu {\n  top: 26px;\n  right: auto;\n  left: 0;\n}\n\n/* hover preview of 在原会话修复 / 处理: the text that is sent, as is */\n.sl-fix-preview {\n  position: absolute;\n  top: 30px;\n  left: 0;\n  right: 0;\n  z-index: 40;\n  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1, #ffffff);\n  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);\n  padding: 8px 10px 10px;\n  font-size: 11px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-fix-preview-head b {\n  font-weight: 600;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n}\n\n.sl-fix-preview-text {\n  margin: 6px 0 0;\n  max-height: 240px;\n  overflow: auto;\n  padding: 8px;\n  border-radius: 6px;\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n  font: inherit;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-primary, #1f1f1f);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n/* the row under an open chip opens its session: 「打开 ↗」 in place of the time on hover */\n.sl-open-hint {\n  display: none;\n  flex: none;\n  font-size: 12px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  white-space: nowrap;\n}\n\n.sl-row[data-opens=\"session\"]:hover .sl-open-hint,\n.sl-row[data-opens=\"session\"]:focus-visible .sl-open-hint {\n  display: inline;\n}\n\n.sl-row[data-opens=\"session\"]:hover .sl-time,\n.sl-row[data-opens=\"session\"]:focus-visible .sl-time {\n  display: none;\n}\n\n.sl-row[data-opens=\"session\"]:hover .sl-title {\n  text-decoration: underline;\n  text-underline-offset: 3px;\n}\n\n/* 「已处理 N」: acknowledged failing / error, grey, until the session's next turn */\n.sl-acked {\n  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);\n  padding: 6px 0 4px;\n}\n\n.sl-acked .sl-rl-group {\n  padding: 0 12px 2px;\n}\n\n.sl-acked-row {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  width: 100%;\n  border: 0;\n  background: transparent;\n  padding: 4px 12px;\n  text-align: left;\n  font: inherit;\n  cursor: pointer;\n  min-width: 0;\n}\n\n.sl-acked-row:hover {\n  background: var(--dsw-alias-bg-layer-2, #f5f5f5);\n}\n\n.sl-acked[data-variant=\"row\"] .sl-acked-row {\n  min-height: 46px;\n  justify-content: center;\n}\n\n.sl-acked-l1 {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n  font-size: 13px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-acked-l1 .sl-glyph {\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n}\n\n.sl-acked-t {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-acked-tag {\n  flex: none;\n  font-size: 12px;\n  white-space: nowrap;\n  font-variant-numeric: tabular-nums;\n}\n\n.sl-acked-l2 {\n  padding-left: 20px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary, #8a8a8a);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.sl-detail-line {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary, #5c5c5c);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n";
     const ICON_DARK_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACdElEQVR4nOyYO2/TUBTHz7Fj8sAJcRQVOy1DKhClW6WiMrAwMPAYGfgIbMx8A0Y+AisjLIydQBVYYkACFSEBgobWJTiJ82pt34MtwdBHrtM8fBvk32LL95x7z98+554rSzDjSDDjJAJEkwgQTSJANIkA0aSiDL4TZam5V1F8NwMx4spK37fTW9Uq9nl2XAGmaSqpZu8O832ZQbzIvguKxlZMoueriO4gO24KVRYXjTB4EES4dsW2DZ5NZAqJxmcZnzfO/QKGptUYSg4IgiFrXSjntng2CENgWZbaYtkcxIh6Xu3oiJ0ou6EEnGaSRiaa/78TxwURSdt291Zwc4UB+y3LyrpezH6J8oss4lqrVUaP1ghkDcYAwbezUuF1sYj24bFGg7SO77xEwLV/z4hgTwJ8YJTVp/x5OdSIclh3nhGiAhMAiVz0uvd1XT+wPdbqzpPg8vAYF1c6Awt6Pm8NmpNbA9hoX51U8CHhXJQ+u3rkOdC1AS4KebAMHGKvAcbIPYk9MeSegrlfgHrO2+D1/IJJgbTzqZR/c3QhNAd4MDkN74A3JUSwTpRaarSvE+ECjAX7uqnlN24geodHthu9KvO8jSCauQMDhI8rZfURb9ZTc5QIttH0jt29GVyXwm0UFHg1XyhsRvklZyHRJAJEM1QfsJr9iz5zx9yFjkeWlB9z5zKfYUS4RWwRqW7dMRHxMkyXD0ZJXQnW2YcTwk0h127fjSH4kOWfdec2jMDM1wA3hXZ3Kb8vtT8GRvMwVeibUcpfQs4PrEFENrKgMyo1u3MvuJlKKgUBvA/y/8Uowf/1n22SRiaaRIBoEgGiSQSIZuYF/AEAAP//4OwUfAAAAAZJREFUAwC8O9jNZcxhJwAAAABJRU5ErkJggg==";
     const ICON_LIGHT_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAACaklEQVR4nOyYz28SQRTH38zuUIpKQmJN3GxBAQW5mWjqwasHfxw9+Cd48+x/4NE/watHTRqPnjSNNvFg0gBxKWwpCcZIrCXCwu5z1oMaCrNbfuyUZj4JyWbem+F9Yd68t0NhyaGw5CgBslECZKMEyEYJkI0e5GCa5iohcYOsxOIQIdh3epo23K/X6z2RX5AARtmZ+5RSDRAhUmIMPE+7zp9e8c9gkptwCxnZ7MU/wUvC/24/BpFP4BaSDXV0V2gXGVu1WgvR/QmSQHAPms3qvsiHQAjW1kpnabKfgCg5POy22+1ukFsoAScZVchkc/orcYTQTPbKXUDtmkfwO3XhbaNR2Q2aFJjEhnH1PIvjBiJNwQwQ4nVw2H9v23Zn1JZOp1NET7zh0Wz8G8W+B+TxnlV+IVxXZDQMI6HHky+5F4N5gDDodzuPRo/HdLbwnBDyZMyMQQ8GZtuyvk5aUpgDNJa8ObfgffhabDV14+gwuTVhBmMuK4GAyHPAw8mN2XhQ2AUL/wHPOfjIu9BvMC88aLca5Q9jLNvj3BHRc4jzCQSEqcS6eal4mxI0YRYI1u1adYs/DUdNmUzhMmiwxTP9wv/jvIN/ZtfKT4XLwkkhn19Je/odglD0j1EX4V1rt1IJmqZ6IdkoAbIJVQfMXC4PLpvtFJqENmg2LesLTIkwif03scQ5d5sfbwVYIPy+Y8e2KL+B2HHgmAi3UDw5fLDo4H34r1hazw3vwRSc7iT+9YNsIqDwVmAuIDT2rOomTEGYQsbWs8WH3HEhW4mv+7lRK78GOG6T93f+cqMKmWyUANkoAbJRAmSz9AJ+AwAA//9pCEz8AAAABklEQVQDAPstshb1t1YQAAAAAElFTkSuQmCC";
     const SLATE_I18N = (() => {
-      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","dock.short.unanswered":"{n} 要你看","dock.full.unanswered":"Slate · {title} 要你看","dock.state.unanswered":"要你看","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。监控本身不调用模型，不占对话 Token；只有触发提醒时才往那个会话追加一条短提醒。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.family.state.linked":"已联动","settings.family.state.installed":"已安装","settings.family.state.absent":"未安装","settings.family.strata.linked":"看板显示每个会话的上下文用量","settings.family.strata.installed":"上下文用量等 Strata 更新后自动显示","settings.family.strata.absent":"安装后显示每个会话的上下文用量","settings.family.strata.linkedV2":"看板显示每个会话的上下文用量，快到折叠线时提醒写交接","settings.family.strata.installedNew":"这版 Slate 读不了新版 Strata，更新 Slate 后自动显示","settings.family.strata.installedError":"暂时读不到 Strata，下次刷新再试","settings.family.mem0.linked":"看板显示项目背景","settings.family.mem0.installed":"项目背景等 Mem0 更新后自动显示","settings.family.mem0.absent":"安装后显示项目背景","settings.family.mem0.installedOff":"Mem0 关着或不是按项目分区的本地存储，不显示项目背景","settings.family.mem0.installedNew":"这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示","settings.family.mem0.installedError":"暂时读不到 Mem0，下次刷新再试","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…","settings.card.remind":"提醒模型","settings.remindLevel":"提醒强度","settings.level.off":"关闭","settings.level.restrained":"克制","settings.level.standard":"标准","settings.level.active":"积极","settings.level.default":"默认","settings.levelDesc.sep":"：","settings.levelDesc.off":"不提醒模型，问题只在项目板显示。","settings.levelDesc.restrained":"遇到这几种情况会提醒模型：改了代码没测；测过之后又改了；反复失败、一直重试；和别的会话改了同一个文件；原来测过的东西又失败了。模型说「完成」之前如果发现还没测，会先拦下来提醒一次。不会打扰已经停下的会话。同一件事最多提醒 2 次。","settings.levelDesc.standard":"包括克制的全部。另外，做完时会提醒把 PROGRESS.md 这类清单里的项勾掉；上下文快满时会提醒先写交接（需要装 Strata）。会话运行中发现问题，马上提醒。同一件事最多提醒 2 次。","settings.levelDesc.active":"包括标准的全部。另外，会话停下以后才发现的问题，会叫醒它来处理。反复重试 2 次就提醒。同一件事最多提醒 3 次。","settings.levelDesc.custom":"自定义","settings.levelDesc.customBase":"（基于{level}）","settings.levelDesc.customBody":"{types} · 反复重试 {n} 次 · 最多 {m} 次。","settings.levelDesc.customNone":"不提醒模型","settings.typesJoin":"、","settings.remindHint":"Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍没回应，就转给你：会话出现在项目板「需要确认」里，带 ↑。没有问题时什么都不加。","settings.wake.warn":"⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。","settings.wake.spacing":"叫醒间隔","settings.wake.first":"第一次后隔","settings.wake.then":"分钟，之后每次多隔","settings.wake.upTo":"分钟，最长","settings.wake.hours":"小时","settings.wake.max":"同一会话最多叫醒","settings.wake.maxUnit":"次，你给它发消息后重新计","settings.custom":"自定义","settings.customOffHint":"「关闭」档不提醒模型；选一个档后才能逐项调整。","settings.kind.stale":"改后没重测","settings.kind.gap":"没跑测试","settings.kind.loop":"反复重试","settings.kind.conflict":"多个会话改同一文件","settings.kind.regress":"测试又失败","settings.kind.relay":"该写交接了","settings.kind.recon":"该勾清单了","settings.kindList.stale":"改后没重测","settings.kindList.gap":"没跑测试","settings.kindList.loop":"反复重试","settings.kindList.conflict":"多个会话改同一文件","settings.kindList.regress":"测试又失败","settings.kindList.relay":"该写交接了","settings.kindList.recon":"该勾清单了","settings.kindHint.stale":"验证通过后又改了代码，还在用改动前的结果","settings.kindHint.gap":"改了代码，没跑验证就要结束","settings.kindHint.loop":"同一条验证换了参数仍失败，或连续几轮都失败","settings.kindHint.conflict":"另一个会话也在改同一个文件","settings.kindHint.regress":"别的会话里通过的验证，这里失败了","settings.kindHint.relay":"上下文快到 Strata 的折叠线时，提醒写交接","settings.kindHint.recon":"验证通过收尾时，提醒勾选清单","settings.loopThreshold":"反复重试：同一处失败几次算","settings.maxRepeats":"同一问题提醒几次后，转给你","settings.times":"{n} 次","settings.timesOne":"{n} 次","settings.backToPreset":"回到「{level}」预设","settings.otherSessionAction":"其他会话出问题时","settings.other.board":"只标在项目板","settings.other.send":"发给那个会话","settings.other.spawn":"开新会话接手","settings.defaultSuffix":"（默认）","settings.otherDesc.board":"不打扰那个会话，只在项目板和提醒记录里标出来。","settings.otherDesc.send":"排队发给出问题的会话，随它下一轮送到；只有「积极」档会唤醒空闲会话。","settings.otherDesc.spawn":"新开一个会话，带上问题和交接接手。","settings.otherScope":"三项都只对本窗口里的活跃会话生效，其他会话只标在项目板。","settings.card.board":"项目板","settings.awaySummary":"回来时显示摘要","settings.checklist":"进度清单","settings.checklistRow":"{project} · {file} › {section}","settings.checklistRowFile":"{project} · {file}","settings.checklistClear":"清除","settings.checklistHint":"进度清单只认复选框 - [ ] / - [x]，按「手动指定 → MAINTENANCE.md → PROGRESS.md → SPEC.md」查找项目根目录和 docs/。","settings.checklistRestoreHints":"恢复所有清单提示","settings.checklistHintsRestored":"已恢复清单提示","settings.checklistFailed":"没有成功，请稍后重试","sidebar.view.current":"当前项目","sidebar.view.all":"全部","sidebar.view.label":"视图","sidebar.updated":"更新于 {time}","sidebar.updatedFailed":"刷新失败","sidebar.refresh":"刷新","sidebar.time.justNow":"刚刚","sidebar.time.minutesAgo":"{n} 分钟前","sidebar.state.error":"报错","sidebar.state.approval":"待审批","sidebar.state.question":"待回答","sidebar.state.failing":"未通过","sidebar.state.interrupted":"中断","sidebar.state.running":"运行中","sidebar.state.done":"已完成","sidebar.state.idle":"空闲","sidebar.line2.approval":"待审批：{text}","sidebar.line2.question":"待回答：{text}","sidebar.line2.questionBare":"等待回答","sidebar.line2.error":"报错：{text}","sidebar.line2.interrupted":"上次运行未结束","sidebar.line2.milestone":"阶段：{text}","sidebar.section.attention":"需介入 ({n})","sidebar.section.running":"运行中 ({n})","sidebar.section.recentDone":"近期完成 ({n})","sidebar.background.source":"来自 DSH-Mem0","sidebar.empty.all":"没有进行中的会话","sidebar.empty.noProject":"当前会话还没有可显示的状态","sidebar.ratio.title":"上下文已用 {n}%（{time}读取）","sidebar.ratio.titleNoTime":"上下文已用 {n}%","sidebar.more":"更多操作","sidebar.menu.open":"打开会话","sidebar.menu.saveMemory":"存入记忆","sidebar.menu.savedMemory":"已存入","sidebar.detail.loading":"正在加载…","sidebar.detail.failed":"详情加载失败","sidebar.detail.retry":"重试","sidebar.detail.checks":"验证记录","sidebar.detail.viewOutput":"查看输出","sidebar.detail.outputLoading":"正在读取输出…","sidebar.detail.outputUnavailable":"输出已不可用","sidebar.detail.outputTruncated":"输出较长，只显示前 64 KiB","sidebar.detail.copy":"复制","sidebar.detail.copied":"已复制","sidebar.detail.collapse":"收起","sidebar.detail.changes.one":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.changes.other":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.todo":"待办","sidebar.detail.todo.completed":"已完成","sidebar.detail.todo.inProgress":"进行中","sidebar.detail.todo.pending":"未开始","sidebar.detail.folds":"阶段","sidebar.detail.empty":"暂时没有更多细节","sidebar.action.open":"打开会话","sidebar.action.fix":"新建会话修复","sidebar.action.dispatch":"派发到此会话…","sidebar.action.dispatchPlaceholder":"写一句要做的事","sidebar.action.dispatchSend":"派发","sidebar.action.dispatchCancel":"取消","sidebar.action.working":"正在发送…","sidebar.action.failed":"没有发出去：{message}","sidebar.nav.archived":"这个会话已归档，无法打开","sidebar.nav.missing":"这个会话已删除或不可用","sidebar.nav.failed":"没能打开这个会话","sidebar.project.unassigned":"未归属项目","sidebar.error.generic":"请稍后再试","session.untitled":"会话 {id}","sidebar.background.label":"背景","project.sessions.one":"{n} 个会话","project.sessions.other":"{n} 个会话","board.need":"需要确认 ({n})","board.remindLog":"Slate 提醒记录 ({n})","board.remindLog.sub":"{e} 件要你看 · {u} 件在等模型","board.remindLog.done":"已处理 {n}","board.remindLog.ack":"知道了","board.remindLog.expand":"展开","board.remindLog.collapse":"收起","board.remindLog.nth":"第 {n} 次","board.remindLog.off":"模型提醒已关闭，问题只在项目板显示（设置 › 提醒强度）。","board.remindLog.away":"你离开后（{time}）","board.remindLog.earlier":"更早","board.done":"近期完成 {n}","remind.kind.stale":"改后没重测","remind.kind.gap":"没跑测试","remind.kind.loop":"反复重试","remind.kind.conflict":"多个会话改同一文件","remind.kind.regress":"测试又失败","remind.kind.relay":"该写交接了","remind.kind.recon":"该勾清单了","remind.rowPrefix":"Slate · ","remind.escalated":"提醒没回应，转给你了","remind.off":"模型提醒已关闭","remind.takenOverBy":"已由「{title}」接手","remind.delivery.queued":"排队中","remind.delivery.delivered":"已送达","remind.delivery.board":"只标在项目板","remind.delivery.sent":"已发给「{title}」","remind.delivery.spawned":"已开新会话「{title}」","remind.delivery.expired":"已失效","remind.response.pending":"等待回应","remind.response.none":"模型未回应","remind.response.escalated":"提醒 {n} 次没回应 → 转给你了","remind.response.replied":"你已在会话里回应","remind.response.acknowledged":"你已确认","remind.tag.handed":"要你看","remind.tag.waiting":"在等模型","remind.tag.handled":"已处理","remind.tag.acked":"你已确认 · {time}","remind.tag.replied":"你已在会话里回应 · {time}","remind.lookPlease":"请你看一下","remind.otherSession":"另一个会话","remind.wait.stale":"已提醒模型，等它重跑","remind.wait.staleBare":"已提醒模型，等它重跑测试","remind.wait.gap":"已提醒模型，等它补跑测试或构建","remind.wait.loop":"已提醒模型，等它停下来换个做法","remind.wait.conflict":"已提醒模型，等它先看「{other}」的改动","remind.wait.regress":"已提醒模型，等它查 {runner} 为什么失败","remind.wait.relay":"已提醒模型，等它写交接","remind.wait.recon":"已提醒模型，等它勾 {file} 里做完的项","remind.lead.stale":"提醒 {n} 次模型没重跑 →","remind.lead.gap":"提醒 {n} 次模型没补跑 →","remind.lead.loop":"提醒 {n} 次模型还在重试 {runner} →","remind.lead.conflict":"提醒 {n} 次模型还在改 {file} →","remind.lead.regress":"提醒 {n} 次模型没查 →","remind.lead.relay":"提醒 {n} 次模型没写交接 →","remind.lead.recon":"提醒 {n} 次模型没勾 →","remind.ask.stale":"让它重跑 {cmd}","remind.ask.staleBare":"让它重跑测试","remind.ask.gap":"让它补跑测试或构建","remind.ask.loop":"让它停下来换个思路","remind.ask.conflict":"让它先看「{other}」的改动","remind.ask.regress":"让它确认是不是本会话改坏的","remind.ask.relay":"让它写一段交接","remind.ask.recon":"让它勾掉做完的项","remind.when.stale":"模型重跑这条命令","remind.when.staleBare":"模型重跑测试","remind.when.gap":"模型补跑测试或构建","remind.when.loop":"模型停止重试，或 {runner} 通过","remind.when.conflict":"模型不再改 {file}，或对方停手 30 分钟","remind.when.regress":"{runner} 在这里重新通过","remind.when.relay":"模型写了交接，或上下文已经折叠","remind.when.recon":"模型改了 {file}","remind.hint.waiting":"{when}后自动消失；你在那个会话里回复，或点「知道了」，也会消掉","remind.hint.handed":"{when}，或你在那个会话里回复，都会自动消失","remind.hint.inbox":"{when}，或你在会话里回复，都会自动消失","remind.response.rerun-pass":"已重跑，通过 ✓","remind.response.rerun-fail":"已重跑，未通过","remind.response.check-pass":"已补跑，通过 ✓","remind.response.check-fail":"已补跑，未通过","remind.response.fixed":"已修复，通过 ✓","remind.response.stopped":"已停手","remind.response.handoff":"已写交接 ✓","remind.response.ticked":"已勾选 ✓","remind.response.lapsed":"已失效","remind.envOverride":"已被环境变量 DSH_SLATE_REMINDERS 覆盖","remind.kind.other":"提醒","remind.delivery.sentBare":"已发给那个会话","remind.delivery.spawnedBare":"已开新会话","checklist.barLabel":"清单已完成 {a} / {b}","checklist.expandAll":"展开全部","checklist.collapse":"收起","checklist.truncated":"只显示前 2000 项","checklist.loadFailed":"清单加载失败","checklist.next":"下一项","checklist.dispatched":"已派发","checklist.item.done":"已完成","checklist.item.open":"未完成","checklist.gap.allDone":"全部 {n} 项已完成","checklist.gap.beforeDone":"前 {n} 项已完成","checklist.gap.before":"前面还有 {n} 项","checklist.gap.after":"后面还有 {n} 项","checklist.gap.afterOpen":"还有 {n} 项未完成","checklist.editHere":"在此会话中修改","checklist.editHere.text":"关于 {file} 里这一项：「{text}」——","checklist.editHere.busy":"输入框正在提交或刚被改动，稍后再试","checklist.dispatch.open":"派发新会话","checklist.dispatch.label":"新会话的第一句（可改）","checklist.dispatch.brief":"完成 {file} 第 {n} 项「{text}」。做完跑相关验证，再勾选这一项。","checklist.dispatch.send":"派发","checklist.dispatch.cancel":"取消","checklist.hint.nofile":"没有找到进度清单（找过项目根目录和 docs/ 下的 MAINTENANCE.md、PROGRESS.md、SPEC.md）","checklist.hint.nobox":"{file} 里没有复选框（只认 `- [ ]` / `- [x]`）","checklist.hint.nosection":"{file} › 「{section}」里没有复选框","checklist.hint.create":"让模型新建 PROGRESS.md","checklist.hint.organize":"让模型整理成清单","checklist.hint.specify":"指定文件","checklist.hint.respecify":"重新指定","checklist.hint.off":"不再提示","checklist.ask.prompted":"已发给当前会话","checklist.ask.queued":"当前会话在忙，已排队，等它停下后送到","checklist.ask.board":"当前会话在忙，等它停下再点","checklist.ask.spawned":"已开一个新会话来做","checklist.source.file":"文件（项目相对路径）","checklist.source.section":"小节标题（可选）","checklist.source.save":"保存","checklist.source.cancel":"取消","checklist.source.clear":"恢复默认查找","checklist.error.conflict":"已被其他窗口修改，请刷新后再试","checklist.error.invalidFile":"只接受项目根目录或 docs/ 下已存在的 .md 文件","checklist.error.changed":"清单已经变了，请刷新后再试","away.title":"你离开了 {time}","away.done":"完成 {n}","away.verified":"（{k} 个已验证）","away.failing":"✕ {n} 未通过","away.errors":"! {n} 报错","away.waiting":"{n} 等你处理","away.checklist":"清单","away.reminders":"提醒 {n} 条","away.unanswered":"（{u} 模型未回应）","away.close":"知道了","sidebar.empty.current":"这个项目暂时没有进行中的会话","settings.remindNotLoaded":"提醒功能未加载，修改会在重启 DSH 后生效","inbox.approval":"待审批：{tool}","inbox.allowOnce":"允许一次","inbox.reject":"拒绝","inbox.submit":"提交","inbox.skip":"跳过","inbox.openToAnswer":"打开会话回答","inbox.working":"处理中…","inbox.noEffect":"没有生效，请打开会话处理","inbox.more":"展开","inbox.resume":"续跑","inbox.resumed":"已让这个会话接着做","inbox.resumeElsewhere":"这个会话在另一个 DSH 窗口里运行","inbox.takeover":"开新会话接手","inbox.reminded.one":"提醒 {n} 次","inbox.reminded.other":"提醒 {n} 次","away.minutes.one":"{n} 分钟","away.minutes.other":"{n} 分钟","away.hours.one":"{n} 小时","away.hours.other":"{n} 小时","away.days.one":"{n} 天","away.days.other":"{n} 天"};
-      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","dock.short.unanswered":"{n} for you","dock.full.unanswered":"Slate · {title} needs a look from you","dock.state.unanswered":"For you","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project, and reminds the working model when something is off.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. Watching makes no model calls and uses no conversation tokens; only a reminder adds one short note to that session.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.family.state.linked":"Linked","settings.family.state.installed":"Installed","settings.family.state.absent":"Not installed","settings.family.strata.linked":"the board shows each session's context usage","settings.family.strata.installed":"context usage appears once Strata is updated","settings.family.strata.absent":"install it to show each session's context usage","settings.family.mem0.linked":"the board shows the project background","settings.family.mem0.installed":"the project background appears once Mem0 is updated","settings.family.mem0.absent":"install it to show the project background","settings.family.strata.linkedV2":"the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold","settings.family.strata.installedNew":"this Slate can't read the newer Strata; update Slate to show context usage","settings.family.strata.installedError":"Strata could not be read; it is checked again on the next refresh","settings.family.mem0.installedOff":"Mem0 is off or not on per-project local storage, so no project background","settings.family.mem0.installedNew":"this Slate can't read the newer Mem0; update Slate to show the project background","settings.family.mem0.installedError":"Mem0 could not be read; it is checked again on the next refresh","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…","settings.card.remind":"Remind the model","settings.remindLevel":"Reminder level","settings.level.off":"Off","settings.level.restrained":"Light","settings.level.standard":"Standard","settings.level.active":"Active","settings.level.default":"Default","settings.levelDesc.sep":": ","settings.levelDesc.off":"no reminders; problems only show on the board.","settings.levelDesc.restrained":"Reminds the model in these cases: code changed but not tested; changed again after testing; failing again and again, retrying over and over; the same file changed by another session; something that passed before fails again. If the model is about to say it's done without testing, it is stopped and reminded once first. Sessions that have already stopped are left alone. At most 2 reminders per problem.","settings.levelDesc.standard":"Everything in Light. Also, when the work is done, it reminds the model to tick finished items in a checklist such as PROGRESS.md; when the context is nearly full, it reminds it to write a hand-off first (needs Strata). Problems found while a session is running are reminded right away. At most 2 reminders per problem.","settings.levelDesc.active":"Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Retrying over and over is flagged after 2 failures. At most 3 reminders per problem.","settings.levelDesc.custom":"Custom","settings.levelDesc.customBase":" (from {level})","settings.levelDesc.customBody":"{types} · retries after {n} · at most {m}.","settings.levelDesc.customNone":"no reminders","settings.typesJoin":"; ","settings.remindHint":"When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem still has no response after the limit, it is handed to you: the session shows under \"Needs you\" on the board, marked ↑. Nothing is added when there is no problem.","settings.wake.warn":"⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.","settings.wake.spacing":"Time between wakes","settings.wake.first":"After the first, wait","settings.wake.then":"minutes, then","settings.wake.upTo":"more minutes each time, up to","settings.wake.hours":"hours","settings.wake.max":"Wake the same session at most","settings.wake.maxUnit":"times; resets when you message it","settings.custom":"Custom","settings.customOffHint":"Off sends no reminders; pick a level to adjust each kind.","settings.kind.stale":"Not retested after changes","settings.kind.gap":"No tests run","settings.kind.loop":"Retrying over and over","settings.kind.conflict":"Same file, several sessions","settings.kind.regress":"Tests failing again","settings.kind.relay":"Time to write a hand-off","settings.kind.recon":"Time to tick the checklist","settings.kindList.stale":"not retested after changes","settings.kindList.gap":"no tests run","settings.kindList.loop":"retrying over and over","settings.kindList.conflict":"same file, several sessions","settings.kindList.regress":"tests failing again","settings.kindList.relay":"time to write a hand-off","settings.kindList.recon":"time to tick the checklist","settings.kindHint.stale":"Code changed after a check passed, and the old result is still being relied on","settings.kindHint.gap":"Code changed and the turn is ending without a check","settings.kindHint.loop":"The same check keeps failing with new arguments, or across turns","settings.kindHint.conflict":"Another session is editing the same file","settings.kindHint.regress":"A check that passed in another session fails here","settings.kindHint.relay":"Context is near Strata's fold line; ask for a hand-off","settings.kindHint.recon":"Checks passed at the end of a turn; ask to tick the checklist","settings.loopThreshold":"Retrying over and over: failures before it counts","settings.maxRepeats":"Hand a problem to you after reminding it","settings.times":"{n} times","settings.timesOne":"{n} time","settings.backToPreset":"Back to the \"{level}\" preset","settings.otherSessionAction":"When another session has a problem","settings.other.board":"Board only","settings.other.send":"Send to that session","settings.other.spawn":"Start a new session","settings.defaultSuffix":" (default)","settings.otherDesc.board":"Leaves that session alone; it is only marked on the board and in the reminder log.","settings.otherDesc.send":"Queued for that session and delivered with its next turn; only Active wakes an idle session.","settings.otherDesc.spawn":"Opens a new session that takes over with the problem and a hand-off.","settings.otherScope":"All three apply only to active sessions in this window; other sessions are only marked on the board.","settings.card.board":"Board","settings.awaySummary":"Show a summary when you come back","settings.checklist":"Checklist","settings.checklistRow":"{project} · {file} › {section}","settings.checklistRowFile":"{project} · {file}","settings.checklistClear":"Clear","settings.checklistHint":"Checklists only count checkboxes (- [ ] / - [x]) and are looked up in the project root and docs/ in this order: your choice → MAINTENANCE.md → PROGRESS.md → SPEC.md.","settings.checklistRestoreHints":"Restore all checklist hints","settings.checklistHintsRestored":"Checklist hints restored","settings.checklistFailed":"That did not work; try again later","sidebar.view.current":"This project","sidebar.view.all":"All","sidebar.view.label":"View","sidebar.updated":"Updated {time}","sidebar.updatedFailed":"Refresh failed","sidebar.refresh":"Refresh","sidebar.time.justNow":"just now","sidebar.time.minutesAgo":"{n} min ago","sidebar.state.error":"Error","sidebar.state.approval":"Needs approval","sidebar.state.question":"Needs answer","sidebar.state.failing":"Failing","sidebar.state.interrupted":"Stopped","sidebar.state.running":"Running","sidebar.state.done":"Done","sidebar.state.idle":"Idle","sidebar.line2.approval":"Needs approval: {text}","sidebar.line2.question":"Needs answer: {text}","sidebar.line2.questionBare":"Waiting for an answer","sidebar.line2.error":"Error: {text}","sidebar.line2.interrupted":"Last run did not finish","sidebar.line2.milestone":"Phase: {text}","sidebar.section.attention":"Needs attention ({n})","sidebar.section.running":"Running ({n})","sidebar.section.recentDone":"Recently done ({n})","sidebar.background.source":"From DSH-Mem0","sidebar.empty.all":"Nothing running","sidebar.empty.noProject":"Nothing to show for this session yet","sidebar.ratio.title":"Context {n}% (read {time})","sidebar.ratio.titleNoTime":"Context {n}%","sidebar.more":"More actions","sidebar.menu.open":"Open session","sidebar.menu.saveMemory":"Save to memory","sidebar.menu.savedMemory":"Saved","sidebar.detail.loading":"Loading…","sidebar.detail.failed":"Could not load details","sidebar.detail.retry":"Retry","sidebar.detail.checks":"Checks","sidebar.detail.viewOutput":"View output","sidebar.detail.outputLoading":"Reading output…","sidebar.detail.outputUnavailable":"Output is no longer available","sidebar.detail.outputTruncated":"Long output, showing the first 64 KiB","sidebar.detail.copy":"Copy","sidebar.detail.copied":"Copied","sidebar.detail.collapse":"Hide","sidebar.detail.changes.one":"{n} file changed +{added} −{removed}","sidebar.detail.changes.other":"{n} files changed +{added} −{removed}","sidebar.detail.todo":"To-dos","sidebar.detail.todo.completed":"Done","sidebar.detail.todo.inProgress":"In progress","sidebar.detail.todo.pending":"Not started","sidebar.detail.folds":"Phases","sidebar.detail.empty":"No more details yet","sidebar.action.open":"Open session","sidebar.action.fix":"Fix in new session","sidebar.action.dispatch":"Send to this session…","sidebar.action.dispatchPlaceholder":"Describe the task in one line","sidebar.action.dispatchSend":"Send","sidebar.action.dispatchCancel":"Cancel","sidebar.action.working":"Sending…","sidebar.action.failed":"Not sent: {message}","sidebar.nav.archived":"This session is archived and cannot be opened","sidebar.nav.missing":"This session was deleted or is unavailable","sidebar.nav.failed":"Could not open this session","sidebar.project.unassigned":"No project","sidebar.error.generic":"Try again later","session.untitled":"Session {id}","sidebar.background.label":"Background","project.sessions.one":"{n} session","project.sessions.other":"{n} sessions","board.need":"Needs you ({n})","board.remindLog":"Slate reminders ({n})","board.remindLog.sub":"{e} for you · {u} waiting on the model","board.remindLog.done":"Handled {n}","board.remindLog.ack":"Got it","board.remindLog.expand":"Details","board.remindLog.collapse":"Hide","board.remindLog.nth":"Reminder {n}","board.remindLog.off":"Model reminders are off; problems show only on the board (Settings › Reminder level).","board.remindLog.away":"Since you left ({time})","board.remindLog.earlier":"Earlier","board.done":"Recently done {n}","remind.kind.stale":"Not retested after changes","remind.kind.gap":"No tests run","remind.kind.loop":"Retrying over and over","remind.kind.conflict":"Same file, several sessions","remind.kind.regress":"Tests failing again","remind.kind.relay":"Time to write a hand-off","remind.kind.recon":"Time to tick the checklist","remind.rowPrefix":"Slate · ","remind.escalated":"No response, handed to you","remind.off":"Reminders are off","remind.takenOverBy":"Taken over by \"{title}\"","remind.delivery.queued":"Queued","remind.delivery.delivered":"Delivered","remind.delivery.board":"Board only","remind.delivery.sent":"Sent to \"{title}\"","remind.delivery.spawned":"New session \"{title}\"","remind.delivery.expired":"No longer applies","remind.response.pending":"Waiting","remind.response.none":"Model didn't respond","remind.response.escalated":"Reminded {n}×, no response → handed to you","remind.response.replied":"You replied in the session","remind.response.acknowledged":"Marked as seen","remind.tag.handed":"For you","remind.tag.waiting":"Waiting on model","remind.tag.handled":"Handled","remind.tag.acked":"Marked as seen · {time}","remind.tag.replied":"You replied in the session · {time}","remind.lookPlease":"take a look","remind.otherSession":"another session","remind.wait.stale":"Model reminded, waiting for it to rerun","remind.wait.staleBare":"Model reminded, waiting for it to rerun the tests","remind.wait.gap":"Model reminded, waiting for it to run a test or build","remind.wait.loop":"Model reminded, waiting for it to stop and try another way","remind.wait.conflict":"Model reminded, waiting for it to check the changes in \"{other}\"","remind.wait.regress":"Model reminded, waiting for it to find out why {runner} fails","remind.wait.relay":"Model reminded, waiting for it to write a hand-off","remind.wait.recon":"Model reminded, waiting for it to tick finished items in {file}","remind.lead.stale":"Reminded {n}×, model didn't rerun →","remind.lead.gap":"Reminded {n}×, model didn't run a check →","remind.lead.loop":"Reminded {n}×, model still retrying {runner} →","remind.lead.conflict":"Reminded {n}×, model still editing {file} →","remind.lead.regress":"Reminded {n}×, model didn't look into it →","remind.lead.relay":"Reminded {n}×, no hand-off yet →","remind.lead.recon":"Reminded {n}×, nothing ticked →","remind.ask.stale":"ask it to rerun {cmd}","remind.ask.staleBare":"ask it to rerun the tests","remind.ask.gap":"ask it to run a test or build","remind.ask.loop":"ask it to stop and rethink","remind.ask.conflict":"ask it to check the changes in \"{other}\" first","remind.ask.regress":"ask it whether this session broke it","remind.ask.relay":"ask it to write a hand-off","remind.ask.recon":"ask it to tick finished items","remind.when.stale":"the model reruns this command","remind.when.staleBare":"the model reruns the tests","remind.when.gap":"the model runs a test or build","remind.when.loop":"the model stops retrying or {runner} passes","remind.when.conflict":"the model stops editing {file} or the other session leaves it for 30 min","remind.when.regress":"{runner} passes here again","remind.when.relay":"the model writes a hand-off or the context folds","remind.when.recon":"the model edits {file}","remind.hint.waiting":"Clears once {when}; a reply from you in that session, or Got it, also clears it","remind.hint.handed":"Clears once {when}, or when you reply in that session","remind.hint.inbox":"Clears once {when}, or when you reply in the session","remind.response.rerun-pass":"Rerun, passed ✓","remind.response.rerun-fail":"Rerun, failed","remind.response.check-pass":"Checked, passed ✓","remind.response.check-fail":"Checked, failed","remind.response.fixed":"Fixed, passed ✓","remind.response.stopped":"Stopped","remind.response.handoff":"Hand-off written ✓","remind.response.ticked":"Ticked ✓","remind.response.lapsed":"No longer applies","remind.envOverride":"Overridden by the DSH_SLATE_REMINDERS environment variable","remind.kind.other":"Reminder","remind.delivery.sentBare":"Sent to that session","remind.delivery.spawnedBare":"New session started","checklist.barLabel":"Checklist {a} / {b} done","checklist.expandAll":"Show all","checklist.collapse":"Collapse","checklist.truncated":"Showing the first 2000 items","checklist.loadFailed":"Couldn't load the checklist","checklist.next":"Next","checklist.dispatched":"Dispatched","checklist.item.done":"done","checklist.item.open":"open","checklist.gap.allDone":"All {n} items done","checklist.gap.beforeDone":"First {n} items done","checklist.gap.before":"{n} more above","checklist.gap.after":"{n} more below","checklist.gap.afterOpen":"{n} more to do","checklist.editHere":"Edit in this session","checklist.editHere.text":"About this item in {file}: \"{text}\" — ","checklist.editHere.busy":"The message box is busy; try again in a moment.","checklist.dispatch.open":"New session","checklist.dispatch.label":"First message of the new session (editable)","checklist.dispatch.brief":"Finish item {n} in {file}: \"{text}\". Run the relevant checks when done, then check this item.","checklist.dispatch.send":"Dispatch","checklist.dispatch.cancel":"Cancel","checklist.hint.nofile":"No checklist found (looked for MAINTENANCE.md, PROGRESS.md and SPEC.md in the project root and docs/)","checklist.hint.nobox":"{file} has no checkboxes (only `- [ ]` / `- [x]` count)","checklist.hint.nosection":"{file} › \"{section}\" has no checkboxes","checklist.hint.create":"Ask the model to create PROGRESS.md","checklist.hint.organize":"Ask the model to make a checklist","checklist.hint.specify":"Choose file","checklist.hint.respecify":"Choose again","checklist.hint.off":"Don't show again","checklist.ask.prompted":"Sent to this session","checklist.ask.queued":"This session is busy; queued for when it stops","checklist.ask.board":"This session is busy. Try again when it stops","checklist.ask.spawned":"Started a new session for it","checklist.source.file":"File (path in the project)","checklist.source.section":"Section heading (optional)","checklist.source.save":"Save","checklist.source.cancel":"Cancel","checklist.source.clear":"Use the default lookup","checklist.error.conflict":"Changed in another window. Refresh and try again","checklist.error.invalidFile":"Only an existing .md file in the project root or docs/ works","checklist.error.changed":"The checklist changed. Refresh and try again","away.title":"You were away {time}","away.done":"{n} done","away.verified":" ({k} verified)","away.failing":"✕ {n} failing","away.errors":"! {n} errors","away.waiting":"{n} waiting for you","away.checklist":"Checklist","away.reminders":"{n} reminders","away.unanswered":" ({u} model didn't respond)","away.close":"Got it","sidebar.empty.current":"Nothing running in this project","settings.remindNotLoaded":"Reminders are not loaded; changes take effect after DSH restarts.","inbox.approval":"Waiting for approval: {tool}","inbox.allowOnce":"Allow once","inbox.reject":"Reject","inbox.submit":"Submit","inbox.skip":"Skip","inbox.openToAnswer":"Open session to answer","inbox.working":"Working…","inbox.noEffect":"That did not take effect. Open the session to handle it.","inbox.more":"Show more","inbox.resume":"Resume","inbox.resumed":"Sent. The session will pick up where it stopped.","inbox.resumeElsewhere":"This session is running in another DSH window","inbox.takeover":"Start a new session to take over","inbox.reminded.one":"reminded {n} time","inbox.reminded.other":"reminded {n} times","away.minutes.one":"{n} minute","away.minutes.other":"{n} minutes","away.hours.one":"{n} hour","away.hours.other":"{n} hours","away.days.one":"{n} day","away.days.other":"{n} days"};
+      const zh = {"app.title":"项目","app.description":"本机各工作区的会话状态，按项目归并","shell.loading":"正在加载…","shell.empty":"暂时没有会话","shell.unavailable":"状态不可用","error.requestFailedHttp":"请求失败 ({endpoint}): HTTP {status}","error.requestFailed":"请求失败 ({endpoint})","dock.short.error.one":"{n} 报错","dock.short.error.other":"{n} 报错","dock.short.approval":"{n} 待审批","dock.short.question":"{n} 待回答","dock.short.failing":"{n} 未通过","dock.short.interrupted":"{n} 中断","dock.short.running":"{n} 运行","dock.short.ready":"待命","dock.short.unavailable":"状态不可用","dock.full.error":"Slate · {title} 报错了","dock.full.approval":"Slate · {title} 等你审批","dock.full.question":"Slate · {title} 等你回答","dock.full.failing":"Slate · {title} 测试未通过","dock.full.interrupted":"Slate · {title} 中断了","dock.full.done":"Slate · {title} 已完成","dock.full.multi":"Slate · {n} 个会话需要你","dock.full.running.one":"Slate · {n} 个会话运行中","dock.full.running.other":"Slate · {n} 个会话运行中","dock.full.ready":"Slate · 没有需要你处理的会话","dock.full.unavailable":"Slate · 状态不可用","dock.unavailableHint":"暂时读不到会话状态，稍后会自动重试。","dock.state.error":"报错","dock.state.approval":"待审批","dock.state.question":"待回答","dock.state.failing":"未通过","dock.state.interrupted":"中断","dock.card.title":"Slate · 会话","dock.card.summary":"运行中 {running} · 近期完成 {done}","dock.card.openPanel":"打开面板","dock.card.settings":"设置","dock.short.unanswered":"{n} 要你看","dock.full.unanswered":"Slate · {title} 要你看","dock.state.unanswered":"要你看","settings.title":"Slate","settings.subtitle":"监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。","settings.card.refresh":"刷新","settings.refreshSeconds":"刷新频率","settings.refresh.10":"10 秒","settings.refresh.30":"30 秒","settings.refresh.60":"60 秒","settings.refresh.300":"5 分钟","settings.refresh.0":"手动","settings.refreshHint":"审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。监控本身不调用模型，不占对话 Token；只有触发提醒时才往那个会话追加一条短提醒。","settings.recentDoneHours":"近期完成保留","settings.recent.2":"2 小时","settings.recent.24":"24 小时","settings.recent.72":"3 天","settings.card.dock":"底部栏","settings.dockEnabled":"在底部栏显示","settings.dockDetails":"底部栏显示详情","settings.dockDetailsHint":"打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。","settings.card.interop":"联动","settings.family.state.linked":"已联动","settings.family.state.installed":"已安装","settings.family.state.absent":"未安装","settings.family.strata.linked":"看板显示每个会话的上下文用量","settings.family.strata.installed":"上下文用量等 Strata 更新后自动显示","settings.family.strata.absent":"安装后显示每个会话的上下文用量","settings.family.strata.linkedV2":"看板显示每个会话的上下文用量，快到折叠线时提醒写交接","settings.family.strata.installedNew":"这版 Slate 读不了新版 Strata，更新 Slate 后自动显示","settings.family.strata.installedError":"暂时读不到 Strata，下次刷新再试","settings.family.mem0.linked":"看板显示项目背景","settings.family.mem0.installed":"项目背景等 Mem0 更新后自动显示","settings.family.mem0.absent":"安装后显示项目背景","settings.family.mem0.installedOff":"Mem0 关着或不是按项目分区的本地存储，不显示项目背景","settings.family.mem0.installedNew":"这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示","settings.family.mem0.installedError":"暂时读不到 Mem0，下次刷新再试","settings.save":"保存","settings.saving":"保存中…","settings.saved":"已保存","settings.reset":"恢复默认","settings.resetConfirm":"确定恢复全部默认设置？","settings.resetDone":"已恢复默认","settings.saveFailed":"保存失败，请刷新页面后重试","settings.restartHint":"重启 DSH 后生效","settings.readOnly":"这个配置在这里是只读的。","settings.loading":"正在加载…","settings.card.remind":"提醒模型","settings.remindLevel":"提醒强度","settings.level.off":"关闭","settings.level.restrained":"克制","settings.level.standard":"标准","settings.level.active":"积极","settings.level.default":"默认","settings.levelDesc.sep":"：","settings.levelDesc.off":"不提醒模型，问题只在项目板显示。","settings.levelDesc.restrained":"遇到这几种情况会提醒模型：改了代码没测；测了没通过；测过之后又改了；反复失败、一直重试；和别的会话改了同一个文件；原来测过的东西又失败了。模型说「完成」之前如果发现还没测，会先拦下来提醒一次。不会打扰已经停下的会话。同一件事最多提醒 2 次。","settings.levelDesc.standard":"包括克制的全部。另外，做完时会提醒把 PROGRESS.md 这类清单里的项勾掉；上下文快满时会提醒先写交接（需要装 Strata）。会话运行中发现问题，马上提醒。同一件事最多提醒 2 次。","settings.levelDesc.active":"包括标准的全部。另外，会话停下以后才发现的问题，会叫醒它来处理。反复重试 2 次就提醒。同一件事最多提醒 3 次。","settings.levelDesc.custom":"自定义","settings.levelDesc.customBase":"（基于{level}）","settings.levelDesc.customBody":"{types} · 反复重试 {n} 次 · 最多 {m} 次。","settings.levelDesc.customNone":"不提醒模型","settings.typesJoin":"、","settings.remindHint":"Slate 发现问题时，往出问题的会话末尾追加一条短提醒，并写明不是你发的。同一问题提醒到上限仍没回应，就转给你：会话出现在项目板「需要确认」里，带 ↑。没有问题时什么都不加。","settings.wake.warn":"⚠ 积极档会在你不在时叫醒会话处理问题。会话会多跑很多轮，消耗明显更多的 token。","settings.wake.spacing":"叫醒间隔","settings.wake.first":"第一次后隔","settings.wake.then":"分钟，之后每次多隔","settings.wake.upTo":"分钟，最长","settings.wake.hours":"小时","settings.wake.max":"同一会话最多叫醒","settings.wake.maxUnit":"次，你给它发消息后重新计","settings.custom":"自定义","settings.customOffHint":"「关闭」档不提醒模型；选一个档后才能逐项调整。","settings.kind.failing":"测试未通过","settings.kind.stale":"改后没重测","settings.kind.gap":"没跑测试","settings.kind.loop":"反复重试","settings.kind.conflict":"多个会话改同一文件","settings.kind.regress":"测试又失败","settings.kind.relay":"该写交接了","settings.kind.recon":"该勾清单了","settings.kindList.failing":"测试未通过","settings.kindList.stale":"改后没重测","settings.kindList.gap":"没跑测试","settings.kindList.loop":"反复重试","settings.kindList.conflict":"多个会话改同一文件","settings.kindList.regress":"测试又失败","settings.kindList.relay":"该写交接了","settings.kindList.recon":"该勾清单了","settings.kindHint.failing":"验证失败了还没再通过，就要结束","settings.kindHint.stale":"验证通过后又改了代码，还在用改动前的结果","settings.kindHint.gap":"改了代码，没跑验证就要结束","settings.kindHint.loop":"同一条验证换了参数仍失败，或连续几轮都失败；同一处一直失败着收尾的情况由「测试未通过」处理","settings.kindHint.conflict":"另一个会话也在改同一个文件","settings.kindHint.regress":"别的会话里通过的验证，这里失败了","settings.kindHint.relay":"上下文快到 Strata 的折叠线时，提醒写交接","settings.kindHint.recon":"验证通过收尾时，提醒勾选清单","settings.loopThreshold":"反复重试：同一处失败几次算","settings.maxRepeats":"同一问题提醒几次后，转给你","settings.times":"{n} 次","settings.timesOne":"{n} 次","settings.backToPreset":"回到「{level}」预设","settings.otherSessionAction":"其他会话出问题时","settings.other.board":"只标在项目板","settings.other.send":"发给那个会话","settings.other.spawn":"开新会话接手","settings.defaultSuffix":"（默认）","settings.otherDesc.board":"不打扰那个会话，只在项目板和提醒记录里标出来。","settings.otherDesc.send":"排队发给出问题的会话，随它下一轮送到；只有「积极」档会唤醒空闲会话。","settings.otherDesc.spawn":"新开一个会话，带上问题和交接接手。","settings.otherScope":"三项都只对本窗口里的活跃会话生效，其他会话只标在项目板。","settings.card.board":"项目板","settings.awaySummary":"回来时显示摘要","settings.checklist":"进度清单","settings.checklistRow":"{project} · {file} › {section}","settings.checklistRowFile":"{project} · {file}","settings.checklistClear":"清除","settings.checklistHint":"进度清单只认复选框 - [ ] / - [x]，按「手动指定 → MAINTENANCE.md → PROGRESS.md → SPEC.md」查找项目根目录和 docs/。","settings.checklistRestoreHints":"恢复所有清单提示","settings.checklistHintsRestored":"已恢复清单提示","settings.checklistFailed":"没有成功，请稍后重试","sidebar.view.current":"当前项目","sidebar.view.all":"全部","sidebar.view.label":"视图","sidebar.updated":"更新于 {time}","sidebar.updatedFailed":"刷新失败","sidebar.refresh":"刷新","sidebar.time.justNow":"刚刚","sidebar.time.minutesAgo":"{n} 分钟前","sidebar.state.error":"报错","sidebar.state.approval":"待审批","sidebar.state.question":"待回答","sidebar.state.failing":"未通过","sidebar.state.interrupted":"中断","sidebar.state.running":"运行中","sidebar.state.done":"已完成","sidebar.state.idle":"空闲","sidebar.line2.approval":"待审批：{text}","sidebar.line2.question":"待回答：{text}","sidebar.line2.questionBare":"等待回答","sidebar.line2.error":"报错：{text}","sidebar.line2.interrupted":"上次运行未结束","sidebar.line2.milestone":"阶段：{text}","sidebar.section.attention":"需介入 ({n})","sidebar.section.running":"运行中 ({n})","sidebar.section.recentDone":"近期完成 ({n})","sidebar.background.source":"来自 DSH-Mem0","sidebar.empty.all":"没有进行中的会话","sidebar.empty.noProject":"当前会话还没有可显示的状态","sidebar.ratio.title":"上下文已用 {n}%（{time}读取）","sidebar.ratio.titleNoTime":"上下文已用 {n}%","sidebar.more":"更多操作","sidebar.menu.open":"打开会话","sidebar.menu.saveMemory":"存入记忆","sidebar.menu.savedMemory":"已存入","sidebar.detail.loading":"正在加载…","sidebar.detail.failed":"详情加载失败","sidebar.detail.retry":"重试","sidebar.detail.checks":"验证记录","sidebar.detail.viewOutput":"查看输出","sidebar.detail.outputLoading":"正在读取输出…","sidebar.detail.outputUnavailable":"输出已不可用","sidebar.detail.outputTruncated":"输出较长，只显示前 64 KiB","sidebar.detail.copy":"复制","sidebar.detail.copied":"已复制","sidebar.detail.collapse":"收起","sidebar.detail.changes.one":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.changes.other":"改动 {n} 个文件 +{added} −{removed}","sidebar.detail.todo":"待办","sidebar.detail.todo.completed":"已完成","sidebar.detail.todo.inProgress":"进行中","sidebar.detail.todo.pending":"未开始","sidebar.detail.folds":"阶段","sidebar.detail.empty":"暂时没有更多细节","sidebar.action.open":"打开会话","sidebar.action.fix":"新建会话修复","sidebar.action.dispatch":"派发到此会话…","sidebar.action.dispatchPlaceholder":"写一句要做的事","sidebar.action.dispatchSend":"派发","sidebar.action.dispatchCancel":"取消","sidebar.action.working":"正在发送…","sidebar.action.failed":"没有发出去：{message}","sidebar.nav.archived":"这个会话已归档，无法打开","sidebar.nav.missing":"这个会话已删除或不可用","sidebar.nav.failed":"没能打开这个会话","sidebar.project.unassigned":"未归属项目","sidebar.error.generic":"请稍后再试","session.untitled":"会话 {id}","sidebar.background.label":"背景","project.sessions.one":"{n} 个会话","project.sessions.other":"{n} 个会话","board.need":"需要确认 ({n})","board.remindLog":"Slate 提醒记录 ({n})","board.remindLog.sub":"{e} 件要你看 · {u} 件在等模型","board.remindLog.done":"已处理 {n}","board.remindLog.ack":"知道了","board.remindLog.expand":"展开","board.remindLog.collapse":"收起","board.remindLog.nth":"第 {n} 次","board.remindLog.off":"模型提醒已关闭，问题只在项目板显示（设置 › 提醒强度）。","board.remindLog.away":"你离开后（{time}）","board.remindLog.earlier":"更早","board.done":"近期完成 {n}","remind.kind.failing":"测试未通过","remind.kind.stale":"改后没重测","remind.kind.gap":"没跑测试","remind.kind.loop":"反复重试","remind.kind.conflict":"多个会话改同一文件","remind.kind.regress":"测试又失败","remind.kind.relay":"该写交接了","remind.kind.recon":"该勾清单了","remind.rowPrefix":"Slate · ","remind.escalated":"提醒没回应，转给你了","remind.off":"模型提醒已关闭","remind.takenOverBy":"已由「{title}」接手","remind.delivery.queued":"排队中","remind.delivery.delivered":"已送达","remind.delivery.board":"只标在项目板","remind.delivery.sent":"已发给「{title}」","remind.delivery.spawned":"已开新会话「{title}」","remind.delivery.expired":"已失效","remind.response.pending":"等待回应","remind.response.none":"模型未回应","remind.response.escalated":"提醒 {n} 次没回应 → 转给你了","remind.response.replied":"你已在会话里回应","remind.response.acknowledged":"你已确认","remind.tag.handed":"要你看","remind.tag.waiting":"在等模型","remind.tag.handled":"已处理","remind.tag.acked":"你已确认 · {time}","remind.tag.replied":"你已在会话里回应 · {time}","remind.lookPlease":"请你看一下","remind.otherSession":"另一个会话","remind.wait.stale":"已提醒模型，等它重跑","remind.wait.staleBare":"已提醒模型，等它重跑测试","remind.wait.gap":"已提醒模型，等它补跑测试或构建","remind.wait.loop":"已提醒模型，等它停下来换个做法","remind.wait.conflict":"已提醒模型，等它先看「{other}」的改动","remind.wait.regress":"已提醒模型，等它查 {runner} 为什么失败","remind.wait.failing":"已提醒模型，等它修好重跑","remind.wait.relay":"已提醒模型，等它写交接","remind.wait.recon":"已提醒模型，等它勾 {file} 里做完的项","remind.lead.stale":"提醒 {n} 次模型没重跑 →","remind.lead.gap":"提醒 {n} 次模型没补跑 →","remind.lead.loop":"提醒 {n} 次模型还在重试 {runner} →","remind.lead.conflict":"提醒 {n} 次模型还在改 {file} →","remind.lead.regress":"提醒 {n} 次模型没查 →","remind.lead.failing":"提醒 {n} 次没修好 →","remind.lead.relay":"提醒 {n} 次模型没写交接 →","remind.lead.recon":"提醒 {n} 次模型没勾 →","remind.ask.stale":"让它重跑 {cmd}","remind.ask.staleBare":"让它重跑测试","remind.ask.gap":"让它补跑测试或构建","remind.ask.loop":"让它停下来换个思路","remind.ask.conflict":"让它先看「{other}」的改动","remind.ask.regress":"让它确认是不是本会话改坏的","remind.ask.failing":"让它修好后重跑 {runner}","remind.ask.relay":"让它写一段交接","remind.ask.recon":"让它勾掉做完的项","remind.when.stale":"模型重跑这条命令","remind.when.staleBare":"模型重跑测试","remind.when.gap":"模型补跑测试或构建","remind.when.loop":"模型停止重试，或 {runner} 通过","remind.when.conflict":"模型不再改 {file}，或对方停手 30 分钟","remind.when.regress":"{runner} 在这里重新通过","remind.when.failing":"{runner} 在这里重新通过","remind.when.relay":"模型写了交接，或上下文已经折叠","remind.when.recon":"模型改了 {file}","remind.hint.waiting":"{when}后自动消失；你在那个会话里回复，或点「知道了」，也会消掉","remind.hint.handed":"{when}，或你在那个会话里回复，都会自动消失","remind.hint.inbox":"{when}，或你在会话里回复，都会自动消失","remind.response.rerun-pass":"已重跑，通过 ✓","remind.response.rerun-fail":"已重跑，未通过","remind.response.check-pass":"已补跑，通过 ✓","remind.response.check-fail":"已补跑，未通过","remind.response.fixed":"已修复，通过 ✓","remind.response.model-replied":"模型已回复，没重跑","remind.response.stopped":"已停手","remind.response.handoff":"已写交接 ✓","remind.response.ticked":"已勾选 ✓","remind.response.lapsed":"已失效","remind.envOverride":"已被环境变量 DSH_SLATE_REMINDERS 覆盖","remind.kind.other":"提醒","remind.delivery.sentBare":"已发给那个会话","remind.delivery.spawnedBare":"已开新会话","checklist.barLabel":"清单已完成 {a} / {b}","checklist.expandAll":"展开全部","checklist.collapse":"收起","checklist.truncated":"只显示前 2000 项","checklist.loadFailed":"清单加载失败","checklist.next":"下一项","checklist.dispatched":"已派发","checklist.item.done":"已完成","checklist.item.open":"未完成","checklist.gap.allDone":"全部 {n} 项已完成","checklist.gap.beforeDone":"前 {n} 项已完成","checklist.gap.before":"前面还有 {n} 项","checklist.gap.after":"后面还有 {n} 项","checklist.gap.afterOpen":"还有 {n} 项未完成","checklist.editHere":"在此会话中修改","checklist.editHere.text":"关于 {file} 里这一项：「{text}」——","checklist.editHere.busy":"输入框正在提交或刚被改动，稍后再试","checklist.dispatch.open":"派发新会话","checklist.dispatch.label":"新会话的第一句（可改）","checklist.dispatch.brief":"完成 {file} 第 {n} 项「{text}」。做完跑相关验证，再勾选这一项。","checklist.dispatch.send":"派发","checklist.dispatch.cancel":"取消","checklist.hint.nofile":"没有找到进度清单（找过项目根目录和 docs/ 下的 MAINTENANCE.md、PROGRESS.md、SPEC.md）","checklist.hint.nobox":"{file} 里没有复选框（只认 `- [ ]` / `- [x]`）","checklist.hint.nosection":"{file} › 「{section}」里没有复选框","checklist.hint.create":"让模型新建 PROGRESS.md","checklist.hint.organize":"让模型整理成清单","checklist.hint.specify":"指定文件","checklist.hint.respecify":"重新指定","checklist.hint.off":"不再提示","checklist.ask.prompted":"已发给当前会话","checklist.ask.queued":"当前会话在忙，已排队，等它停下后送到","checklist.ask.board":"当前会话在忙，等它停下再点","checklist.ask.spawned":"已开一个新会话来做","checklist.source.file":"文件（项目相对路径）","checklist.source.section":"小节标题（可选）","checklist.source.save":"保存","checklist.source.cancel":"取消","checklist.source.clear":"恢复默认查找","checklist.error.conflict":"已被其他窗口修改，请刷新后再试","checklist.error.invalidFile":"只接受项目根目录或 docs/ 下已存在的 .md 文件","checklist.error.changed":"清单已经变了，请刷新后再试","away.title":"你离开了 {time}","away.done":"完成 {n}","away.verified":"（{k} 个已验证）","away.failing":"✕ {n} 未通过","away.errors":"! {n} 报错","away.waiting":"{n} 等你处理","away.checklist":"清单","away.reminders":"提醒 {n} 条","away.unanswered":"（{u} 模型未回应）","away.close":"知道了","sidebar.empty.current":"这个项目暂时没有进行中的会话","settings.remindNotLoaded":"提醒功能未加载，修改会在重启 DSH 后生效","inbox.approval":"待审批：{tool}","inbox.allowOnce":"允许一次","inbox.reject":"拒绝","inbox.submit":"提交","inbox.skip":"跳过","inbox.openToAnswer":"打开会话回答","inbox.working":"处理中…","inbox.noEffect":"没有生效，请打开会话处理","inbox.more":"展开","inbox.resume":"续跑","inbox.resumed":"已让这个会话接着做","inbox.resumeElsewhere":"这个会话在另一个 DSH 窗口里运行","inbox.takeover":"开新会话接手","inbox.reminded.one":"提醒 {n} 次","inbox.reminded.other":"提醒 {n} 次","sidebar.action.fixHere":"在原会话修复","inbox.handleHere":"在原会话处理","sidebar.fix.ctxHigh":"上下文 {pct}%，建议新会话","sidebar.fix.running":"会话正在运行，停下后才能发到原会话","sidebar.fix.sent":"已发送","sidebar.fix.previewHead":"以你的身份发到{target}，然后打开它","sidebar.fix.previewTarget":"这个会话","sidebar.fix.previewLoading":"正在准备…","sidebar.row.openHint":"打开 ↗","inbox.failing.title":"未通过","inbox.failing.what":"最后一条验证命令失败，之后没再跑通过","inbox.error.title":"报错","inbox.error.what":"会话停在一次报错上，模型没有继续","inbox.failing.nth":"本轮第 {n} 次","inbox.failing.remindedShort":"已提醒模型 {n} 次，没修好","inbox.hint.failingHanded":"已提醒模型 {n} 次{times}，它没修好就收尾了，现在交给你。","inbox.hint.times":"（{times}）","inbox.hint.failingOff":"模型提醒已关闭，所以直接交给你。","inbox.hint.failingDirect":"Slate 没能先提醒模型，所以直接交给你。","inbox.hint.failingWhen":"命令再跑通过，或这个会话开始下一轮，会自动消失；判断是误报就点「知道了」","inbox.hint.error":"会话停在报错上，模型已经停了，Slate 没法先提醒它，所以直接交给你。这个会话开始下一轮会自动消失；不用处理就点「知道了」","inbox.hint.both":"命令再跑通过、{when}，或你在会话里回复，都会自动消失；点「知道了」两件一起消掉","inbox.detailRemind":"Slate 提醒","inbox.detailRemindFailing":"{kind} · 已提醒模型 {n} 次{times}，没修好 → 交给你","away.minutes.one":"{n} 分钟","away.minutes.other":"{n} 分钟","away.hours.one":"{n} 小时","away.hours.other":"{n} 小时","away.days.one":"{n} 天","away.days.other":"{n} 天"};
+      const en = {"app.title":"Projects","app.description":"Session status across your workspaces, grouped by project","shell.loading":"Loading…","shell.empty":"No sessions yet","shell.unavailable":"Status unavailable","error.requestFailedHttp":"Request failed ({endpoint}): HTTP {status}","error.requestFailed":"Request failed ({endpoint})","dock.short.error.one":"{n} error","dock.short.error.other":"{n} errors","dock.short.approval":"{n} to approve","dock.short.question":"{n} to answer","dock.short.failing":"{n} failing","dock.short.interrupted":"{n} stopped","dock.short.running":"{n} running","dock.short.ready":"Ready","dock.short.unavailable":"Unavailable","dock.full.error":"Slate · {title} hit an error","dock.full.approval":"Slate · {title} needs approval","dock.full.question":"Slate · {title} needs an answer","dock.full.failing":"Slate · {title} is failing","dock.full.interrupted":"Slate · {title} stopped","dock.full.done":"Slate · {title} is done","dock.full.multi":"Slate · {n} sessions need you","dock.full.running.one":"Slate · {n} session running","dock.full.running.other":"Slate · {n} sessions running","dock.full.ready":"Slate · Nothing needs you","dock.full.unavailable":"Slate · Status unavailable","dock.unavailableHint":"Session status could not be read just now; it retries on its own.","dock.state.error":"Error","dock.state.approval":"Needs approval","dock.state.question":"Needs answer","dock.state.failing":"Failing","dock.state.interrupted":"Stopped","dock.card.title":"Slate · Sessions","dock.card.summary":"Running {running} · Recently done {done}","dock.card.openPanel":"Open panel","dock.card.settings":"Settings","dock.short.unanswered":"{n} for you","dock.full.unanswered":"Slate · {title} needs a look from you","dock.state.unanswered":"For you","settings.title":"Slate","settings.subtitle":"Watches session status and checks across your workspaces, grouped by project, and reminds the working model when something is off.","settings.card.refresh":"Refresh","settings.refreshSeconds":"Refresh","settings.refresh.10":"10 s","settings.refresh.30":"30 s","settings.refresh.60":"60 s","settings.refresh.300":"5 min","settings.refresh.0":"Manual","settings.refreshHint":"Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. Watching makes no model calls and uses no conversation tokens; only a reminder adds one short note to that session.","settings.recentDoneHours":"Keep done for","settings.recent.2":"2 hours","settings.recent.24":"24 hours","settings.recent.72":"3 days","settings.card.dock":"Status bar","settings.dockEnabled":"Show in status bar","settings.dockDetails":"Show details in the status bar","settings.dockDetailsHint":"On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.","settings.card.interop":"Works with","settings.family.state.linked":"Linked","settings.family.state.installed":"Installed","settings.family.state.absent":"Not installed","settings.family.strata.linked":"the board shows each session's context usage","settings.family.strata.installed":"context usage appears once Strata is updated","settings.family.strata.absent":"install it to show each session's context usage","settings.family.mem0.linked":"the board shows the project background","settings.family.mem0.installed":"the project background appears once Mem0 is updated","settings.family.mem0.absent":"install it to show the project background","settings.family.strata.linkedV2":"the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold","settings.family.strata.installedNew":"this Slate can't read the newer Strata; update Slate to show context usage","settings.family.strata.installedError":"Strata could not be read; it is checked again on the next refresh","settings.family.mem0.installedOff":"Mem0 is off or not on per-project local storage, so no project background","settings.family.mem0.installedNew":"this Slate can't read the newer Mem0; update Slate to show the project background","settings.family.mem0.installedError":"Mem0 could not be read; it is checked again on the next refresh","settings.save":"Save","settings.saving":"Saving…","settings.saved":"Saved","settings.reset":"Restore defaults","settings.resetConfirm":"Restore all defaults?","settings.resetDone":"Defaults restored","settings.saveFailed":"Could not save; reload the page and try again","settings.restartHint":"Takes effect after restarting DSH","settings.readOnly":"This configuration is read-only here.","settings.loading":"Loading…","settings.card.remind":"Remind the model","settings.remindLevel":"Reminder level","settings.level.off":"Off","settings.level.restrained":"Light","settings.level.standard":"Standard","settings.level.active":"Active","settings.level.default":"Default","settings.levelDesc.sep":": ","settings.levelDesc.off":"no reminders; problems only show on the board.","settings.levelDesc.restrained":"Reminds the model in these cases: code changed but not tested; tested but not passing; changed again after testing; failing again and again, retrying over and over; the same file changed by another session; something that passed before fails again. If the model is about to say it's done without testing, it is stopped and reminded once first. Sessions that have already stopped are left alone. At most 2 reminders per problem.","settings.levelDesc.standard":"Everything in Light. Also, when the work is done, it reminds the model to tick finished items in a checklist such as PROGRESS.md; when the context is nearly full, it reminds it to write a hand-off first (needs Strata). Problems found while a session is running are reminded right away. At most 2 reminders per problem.","settings.levelDesc.active":"Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Retrying over and over is flagged after 2 failures. At most 3 reminders per problem.","settings.levelDesc.custom":"Custom","settings.levelDesc.customBase":" (from {level})","settings.levelDesc.customBody":"{types} · retries after {n} · at most {m}.","settings.levelDesc.customNone":"no reminders","settings.typesJoin":"; ","settings.remindHint":"When Slate spots a problem, it appends one short reminder to that session, marked as not from you. If the same problem still has no response after the limit, it is handed to you: the session shows under \"Needs you\" on the board, marked ↑. Nothing is added when there is no problem.","settings.wake.warn":"⚠ Active wakes sessions to deal with problems while you are away. They run many more turns and use noticeably more tokens.","settings.wake.spacing":"Time between wakes","settings.wake.first":"After the first, wait","settings.wake.then":"minutes, then","settings.wake.upTo":"more minutes each time, up to","settings.wake.hours":"hours","settings.wake.max":"Wake the same session at most","settings.wake.maxUnit":"times; resets when you message it","settings.custom":"Custom","settings.customOffHint":"Off sends no reminders; pick a level to adjust each kind.","settings.kind.failing":"Tests not passing","settings.kind.stale":"Not retested after changes","settings.kind.gap":"No tests run","settings.kind.loop":"Retrying over and over","settings.kind.conflict":"Same file, several sessions","settings.kind.regress":"Tests failing again","settings.kind.relay":"Time to write a hand-off","settings.kind.recon":"Time to tick the checklist","settings.kindList.failing":"tests not passing","settings.kindList.stale":"not retested after changes","settings.kindList.gap":"no tests run","settings.kindList.loop":"retrying over and over","settings.kindList.conflict":"same file, several sessions","settings.kindList.regress":"tests failing again","settings.kindList.relay":"time to write a hand-off","settings.kindList.recon":"time to tick the checklist","settings.kindHint.failing":"A check failed and the turn is ending before it passes again","settings.kindHint.stale":"Code changed after a check passed, and the old result is still being relied on","settings.kindHint.gap":"Code changed and the turn is ending without a check","settings.kindHint.loop":"The same check keeps failing with new arguments, or across turns; a turn that keeps ending on the same failure is handled by \"Tests not passing\"","settings.kindHint.conflict":"Another session is editing the same file","settings.kindHint.regress":"A check that passed in another session fails here","settings.kindHint.relay":"Context is near Strata's fold line; ask for a hand-off","settings.kindHint.recon":"Checks passed at the end of a turn; ask to tick the checklist","settings.loopThreshold":"Retrying over and over: failures before it counts","settings.maxRepeats":"Hand a problem to you after reminding it","settings.times":"{n} times","settings.timesOne":"{n} time","settings.backToPreset":"Back to the \"{level}\" preset","settings.otherSessionAction":"When another session has a problem","settings.other.board":"Board only","settings.other.send":"Send to that session","settings.other.spawn":"Start a new session","settings.defaultSuffix":" (default)","settings.otherDesc.board":"Leaves that session alone; it is only marked on the board and in the reminder log.","settings.otherDesc.send":"Queued for that session and delivered with its next turn; only Active wakes an idle session.","settings.otherDesc.spawn":"Opens a new session that takes over with the problem and a hand-off.","settings.otherScope":"All three apply only to active sessions in this window; other sessions are only marked on the board.","settings.card.board":"Board","settings.awaySummary":"Show a summary when you come back","settings.checklist":"Checklist","settings.checklistRow":"{project} · {file} › {section}","settings.checklistRowFile":"{project} · {file}","settings.checklistClear":"Clear","settings.checklistHint":"Checklists only count checkboxes (- [ ] / - [x]) and are looked up in the project root and docs/ in this order: your choice → MAINTENANCE.md → PROGRESS.md → SPEC.md.","settings.checklistRestoreHints":"Restore all checklist hints","settings.checklistHintsRestored":"Checklist hints restored","settings.checklistFailed":"That did not work; try again later","sidebar.view.current":"This project","sidebar.view.all":"All","sidebar.view.label":"View","sidebar.updated":"Updated {time}","sidebar.updatedFailed":"Refresh failed","sidebar.refresh":"Refresh","sidebar.time.justNow":"just now","sidebar.time.minutesAgo":"{n} min ago","sidebar.state.error":"Error","sidebar.state.approval":"Needs approval","sidebar.state.question":"Needs answer","sidebar.state.failing":"Failing","sidebar.state.interrupted":"Stopped","sidebar.state.running":"Running","sidebar.state.done":"Done","sidebar.state.idle":"Idle","sidebar.line2.approval":"Needs approval: {text}","sidebar.line2.question":"Needs answer: {text}","sidebar.line2.questionBare":"Waiting for an answer","sidebar.line2.error":"Error: {text}","sidebar.line2.interrupted":"Last run did not finish","sidebar.line2.milestone":"Phase: {text}","sidebar.section.attention":"Needs attention ({n})","sidebar.section.running":"Running ({n})","sidebar.section.recentDone":"Recently done ({n})","sidebar.background.source":"From DSH-Mem0","sidebar.empty.all":"Nothing running","sidebar.empty.noProject":"Nothing to show for this session yet","sidebar.ratio.title":"Context {n}% (read {time})","sidebar.ratio.titleNoTime":"Context {n}%","sidebar.more":"More actions","sidebar.menu.open":"Open session","sidebar.menu.saveMemory":"Save to memory","sidebar.menu.savedMemory":"Saved","sidebar.detail.loading":"Loading…","sidebar.detail.failed":"Could not load details","sidebar.detail.retry":"Retry","sidebar.detail.checks":"Checks","sidebar.detail.viewOutput":"View output","sidebar.detail.outputLoading":"Reading output…","sidebar.detail.outputUnavailable":"Output is no longer available","sidebar.detail.outputTruncated":"Long output, showing the first 64 KiB","sidebar.detail.copy":"Copy","sidebar.detail.copied":"Copied","sidebar.detail.collapse":"Hide","sidebar.detail.changes.one":"{n} file changed +{added} −{removed}","sidebar.detail.changes.other":"{n} files changed +{added} −{removed}","sidebar.detail.todo":"To-dos","sidebar.detail.todo.completed":"Done","sidebar.detail.todo.inProgress":"In progress","sidebar.detail.todo.pending":"Not started","sidebar.detail.folds":"Phases","sidebar.detail.empty":"No more details yet","sidebar.action.open":"Open session","sidebar.action.fix":"Fix in new session","sidebar.action.dispatch":"Send to this session…","sidebar.action.dispatchPlaceholder":"Describe the task in one line","sidebar.action.dispatchSend":"Send","sidebar.action.dispatchCancel":"Cancel","sidebar.action.working":"Sending…","sidebar.action.failed":"Not sent: {message}","sidebar.nav.archived":"This session is archived and cannot be opened","sidebar.nav.missing":"This session was deleted or is unavailable","sidebar.nav.failed":"Could not open this session","sidebar.project.unassigned":"No project","sidebar.error.generic":"Try again later","session.untitled":"Session {id}","sidebar.background.label":"Background","project.sessions.one":"{n} session","project.sessions.other":"{n} sessions","board.need":"Needs you ({n})","board.remindLog":"Slate reminders ({n})","board.remindLog.sub":"{e} for you · {u} waiting on the model","board.remindLog.done":"Handled {n}","board.remindLog.ack":"Got it","board.remindLog.expand":"Details","board.remindLog.collapse":"Hide","board.remindLog.nth":"Reminder {n}","board.remindLog.off":"Model reminders are off; problems show only on the board (Settings › Reminder level).","board.remindLog.away":"Since you left ({time})","board.remindLog.earlier":"Earlier","board.done":"Recently done {n}","remind.kind.failing":"Tests not passing","remind.kind.stale":"Not retested after changes","remind.kind.gap":"No tests run","remind.kind.loop":"Retrying over and over","remind.kind.conflict":"Same file, several sessions","remind.kind.regress":"Tests failing again","remind.kind.relay":"Time to write a hand-off","remind.kind.recon":"Time to tick the checklist","remind.rowPrefix":"Slate · ","remind.escalated":"No response, handed to you","remind.off":"Reminders are off","remind.takenOverBy":"Taken over by \"{title}\"","remind.delivery.queued":"Queued","remind.delivery.delivered":"Delivered","remind.delivery.board":"Board only","remind.delivery.sent":"Sent to \"{title}\"","remind.delivery.spawned":"New session \"{title}\"","remind.delivery.expired":"No longer applies","remind.response.pending":"Waiting","remind.response.none":"Model didn't respond","remind.response.escalated":"Reminded {n}×, no response → handed to you","remind.response.replied":"You replied in the session","remind.response.acknowledged":"Marked as seen","remind.tag.handed":"For you","remind.tag.waiting":"Waiting on model","remind.tag.handled":"Handled","remind.tag.acked":"Marked as seen · {time}","remind.tag.replied":"You replied in the session · {time}","remind.lookPlease":"take a look","remind.otherSession":"another session","remind.wait.stale":"Model reminded, waiting for it to rerun","remind.wait.staleBare":"Model reminded, waiting for it to rerun the tests","remind.wait.gap":"Model reminded, waiting for it to run a test or build","remind.wait.loop":"Model reminded, waiting for it to stop and try another way","remind.wait.conflict":"Model reminded, waiting for it to check the changes in \"{other}\"","remind.wait.regress":"Model reminded, waiting for it to find out why {runner} fails","remind.wait.failing":"Model reminded, waiting for it to fix and rerun","remind.wait.relay":"Model reminded, waiting for it to write a hand-off","remind.wait.recon":"Model reminded, waiting for it to tick finished items in {file}","remind.lead.stale":"Reminded {n}×, model didn't rerun →","remind.lead.gap":"Reminded {n}×, model didn't run a check →","remind.lead.loop":"Reminded {n}×, model still retrying {runner} →","remind.lead.conflict":"Reminded {n}×, model still editing {file} →","remind.lead.regress":"Reminded {n}×, model didn't look into it →","remind.lead.failing":"Reminded {n}×, still not fixed →","remind.lead.relay":"Reminded {n}×, no hand-off yet →","remind.lead.recon":"Reminded {n}×, nothing ticked →","remind.ask.stale":"ask it to rerun {cmd}","remind.ask.staleBare":"ask it to rerun the tests","remind.ask.gap":"ask it to run a test or build","remind.ask.loop":"ask it to stop and rethink","remind.ask.conflict":"ask it to check the changes in \"{other}\" first","remind.ask.regress":"ask it whether this session broke it","remind.ask.failing":"ask it to fix it and rerun {runner}","remind.ask.relay":"ask it to write a hand-off","remind.ask.recon":"ask it to tick finished items","remind.when.stale":"the model reruns this command","remind.when.staleBare":"the model reruns the tests","remind.when.gap":"the model runs a test or build","remind.when.loop":"the model stops retrying or {runner} passes","remind.when.conflict":"the model stops editing {file} or the other session leaves it for 30 min","remind.when.regress":"{runner} passes here again","remind.when.failing":"{runner} passes here again","remind.when.relay":"the model writes a hand-off or the context folds","remind.when.recon":"the model edits {file}","remind.hint.waiting":"Clears once {when}; a reply from you in that session, or Got it, also clears it","remind.hint.handed":"Clears once {when}, or when you reply in that session","remind.hint.inbox":"Clears once {when}, or when you reply in the session","remind.response.rerun-pass":"Rerun, passed ✓","remind.response.rerun-fail":"Rerun, failed","remind.response.check-pass":"Checked, passed ✓","remind.response.check-fail":"Checked, failed","remind.response.fixed":"Fixed, passed ✓","remind.response.model-replied":"Model replied without rerunning","remind.response.stopped":"Stopped","remind.response.handoff":"Hand-off written ✓","remind.response.ticked":"Ticked ✓","remind.response.lapsed":"No longer applies","remind.envOverride":"Overridden by the DSH_SLATE_REMINDERS environment variable","remind.kind.other":"Reminder","remind.delivery.sentBare":"Sent to that session","remind.delivery.spawnedBare":"New session started","checklist.barLabel":"Checklist {a} / {b} done","checklist.expandAll":"Show all","checklist.collapse":"Collapse","checklist.truncated":"Showing the first 2000 items","checklist.loadFailed":"Couldn't load the checklist","checklist.next":"Next","checklist.dispatched":"Dispatched","checklist.item.done":"done","checklist.item.open":"open","checklist.gap.allDone":"All {n} items done","checklist.gap.beforeDone":"First {n} items done","checklist.gap.before":"{n} more above","checklist.gap.after":"{n} more below","checklist.gap.afterOpen":"{n} more to do","checklist.editHere":"Edit in this session","checklist.editHere.text":"About this item in {file}: \"{text}\" — ","checklist.editHere.busy":"The message box is busy; try again in a moment.","checklist.dispatch.open":"New session","checklist.dispatch.label":"First message of the new session (editable)","checklist.dispatch.brief":"Finish item {n} in {file}: \"{text}\". Run the relevant checks when done, then check this item.","checklist.dispatch.send":"Dispatch","checklist.dispatch.cancel":"Cancel","checklist.hint.nofile":"No checklist found (looked for MAINTENANCE.md, PROGRESS.md and SPEC.md in the project root and docs/)","checklist.hint.nobox":"{file} has no checkboxes (only `- [ ]` / `- [x]` count)","checklist.hint.nosection":"{file} › \"{section}\" has no checkboxes","checklist.hint.create":"Ask the model to create PROGRESS.md","checklist.hint.organize":"Ask the model to make a checklist","checklist.hint.specify":"Choose file","checklist.hint.respecify":"Choose again","checklist.hint.off":"Don't show again","checklist.ask.prompted":"Sent to this session","checklist.ask.queued":"This session is busy; queued for when it stops","checklist.ask.board":"This session is busy. Try again when it stops","checklist.ask.spawned":"Started a new session for it","checklist.source.file":"File (path in the project)","checklist.source.section":"Section heading (optional)","checklist.source.save":"Save","checklist.source.cancel":"Cancel","checklist.source.clear":"Use the default lookup","checklist.error.conflict":"Changed in another window. Refresh and try again","checklist.error.invalidFile":"Only an existing .md file in the project root or docs/ works","checklist.error.changed":"The checklist changed. Refresh and try again","away.title":"You were away {time}","away.done":"{n} done","away.verified":" ({k} verified)","away.failing":"✕ {n} failing","away.errors":"! {n} errors","away.waiting":"{n} waiting for you","away.checklist":"Checklist","away.reminders":"{n} reminders","away.unanswered":" ({u} model didn't respond)","away.close":"Got it","sidebar.empty.current":"Nothing running in this project","settings.remindNotLoaded":"Reminders are not loaded; changes take effect after DSH restarts.","inbox.approval":"Waiting for approval: {tool}","inbox.allowOnce":"Allow once","inbox.reject":"Reject","inbox.submit":"Submit","inbox.skip":"Skip","inbox.openToAnswer":"Open session to answer","inbox.working":"Working…","inbox.noEffect":"That did not take effect. Open the session to handle it.","inbox.more":"Show more","inbox.resume":"Resume","inbox.resumed":"Sent. The session will pick up where it stopped.","inbox.resumeElsewhere":"This session is running in another DSH window","inbox.takeover":"Start a new session to take over","inbox.reminded.one":"reminded {n} time","inbox.reminded.other":"reminded {n} times","sidebar.action.fixHere":"Fix in this session","inbox.handleHere":"Handle in this session","sidebar.fix.ctxHigh":"Context {pct}%, a new session is better","sidebar.fix.running":"The session is running; it can take this once it stops","sidebar.fix.sent":"Sent","sidebar.fix.previewHead":"Sent as you to {target}, which then opens","sidebar.fix.previewTarget":"this session","sidebar.fix.previewLoading":"Preparing…","sidebar.row.openHint":"Open ↗","inbox.failing.title":"Failing","inbox.failing.what":"The last check failed and has not passed since","inbox.error.title":"Error","inbox.error.what":"The session stopped on an error and the model did not go on","inbox.failing.nth":"failure {n} this turn","inbox.failing.remindedShort":"Model reminded {n} times, not fixed","inbox.hint.failingHanded":"The model was reminded {n} times{times} and ended without fixing it, so it is yours now. ","inbox.hint.times":" ({times})","inbox.hint.failingOff":"Model reminders are off, so this comes straight to you. ","inbox.hint.failingDirect":"Slate could not remind the model first, so this comes straight to you. ","inbox.hint.failingWhen":"It goes away when the command passes, or when this session starts its next turn; if it is a false alarm, press Got it","inbox.hint.error":"The session stopped on an error and the model has stopped, so Slate could not remind it first and this comes straight to you. It goes away when this session starts its next turn; if nothing needs doing, press Got it","inbox.hint.both":"Both go away when the command passes, {when}, or you reply in the session; Got it clears both","inbox.detailRemind":"Slate reminders","inbox.detailRemindFailing":"{kind} · model reminded {n} times{times}, not fixed → yours now","away.minutes.one":"{n} minute","away.minutes.other":"{n} minutes","away.hours.one":"{n} hour","away.hours.other":"{n} hours","away.days.one":"{n} day","away.days.other":"{n} days"};
       const DICTIONARIES = { zh, en };
 
       /**
@@ -912,6 +912,230 @@ function apply(ctx) {
 
 module.exports = { name, inject, apply };
 
+// ---- src/shell-command.js
+/**
+ * Inside double quotes `\"` normally escapes the quote. A Windows path ending in a backslash
+ * (`cd "C:\proj\" && npm test`) would then swallow the rest of the line, so when `\"` is
+ * followed by whitespace, the end, or a shell operator, the backslash is literal and the
+ * quote closes (§2.7.3 rule 8). Only when the quoted text so far looks like a Windows path
+ * (starts with a drive `C:` or already holds a `\` separator), so `"a \"b\" c"` keeps its
+ * escaped quotes.
+ * @param {string} text
+ * @param {number} i index of the backslash
+ * @param {number} quoteStart index of the opening quote
+ */
+function isWindowsPathQuoteEnd(text, i, quoteStart) {
+  if (text[i + 1] !== '"') return false;
+  const after = text[i + 2];
+  if (!(after === undefined || /[\s&|;)]/.test(after))) return false;
+  const inside = text.slice(quoteStart + 1, i);
+  return /^[A-Za-z]:/.test(inside) || /\\[^"]/.test(inside);
+}
+const DIRECTORY_COMMANDS = new Set([
+  'cd',
+  'chdir',
+  'pushd',
+  'popd',
+  'set-location',
+  'sl',
+  'push-location',
+  'pop-location',
+]);
+
+const GROUP_REDIRECT_RE = /^(?:[ \t]*(?:\d*>>?&\d+|\d*>>?[ \t]*[^\s;&|()]+|&>>?[ \t]*[^\s;&|()]+|<[ \t]*[^\s;&|()]+))+/;
+
+/**
+ * Index of the `)` closing the command substitution `$(` at `i` (or of the closing backtick
+ * when `text[i]` is one), quote-aware and nested; the last index when it never closes.
+ */
+function substitutionEnd(text, i) {
+  if (text[i] === '`') {
+    for (let j = i + 1; j < text.length; j++) {
+      if (text[j] === '\\') j += 1;
+      else if (text[j] === '`') return j;
+    }
+    return text.length - 1;
+  }
+  let depth = 1;
+  let quote = '';
+  for (let j = i + 1; j < text.length; j++) {
+    const ch = text[j];
+    if (quote) {
+      if (ch === '\\' && quote === '"') j += 1;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '\\') {
+      j += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return j;
+    }
+  }
+  return text.length - 1;
+}
+
+/**
+ * Read simple commands and their separator offsets. Runner analysis opens shell groups
+ * after removing heredoc bodies. Display only reads leading segments at the top level.
+ */
+function* scanShellSegments(command, { flattenGroups = true } = {}) {
+  let current = '';
+  let quote = '';
+  let quoteStart = -1;
+  let escaped = false;
+  let groups = 0;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      current += ch;
+      if (!(quote === '"' && isWindowsPathQuoteEnd(command, i, quoteStart))) escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = '';
+      else if (quote === '"' && ch === '$' && command[i + 1] === '(') {
+        const end = substitutionEnd(command, i + 1);
+        current += command.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      quoteStart = i;
+      current += ch;
+      continue;
+    }
+    if ((ch === '$' && command[i + 1] === '(') || ch === '`') {
+      const end = substitutionEnd(command, ch === '$' ? i + 1 : i);
+      current += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (!flattenGroups && ch === '#' && (i === 0 || /[ \t\n]/.test(command[i - 1]))) {
+      const end = command.indexOf('\n', i);
+      if (!current.trim() || end === -1) break;
+      i = end - 1;
+      continue;
+    }
+    if (!current.trim() && (ch === '(' || (ch === '{' && /\s/.test(command[i + 1] || '')))) {
+      if (!flattenGroups) return;
+      groups += 1;
+      continue;
+    }
+    if (groups > 0 && (ch === ')' || (ch === '}' && !current.trim()))) {
+      groups -= 1;
+      if (current.trim()) yield { text: current.trim() };
+      current = '';
+      // Redirections of the whole group (`( … ) 2>&1`, `{ …; } > log`) are not a command.
+      const tail = command.slice(i + 1).match(GROUP_REDIRECT_RE);
+      if (tail) i += tail[0].length;
+      continue;
+    }
+    if (ch === '\n' || ch === ';' || ch === '|' || (ch === '&' && command[i + 1] === '&')) {
+      const repeated = (ch === '&' || ch === '|') && command[i + 1] === ch;
+      const nextStart = i + (repeated ? 2 : 1);
+      if (current.trim()) yield { text: current.trim(), separator: command.slice(i, nextStart), nextStart };
+      i = nextStart - 1;
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) yield { text: current.trim() };
+}
+function tokenizeSegment(segment) {
+  const tokens = [];
+  let current = '';
+  let quote = '';
+  let quoteStart = -1;
+  let escaped = false;
+
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      if (quote === '"' && isWindowsPathQuoteEnd(segment, i, quoteStart)) {
+        current += ch;
+        continue;
+      }
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) {
+        quote = '';
+      } else if (quote === '"' && ch === '$' && segment[i + 1] === '(') {
+        const end = substitutionEnd(segment, i + 1);
+        current += segment.slice(i, end + 1);
+        i = end;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      quoteStart = i;
+      continue;
+    }
+    if ((ch === '$' && segment[i + 1] === '(') || ch === '`') {
+      // A substitution is one word, whatever spaces or quotes it holds.
+      const end = substitutionEnd(segment, ch === '$' ? i + 1 : i);
+      current += segment.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
+    if (!current && ch === '#') {
+      break;
+    }
+    current += ch;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+/**
+ * Keep the raw command suffix for display after sequential directory changes. The
+ * caller shortens that suffix; a command made entirely of directory changes stays intact.
+ */
+function stripLeadingDirectoryCommands(command) {
+  let next = 0;
+  for (const { text, separator, nextStart } of scanShellSegments(command, { flattenGroups: false })) {
+    const [exe] = tokenizeSegment(text);
+    if (!DIRECTORY_COMMANDS.has(exe?.toLowerCase())) break;
+    if (!separator) return command;
+    if (separator === '|' || separator === '||') break;
+    next = nextStart;
+  }
+  const rest = command.slice(next);
+  return rest.trim() ? rest : command;
+}
+
 // ---- src/ui/model.js
 // DSH-Slate sidebar view model (SPEC §4.2–§4.7). Pure functions only: no DOM, no React,
 // no host access. Imported by unit tests as ESM and concatenated into lib/client.js by
@@ -1018,12 +1242,11 @@ function sbPlural(t, key, n, vars = {}) {
 }
 
 /**
- * Shorten a shell command for one-line display (§4.3 `compactCommandTitle(cmd, 48)`):
- * collapse whitespace, drop a leading `cd … &&`, then cut at `max` with an ellipsis.
+ * Shorten a command in the expanded Checks list using the same directory-prefix
+ * rule as the snapshot's second line (§4.3).
  */
 function sbCompactCommand(cmd, max = 48) {
-  let s = String(cmd ?? '').replace(/\s+/g, ' ').trim();
-  s = s.replace(/^cd\s+\S+\s*&&\s*/, '');
+  const s = stripLeadingDirectoryCommands(String(cmd ?? '')).replace(/\s+/g, ' ').trim();
   if (s.length <= max) return s;
   return `${s.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
 }
@@ -1128,9 +1351,24 @@ function sbIsEscalated(session) {
   return session?.escalated === true;
 }
 
-/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions. */
+/**
+ * 0.2.2 (user 2026-12-05, E2): a `failing` the reminder engine still handles (it held the
+ * turn with a reminder; `failingOwned` in the snapshot) and that has not escalated. It is
+ * not "needs you": it sits under recently done, still with its ✕.
+ */
+function sbOwnedFailing(session) {
+  return session?.state === 'failing' && session.failingOwned === true && !sbIsEscalated(session);
+}
+
+/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions, minus a `failing` Slate still handles. */
 function sbNeedsYou(session) {
+  if (sbOwnedFailing(session)) return false;
   return sbIsAttention(session?.state) || sbIsEscalated(session);
+}
+
+/** Recently done (§4.2.1, §4.2.2): `done`, and a `failing` Slate still handles (E2). */
+function sbInDone(session) {
+  return session.state === 'done' || sbOwnedFailing(session);
 }
 
 /** Order inside "needs you": state priority; escalated non-attention after `interrupted`. */
@@ -1155,14 +1393,16 @@ function sbCurrentView(snapshot, currentSessionId, fallbackProjectId = '') {
   // through `resolveProject` and keeps that project listed.
   const projectId = mine?.projectId || (typeof fallbackProjectId === 'string' ? fallbackProjectId : '');
   const project = projectId ? projects.get(projectId) || null : null;
-  const empty = { projectId: '', project: null, unassigned: false, need: [], running: [], done: [], mine: null };
+  const empty = { projectId: '', project: null, unassigned: false, need: [], running: [], done: [], acked: [], mine: null };
   if (!projectId) return empty;
   const inProject = sessions.filter((s) => s.projectId === projectId);
   const need = inProject.filter(sbNeedsYou).sort(byNeedThenStateTime);
   const running = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
-  const done = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'done').sort(sbByActivityDesc);
+  const done = inProject.filter((s) => !sbNeedsYou(s) && sbInDone(s)).sort(sbByActivityDesc);
   const unassigned = project?.kind === SB_UNASSIGNED_KIND || projectId === SB_UNASSIGNED_KIND;
-  return { projectId, project, unassigned, need, running, done, mine };
+  // 0.2.2: acknowledged failing / error, grey under 「已处理 N」 at the bottom of 需要确认.
+  const acked = inProject.filter(sbIsAcked).sort((a, b) => toMs(b.ackedAt) - toMs(a.ackedAt));
+  return { projectId, project, unassigned, need, running, done, acked, mine };
 }
 
 /** "All" view (§4.2.2): needs-you (with escalated) / running / recently done; idle never appears. */
@@ -1170,15 +1410,152 @@ function sbAllView(snapshot) {
   const sessions = sbSessions(snapshot);
   const attention = sessions.filter(sbNeedsYou).sort(byNeedThenStateTime);
   const running = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
-  const done = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'done').sort(sbByActivityDesc);
-  return { attention, running, done };
+  const done = sessions.filter((s) => !sbNeedsYou(s) && sbInDone(s)).sort(sbByActivityDesc);
+  const acked = sessions.filter(sbIsAcked).sort((a, b) => toMs(b.ackedAt) - toMs(a.ackedAt));
+  return { attention, running, done, acked };
 }
 
-/** "Fix in new session" (§4.4): failing / error, live origin, host can dispatch. */
+/**
+ * The session's escalated `failing` reminder (its latest one), or null. It keeps the fix
+ * buttons even after the state moved on (a next turn that ended without the runner).
+ */
+function sbEscalatedFailing(session) {
+  const r = session?.reminder;
+  return sbIsEscalated(session) && r && r.kind === 'failing' && r.response === 'escalated' ? r : null;
+}
+
+/**
+ * Which failure the fix buttons are for (0.2.2, user 2026-12-05): an `error`; a `failing`
+ * that came straight to the user (Slate could not remind it: `failingOwned` false); or an
+ * escalated `failing` reminder (whatever the state is now). A `failing` Slate still handles
+ * gets none. Returns `{ kind: 'error'|'failing', causeId }` (causeId only for an escalated
+ * reminder), or null.
+ */
+function sbFixTarget(session) {
+  if (!session) return null;
+  const esc = sbEscalatedFailing(session);
+  if (esc) return { kind: 'failing', causeId: typeof esc.causeId === 'string' ? esc.causeId : null };
+  if (session.state === 'error') return { kind: 'error', causeId: null };
+  if (session.state === 'failing' && session.failingOwned !== true) return { kind: 'failing', causeId: null };
+  if (session.state === 'failing' && sbIsEscalated(session)) return { kind: 'failing', causeId: null };
+  return null;
+}
+
+/** "Fix in new session" (§4.4): see `sbFixTarget`; live origin, host can dispatch. */
 function sbCanFix(session, { protocol, capabilities } = {}) {
-  if (!session || (session.state !== 'failing' && session.state !== 'error')) return false;
+  if (!sbFixTarget(session)) return false;
   if (!SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase())) return false;
   return capabilities?.dispatch === true;
+}
+
+/**
+ * "Fix in this session" (RPC `dispatchFixInPlace`, §5.2): offered where `sbCanFix` is.
+ * `busy`: the session is running (or waits on approval / an answer), so the button is
+ * greyed; `elsewhere`: it runs in another DSH window. The Host checks again on click
+ * (`slate/session-busy`, `slate/session-elsewhere`).
+ * @returns {null | { causeId: string | null, busy: boolean, elsewhere: boolean }}
+ */
+function sbFixHere(session, opts = {}) {
+  if (!sbCanFix(session, opts)) return null;
+  const target = sbFixTarget(session);
+  return {
+    causeId: target.causeId,
+    busy: ['running', 'approval', 'question'].includes(session.state),
+    elsewhere: session.elsewhere === true,
+  };
+}
+
+/**
+ * 0.2.2 「知道了」 on a failing / error row (RPC `acknowledgeState`; NOTES decisions 1–4):
+ * wherever the fix buttons are for (`sbFixTarget`), whatever the page's origin.
+ */
+function sbCanAckState(session) {
+  return Boolean(sbFixTarget(session));
+}
+
+/** Whether the session's context is past its red line (§4.6; no Strata or no sample → low). */
+function sbContextHigh(session, { settings, capabilities } = {}) {
+  const r = sbRatio(session, { currentSessionId: '', settings, capabilities });
+  return r && r.tone === 'error' ? r.pct : 0;
+}
+
+/**
+ * The fix buttons of a failing / error row (NOTES 「按钮方案」, decisions 6–8 and 11):
+ * `here` (在原会话修复, or 在原会话处理 for a 「要你看」 row) and `fresh` (新建会话修复 / 开新会话接手).
+ * The primary one is always rightmost: `here` when the session is idle and its context low;
+ * `fresh` when the context is past the red line (`ratioRedMin`, default 75%) or the session
+ * runs (here or in another DSH window, `here` greyed). `note` is the small line under them.
+ * @param {{ here: object|null, fresh: boolean }} avail
+ * @returns {{ order: ('here'|'fresh')[], primary: 'here'|'fresh'|'', hereDisabled: boolean, note: null | { kind: 'running'|'elsewhere'|'ctxHigh', pct?: number } }}
+ */
+function sbFixLayout(session, avail, opts = {}) {
+  const here = avail?.here || null;
+  const fresh = Boolean(avail?.fresh);
+  const busy = Boolean(here && here.busy);
+  const elsewhere = Boolean(here && here.elsewhere);
+  const pct = here ? sbContextHigh(session, opts) : 0;
+  let note = null;
+  if (busy) note = { kind: 'running' };
+  else if (elsewhere) note = { kind: 'elsewhere' };
+  else if (pct && fresh) note = { kind: 'ctxHigh', pct };
+  const herePrimary = !(busy || elsewhere || pct);
+  let order;
+  if (here && fresh) order = herePrimary ? ['fresh', 'here'] : ['here', 'fresh'];
+  else order = here ? ['here'] : fresh ? ['fresh'] : [];
+  const primary = order.length ? order[order.length - 1] : '';
+  return { order, primary: primary === 'here' && (busy || elsewhere) ? '' : primary, hereDisabled: busy || elsewhere, note };
+}
+
+/**
+ * 「在原会话处理」 on a 「要你看」 row (an escalated reminder of another kind): like
+ * `sbFixHere`, for the reminder's cause. Null without a cause id or a dispatching host.
+ * @returns {null | { causeId: string, busy: boolean, elsewhere: boolean }}
+ */
+function sbHandleHere(session, reminder, { protocol, capabilities } = {}) {
+  if (!session || !reminder || reminder.response !== 'escalated' || !sbIsEscalated(session)) return null;
+  if (typeof reminder.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(reminder.causeId)) return null;
+  if (!SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) || capabilities?.dispatch !== true) return null;
+  return { causeId: reminder.causeId, busy: ['running', 'approval', 'question'].includes(session.state), elsewhere: session.elsewhere === true };
+}
+
+/** A session whose failing / error the user acknowledged (grey 「已处理」 row; `ackedAt` in the snapshot). */
+function sbIsAcked(session) {
+  return session?.state === 'idle' && typeof session.ackedAt === 'string' && Boolean(session.ackedAt) && (session.ackedState === 'failing' || session.ackedState === 'error');
+}
+
+/** Acknowledged sessions, newest acknowledgement first (`projectId` limits them to one project). */
+function sbAckedSessions(snapshot, projectId = null) {
+  return sbSessions(snapshot)
+    .filter((s) => sbIsAcked(s) && (projectId === null || s.projectId === projectId))
+    .sort((a, b) => toMs(b.ackedAt) - toMs(a.ackedAt));
+}
+
+/**
+ * A session's problems handed to the user (latest entry of each cause `escalated`), newest
+ * first, from the project's reminder log; the session's own latest reminder counts too (the
+ * log in the snapshot may be cut). Lets a row with both a failing and a 「要你看」 reminder
+ * find each (`session.reminder` is only the newest one).
+ */
+function sbEscalatedEntries(project, session) {
+  if (!session || !sbIsEscalated(session)) return [];
+  const latest = new Map();
+  const log = (Array.isArray(project?.reminderLog) ? project.reminderLog : []).filter((e) => e && e.sessionId === session.id && typeof e.causeId === 'string');
+  for (const e of log.slice().sort((a, b) => toMs(a.at) - toMs(b.at))) latest.set(e.causeId, e);
+  const r = session.reminder;
+  if (r && typeof r.causeId === 'string' && r.causeId) {
+    const prev = latest.get(r.causeId);
+    if (!prev || toMs(r.at) >= toMs(prev.at)) latest.set(r.causeId, { sessionId: session.id, ...r });
+  }
+  return [...latest.values()].filter((e) => e.response === 'escalated').sort((a, b) => toMs(b.at) - toMs(a.at));
+}
+
+/** Reminder times of one cause from the project log, oldest first: `17:20、17:31` / `17:20, 17:31`. */
+function sbCauseTimes(project, sessionId, causeId, sep = '、', now = Date.now()) {
+  if (!causeId) return '';
+  const list = (Array.isArray(project?.reminderLog) ? project.reminderLog : [])
+    .filter((e) => e && e.sessionId === sessionId && e.causeId === causeId)
+    .sort((a, b) => toMs(a.at) - toMs(b.at));
+  return list.map((e) => sbFormatClock(e.at, now)).filter(Boolean).join(sep);
 }
 
 /** "Send to this session…" (§4.4): idle / done, live origin, host can dispatch. */
@@ -1346,7 +1723,7 @@ function sbChecklistMode(project, unassigned) {
 }
 
 /* ---------------------------------------------------------------- M9: reminders (§4.2.1 ⑤, §4.3) */
-const SB_REMIND_KINDS = ['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon'];
+const SB_REMIND_KINDS = ['failing', 'stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon'];
 const SB_HOUR = 3_600_000;
 
 /** Reminders on (§2.11.3): level not `off` and the master switch on. Missing settings → on. */
@@ -1429,8 +1806,9 @@ function sbReminderLog(project) {
  * written by another version), and the row then shows the summary itself.
  */
 const SB_SUBJECT_TEMPLATES = {
+  failing: ['[runner] 失败（exit {code}），之后没再通过', '[runner] failed (exit {code}), not passed since'],
   stale: ['改了 [files]，还在用改动前 {cmd} 的通过结果', 'Changed [files] after {cmd} passed'],
-  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards'],
+  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards', '最后一次验证之后又改了 [files]', 'Changed [files] after the last check'],
   loop: ['[runner] 换了参数仍失败 {n} 次', '[runner] failed {n} times with new arguments'],
   conflict: ['和「{other}」同时改了 [file]', 'Also changed [file] in "{other}"'],
   regress: ['[runner] 在「{other}」通过，这里失败', '[runner] passed in "{other}", fails here'],
@@ -1461,8 +1839,9 @@ function sbReminderSubject(entry) {
  * The snapshot carries no placeholders (they stay on the Host), so the summary is the source.
  */
 const SB_SUMMARY_TEMPLATES = {
+  failing: ['{runner} 失败（exit {code}），之后没再通过', '{runner} failed (exit {code}), not passed since'],
   stale: ['改了 {files}，还在用改动前 {cmd} 的通过结果', 'Changed {files} after {cmd} passed'],
-  gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards'],
+  gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards', '最后一次验证之后又改了 {files}', 'Changed {files} after the last check'],
   loop: ['{runner} 换了参数仍失败 {n} 次', '{runner} failed {n} times with new arguments'],
   conflict: ['和「{other}」同时改了 {file}', 'Also changed {file} in "{other}"'],
   regress: ['{runner} 在「{other}」通过，这里失败', '{runner} passed in "{other}", fails here'],
@@ -2797,14 +3176,14 @@ function SbProjectCard({ t, view, ctx, onWrite }) {
 
 /* ---------------------------------------------------------- needs you: chips (§4.2.1 ③) */
 
-function SbNeedChips({ t, sessions, projects, ctx }) {
+function SbNeedChips({ t, sessions, projects, ctx, acked = [] }) {
   const [openId, setOpenId] = sbUseState('');
   const open = sessions.find((s) => s.id === openId) || null;
   return h(
     'section',
     { className: 'sl-sec sl-need', 'data-section': 'need' },
     h('div', { className: 'sl-sec-head' }, t('board.need', { n: sessions.length })),
-    h(
+    sessions.length === 0 ? null : h(
       'div',
       { className: 'sl-chips' },
       sessions.map((s) => {
@@ -2839,7 +3218,8 @@ function SbNeedChips({ t, sessions, projects, ctx }) {
           h(SbRow, { t, session: open, project: projects.get(open.projectId) || null, showProject: false, ctx, chipOpen: true }),
           h(SbInbox, { key: open.id, t, session: open, project: projects.get(open.projectId) || null, ctx })
         )
-      : null
+      : null,
+    h(SbAckedGroup, { t, sessions: acked, ctx, variant: 'line' })
   );
 }
 
@@ -2919,6 +3299,305 @@ function SbInboxQuestion({ q, picked, disabled, onPick }) {
   );
 }
 
+/* ------------------------------- 0.2.2: failing / error rows (NOTES 「知道了」「在原会话修复」) */
+
+const SB_PREVIEW_DELAY_MS = 400;
+
+/**
+ * Buttons of a failing / error / 「要你看」 row: 知道了 (text button, leftmost) · the secondary
+ * fix (outlined) · the primary fix (filled, always rightmost; `sbFixLayout`), a small note
+ * under them, and the prompt preview while 「在原会话修复 / 处理」 is hovered.
+ * - `ack`: `{ endpoint, payload }` for 知道了, or null;
+ * - `here`: `{ causeId, busy, elsewhere }` (`sbFixHere` / `sbHandleHere`) and `hereLabel`;
+ * - `fresh`: `{ label, endpoint, payload, action }` for the new-session button, or null;
+ * - `menu`: extra `{ label, endpoint, payload, action }` items behind 「⋯」 (decision 14).
+ */
+function SbFixActions({ t, session, ctx, ack, here, hereLabel, fresh, menu = [] }) {
+  const [busy, setBusy] = sbUseState('');
+  const [sent, setSent] = sbUseState(false);
+  const [error, setError] = sbUseState('');
+  const [menuOpen, setMenuOpen] = sbUseState(false);
+  const [preview, setPreview] = sbUseState({ open: false, text: '', loading: false });
+  const timer = sbUseRef(null);
+  const cache = sbUseRef('');
+  sbUseEffect(() => () => clearTimeout(timer.current), []);
+  const layout = sbFixLayout(session, { here, fresh: Boolean(fresh) }, { settings: ctx.settings, capabilities: ctx.capabilities });
+  const herePayload = { sessionId: session.id, locale: ctx.locale, ...(here && here.causeId ? { causeId: here.causeId } : {}) };
+
+  const run = async (key, fn) => {
+    if (busy) return;
+    setBusy(key);
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      const code = err?.code || '';
+      setError(code === 'slate/session-busy' ? t('sidebar.fix.running') : code === 'slate/session-elsewhere' ? t('inbox.resumeElsewhere') : t('sidebar.action.failed', { message: sbErrorMessage(t, err) }));
+    } finally {
+      setBusy('');
+    }
+  };
+  const doAck = () =>
+    run('ack', async () => {
+      ctx.letNextThrough?.();
+      try {
+        await ctx.callRpc(ack.endpoint, ack.payload);
+      } catch (err) {
+        ctx.letNextThrough?.(false);
+        throw err;
+      }
+    });
+  const doHere = () =>
+    run('here', async () => {
+      setPreview({ open: false, text: cache.current, loading: false });
+      const res = await ctx.callRpc('dispatchFixInPlace', herePayload);
+      setSent(true);
+      ctx.navigate((res && res.sessionId) || session.id, { force: true });
+    });
+  const doCall = (item) =>
+    run(item.action, async () => {
+      const res = await ctx.callRpc(item.endpoint, item.payload);
+      if (res && typeof res.sessionId === 'string' && res.sessionId) ctx.navigate(res.sessionId, { force: true });
+    });
+
+  const showPreview = () => {
+    clearTimeout(timer.current);
+    if (!here || layout.hereDisabled || sent) return;
+    timer.current = setTimeout(() => {
+      if (cache.current) {
+        setPreview({ open: true, text: cache.current, loading: false });
+        return;
+      }
+      setPreview({ open: true, text: '', loading: true });
+      ctx.callRpc('dispatchFixInPlace', { ...herePayload, preview: true }).then(
+        (res) => {
+          cache.current = typeof res?.prompt === 'string' ? res.prompt : '';
+          setPreview((p) => (p.open ? { open: true, text: cache.current, loading: false } : p));
+        },
+        () => setPreview({ open: false, text: '', loading: false })
+      );
+    }, SB_PREVIEW_DELAY_MS);
+  };
+  const hidePreview = () => {
+    clearTimeout(timer.current);
+    setPreview((p) => (p.open ? { ...p, open: false } : p));
+  };
+
+  const buttons = [];
+  if (ack) buttons.push(h('button', { key: 'ack', type: 'button', className: 'sl-text-btn', 'data-action': 'ack', disabled: Boolean(busy), onClick: () => void doAck() }, t('board.remindLog.ack')));
+  for (const k of layout.order) {
+    const primary = layout.primary === k;
+    if (k === 'here') {
+      buttons.push(
+        h(
+          'button',
+          {
+            key: 'here',
+            type: 'button',
+            className: `sl-btn-sm${primary ? ' is-primary' : ''}`,
+            'data-action': 'fix-here',
+            disabled: Boolean(busy) || sent || layout.hereDisabled,
+            title: layout.hereDisabled ? (layout.note?.kind === 'elsewhere' ? t('inbox.resumeElsewhere') : t('sidebar.fix.running')) : undefined,
+            onMouseEnter: showPreview,
+            onMouseLeave: hidePreview,
+            onFocus: showPreview,
+            onBlur: hidePreview,
+            onClick: () => void doHere(),
+          },
+          sent ? t('sidebar.fix.sent') : busy === 'here' ? t('inbox.working') : hereLabel
+        )
+      );
+    } else if (fresh) {
+      buttons.push(
+        h(
+          'button',
+          { key: 'fresh', type: 'button', className: `sl-btn-sm${primary ? ' is-primary' : ''}`, 'data-action': fresh.action, disabled: Boolean(busy), onClick: () => void doCall(fresh) },
+          busy === fresh.action ? t('inbox.working') : fresh.label
+        )
+      );
+    }
+  }
+  if (menu.length) {
+    buttons.push(
+      h(
+        'span',
+        { key: 'more', className: 'sl-fix-more' },
+        h('button', { type: 'button', className: 'sl-btn-sm', 'data-action': 'more', 'aria-haspopup': 'menu', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-label': t('sidebar.more'), title: t('sidebar.more'), onClick: () => setMenuOpen(!menuOpen) }, '⋯'),
+        menuOpen
+          ? h(
+              'div',
+              { className: 'sl-menu sl-fix-menu', role: 'menu', onKeyDown: (e) => e.key === 'Escape' && setMenuOpen(false) },
+              menu.map((item) =>
+                h('button', { key: item.action, type: 'button', role: 'menuitem', className: 'sl-menu-item', 'data-action': item.action, disabled: Boolean(busy), onClick: () => { setMenuOpen(false); void doCall(item); } }, item.label)
+              )
+            )
+          : null
+      )
+    );
+  }
+  let note = '';
+  if (layout.note?.kind === 'running') note = t('sidebar.fix.running');
+  else if (layout.note?.kind === 'elsewhere') note = t('inbox.resumeElsewhere');
+  else if (layout.note?.kind === 'ctxHigh') note = t('sidebar.fix.ctxHigh', { pct: layout.note.pct });
+  const head = t('sidebar.fix.previewHead', { target: '\u0000' }).split('\u0000');
+  return h(
+    'div',
+    { className: 'sl-fix', 'data-fix-for': session.id },
+    h('div', { className: 'sl-ib-actions' }, buttons),
+    note ? h('div', { className: 'sl-fix-note', 'data-note': layout.note.kind }, note) : null,
+    preview.open
+      ? h(
+          'div',
+          { className: 'sl-fix-preview', role: 'tooltip', 'data-preview-for': session.id },
+          h('div', { className: 'sl-fix-preview-head' }, head[0], h('b', null, t('sidebar.fix.previewTarget')), head[1] || ''),
+          h('pre', { className: 'sl-fix-preview-text' }, preview.loading ? t('sidebar.fix.previewLoading') : preview.text)
+        )
+      : null,
+    error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+  );
+}
+
+/**
+ * The failure of a failing / error row in three layers (NOTES 「收件箱内容改成三层」):
+ * 1. 「未通过」/「报错」 + what happened; 2. the red outlined tag 「✕ exit 1」/「! 报错」 + time;
+ * the whole command / error text in a monospace block (≤ 3 lines); 3. the small hint (how it
+ * goes away, when to press 知道了). `meta` replaces the time line's tail; `hint` false drops it.
+ */
+function SbFailureBlock({ t, session, kind, failingEsc, project, ctx, meta = '', hint = true }) {
+  const now = ctx.rowNow;
+  if (kind === 'error') {
+    const raw = typeof session.line2?.text === 'string' ? session.line2.text.trim() : '';
+    return h(
+      'div',
+      { className: 'sl-ib-block sl-fail', 'data-inbox': 'error' },
+      h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, t('inbox.error.title')), t('inbox.error.what')),
+      h('div', { className: 'sl-rl-st' }, h('span', { className: 'sl-tag', 'data-tone': 'fail' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, '!'), t('inbox.error.title')), h('span', { className: 'sl-rl-when' }, sbFormatClock(session.stateAt, now))),
+      raw ? h('code', { className: 'sl-code is-wrap', title: raw }, raw) : null,
+      hint ? h('div', { className: 'sl-rl-hint' }, t('inbox.hint.error')) : null
+    );
+  }
+  const f = session.failure || null;
+  const code = f && Number.isInteger(f.exitCode) ? f.exitCode : null;
+  const when = [sbFormatClock(f?.at || session.stateAt, now)];
+  if (meta) when.push(meta);
+  else if (f && f.nth >= 2) when.push(t('inbox.failing.nth', { n: f.nth }));
+  const command = f?.command || (typeof session.line2?.text === 'string' ? session.line2.text.replace(/^exit -?\d+ · /, '') : '');
+  let lead = '';
+  if (failingEsc) {
+    const n = Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1;
+    const times = sbCauseTimes(project, session.id, failingEsc.causeId, ctx.locale === 'en' ? ', ' : '、', now);
+    lead = t('inbox.hint.failingHanded', { n, times: times && n > 1 ? t('inbox.hint.times', { times }) : '' });
+  } else {
+    lead = sbRemindOn(ctx.settings) ? t('inbox.hint.failingDirect') : t('inbox.hint.failingOff');
+  }
+  return h(
+    'div',
+    { className: 'sl-ib-block sl-fail', 'data-inbox': 'failing' },
+    h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, t('inbox.failing.title')), t('inbox.failing.what')),
+    h(
+      'div',
+      { className: 'sl-rl-st' },
+      h('span', { className: 'sl-tag', 'data-tone': 'fail' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, '✕'), code === null ? t('inbox.failing.title') : `exit ${code}`),
+      h('span', { className: 'sl-rl-when' }, when.filter(Boolean).join(' · '))
+    ),
+    command ? h('code', { className: 'sl-code is-wrap', title: command }, command) : null,
+    hint ? h('div', { className: 'sl-rl-hint' }, `${lead}${t('inbox.hint.failingWhen')}`) : null
+  );
+}
+
+/**
+ * 「已处理 N」 at the bottom of 需要确认 (NOTES decision 4): sessions whose failing / error the
+ * user acknowledged, grey, until their next turn. `variant` `line` (project board: one line,
+ * the tag on the right) or `row` (All: a compressed two-line row, what it was after the tag).
+ * A click opens the session.
+ */
+function SbAckedGroup({ t, sessions, ctx, variant = 'line', showProject = false, projects = null }) {
+  if (!sessions.length) return null;
+  return h(
+    'div',
+    { className: 'sl-acked', 'data-variant': variant },
+    h('div', { className: 'sl-rl-group' }, t('board.remindLog.done', { n: sessions.length })),
+    sessions.map((s) => {
+      const title = sbSessionTitle(t, s);
+      const tag = `✓ ${t('remind.tag.acked', { time: sbFormatClock(s.ackedAt, ctx.rowNow) })}`;
+      const project = showProject && projects ? projects.get(s.projectId) : null;
+      const prefix = project ? (project.kind === SB_UNASSIGNED_KIND ? t('sidebar.project.unassigned') : project.name || '') : '';
+      const line2 = sbLine2(t, { ...s, state: s.ackedState });
+      return h(
+        'button',
+        { key: s.id, type: 'button', className: 'sl-acked-row', 'data-session-id': s.id, 'data-acked': s.ackedState, onClick: () => ctx.navigate(s.id) },
+        h(
+          'span',
+          { className: 'sl-acked-l1' },
+          h('span', { className: 'sl-glyph', 'aria-hidden': 'true' }, SB_GLYPHS[s.ackedState]),
+          prefix ? h('span', { className: 'sl-proj-prefix' }, `${prefix} ·`) : null,
+          h('span', { className: 'sl-acked-t', title }, title),
+          variant === 'line' ? h('span', { className: 'sl-acked-tag' }, tag) : h('span', { className: 'sl-time' }, sbFormatTime(t, s.ackedAt, ctx.rowNow))
+        ),
+        variant === 'row' ? h('span', { className: 'sl-acked-l2' }, line2.empty ? tag : `${tag} · ${line2.text}`) : null
+      );
+    })
+  );
+}
+
+/**
+ * The inbox / detail parts of a failing or error row (0.2.2): the failure block, the 「要你看」
+ * block when the session also has an escalated reminder of another kind (one 知道了 for both,
+ * decision 3; 开新会话接手 behind 「⋯」, decision 14), and `SbFixActions`.
+ */
+function sbFixParts({ t, session, project, ctx, target }) {
+  const escalated = sbEscalatedEntries(project, session);
+  const failingEsc = sbEscalatedFailing(session) || escalated.find((e) => e.kind === 'failing') || null;
+  const other = escalated.find((e) => e.kind !== 'failing') || null;
+  const blocks = [];
+  if (target.kind === 'error') blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'error', project, ctx }));
+  else {
+    const meta = other && failingEsc ? t('inbox.failing.remindedShort', { n: Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1 }) : '';
+    blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'failing', failingEsc, project, ctx, meta, hint: !other }));
+  }
+  if (other) blocks.push(sbEscalatedBlock({ t, r: other, both: target.kind === 'failing' }));
+  const fixHere = ctx.fixHere(session);
+  const here = fixHere ? { ...fixHere, causeId: target.kind === 'failing' ? (failingEsc?.causeId || fixHere.causeId || null) : null } : null;
+  const fresh = ctx.canFix(session) ? { label: t('sidebar.action.fix'), endpoint: 'dispatchFix', payload: { sessionId: session.id }, action: 'fix' } : null;
+  const menu = [];
+  if (other && sbCanTakeover(ctx, session, other)) menu.push({ label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: other.causeId }, action: 'takeover' });
+  const actions = h(SbFixActions, {
+    key: 'fix',
+    t,
+    session,
+    ctx,
+    ack: { endpoint: 'acknowledgeState', payload: { sessionId: session.id } },
+    here,
+    hereLabel: t('sidebar.action.fixHere'),
+    fresh,
+    menu,
+  });
+  return { blocks, actions };
+}
+
+/** 「开新会话接手」: the setting is 「开新会话接手」, the session runs in this window, a cause id. */
+function sbCanTakeover(ctx, session, r) {
+  return ctx.settings?.otherSessionAction === 'spawn' && session.live === true && typeof r?.causeId === 'string' && Boolean(r.causeId) && ctx.canDispatchNew && !session.takenOverBy;
+}
+
+/** The 「↑ 要你看」 block (0.2.1 three layers); `both`: its hint says one 知道了 clears both. */
+function sbEscalatedBlock({ t, r, both = false }) {
+  const w = sbReminderWording(t, r, { status: 'handed', where: 'inbox' });
+  const summary = sbSummaryParts(r);
+  let hint = w ? sbRenderParts(w.hint) : null;
+  if (both) {
+    const v = { ...(sbSummaryParse(r)?.values || {}) };
+    hint = sbRenderParts(sbFillParts(t('inbox.hint.both', { when: t(`remind.when.${r.kind === 'stale' && !v.cmd ? 'staleBare' : r.kind}`) }), v));
+  }
+  return h(
+    'div',
+    { key: 'esc', className: 'sl-ib-block', 'data-inbox': 'escalated' },
+    h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, sbReminderKind(t, r.kind)), sbRenderParts(summary)),
+    w ? h('div', { className: 'sl-rl-st' }, h(SbTag, { tone: 'handed', t }), h('span', { className: 'sl-rl-lead' }, sbRenderParts(w.lead)), ' ', sbRenderParts(w.ask)) : null,
+    hint ? h('div', { className: 'sl-rl-hint' }, hint) : null
+  );
+}
+
 /**
  * Action area under the open "Needs you" row (§4.2.4). Approvals and questions are answered
  * in place only through src/inbox.js; anything it cannot read (no `uiSession`, unverified
@@ -2982,6 +3661,41 @@ function SbInbox({ t, session, project, ctx }) {
   const openBtn = (label = t('sidebar.action.open')) => h('button', { key: 'open', type: 'button', className: 'sl-btn-sm', 'data-action': 'open', onClick: () => ctx.navigate(session.id) }, label);
   const blocks = [];
   const buttons = [];
+
+  // 0.2.2: a failing / error row (and an escalated failing whose state moved on): three
+  // layers, 知道了 · secondary fix · primary fix; 打开会话 is the session row above.
+  const target = sbFixTarget(session);
+  if (target && !asks && session.state !== 'interrupted') {
+    const parts = sbFixParts({ t, session, project, ctx, target });
+    return h(
+      'div',
+      { className: 'sl-inbox', 'data-inbox-for': session.id, 'data-inbox-mode': 'fix' },
+      parts.blocks,
+      parts.actions,
+      session.takenOverBy ? h('div', { className: 'sl-ib-note' }, t('remind.takenOverBy', { title: ctx.titleOf(session.takenOverBy) || session.takenOverBy })) : null
+    );
+  }
+  // 0.2.2: a 「要你看」 row alone (state not needing you): 知道了 · 开新会话接手 · 在原会话处理.
+  if (!asks && session.state !== 'interrupted' && session.state !== 'error' && session.state !== 'failing' && sbIsEscalated(session) && session.reminder) {
+    const r = session.reminder;
+    const here = ctx.handleHere(session, r);
+    const fresh = sbCanTakeover(ctx, session, r) ? { label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: r.causeId }, action: 'takeover' } : null;
+    return h(
+      'div',
+      { className: 'sl-inbox', 'data-inbox-for': session.id, 'data-inbox-mode': 'escalated' },
+      sbEscalatedBlock({ t, r }),
+      h(SbFixActions, {
+        t,
+        session,
+        ctx,
+        ack: sbCanAcknowledge(r) ? { endpoint: 'acknowledgeReminder', payload: { sessionId: session.id, causeId: r.causeId } } : null,
+        here,
+        hereLabel: t('inbox.handleHere'),
+        fresh,
+      }),
+      session.takenOverBy ? h('div', { className: 'sl-ib-note' }, t('remind.takenOverBy', { title: ctx.titleOf(session.takenOverBy) || session.takenOverBy })) : null
+    );
+  }
 
   if (session.state === 'approval') {
     if (read) {
@@ -3475,6 +4189,41 @@ function SbDetail({ t, session, project, ctx }) {
   const fixable = canFix(session);
   const dispatchable = canDispatch(session);
   const [resumeNote, setResumeNote] = sbUseState('');
+  // 0.2.2 (NOTES decision 13, shot-session-row): a failing / error row gets the inbox's buttons
+  // (知道了 · secondary fix · primary fix); 打开会话 is in the row's 「⋯」 menu. An escalated
+  // failing opens with a 「Slate 提醒」 block saying how often the model was reminded.
+  const target = sbFixTarget(session);
+  if (target) {
+    const escalated = sbEscalatedEntries(project, session);
+    const failingEsc = target.kind === 'failing' ? sbEscalatedFailing(session) || escalated.find((e) => e.kind === 'failing') || null : null;
+    const other = escalated.find((e) => e.kind !== 'failing') || null;
+    const fixHere = ctx.fixHere(session);
+    const failedEv = data?.evidence?.find((e) => e.status === 'failed' && e.id);
+    const menu = other && sbCanTakeover(ctx, session, other) ? [{ label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: other.causeId }, action: 'takeover' }] : [];
+    let remindBlock = null;
+    if (failingEsc) {
+      const n = Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1;
+      const times = sbCauseTimes(project, session.id, failingEsc.causeId, ctx.locale === 'en' ? ', ' : '、', now);
+      const text = t('inbox.detailRemindFailing', { kind: sbReminderKind(t, 'failing'), n, times: times && n > 1 ? t('inbox.hint.times', { times }) : '' });
+      remindBlock = h('div', { key: 'remind', className: 'sl-detail-block', 'data-block': 'remind' }, h('div', { className: 'sl-detail-label' }, t('inbox.detailRemind')), h('div', { className: 'sl-detail-line', title: text }, text));
+    }
+    return h(
+      'div',
+      { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
+      remindBlock,
+      blocks,
+      h(SbFixActions, {
+        t,
+        session,
+        ctx,
+        ack: { endpoint: 'acknowledgeState', payload: { sessionId: session.id } },
+        here: fixHere ? { ...fixHere, causeId: target.kind === 'failing' ? (failingEsc?.causeId || fixHere.causeId || null) : null } : null,
+        hereLabel: t('sidebar.action.fixHere'),
+        fresh: fixable ? { label: t('sidebar.action.fix'), endpoint: 'dispatchFix', payload: failedEv ? { sessionId: session.id, evidenceId: failedEv.id } : { sessionId: session.id }, action: 'fix' } : null,
+        menu,
+      })
+    );
+  }
   return h(
     'div',
     { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
@@ -3559,8 +4308,14 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
   const projectName = showProject && project ? (project.kind === SB_UNASSIGNED_KIND ? t('sidebar.project.unassigned') : project.name || '') : '';
   const canSave = sbCanSaveToMemory(session, project, { settings, capabilities });
 
+  // 0.2.2 (NOTES 「打开会话」): the row under an open chip opens its session (the inbox below
+  // it is the detail); hovering says so with 「打开 ↗」 in place of the time.
   const toggle = () => {
     setMenuId('');
+    if (chipOpen) {
+      navigate(session.id);
+      return;
+    }
     setExpandedId(expanded ? '' : session.id);
   };
 
@@ -3582,8 +4337,10 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
         'data-remind': reminder ? 'true' : undefined,
         role: 'button',
         tabIndex: 0,
-        'aria-expanded': expanded ? 'true' : 'false',
-        'aria-controls': expanded ? `sl-detail-${session.id}` : undefined,
+        'aria-expanded': chipOpen ? undefined : expanded ? 'true' : 'false',
+        'aria-controls': expanded && !chipOpen ? `sl-detail-${session.id}` : undefined,
+        'data-opens': chipOpen ? 'session' : undefined,
+        title: chipOpen ? t('sidebar.action.open') : undefined,
         onClick: toggle,
         onKeyDown: (e) => {
           if (e.target !== e.currentTarget) return;
@@ -3613,7 +4370,8 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
               `${ratio.pct}%`
             )
           : null,
-        time ? h('span', { className: 'sl-time' }, time) : null
+        time ? h('span', { className: 'sl-time' }, time) : null,
+        chipOpen ? h('span', { className: 'sl-open-hint', 'aria-hidden': 'true' }, t('sidebar.row.openHint')) : null
       ),
       h('div', { className: 'sl-line2', 'data-empty': line2.empty ? 'true' : 'false', title: line2.empty ? undefined : line2.text }, line2.text),
       // §4.3 reminder line: only the newest Slate reminder, one line.
@@ -3678,7 +4436,7 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
         )
       : null,
     notice && notice.id === session.id ? h('div', { className: 'sl-row-notice', role: 'status' }, notice.text) : null,
-    expanded ? h(SbDetail, { t, session, project, ctx }) : null
+    expanded && !chipOpen ? h(SbDetail, { t, session, project, ctx }) : null
   );
 }
 
@@ -3724,7 +4482,7 @@ function SbCurrentView({ t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, 
     v = { ...base, project: { ...(base.project || {}), ...projectOverride.project } };
   }
   const project = v.project || { projectId: v.projectId, name: '', kind: '' };
-  const nothing = !v.need.length && !v.running.length && !v.done.length;
+  const nothing = !v.need.length && !v.running.length && !v.done.length && !v.acked.length;
   const away = ctx.awayOn ? awaySummary(t, snapshot, ctx.awayLast, { projectId: v.projectId }) : null;
 
   return h(
@@ -3732,7 +4490,7 @@ function SbCurrentView({ t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, 
     { className: 'sl-view', 'data-view': 'current', 'data-project-id': v.projectId },
     h(SbAwayBanner, { t, away, onClose: ctx.closeAway }),
     h(SbProjectCard, { t, view: v, ctx, onWrite }),
-    v.need.length ? h(SbNeedChips, { t, sessions: v.need, projects, ctx }) : null,
+    v.need.length || v.acked.length ? h(SbNeedChips, { t, sessions: v.need, projects, ctx, acked: v.acked }) : null,
     v.running.length
       ? h(SbSection, { id: 'running', title: t('sidebar.section.running', { n: v.running.length }) }, h(SbRows, { t, sessions: v.running, projects, showProject: false, ctx }))
       : null,
@@ -3749,7 +4507,7 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
     ['attention', 'sidebar.section.attention', v.attention],
     ['running', 'sidebar.section.running', v.running],
     ['done', 'sidebar.section.recentDone', v.done],
-  ].filter(([, , list]) => list.length > 0);
+  ].filter(([id, , list]) => list.length > 0 || (id === 'attention' && v.acked.length > 0));
   // §4.2.2: the come-back banner counts every project and leaves the checklist out.
   const away = ctx.awayOn ? awaySummary(t, snapshot, ctx.awayLast, { projectId: null }) : null;
   const banner = h(SbAwayBanner, { t, away, onClose: ctx.closeAway });
@@ -3769,7 +4527,9 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
           collapsed: collapsed[id] === true,
           onToggle: () => toggleCollapsed(id, !(collapsed[id] === true)),
         },
-        h(SbRows, { t, sessions: list, projects, showProject: true, ctx })
+        h(SbRows, { t, sessions: list, projects, showProject: true, ctx }),
+        // 0.2.2: acknowledged failing / error rows, grey and compressed, under 「已处理 N」.
+        id === 'attention' ? h(SbAckedGroup, { t, sessions: v.acked, ctx, variant: 'row', showProject: true, projects }) : null
       )
     )
   );
@@ -4022,6 +4782,9 @@ function SlateSidebar(props) {
     capabilities: snapshot?.capabilities || {},
     now: rowNow,
     canFix: (s) => sbCanFix(s, { protocol, capabilities: snapshot?.capabilities }),
+    // 0.2.2: 在原会话修复 / 在原会话处理 (RPC dispatchFixInPlace).
+    fixHere: (s) => sbFixHere(s, { protocol, capabilities: snapshot?.capabilities }),
+    handleHere: (s, r) => sbHandleHere(s, r, { protocol, capabilities: snapshot?.capabilities }),
     canDispatch: (s) => sbCanDispatch(s, { protocol, capabilities: snapshot?.capabilities }),
     // M9: new-session dispatch from a checklist item, and "ask the model" hint buttons.
     canDispatchNew: SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) && snapshot?.capabilities?.dispatch === true,
@@ -4126,8 +4889,12 @@ function SlateSidebar(props) {
       const OTHER_SESSION_ACTIONS = Object.freeze(['board', 'send', 'spawn']);
       const REMIND_LOOP_THRESHOLD_CHOICES = Object.freeze([2, 3, 4]);
       const REMIND_MAX_REPEATS_CHOICES = Object.freeze([1, 2, 3]);
-      /** The seven reminder kinds, in the §2.11.2 rule 9 priority order. */
-      const REMIND_KINDS = Object.freeze(['gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
+      /**
+       * The eight reminder kinds, in the §2.11.2 rule 9 priority order. `failing` (0.2.2, user
+       * 2026-12-05) comes first: a check that ended failed is held at the turn's end before
+       * anything else, and only escalates once reminding it is not enough.
+       */
+      const REMIND_KINDS = Object.freeze(['failing', 'gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
       /**
        * Active level waking (user 2026-12-03, §2.11.4): the first wake is immediate; the k-th
        * gap between two wakes of one session is min(first + (k − 1) × step, cap) minutes, where
@@ -4151,17 +4918,18 @@ function SlateSidebar(props) {
       /** Environment override of the level (§2.11.3): off | restrained | standard | active. */
       const REMIND_ENV = 'DSH_SLATE_REMINDERS';
 
-      const NONE = Object.freeze({ stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
+      const NONE = Object.freeze({ failing: false, stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
       /**
-       * Level presets (§2.11.3, user 2026-12-03): Light = gap, stale, loop, conflict, regress;
-       * Standard (default) adds recon and relay; Active adds waking. `relay` is further gated on
-       * Strata `strataBudget` v2.
+       * Level presets (§2.11.3, user 2026-12-03): Light = failing, gap, stale, loop, conflict,
+       * regress; Standard (default) adds recon and relay; Active adds waking. `relay` is further
+       * gated on Strata `strataBudget` v2. `failing` is on at every level but off: it only ever
+       * holds the turn open at its end (user 2026-12-05).
        */
       const REMIND_PRESETS = Object.freeze({
         off: Object.freeze({ types: NONE, loopThreshold: 3, maxRepeats: 2 }),
-        restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true }), loopThreshold: 3, maxRepeats: 2 }),
-        standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 3, maxRepeats: 2 }),
-        active: Object.freeze({ types: Object.freeze({ stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
+        restrained: Object.freeze({ types: Object.freeze({ ...NONE, failing: true, stale: true, gap: true, loop: true, conflict: true, regress: true }), loopThreshold: 3, maxRepeats: 2 }),
+        standard: Object.freeze({ types: Object.freeze({ ...NONE, failing: true, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 3, maxRepeats: 2 }),
+        active: Object.freeze({ types: Object.freeze({ failing: true, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
       });
 
       /** Must stay identical to the `config` block in `cordis.patch.yml`. */
@@ -4343,8 +5111,8 @@ function SlateSidebar(props) {
        * the page's display order and the draft / save logic.
        */
 
-      /** The seven kinds in the order the "custom" list shows them (§4.9.4); REMIND_KINDS is the priority order. */
-      const REMIND_DISPLAY_KINDS = Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
+      /** The eight kinds in the order the "custom" list shows them (§4.9.4); REMIND_KINDS is the priority order. */
+      const REMIND_DISPLAY_KINDS = Object.freeze(['failing', 'stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
 
       /** Plain keys of the remind and board cards, with M8's defaults (§4.9.3). */
       const REMIND_PLAIN_KEYS = Object.freeze(['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary', 'remindWakeFirstMinutes', 'remindWakeStepMinutes', 'remindWakeMaxHours', 'remindWakeMax']);
@@ -4639,13 +5407,25 @@ function SlateSidebar(props) {
        */
       function dockKind(session) {
         const state = session?.state;
+        if (dockOwnedFailing(session)) return DOCK_OWNED_FAILING;
         if (DOCK_ATTENTION_STATES.includes(state)) return state;
         if (session?.escalated === true) return 'unanswered';
         return state;
       }
+
+      /**
+       * 0.2.2 (user 2026-12-05): a `failing` the reminder engine still handles (`failingOwned`,
+       * not escalated) does not need you yet: no red, no count, no dwell. Once it escalates it is
+       * a red `failing` again.
+       */
+      const DOCK_OWNED_FAILING = 'owned-failing';
+      function dockOwnedFailing(session) {
+        return session?.state === 'failing' && session.failingOwned === true && session.escalated !== true;
+      }
       function dockCounts(sessions) {
         const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, unanswered: 0, running: 0, done: 0, idle: 0 };
         for (const session of sessions || []) {
+          if (dockOwnedFailing(session)) continue;
           if (Object.prototype.hasOwnProperty.call(counts, session?.state)) counts[session.state] += 1;
           // The mark adds a count only where the state does not already need you (no double count).
           if (dockKind(session) === 'unanswered') counts.unanswered += 1;
@@ -4819,7 +5599,8 @@ function SlateSidebar(props) {
         const byId = new Map((others || []).map((session) => [session.id, session]));
         return (trigger.members || []).every((member) => {
           const session = byId.get(member.sessionId);
-          return !!session && (session.state === member.kind || dockKind(session) === member.kind);
+          if (!session || dockOwnedFailing(session)) return false;
+          return session.state === member.kind || dockKind(session) === member.kind;
         });
       }
 

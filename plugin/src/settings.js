@@ -10,8 +10,12 @@ export const REMIND_LEVELS = Object.freeze(['off', 'restrained', 'standard', 'ac
 export const OTHER_SESSION_ACTIONS = Object.freeze(['board', 'send', 'spawn']);
 export const REMIND_LOOP_THRESHOLD_CHOICES = Object.freeze([2, 3, 4]);
 export const REMIND_MAX_REPEATS_CHOICES = Object.freeze([1, 2, 3]);
-/** The seven reminder kinds, in the §2.11.2 rule 9 priority order. */
-export const REMIND_KINDS = Object.freeze(['gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
+/**
+ * The eight reminder kinds, in the §2.11.2 rule 9 priority order. `failing` (0.2.2, user
+ * 2026-12-05) comes first: a check that ended failed is held at the turn's end before
+ * anything else, and only escalates once reminding it is not enough.
+ */
+export const REMIND_KINDS = Object.freeze(['failing', 'gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
 /**
  * Active level waking (user 2026-12-03, §2.11.4): the first wake is immediate; the k-th
  * gap between two wakes of one session is min(first + (k − 1) × step, cap) minutes, where
@@ -35,17 +39,18 @@ export function inRange(value, [min, max]) {
 /** Environment override of the level (§2.11.3): off | restrained | standard | active. */
 export const REMIND_ENV = 'DSH_SLATE_REMINDERS';
 
-const NONE = Object.freeze({ stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
+const NONE = Object.freeze({ failing: false, stale: false, gap: false, loop: false, conflict: false, regress: false, relay: false, recon: false });
 /**
- * Level presets (§2.11.3, user 2026-12-03): Light = gap, stale, loop, conflict, regress;
- * Standard (default) adds recon and relay; Active adds waking. `relay` is further gated on
- * Strata `strataBudget` v2.
+ * Level presets (§2.11.3, user 2026-12-03): Light = failing, gap, stale, loop, conflict,
+ * regress; Standard (default) adds recon and relay; Active adds waking. `relay` is further
+ * gated on Strata `strataBudget` v2. `failing` is on at every level but off: it only ever
+ * holds the turn open at its end (user 2026-12-05).
  */
 export const REMIND_PRESETS = Object.freeze({
   off: Object.freeze({ types: NONE, loopThreshold: 3, maxRepeats: 2 }),
-  restrained: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true }), loopThreshold: 3, maxRepeats: 2 }),
-  standard: Object.freeze({ types: Object.freeze({ ...NONE, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 3, maxRepeats: 2 }),
-  active: Object.freeze({ types: Object.freeze({ stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
+  restrained: Object.freeze({ types: Object.freeze({ ...NONE, failing: true, stale: true, gap: true, loop: true, conflict: true, regress: true }), loopThreshold: 3, maxRepeats: 2 }),
+  standard: Object.freeze({ types: Object.freeze({ ...NONE, failing: true, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 3, maxRepeats: 2 }),
+  active: Object.freeze({ types: Object.freeze({ failing: true, stale: true, gap: true, loop: true, conflict: true, regress: true, relay: true, recon: true }), loopThreshold: 2, maxRepeats: 3 }),
 });
 
 /** Must stay identical to the `config` block in `cordis.patch.yml`. */

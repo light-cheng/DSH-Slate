@@ -24,8 +24,8 @@ import {
   inRange,
 } from './settings.js';
 
-/** The seven kinds in the order the "custom" list shows them (§4.9.4); REMIND_KINDS is the priority order. */
-export const REMIND_DISPLAY_KINDS = Object.freeze(['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
+/** The eight kinds in the order the "custom" list shows them (§4.9.4); REMIND_KINDS is the priority order. */
+export const REMIND_DISPLAY_KINDS = Object.freeze(['failing', 'stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon']);
 
 /** Plain keys of the remind and board cards, with M8's defaults (§4.9.3). */
 export const REMIND_PLAIN_KEYS = Object.freeze(['remindEnabled', 'remindLevel', 'otherSessionAction', 'awaySummary', 'remindWakeFirstMinutes', 'remindWakeStepMinutes', 'remindWakeMaxHours', 'remindWakeMax']);

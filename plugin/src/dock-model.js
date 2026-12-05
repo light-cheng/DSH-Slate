@@ -110,14 +110,26 @@ export function dockOthers(snapshot, currentSessionId) {
  */
 export function dockKind(session) {
   const state = session?.state;
+  if (dockOwnedFailing(session)) return DOCK_OWNED_FAILING;
   if (DOCK_ATTENTION_STATES.includes(state)) return state;
   if (session?.escalated === true) return 'unanswered';
   return state;
 }
 
+/**
+ * 0.2.2 (user 2026-12-05): a `failing` the reminder engine still handles (`failingOwned`,
+ * not escalated) does not need you yet: no red, no count, no dwell. Once it escalates it is
+ * a red `failing` again.
+ */
+export const DOCK_OWNED_FAILING = 'owned-failing';
+export function dockOwnedFailing(session) {
+  return session?.state === 'failing' && session.failingOwned === true && session.escalated !== true;
+}
+
 export function dockCounts(sessions) {
   const counts = { error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, unanswered: 0, running: 0, done: 0, idle: 0 };
   for (const session of sessions || []) {
+    if (dockOwnedFailing(session)) continue;
     if (Object.prototype.hasOwnProperty.call(counts, session?.state)) counts[session.state] += 1;
     // The mark adds a count only where the state does not already need you (no double count).
     if (dockKind(session) === 'unanswered') counts.unanswered += 1;
@@ -291,7 +303,8 @@ export function dockTriggerValid(trigger, others) {
   const byId = new Map((others || []).map((session) => [session.id, session]));
   return (trigger.members || []).every((member) => {
     const session = byId.get(member.sessionId);
-    return !!session && (session.state === member.kind || dockKind(session) === member.kind);
+    if (!session || dockOwnedFailing(session)) return false;
+    return session.state === member.kind || dockKind(session) === member.kind;
   });
 }
 
