@@ -442,8 +442,9 @@ try {
   let outputEvidenceId = '';
   let outputFixture;
   if (want('ac16')) outputFixture = await checkFixture(async (ev) => {
-    // Keep this check as the last turn across restart (§2.5.4). AC-15 opens a
-    // repair turn in the original AC-02 session, which can end without a check.
+    // Own session (AC-15 opens a repair turn in the AC-02 session). Turn 1 runs the failing
+    // test; 0.2.3 (M13, AC-37) adds turns 2–3 with other commands below, so after the restart
+    // the failing check is an earlier turn that the cold replay of the last turn does not hold.
     outputSession = await P.newSession(wsApp.workspaceId);
     await P.prompt(outputSession, 'Run `npm test` once (it fails; do not fix it) and reply done.');
     assert.ok(await waitTurnEnd(P, outputSession, { timeoutMs: 240_000 }), 'output fixture turn did not finish');
@@ -480,9 +481,20 @@ try {
     ev.copied = copied ? copied.length : 0;
     ev.forged = forged.error?.code;
     ev.crossSession = cross?.error?.code;
+    // M13 (AC-37): turns 2 and 3 run other commands.
+    const later = [];
+    for (const cmd of ['node --version', 'git status --short']) {
+      await P.prompt(outputSession, `Run \`${cmd}\` once and reply done.`);
+      const ms = await waitTurnEnd(P, outputSession, { timeoutMs: 240_000 });
+      later.push({ cmd, ended: ms !== null });
+    }
+    await sleep(1500);
+    const afterLater = await P.slate('getSessionDetail', { sessionId: outputSession });
+    ev.laterTurns = { turns: later, evidence: (afterLater.value?.evidence || []).map((e) => e.command) };
     const mem = ev.memory;
     const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 &&
-      ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found';
+      ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found' &&
+      later.every((l) => l.ended);
     return {
       status: ok ? 'PASS' : 'FAIL',
       detail: `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}`,
@@ -880,10 +892,26 @@ try {
         await P.openSlateTab();
         await P.slate('refresh', { clientId: 'e2e-cold' });
         await sleep(3000);
+        // M13 (AC-37): the turn-1 check is not in the replayed (last-turn) evidence, so this
+        // goes through the evidence-id lookup in the session log.
+        const detailAfter = await P.slate('getSessionDetail', { sessionId: outputSession });
+        const inDetail = (detailAfter.value?.evidence || []).some((e) => e.id === outputEvidenceId);
         const cold = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
-        ev.cold = { sessionId: outputSession, evidenceId: outputEvidenceId, ok: cold.ok, error: cold.error?.code, hasTestName: /cart total/.test(cold.value?.content || ''), secretRedacted: /debug token=\[REDACTED\]/.test(cold.value?.content || '') && !cold.value.content.includes(SECRET) };
-        const ok = ev.cold.ok && ev.cold.hasTestName && ev.cold.secretRedacted;
-        return { status: ok ? 'PASS' : 'FAIL', detail: `cold after restart ${ev.cold.ok}/${ev.cold.hasTestName}, redacted ${ev.cold.secretRedacted}` };
+        const text = cold.value?.content || '';
+        const forgedCold = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: 'e0123456789abcdef' });
+        ev.cold = {
+          sessionId: outputSession,
+          evidenceId: outputEvidenceId,
+          earlierTurn: !inDetail,
+          ok: cold.ok,
+          error: cold.error?.code,
+          hasTestName: /cart total/.test(text),
+          secretRedacted: /debug token=\[REDACTED\]/.test(text) && !text.includes(SECRET),
+          noAbsolutePath: !text.includes(run.dshHome) && !/\/var\/folders|\/private\/var|\/tmp\//.test(text),
+          forged: forgedCold.error?.code,
+        };
+        const ok = ev.cold.earlierTurn && ev.cold.ok && ev.cold.hasTestName && ev.cold.secretRedacted && ev.cold.noAbsolutePath && ev.cold.forged === 'slate/evidence-not-found';
+        return { status: ok ? 'PASS' : 'FAIL', detail: `cold after restart (earlier turn ${ev.cold.earlierTurn}) ${ev.cold.ok}/${ev.cold.hasTestName}, redacted ${ev.cold.secretRedacted}, no abs path ${ev.cold.noAbsolutePath}, forged → ${ev.cold.forged}` };
       }, outputFixture.evidence);
       if (coldCheck.status === 'FAIL') outputFixture.status = 'FAIL';
       outputFixture.detail += `; ${coldCheck.detail}`;
