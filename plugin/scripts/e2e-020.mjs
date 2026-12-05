@@ -1,8 +1,7 @@
 // DSH-Slate 0.2.0 isolated live acceptance (SPEC §6.3.3).
 // Covers AC-01..04, AC-06, AC-08, AC-10, AC-14..16, AC-19 on DSH 0.2.2-rc.5 with the
 // Magpie model `workbuddy/deepseek-v4.1-flash`. See scripts/live-harness.mjs for the
-// isolation rules. Each AC is recorded as PASS / FAIL / NOT COVERED with its evidence;
-// nothing is skipped silently.
+// isolation rules. Each AC is recorded with its status and evidence.
 //
 // Usage:  node scripts/e2e-020.mjs
 //   E2E_ONLY=ac01,ac02,ac08,ac14,ac15,ac16   run only some phases (setup / cleanup always run)
@@ -16,6 +15,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createColdLog } from '../src/coldlog.js';
 import { createLogLocator } from '../src/discovery.js';
+import { analyzeShellCommand, parseShellOutputStatus, trailingExitEcho } from '../src/evidence.js';
+import { resultCallIdOf, runnerSigOf, shellCommandOf } from '../src/observer.js';
 import {
   DSH_BIN, HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, hasSubsequence, headless, launchBrowser, makeProfile,
   makeRepo, openPage, packSlate, profilePatch, removeRun, sha256, sleep, startModelProxy, startPrefixProxy, startWeb, stateTrail, stopProc,
@@ -117,6 +118,55 @@ async function firstUserPrompt(dshHome, sessionId) {
     await sleep(500);
   }
   throw new Error('No first user message in the new repair session log');
+}
+
+const AC16_STATUS_ORDER = ['PASS', 'PARTIAL', 'NOT REACHED', 'FAIL'];
+
+async function checkOutputFixture(check, evidence = {}) {
+  try {
+    return { ...await check(evidence), evidence };
+  } catch (error) {
+    return { status: 'FAIL', detail: `exception: ${error.message}`, evidence };
+  }
+}
+
+async function inspectMissingFailedCheck(dshHome, sessionId, evidence) {
+  const path = await createLogLocator(dshHome).locate(sessionId);
+  const log = path && await createColdLog().readTail(path);
+  const start = log?.events.findLastIndex((event) => event.type === 'turn/start') ?? -1;
+  const end = log?.events.findIndex((event, index) => index > start && event.type === 'turn/end') ?? -1;
+  assert.ok(log && !log.corrupt && start >= 0 && end > start, 'complete output fixture turn log is required');
+  const events = log.events.slice(start + 1, end);
+  const resultsByCallId = new Map(events.filter((event) => event.type === 'tool/result')
+    .map(({ data }) => [resultCallIdOf(data), data]));
+  const calls = [];
+  for (const { type, data } of events) {
+    if (type !== 'tool/call') continue;
+    const shellCommand = shellCommandOf(data);
+    if (!shellCommand || !analyzeShellCommand(shellCommand).allSegments.some((segment) => runnerSigOf(segment) === 'npm test')) continue;
+    const args = typeof data.arguments === 'string' ? JSON.parse(data.arguments) : data.arguments;
+    const command = args.command ?? shellCommand;
+    const hasExitEcho = trailingExitEcho(command) !== null;
+    const result = data.callId && resultsByCallId.get(data.callId);
+    if (!result) {
+      calls.push({ command, status: 'missing result', hasExitEcho });
+      continue;
+    }
+    const content = result.message?.content;
+    const output = typeof content === 'string' ? content : (Array.isArray(content) ? content : [])
+      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text).join('\n');
+    const hasExitMarker = /\[exit code:\s*-?\d+\]/.test(output);
+    const parsed = parseShellOutputStatus(output, Boolean(result.message?.isError || result.error), command);
+    calls.push({ command, ...parsed, hasExitEcho, hasExitMarker });
+  }
+  evidence.sessionId = sessionId;
+  evidence.npmTestCalls = calls;
+  if (calls.length && calls.every((call) => call.status === 'masked' && !call.hasExitEcho && !call.hasExitMarker)) {
+    return { status: 'NOT REACHED', detail: `model hid the exit code: ${calls.map((call) => call.command).join(' | ')}` };
+  }
+  const summary = calls.map(({ command, status }) => `${command} → ${status}`).join(' | ');
+  return { status: 'FAIL', detail: `no failed check in Slate evidence; ${summary || 'no npm test shell calls in the fixture turn'}` };
 }
 
 // §2.11.2 / AC-36: a second failed run in the same session escalates the same cause.
@@ -337,7 +387,8 @@ try {
   // ================================================================ AC-16 part 1: memory output, copy, forged ids
   let outputSession = '';
   let outputEvidenceId = '';
-  await phase('AC-16', async () => {
+  let outputFixture;
+  if (want('ac16')) outputFixture = await checkOutputFixture(async (ev) => {
     // Keep this check as the last turn across restart (§2.5.4). AC-15 opens a
     // repair turn in the original AC-02 session, which can end without a check.
     outputSession = await P.newSession(wsApp.workspaceId);
@@ -346,7 +397,7 @@ try {
     const det = await P.slate('getSessionDetail', { sessionId: outputSession });
     assert.equal(det.ok, true, JSON.stringify(det));
     const failed = det.value.evidence.find((e) => e.status === 'failed');
-    assert.ok(failed, 'failing session has a failed check');
+    if (!failed) return inspectMissingFailedCheck(run.dshHome, outputSession, ev);
     outputEvidenceId = failed.id;
     const out = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
     const forged = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: 'e0000000000000000' });
@@ -367,16 +418,21 @@ try {
       copied = await P.page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
     }
     await row.locator('.sl-row').click();
-    results['AC-16'] = {
-      status: 'PENDING',
-      detail: '',
-      evidence: {
-        memory: { ok: out.ok, bytes: out.value?.bytes, truncated: out.value?.truncated, hasTestName: /cart total/.test(out.value?.content || ''), secretRedacted: !(out.value?.content || '').includes(SECRET) },
-        uiShown: /cart total|not ok|fail/i.test(shown),
-        copied: copied ? copied.length : 0,
-        forged: forged.error?.code,
-        crossSession: cross?.error?.code,
-      },
+    ev.memory = {
+      ok: out.ok, bytes: out.value?.bytes, truncated: out.value?.truncated,
+      hasTestName: /cart total/.test(out.value?.content || ''),
+      secretRedacted: !(out.value?.content || '').includes(SECRET),
+    };
+    ev.uiShown = /cart total|not ok|fail/i.test(shown);
+    ev.copied = copied ? copied.length : 0;
+    ev.forged = forged.error?.code;
+    ev.crossSession = cross?.error?.code;
+    const mem = ev.memory;
+    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 &&
+      ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found';
+    return {
+      status: ok ? 'PASS' : 'FAIL',
+      detail: `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}`,
     };
   });
 
@@ -731,39 +787,58 @@ try {
     record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${ev.freshOpen.mounted === fixSid}, original session ${ev.fixHere.mounted === failingSession && ev.fixHere.replied}; prompt command/summary/redacted/no project_progress ${ev.prompt.hasCommand}/${ev.prompt.hasSummary}/${ev.prompt.secretRedacted}/${ev.prompt.noProjectProgress}; dispatch to a ${ev.dispatchTarget?.state || '?'} session → running ${ev.dispatchRunning}`, ev);
   });
 
-  // ================================================================ AC-16 part 2: >64 KiB and cold read after restart
+  // ================================================================ AC-16 part 2: >64 KiB, then finish part 1's cold read
   await phase('AC-16', async () => {
-    const ev = results['AC-16']?.evidence || {};
-    const bigSid = await P.newSession(wsBig.workspaceId);
-    await git(repoBig, 'checkout', '-q', '--', '.');
-    await P.prompt(bigSid, 'Run `npm test` once (it fails; do not fix it) and reply done.');
-    await waitTurnEnd(P, bigSid, { timeoutMs: 240_000 });
-    await sleep(1500);
-    const det = await P.slate('getSessionDetail', { sessionId: bigSid });
-    const failed = det.value?.evidence?.find((e) => e.status === 'failed');
-    const out = failed ? await P.slate('getEvidenceOutput', { sessionId: bigSid, evidenceId: failed.id }) : null;
-    ev.big = { found: Boolean(failed), bytes: out?.value?.bytes, truncated: out?.value?.truncated, contentBytes: out?.value ? Buffer.byteLength(out.value.content) : 0 };
-    // Cold: restart the server; the ring buffer is gone, the log is read by call id.
-    assert.ok(outputEvidenceId, 'the output fixture did not produce a failed check before restart');
-    await P.context.close();
-    await stopProc(main.child);
-    main = await startMain();
-    P = await openPage(browser, main);
-    await P.openSlateTab();
-    await P.slate('refresh', { clientId: 'e2e-cold' });
-    await sleep(3000);
-    const cold = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
-    ev.cold = { sessionId: outputSession, evidenceId: outputEvidenceId, ok: cold.ok, error: cold.error?.code, hasTestName: /cart total/.test(cold.value?.content || ''), secretRedacted: /debug token=\[REDACTED\]/.test(cold.value?.content || '') && !cold.value.content.includes(SECRET) };
-    const mem = ev.memory || {};
-    // DSH 0.2.2-rc.5's bash tool caps one tool result at about 49 KB, so a real run never
-    // hands Slate more than 64 KiB; the cut itself is covered by test/rpc.test.mjs.
-    ev.big.hostCapped = ev.big.found && ev.big.truncated === false && ev.big.contentBytes < 64 * 1024 && ev.big.contentBytes > 40 * 1024;
-    const bigOk = (ev.big.truncated === true && ev.big.contentBytes <= 64 * 1024) || ev.big.hostCapped;
-    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 &&
-      ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found' &&
-      bigOk && ev.cold.ok && ev.cold.hasTestName && ev.cold.secretRedacted;
-    const status = !ok ? 'FAIL' : ev.big.hostCapped ? 'PARTIAL' : 'PASS';
-    record('AC-16', status, `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}, cold after restart ${ev.cold.ok}; >64 KiB: ${ev.big.hostCapped ? `not reachable live (DSH caps the tool result at ${ev.big.contentBytes} B), unit-tested` : `truncated ${ev.big.truncated} (${ev.big.contentBytes} B)`}`, ev);
+    const bigFixture = await checkOutputFixture(async (ev) => {
+      const bigSid = await P.newSession(wsBig.workspaceId);
+      await git(repoBig, 'checkout', '-q', '--', '.');
+      await P.prompt(bigSid, 'Run `npm test` once (it fails; do not fix it) and reply done.');
+      await waitTurnEnd(P, bigSid, { timeoutMs: 240_000 });
+      await sleep(1500);
+      const det = await P.slate('getSessionDetail', { sessionId: bigSid });
+      assert.equal(det.ok, true, JSON.stringify(det));
+      const failed = det.value.evidence.find((e) => e.status === 'failed');
+      if (!failed) return inspectMissingFailedCheck(run.dshHome, bigSid, ev);
+      const out = await P.slate('getEvidenceOutput', { sessionId: bigSid, evidenceId: failed.id });
+      ev.big = { found: Boolean(failed), bytes: out?.value?.bytes, truncated: out?.value?.truncated, contentBytes: out?.value ? Buffer.byteLength(out.value.content) : 0 };
+      // DSH 0.2.2-rc.5 caps one tool result at about 49 KB. test/rpc.test.mjs covers the cut.
+      ev.big.hostCapped = ev.big.found && ev.big.truncated === false && ev.big.contentBytes < 64 * 1024 && ev.big.contentBytes > 40 * 1024;
+      const bigOk = (ev.big.truncated === true && ev.big.contentBytes <= 64 * 1024) || ev.big.hostCapped;
+      return {
+        status: !bigOk ? 'FAIL' : ev.big.hostCapped ? 'PARTIAL' : 'PASS',
+        detail: ev.big.hostCapped ? `DSH caps the tool result at ${ev.big.contentBytes} B (truncation unit-tested)` : `truncated ${ev.big.truncated} (${ev.big.contentBytes} B)`,
+      };
+    });
+
+    if (outputEvidenceId) {
+      // Restart to read part 1's evidence from the log after the ring buffer is gone.
+      const coldCheck = await checkOutputFixture(async (ev) => {
+        await P.context.close();
+        await stopProc(main.child);
+        main = await startMain();
+        P = await openPage(browser, main);
+        await P.openSlateTab();
+        await P.slate('refresh', { clientId: 'e2e-cold' });
+        await sleep(3000);
+        const cold = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
+        ev.cold = { sessionId: outputSession, evidenceId: outputEvidenceId, ok: cold.ok, error: cold.error?.code, hasTestName: /cart total/.test(cold.value?.content || ''), secretRedacted: /debug token=\[REDACTED\]/.test(cold.value?.content || '') && !cold.value.content.includes(SECRET) };
+        const ok = ev.cold.ok && ev.cold.hasTestName && ev.cold.secretRedacted;
+        return { status: ok ? 'PASS' : 'FAIL', detail: `cold after restart ${ev.cold.ok}/${ev.cold.hasTestName}, redacted ${ev.cold.secretRedacted}` };
+      }, outputFixture.evidence);
+      if (coldCheck.status === 'FAIL') outputFixture.status = 'FAIL';
+      outputFixture.detail += `; ${coldCheck.detail}`;
+    }
+
+    const status = AC16_STATUS_ORDER[Math.max(
+      AC16_STATUS_ORDER.indexOf(outputFixture.status), AC16_STATUS_ORDER.indexOf(bigFixture.status),
+    )];
+    const detail = `part 1 (${outputFixture.status}): ${outputFixture.detail}; part 2 (${bigFixture.status}): ${bigFixture.detail}`;
+    record('AC-16', status, detail, {
+      ...(outputEvidenceId && outputFixture.evidence),
+      ...(bigFixture.evidence.big && bigFixture.evidence),
+      part1: outputFixture,
+      part2: bigFixture,
+    });
   });
 
   // ================================================================ AC-19 part 2: /dsh/ sub-path
