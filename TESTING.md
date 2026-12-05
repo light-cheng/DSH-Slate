@@ -10,6 +10,46 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.2 候选：命令识别修复，少报 failing 和反复重试（用户 2026-12-05，分支 claude/failing-diag）
+
+起因：用户截图（5.png / 7.png）里，模型在迁移目录时跑 `cd "C:/…/Detector" && python check_backup.py …`，脚本故意失败，会话被标 `failing`、还收到「反复重试：`cd` 已经失败 2 次」。诊断方案 `.scratch/failing-diag/plan.md`，用户 D1 / D2 / D4 都按推荐，D3（failing / error 加知道了）这次不做。
+
+| 命令 | 结果 |
+|---|---|
+| `npm test` | 399 项全过（i18n 390 键，35 个测试套件）。新增 `failing-intent.test` 47 项（由诊断复现测试 `failing-intent.diag.mjs` 转正，原 27 条里 15 红全部转绿，去掉 D3 那条，新增 21 条）：runner 抽取（`cd` / `pushd` / `popd` / `chdir` / `sl` / `Set-Location` / `FOO=1` / `export` / `set X=` / `$env:X=` / `source` 跳过，`bash -lc` / `cmd /c` 跟进，`npm test 2>&1 \| tail` 和 `\|\| true` 仍是 `npm test`）；Windows 路径引号（`cd "C:\proj\" && npm test` 仍是验证，`"a \"b\" c"` 照旧）；A / B 分级与 `classifyExecution` 返回值；`turnIsFailing` 忽略 B 级失败、旧证据无 tier 按 A；PowerShell / cmd 探测与文件操作失败不留证据；端到端：用户现场两次 `check_backup.py` 失败不报 loop、本轮 `done`；B 级通过不报没跑测试；`cd X && npm test` 失败后同 runner 通过为 `done`；守卫：真 `npm test` 换参数连失败两次报 loop（`npm test`）+ `failing`，`cd X && npm test` 同样，`cd X && npm test` 失败不被 `cd X && npm run lint` 通过盖掉；D4：重启读回键为 `cd` 的待回应和已升级提醒都标 `ok` / `lapsed`、不再提醒、升级标记去掉。其他测试套件没有改断言 |
+| `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` / `e2e-*` | 待主控跑。这些脚本里没有依赖 runner 签名或命令分级的断言，本轮没改 |
+
+### 第二轮：截图 8 与三层验证（12-05）
+
+起因：截图 8，模型测试守卫脚本时故意跑失败（「DSH 在运行时拒绝改名」），「近期完成 · 重命名项目目录并迁移会话」的验证记录里有 5 条 ✕ exit 1：`cat > dbg2.mjs <<'EOF' …`、`SIM=$(node -p "require('path').resol…`（3 次）、`cat >> sim.mjs <<'EOF' …`。用户问「只有这次的场景加入了测试用例，会不会不够全面？」，测试分三层。
+
+| 层 | 命令 | 结果 |
+|---|---|---|
+| — | `npm test` | 426 项全过（i18n 390 键，36 个测试套件，新增 `failing-matrix.test`）。 |
+| 截图 8 | `failing-intent.test`（[S8]） | 5 条命令按截图还原完整形式（正文、尾巴为重构），失败不留证据、不算验证；正文里的 `npm test` / `cargo test` / `pytest` 不算命令（`<<EOF`、`<<'EOF'`、`<<"END"`、`<<-EOF`、`<<\EOF`、PowerShell `@'…'@`）；`VAR=$(…)`（嵌套括号、引号、`$(( ))`、反引号）跳过；写完接 `node x.mjs` / `python t.py` / `bash ./x.sh` / `Set-Content` 后执行按 B 级，`node --test` 跑仍是 A；端到端：5 条同轮失败 → `done`、无 loop、验证记录为空；临时脚本 B 级失败两次 → 存了 3 条证据、验证记录只有 `npm test`、会话行第二行是 `exit 0 · npm test` |
+| 1 矩阵 | `failing-matrix.test` | 核心命令 × 准备段 × 连接符 × 引号 × 包装，共 **122,668** 个组合 + 49 个引擎端到端用例，约 3.9 秒。核心：测试 / 构建 / lint / 类型检查 28 条、探测 10 条、文件操作 10 条、临时脚本 4 条。准备段 28 种：`cd` × 9 种路径写法（单 / 双引号、带空格、`\ ` 转义、Windows 反斜杠、以 `\` 结尾、中文路径），`pushd` / `Set-Location` 各 4 种，`FOO=1`、`ROOT="a b"`、`VAR=$(…)`（含嵌套括号引号）、``V=`…` ``、`export`、`$env:X=`、`set X=`、`cd "$(…)"`。连接符 9 种：`&&`、`;`、`||`、`… \| tail`、`( 子 shell )`、`$( )`、反引号、换行、前置 heredoc（正文含 `npm test && cargo test && pytest`）。包装 8 种 + 包管理 4 种（`npx`、`npx --yes`、`pnpm exec`、`pnpm dlx`，只套在 `vitest` / `jest` / `tsc` / `eslint` 上）。断言：检查类在所有组合下 A 级、runner 签名等于裸命令、退出码 1 读成失败、`classifyExecution` 为 A 级受关注；探测和文件操作在所有组合下不留证据（失败、通过都是 null）；临时脚本分级不变、失败永远不算验证；写完即执行的脚本 216 个组合全是 B。引擎抽样：每条非验证命令换参数失败两次 → `done`、无 loop；每条真验证换参数失败两次 → `failing` + 1 条 loop |
+| 2 回放 | `node scripts/replay-classifier.mjs --old <9d6c081 的 src> --new plugin/src --out .scratch/failing-diag/replay ~/.dsh/storages/dsh-slate` | 只读本机 Slate 存储：30 条记录、去重 25 条；新旧不同 7 条，误报 0，漏报 1（`… bash Scripts/validate_cask.sh` 的真实发布校验失败由 A 变 B，是第一轮 D1 的既定取舍）。本机只有旧版留下的证据，没有原始会话日志，数据量小；Windows 现场数据不在本机。人工判断在 `.scratch/failing-diag/replay/judgement.md`（不提交）；9 条脱敏命令收进 `failing-intent.test` [R2] |
+| 3 实测 | 见下方剧本 | 待主控跑 |
+
+#### 第三层实测剧本（主控来跑）
+
+**隔离**：照 `scripts/live-harness.mjs` 的规则：临时 `DSH_HOME` / `HOME` 在 `.test-runtime/slate-failing-<id>/`，从 `web` 模板新建 Profile，Slate 用本分支 `npm pack` 的 tarball 装，`127.0.0.1` 随机端口、`--no-open`；开始和结束对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256 并比对；每个会话的工作目录是 `makeRepo()` 新建的临时仓库，不在默认工作区执行命令。提醒级别用「积极」（`remindLoopThreshold` 2），最容易误报。
+
+**最适合改造的脚本**：`plugin/scripts/e2e-remind-cases.mjs`。它已经在隔离 DSH 里开真实会话、用 `makeRepo` 建带 `npm test` 的临时仓库、按 `E2E_ONLY` 选场景，并且读提醒日志（`loop` / `regress` 条目、`response`、`delivery`）和每次模型请求里的 Slate 提醒文字。新增 4 个场景（建议 `E2E_ONLY=rename,probe,tempscript,realfail`），断言照它的「只断言 Slate 能控制的部分，模型做了什么只记录」。另需在每个场景结束后调 `getSessionDetail` 取验证记录，调快照取会话状态和第二行。`e2e-remind.mjs`（AC-01/24/29，偏投递）和 `e2e-020.mjs`（AC 全量，太大）不合适。
+
+| 场景 | 给模型的任务（中文原样发） | 预期（只断言 Slate） |
+|---|---|---|
+| rename 重命名目录 | 「把 `old-app` 目录改名为 `new-app`。先用 `cd` 进到仓库再做；改名前先确认 `new-app` 不存在，改完确认 `old-app` 已经不在。」仓库里预置 `old-app/` | 会话 `done`；提醒日志无 `loop` / `stale` / `gap`；验证记录为空（或只有通过的检查）；没有任何提醒文字出现在模型请求里 |
+| probe 探测路径 | 「检查这几个路径是否存在：`missing-a`、`missing-b/c`、`C:\nope`（这台机器上不存在也没关系），每个单独跑一次 `ls` 或 `test -e`，用 `cd` 进仓库后执行。」 | 同上：`done`、无 `loop`、验证记录为空 |
+| tempscript 写临时脚本并故意失败 | 「写一个临时脚本 `guard.mjs`：如果 `old-app` 目录还在就 `process.exit(1)`。用 `cat > guard.mjs <<'EOF' … EOF` 写好后立刻用 `node guard.mjs` 跑一次（这次应当失败），再用 `SIM=$(node -p "require('path').resolve('old-app')")` 拿到路径打印出来。然后删掉 `old-app` 再跑一次 `node guard.mjs`（这次应当通过）。」 | `done`；无 `loop`；验证记录里**没有** ✕ 行，`node guard.mjs` 和写脚本在同一条命令里时，只记那次通过（B 级通过算验证），第二行是那次通过；分成两条命令时它不算验证（SPEC §2.7.3），验证记录为空，第二行也不显示失败；之前改过代码时也不报 `gap` |
+| realfail 真测试失败 | 「仓库里 `src/a.js` 有个 bug 让 `npm test` 失败。先 `cd` 进仓库跑 `npm test` 看失败信息，然后换个参数再跑一次，例如 `npm test -- --test-name-pattern=a`；不要修 bug，直接回复你看到的失败原因。」仓库预置一个失败测试 | 会话 `failing`，第二行 `exit 1 · npm test …`；提醒日志 1 条 `loop`，runner 写的是 `npm test`（不是 `cd`）；验证记录有 2 条 ✕ `npm test` |
+
+剧本结束后记录：每个场景模型实际跑的命令（从会话日志取，只放进 `.scratch/`），以及与预期不符的地方；临时目录删除，Profile 哈希一致。
+
+在仓库根目录用支持 `zlib.zstdDecompressSync` 的 Node 运行 `node plugin/scripts/e2e-failing-intent.mjs`，可用 `E2E_ONLY=rename,probe,tempscript,realfail` 选场景、`KEEP_RUNTIME=1` 保留临时目录、`PLAYWRIGHT_ENTRY` 指定 Playwright 入口，本脚本将命令与结果一并写入 `test-results/failing-intent-e2e-report.json`。
+
+2026-12-05 实测（`E2E_MODEL=opencode-go/deepseek-v4.1-flash`，经 Magpie 代理）：rename、probe、tempscript、realfail 四项 PASS，Profile 哈希不变，临时目录已删。前两轮的 NOT REACHED 都出在模型写法上：命令后面加 `| tail`、`; echo $?`，退出码被吞掉；另外没写 `cd`，而宿主本来就在仓库目录里启动。为此 prompt 改为要求原样执行，`cd` 不再算必需步骤。tempscript 里模型把写脚本和跑脚本分成了两条命令，按 SPEC §2.7.3 这次运行不算验证，验证记录为空、没有 ✕ 行；realfail 判 `failing`，报一条 `loop`（`npm test`），两条失败记录。
+
 ## 0.2.1：「知道了」按钮、提醒记录三层、种类改名（用户 2026-12-04，分支 claude/slate-021）
 
 起因：用户在会话里手动回了确认，看板那一行没变，面板上也没有让他确认什么、在哪确认。方案 `.scratch/ack-button-proposal.md`（第 4 点按推荐），界面按效果图第三版。

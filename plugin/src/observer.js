@@ -7,7 +7,14 @@
  * interesting shell pair is handed to the caller's `onExecution` sink (M2: tracker).
  */
 
-import { parseShellOutputStatus, summarizeOutput } from './evidence.js';
+import {
+  isWindowsPathQuoteEnd,
+  normalizeCommandLoose,
+  parseShellOutputStatus,
+  runnerSignature,
+  stripHeredocBodies,
+  summarizeOutput,
+} from './evidence.js';
 
 export const SHELL_TOOL_NAMES = new Set([
   'bash',
@@ -197,7 +204,101 @@ const INSPECTION_COMMANDS = new Set([
   'umask',
   'ulimit',
   'builtin',
+  // PowerShell / cmd probes and navigation (failing-fix, SPEC §2.7.3 rule 2)
+  'test-path',
+  'get-childitem',
+  'gci',
+  'get-item',
+  'gi',
+  'get-content',
+  'gc',
+  'resolve-path',
+  'get-location',
+  'select-string',
+  'sls',
+  'write-host',
+  'write-output',
+  'set-location',
+  'sl',
+  'push-location',
+  'pop-location',
+  'chdir',
+  'setx',
+  'out-null',
+  'out-string',
+  'select-object',
+  'where-object',
+  'foreach-object',
+  'sort-object',
+  'measure-object',
+  'format-table',
+  'format-list',
+  // PowerShell / cmd file operations: like mv / cp / rm, a failure is ignored
+  'move-item',
+  'rename-item',
+  'remove-item',
+  'copy-item',
+  'new-item',
+  'ren',
+  'rename',
+  'move',
+  'copy',
+  'del',
+  'erase',
+  'rd',
+  'md',
+  'xcopy',
+  'robocopy',
+  // Writing files (`… | Set-Content x.mjs`): a file operation, like `cat > x` / `tee`
+  'set-content',
+  'add-content',
+  'out-file',
 ]);
+
+/**
+ * Segments that only set up the shell for the real command (directory, environment, output):
+ * skipped when picking the runner of a compound command (§2.7.3 rule 8).
+ */
+const PREFIX_COMMANDS = new Set([
+  'cd',
+  'chdir',
+  'pushd',
+  'popd',
+  'set-location',
+  'sl',
+  'push-location',
+  'pop-location',
+  'export',
+  'set',
+  'setx',
+  'unset',
+  'source',
+  '.',
+  'echo',
+  'printf',
+  'write-host',
+  'write-output',
+  'true',
+  ':',
+]);
+
+const PS_ENV_RE = /^\$env:/i;
+
+/**
+ * Whether an old runner key (written before 0.2.2 picked the real command) names a setup
+ * prefix instead of a runner: `cd`, `pushd`, `set`, `$env:x=1;`, `set-location`, … (D4).
+ * @param {string} key
+ */
+export function isPrefixRunnerKey(key) {
+  const k = String(key || '').trim().toLowerCase();
+  if (!k) return false;
+  if (PS_ENV_RE.test(k)) return true;
+  // Wrapper keys (0.2.2 strips wrappers): `sudo`, `time`, `timeout`, `npx vitest`, `pnpm exec`.
+  if (WRAPPER_KEY_RE.test(k)) return true;
+  return PREFIX_COMMANDS.has(k.replace(/;+$/, ''));
+}
+
+const WRAPPER_KEY_RE = /^(?:sudo|time|timeout|nice|nohup|cross-env|npx(?: \S+)?|pnpx|bunx|(?:npm|pnpm|yarn) (?:exec|dlx))$/;
 
 const SHELL_FLOW_KEYWORDS = new Set([
   'if',
@@ -329,13 +430,75 @@ const INTERESTING_SCRIPT_RE =
 const INTERESTING_PATH_RE =
   /(?:^|[/_.-])(?:test|tests|spec|specs|verify|validate|check|checks|build|lint|smoke|e2e|ci)(?:$|[/_.-])/i;
 
+/** A script path that names a test file or test directory: tier A even when run directly. */
+const TEST_PATH_RE = /(?:^|[/_.-])(?:test|tests|spec|specs)(?:$|[/_.-])/i;
+
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-function splitShellSegments(command) {
+/**
+ * Tier of a script run guessed from its path only (§2.7.3 rule 2): a test file is A, a name
+ * like check / verify / build is B (a pass counts as verification, a failure does not).
+ */
+function pathTier(path) {
+  if (!INTERESTING_PATH_RE.test(path)) return false;
+  return TEST_PATH_RE.test(String(path).replace(/\\+/g, '/')) ? 'A' : 'B';
+}
+
+const GROUP_REDIRECT_RE = /^(?:[ \t]*(?:\d*>>?&\d+|\d*>>?[ \t]*[^\s;&|()]+|&>>?[ \t]*[^\s;&|()]+|<[ \t]*[^\s;&|()]+))+/;
+
+/**
+ * Index of the `)` closing the command substitution `$(` at `i` (or of the closing backtick
+ * when `text[i]` is one), quote-aware and nested; the last index when it never closes.
+ */
+function substitutionEnd(text, i) {
+  if (text[i] === '`') {
+    for (let j = i + 1; j < text.length; j++) {
+      if (text[j] === '\\') j += 1;
+      else if (text[j] === '`') return j;
+    }
+    return text.length - 1;
+  }
+  let depth = 1;
+  let quote = '';
+  for (let j = i + 1; j < text.length; j++) {
+    const ch = text[j];
+    if (quote) {
+      if (ch === '\\' && quote === '"') j += 1;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '\\') {
+      j += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return j;
+    }
+  }
+  return text.length - 1;
+}
+
+/**
+ * Split a shell line into simple commands at `&&` `||` `|` `;` and newlines (§2.7.3 rule 8).
+ * Here-document bodies are removed first (they are file content); `$( … )` and backtick
+ * substitutions stay inside their segment; a subshell `( … )` or brace group `{ …; }` is
+ * opened up so its commands are segments of their own.
+ */
+function splitShellSegments(raw) {
+  const command = stripHeredocBodies(raw);
   const segments = [];
   let current = '';
   let quote = '';
+  let quoteStart = -1;
   let escaped = false;
+  let groups = 0;
+  const push = () => {
+    if (current.trim()) segments.push(current.trim());
+    current = '';
+  };
 
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
@@ -346,39 +509,61 @@ function splitShellSegments(command) {
     }
     if (ch === '\\' && quote !== "'") {
       current += ch;
-      escaped = true;
+      if (!(quote === '"' && isWindowsPathQuoteEnd(command, i, quoteStart))) escaped = true;
       continue;
     }
     if (quote) {
       if (ch === quote) quote = '';
+      else if (quote === '"' && ch === '$' && command[i + 1] === '(') {
+        const end = substitutionEnd(command, i + 1);
+        current += command.slice(i, end + 1);
+        i = end;
+        continue;
+      }
       current += ch;
       continue;
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
+      quoteStart = i;
       current += ch;
       continue;
     }
+    if ((ch === '$' && command[i + 1] === '(') || ch === '`') {
+      const end = substitutionEnd(command, ch === '$' ? i + 1 : i);
+      current += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (!current.trim() && (ch === '(' || (ch === '{' && /\s/.test(command[i + 1] || '')))) {
+      groups += 1;
+      continue;
+    }
+    if (groups > 0 && (ch === ')' || (ch === '}' && !current.trim()))) {
+      groups -= 1;
+      push();
+      // Redirections of the whole group (`( … ) 2>&1`, `{ …; } > log`) are not a command.
+      const tail = command.slice(i + 1).match(GROUP_REDIRECT_RE);
+      if (tail) i += tail[0].length;
+      continue;
+    }
     if (ch === '\n' || ch === ';') {
-      if (current.trim()) segments.push(current.trim());
-      current = '';
+      push();
       continue;
     }
     if (ch === '&' && command[i + 1] === '&') {
-      if (current.trim()) segments.push(current.trim());
-      current = '';
+      push();
       i += 1;
       continue;
     }
     if (ch === '|') {
-      if (current.trim()) segments.push(current.trim());
-      current = '';
+      push();
       if (command[i + 1] === '|') i += 1;
       continue;
     }
     current += ch;
   }
-  if (current.trim()) segments.push(current.trim());
+  push();
   return segments;
 }
 
@@ -386,6 +571,7 @@ function tokenizeSegment(segment) {
   const tokens = [];
   let current = '';
   let quote = '';
+  let quoteStart = -1;
   let escaped = false;
 
   for (let i = 0; i < segment.length; i++) {
@@ -396,12 +582,20 @@ function tokenizeSegment(segment) {
       continue;
     }
     if (ch === '\\' && quote !== "'") {
+      if (quote === '"' && isWindowsPathQuoteEnd(segment, i, quoteStart)) {
+        current += ch;
+        continue;
+      }
       escaped = true;
       continue;
     }
     if (quote) {
       if (ch === quote) {
         quote = '';
+      } else if (quote === '"' && ch === '$' && segment[i + 1] === '(') {
+        const end = substitutionEnd(segment, i + 1);
+        current += segment.slice(i, end + 1);
+        i = end;
       } else {
         current += ch;
       }
@@ -409,6 +603,14 @@ function tokenizeSegment(segment) {
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
+      quoteStart = i;
+      continue;
+    }
+    if ((ch === '$' && segment[i + 1] === '(') || ch === '`') {
+      // A substitution is one word, whatever spaces or quotes it holds.
+      const end = substitutionEnd(segment, ch === '$' ? i + 1 : i);
+      current += segment.slice(i, end + 1);
+      i = end;
       continue;
     }
     if (/\s/.test(ch)) {
@@ -595,7 +797,7 @@ function isInterestingSegment(segment, depth) {
       args,
       new Set(['-r', '--require', '--import', '--loader', '--env-file', '-C', '--conditions'])
     );
-    return pos.length > 0 && INTERESTING_PATH_RE.test(pos[0]);
+    return pos.length > 0 ? pathTier(pos[0]) : false;
   }
 
   if (exe === 'python' || exe === 'python3' || exe === 'py') {
@@ -608,7 +810,7 @@ function isInterestingSegment(segment, depth) {
     }
     if (args.some((a) => a === '-c' || a === '-V' || a === '--version')) return false;
     const pos = collectPositionalArgs(args, new Set(['-W', '-X']));
-    return pos.length > 0 && INTERESTING_PATH_RE.test(pos[0]);
+    return pos.length > 0 ? pathTier(pos[0]) : false;
   }
 
   if (exe === 'cargo') {
@@ -733,19 +935,103 @@ function isInterestingSegment(segment, depth) {
     for (let i = 0; i < args.length; i++) {
       const flag = args[i].toLowerCase();
       if ((flag === '-c' || flag === '-lc' || flag === '-command' || flag === '/c') && args[i + 1]) {
-        return depth < 3 ? isInterestingShellCommand(args[i + 1], depth + 1) : false;
+        return depth < 3 ? shellCheckTier(args[i + 1], depth + 1) || false : false;
       }
     }
     const pos = collectPositionalArgs(args, new Set(['-o', '+o']));
-    return pos.length > 0 && INTERESTING_PATH_RE.test(pos[0]);
+    return pos.length > 0 ? pathTier(pos[0]) : false;
   }
 
-  // Direct local script execution (e.g. ./scripts/verify.sh)
-  if ((rawExe.includes('/') || rawExe.includes('\\')) && INTERESTING_PATH_RE.test(rawExe)) {
-    return true;
+  // Direct local script execution (e.g. ./scripts/verify.sh): guessed from the name (tier B)
+  if (rawExe.includes('/') || rawExe.includes('\\')) {
+    return pathTier(rawExe);
   }
 
   return false;
+}
+
+/** Tier of one segment: 'A', 'B' or false (`isInterestingSegment` returns true for A). */
+function segmentTier(segment, depth) {
+  const r = isInterestingSegment(segment, depth);
+  return r === true ? 'A' : r || false;
+}
+
+/**
+ * Check tier of a shell command (§2.7.3 rule 2): 'A' when any segment is a known test,
+ * build, lint or typecheck (or a test file run directly), 'B' when the only check is a script
+ * guessed from its file name (`python check_backup.py`, `node scripts/verify.mjs`), '' when
+ * none. A B-tier pass counts as verification; a B-tier failure produces no `failing`, loop
+ * or regress.
+ * @param {string} command
+ * @param {number} [_depth]
+ * @returns {'A'|'B'|''}
+ */
+export function shellCheckTier(command, _depth = 0) {
+  if (typeof command !== 'string' || !command.trim()) return '';
+  let tier = '';
+  const written = new Set();
+  for (const segment of splitShellSegments(command)) {
+    // A script the same command just wrote (`cat > x.mjs <<'EOF' … && node x.mjs`) is an
+    // ad-hoc check whatever its name: tier B, like a file-name guess (§2.7.3 rule 2).
+    const t = written.size && runsWrittenScript(segment, written) ? 'B' : segmentTier(segment, _depth);
+    if (t === 'A') return 'A';
+    if (t === 'B') tier = 'B';
+    for (const file of filesWrittenBy(segment)) written.add(file);
+  }
+  return tier;
+}
+
+const SCRIPT_RUNNERS = new Set([
+  'node', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell',
+  'deno', 'bun', 'tsx', 'ts-node', 'ruby', 'php', 'perl',
+]);
+
+function fileKey(path) {
+  const p = String(path || '').replace(/\\+/g, '/');
+  return (p.slice(p.lastIndexOf('/') + 1) || p).toLowerCase();
+}
+
+/** Files a `cat > f`, `cat >> f`, `tee [-a] f`, `Set-Content f` / `Out-File f` segment writes. */
+function filesWrittenBy(segment) {
+  const tokens = unwrapCommandTokens(tokenizeSegment(segment));
+  if (!tokens.length) return [];
+  const exe = normalizeExeName(tokens[0]);
+  const files = [];
+  if (exe === 'cat' || exe === 'echo' || exe === 'printf') {
+    for (let i = 1; i < tokens.length; i++) {
+      const m = tokens[i].match(/^\d?>>?(.*)$/);
+      if (!m) continue;
+      const target = m[1] || tokens[i + 1];
+      if (target && !target.startsWith('&')) files.push(fileKey(target));
+    }
+  } else if (exe === 'tee') {
+    for (const arg of tokens.slice(1)) if (!arg.startsWith('-')) files.push(fileKey(arg));
+  } else if (exe === 'set-content' || exe === 'add-content' || exe === 'out-file') {
+    for (let i = 1; i < tokens.length; i++) {
+      const arg = tokens[i];
+      if (/^-(?:path|filepath|literalpath)$/i.test(arg)) {
+        if (tokens[i + 1]) files.push(fileKey(tokens[i + 1]));
+        i += 1;
+      } else if (!arg.startsWith('-')) {
+        files.push(fileKey(arg));
+        break;
+      }
+    }
+  }
+  return files;
+}
+
+/** Whether a segment runs (`node f`, `python f`, `bash f`, `./f`) a file in `written`. */
+function runsWrittenScript(segment, written) {
+  const tokens = unwrapCommandTokens(tokenizeSegment(segment));
+  if (!tokens.length) return false;
+  const exe = normalizeExeName(tokens[0]);
+  if (SCRIPT_RUNNERS.has(exe)) {
+    if (tokens.includes('--test') || tokens.includes('-m') || tokens.includes('test')) return false;
+    const args = tokens.slice(1).filter((a) => !a.startsWith('-') && a !== 'run');
+    return args.length > 0 && written.has(fileKey(args[0]));
+  }
+  return (tokens[0].includes('/') || tokens[0].includes('\\')) && written.has(fileKey(tokens[0]));
 }
 
 /**
@@ -757,14 +1043,72 @@ function isInterestingSegment(segment, depth) {
  * @returns {boolean}
  */
 export function isInterestingShellCommand(command, _depth = 0) {
-  if (typeof command !== 'string' || !command.trim()) return false;
+  return shellCheckTier(command, _depth) !== '';
+}
+
+function isPrefixSegment(segment) {
+  const tokens = stripShellWrapperTokens(tokenizeSegment(segment));
+  if (tokens.length === 0) return true;
+  if (PS_ENV_RE.test(tokens[0])) return true;
+  const rest = unwrapCommandTokens(tokens);
+  if (rest.length === 0) return true; // only `FOO=1` / `env FOO=1`
+  return PREFIX_COMMANDS.has(normalizeExeName(rest[0]));
+}
+
+const SHELL_WRAPPERS = new Set(['bash', 'sh', 'zsh', 'dash', 'ash', 'ksh', 'pwsh', 'powershell', 'cmd']);
+
+/**
+ * The command that actually runs in a compound shell line (§2.7.3 rule 8): segments split at
+ * `&&` `;` `||` `|` and newlines; setup segments (`cd`, `pushd`, `popd`, `Set-Location`, `sl`,
+ * `chdir`, environment assignments `FOO=1` / `export` / `set X=` / `$env:X=` / `setx`, `env`,
+ * `source`, `echo`) are skipped; the first check segment wins, else the first other segment.
+ * A `bash -c "…"` / `cmd /c "…"` wrapper is followed into its body.
+ * @param {string} command
+ * @param {number} [_depth]
+ * @returns {string}
+ */
+export function primaryCommandOf(command, _depth = 0) {
+  if (typeof command !== 'string' || !command.trim()) return '';
   const segments = splitShellSegments(command);
-  for (const segment of segments) {
-    if (isInterestingSegment(segment, _depth)) {
-      return true;
+  const notPrefix = segments.filter((s) => !isPrefixSegment(s));
+  // Writing a file (`cat > x.mjs <<'EOF'`, `tee x`) sets up the command that runs it.
+  const real = notPrefix.filter((s) => filesWrittenBy(s).length === 0);
+  const pick = real.find((s) => segmentTier(s, 0)) || real[0] || notPrefix[0] || segments[0] || command.trim();
+  if (_depth < 3) {
+    const tokens = unwrapCommandTokens(tokenizeSegment(pick));
+    if (tokens.length && SHELL_WRAPPERS.has(normalizeExeName(tokens[0]))) {
+      for (let i = 1; i < tokens.length - 1; i++) {
+        const flag = tokens[i].toLowerCase();
+        if (flag === '-c' || flag === '-lc' || flag === '-command' || flag === '/c') return primaryCommandOf(tokens[i + 1], _depth + 1);
+      }
     }
   }
-  return false;
+  return pick;
+}
+
+/**
+ * Runner identity of a shell command (`npm test`, `pytest`, `node --test`, …), taken from
+ * its primary command: `cd X && npm test` and `$env:CI=1; npm test` are both `npm test`.
+ * Shared by the state machine (turnChecks), the reminder engine (loop / regress / stale keys)
+ * and the cross-session regress lookup.
+ * @param {string} command
+ */
+export function runnerSigOf(command) {
+  // Wrappers are not the runner: `sudo npm test`, `time cargo test`, `timeout 60 pytest` and
+  // `npx vitest` / `pnpm exec vitest` are `npm test`, `cargo test`, `pytest`, `vitest`.
+  const primary = primaryCommandOf(command);
+  const core = unwrapCommandTokens(tokenizeSegment(primary));
+  return runnerSignature(normalizeCommandLoose(core.length ? core.join(' ') : primary));
+}
+
+/**
+ * Whether an evidence item / turn check counts as a check result (§2.7.3 rule 2): interesting,
+ * and not a B-tier (file-name guess) failure. Items written before 0.2.2 have no tier: A.
+ * @param {{ interesting?: boolean, status?: string, tier?: string }} e
+ */
+export function countsAsCheck(e) {
+  if (!e || !e.interesting) return false;
+  return !(e.status === 'failed' && e.tier === 'B');
 }
 
 function stripShellWrapperTokens(tokens) {
@@ -786,6 +1130,8 @@ function isPureInspectionSegment(segment, depth) {
   const rawTokens = tokenizeSegment(segment);
   const stripped = stripShellWrapperTokens(rawTokens);
   if (stripped.length === 0) return true;
+  // PowerShell environment assignment (`$env:CI="1"`) is setup, like `export`.
+  if (PS_ENV_RE.test(stripped[0])) return true;
 
   // Shell loop/branch headers (`for x in ...`, `case $x in`) are control-flow scaffolding, not checks.
   if (stripped[0] === 'for' || stripped[0] === 'case') return true;
@@ -807,7 +1153,11 @@ function isPureInspectionSegment(segment, depth) {
   if (exe === 'node' && args.some((a) => a === '-e' || a === '--eval' || a === '-p' || a === '--print')) {
     return true;
   }
-  if ((exe === 'python' || exe === 'python3' || exe === 'py') && args.includes('-c')) {
+  if ((exe === 'python' || exe === 'python3' || exe === 'py') && (args.includes('-c') || args.includes('-'))) {
+    return true;
+  }
+  // A script read from standard input (`node - <<'EOF'`, `python3 - <<'EOF'`) is an inline one-off too.
+  if (exe === 'node' && args.includes('-')) {
     return true;
   }
   if (exe === 'ruby' && args.includes('-e')) {
@@ -1137,8 +1487,8 @@ export function isAbortedToolResult(text, isError) {
 
 /**
  * Decide whether a finished shell pair becomes evidence (SPEC §2.7.3 / §2.8).
- * Returns null when it does not, else `{ interesting }` (only interesting commands may
- * produce `failing`). Masked and still-running results and aborted calls never count;
+ * Returns null when it does not, else `{ interesting, tier? }` (only interesting commands may
+ * produce `failing`; `tier` is 'A' or 'B', and a B-tier failure comes back not interesting). Masked and still-running results and aborted calls never count;
  * pure inspection commands (`ls`, `cat`, …) never count when they fail.
  * @param {string} command
  * @param {{ status: string }} parsed
@@ -1147,10 +1497,13 @@ export function isAbortedToolResult(text, isError) {
 export function classifyExecution(command, parsed, extra = {}) {
   if (extra.aborted) return null;
   if (!parsed || parsed.status === 'running' || parsed.status === 'masked') return null;
-  const interesting = isInterestingShellCommand(command);
-  if (parsed.status === 'passed') return interesting ? { interesting: true } : null;
+  const tier = shellCheckTier(command);
+  if (parsed.status === 'passed') return tier ? { interesting: true, tier } : null;
   if (parsed.status === 'failed') {
-    if (interesting) return { interesting: true };
+    if (tier === 'A') return { interesting: true, tier };
+    // A script guessed as a check from its name only (tier B) that fails is often the model
+    // probing on purpose (`python check_backup.py` expecting "gone"): kept, not a check.
+    if (tier === 'B') return { interesting: false, tier };
     if (isPureInspectionCommand(command)) return null;
     return { interesting: false };
   }
@@ -1221,6 +1574,7 @@ export function createShellPairer(options = {}) {
       outputSummary: summarizeOutput(outputText),
       evidence: verdict !== null,
       interesting: Boolean(verdict?.interesting),
+      ...(verdict?.tier ? { tier: verdict.tier } : {}),
     };
   }
 

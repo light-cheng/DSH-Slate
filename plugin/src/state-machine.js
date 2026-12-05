@@ -7,8 +7,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { normalizeCommandLoose, parseTestCounts, runnerSignature } from './evidence.js';
-import { createShellPairer, shellCommandOf, resultCallIdOf } from './observer.js';
+import { parseTestCounts } from './evidence.js';
+import { countsAsCheck, createShellPairer, runnerSigOf, shellCommandOf, resultCallIdOf } from './observer.js';
 import { redactLine } from './redact.js';
 
 export const STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted', 'running', 'done', 'idle']);
@@ -175,11 +175,14 @@ export function summarizeTodos(todos) {
   };
 }
 
-/** Whether the turn's checks end in failure (§2.7.2): any runner whose last result is failed. */
+/**
+ * Whether the turn's checks end in failure (§2.7.2): any runner whose last result is failed.
+ * Only tier-A failures count; a B-tier (file-name guess) pass still answers its runner.
+ */
 export function turnIsFailing(turnChecks) {
   const last = new Map();
   for (const check of turnChecks) {
-    if (!check.interesting) continue;
+    if (!countsAsCheck(check)) continue;
     last.set(check.sig, check.status);
   }
   for (const status of last.values()) if (status === 'failed') return true;
@@ -355,12 +358,14 @@ function addEvidence(rec, exec, at, env) {
     at,
     source: env.source === 'log' ? 'log' : 'live',
     interesting: exec.interesting,
+    tier: exec.tier,
   };
   if (!item.counts) delete item.counts;
+  if (!item.tier) delete item.tier;
   rec.evidence = rec.evidence.filter((e) => e.id !== id);
   rec.evidence.push(item);
   if (rec.evidence.length > MAX_EVIDENCE) rec.evidence.splice(0, rec.evidence.length - MAX_EVIDENCE);
-  rec.turnChecks.push({ sig: runnerSignature(normalizeCommandLoose(exec.command)), status, interesting: exec.interesting });
+  rec.turnChecks.push({ sig: runnerSigOf(exec.command), status, interesting: exec.interesting, tier: exec.tier });
   if (typeof env.onOutput === 'function') env.onOutput(item, exec.outputText);
 }
 

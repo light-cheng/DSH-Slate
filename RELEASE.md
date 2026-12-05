@@ -8,6 +8,28 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.2 (unreleased) — Fewer false "failing" checks and "retrying over and over" reminders
+
+When a model ran `cd "C:/project" && python check_backup.py` and the script failed on purpose (checking that an old folder was gone), Slate marked the session as failing and reminded it that "`cd` failed 2 times". 0.2.2 looks at the command that actually runs, and treats a script it only guesses is a check from its file name differently from a real test.
+
+#### Upgrading from 0.2.1
+
+Nothing to do. A reminder written by 0.2.1 that named a setup step instead of a command (`cd`, `pushd`, `set`, `$env:…`, `Set-Location`, …) can never be answered now, so after the upgrade it shows as "No longer applies" under "Handled", and a session flagged only because of it loses the `↑`.
+
+#### What changes for you
+
+- **The real command is the runner:** in `cd X && npm test`, `pushd x && pytest`, `set FOO=1 && npm test`, `$env:CI="1"; npm test` or `Set-Location …; npm test`, the runner is `npm test` / `pytest`, not `cd` or `set`. Reminders name it ("Retrying over and over: `npm test` …"). Different commands after the same `cd` are no longer one runner: a failing `npm test` is not cleared by a passing `npm run lint`, and one failure of each is not "retrying over and over".
+- **Ad-hoc check scripts:** a script Slate only guesses is a check from its name (`python check_backup.py`, `node scripts/verify.mjs`, `./check.sh`) still counts as a check when it passes, so it answers "No tests run" and "Not retested after changes". When it fails, the session is not marked failing and it does not count towards "Retrying over and over" or "Tests failing again". Real tests (`npm test`, `pytest`, `cargo test`, test files such as `tests/x.py`) count as before, pass or fail.
+- **PowerShell and cmd probes:** failures of `Test-Path`, `Get-ChildItem`, `Get-Item`, `Get-Content`, `Resolve-Path`, `Select-String` and file operations such as `Move-Item`, `Rename-Item`, `Remove-Item`, `Copy-Item`, `del`, `robocopy` are ignored, like `ls`, `mv` and `rm`.
+- **Windows paths ending in a backslash:** `cd "C:\project\" && npm test` is now read correctly; 0.2.1 could miss a test failure behind it.
+- **Writing files and setting variables:** `cat > x.mjs <<'EOF' … EOF`, `cat >> …`, `tee` and `Set-Content` are file operations, and `SIM=$(node -p …)` is just an assignment: when they fail, nothing is recorded. Text inside a here-document is file content, so a `npm test` written into a script is not a command. A script the same command writes and then runs (`cat > x.mjs <<'EOF' … EOF` then `node x.mjs`) is treated like an ad-hoc check script.
+- **Checks list shows checks only:** a session's checks list (and the evidence line under its title) no longer shows ✕ rows for failed probes, temp scripts or other commands that are not checks.
+- **Wrapped commands:** `sudo npm test`, `time cargo test`, `timeout 300 pytest`, `npx vitest` and `pnpm exec jest` are the runners `npm test`, `cargo test`, `pytest`, `vitest` and `jest`. Reminders 0.2.1 keyed by the wrapper (`npx vitest`, `sudo`, `time`, …) show as "No longer applies" after the upgrade, like `cd`.
+
+#### Other changes
+
+- New test file `test/failing-intent.test.mjs` (in `npm test`).
+
 ### v0.2.1 (2026-12-04) — Got it, a clearer reminder log, plainer names
 
 - **Got it:** problems in the reminder log that are still open (waiting on the model, or for you) have a **Got it** button, and so does a `↑` row under *Needs you* (Open session → Got it → Start a new session to take over). The row moves under "Handled" as "Marked as seen · 18:02", a reminder of it still queued is withdrawn, and if it was the only reason the session was flagged, the flag and the status bar's "for you" count go too. Slate never reminds you of that problem again, even after DSH restarts. A new problem is reminded from 1 as usual.
@@ -72,6 +94,28 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 发布方式
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.2（未发布）— 少报「未通过」和「反复重试」
+
+模型跑 `cd "C:/project" && python check_backup.py`，脚本故意失败（确认旧目录已经不在），Slate 却把会话标成未通过，还提醒它「`cd` 已经失败 2 次」。0.2.2 看真正执行的那条命令；只凭文件名猜是检查的脚本，跟真正的测试分开算。
+
+#### 从 0.2.1 升级
+
+不用做什么。0.2.1 写下的提醒如果点名的是准备步骤而不是命令（`cd`、`pushd`、`set`、`$env:…`、`Set-Location` 等），现在再也等不到回应，升级后在「已处理」里显示「已失效」；会话只因为它带 `↑` 的，一并去掉。
+
+#### 你会看到的变化
+
+- **按真正的命令算：**`cd X && npm test`、`pushd x && pytest`、`set FOO=1 && npm test`、`$env:CI="1"; npm test`、`Set-Location …; npm test` 的 runner 是 `npm test` / `pytest`，不再是 `cd` 或 `set`，提醒里也写它（「反复重试：`npm test` …」）。同一个 `cd` 后面的不同命令不再算一个：`npm test` 失败不会被 `npm run lint` 通过盖掉，两个各失败一次也不算反复重试。
+- **临时检查脚本：**只凭文件名猜是检查的脚本（`python check_backup.py`、`node scripts/verify.mjs`、`./check.sh`）通过时照样算验证，能回应「没跑测试」「改后没重测」；失败时不标未通过，也不计入「反复重试」「测试又失败」。真正的测试（`npm test`、`pytest`、`cargo test`、`tests/x.py` 这类测试文件）通过、失败都照旧算。
+- **PowerShell 和 cmd 的探测：**`Test-Path`、`Get-ChildItem`、`Get-Item`、`Get-Content`、`Resolve-Path`、`Select-String` 以及 `Move-Item`、`Rename-Item`、`Remove-Item`、`Copy-Item`、`del`、`robocopy` 等文件操作失败一律忽略，跟 `ls`、`mv`、`rm` 一样。
+- **以反斜杠结尾的 Windows 路径：**`cd "C:\project\" && npm test` 现在能正确识别；0.2.1 可能漏掉它后面的测试失败。
+- **写文件和设变量：**`cat > x.mjs <<'EOF' … EOF`、`cat >> …`、`tee`、`Set-Content` 算文件操作，`SIM=$(node -p …)` 只是赋值，失败时都不留记录。here-document 里的文字是文件内容，写进脚本的 `npm test` 不算命令。同一条命令里写好又执行的脚本（`cat > x.mjs <<'EOF' … EOF` 后接 `node x.mjs`）按临时检查脚本算。
+- **验证记录只列验证：**会话的「验证记录」和标题下的证据行，不再为失败的探测、临时脚本等非验证命令显示 ✕。
+- **带包装的命令：**`sudo npm test`、`time cargo test`、`timeout 300 pytest`、`npx vitest`、`pnpm exec jest` 的 runner 是 `npm test`、`cargo test`、`pytest`、`vitest`、`jest`。0.2.1 以包装命令为键的提醒（`npx vitest`、`sudo`、`time` 等）升级后跟 `cd` 一样显示「已失效」。
+
+#### 其他改动
+
+- 新增测试文件 `test/failing-intent.test.mjs`（进 `npm test`）。
 
 ### v0.2.1（2026-12-04）— 知道了、更好读的提醒记录、更直白的名字
 
