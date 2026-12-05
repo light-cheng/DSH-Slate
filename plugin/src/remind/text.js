@@ -60,6 +60,20 @@ export const TEMPLATES = Object.freeze({
   }),
 });
 
+/**
+ * gap when the turn was checked before its last edits (user 2026-12-05): `params.afterCheck`
+ * selects these, and `{files}` lists only what changed after that check. Same head.
+ */
+export const AFTER_CHECK_TEMPLATES = Object.freeze({
+  zh: Object.freeze({ gap: '没跑测试：{turn}最后一次验证之后又改了 {files}，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。' }),
+  en: Object.freeze({ gap: 'No tests run: {files} changed {turn} after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed.' }),
+});
+
+const AFTER_CHECK_SUMMARIES = Object.freeze({
+  zh: Object.freeze({ gap: '最后一次验证之后又改了 {files}' }),
+  en: Object.freeze({ gap: 'Changed {files} after the last check' }),
+});
+
 /** Short board summaries (≤ 80 chars, facts only; §2.11.6). */
 const SUMMARIES = Object.freeze({
   zh: Object.freeze({
@@ -196,14 +210,14 @@ const SHRINK_STEPS = Object.freeze([
 /**
  * Render a reminder body (declaration + fact + suggestion) within the token limit.
  * @param {string} kind one of the eight kinds
- * @param {{ cmd?: string, runner?: string, time?: number, files?: string[], file?: string, other?: string, n?: number, code?: number, turn?: 'this'|'last' }} params
+ * @param {{ cmd?: string, runner?: string, time?: number, files?: string[], file?: string, other?: string, n?: number, code?: number, turn?: 'this'|'last', afterCheck?: boolean }} params
  * @param {'zh'|'en'} lang
  * @param {(text: string) => number} [count]
  * @returns {string}
  */
 export function renderReminder(kind, params = {}, lang = 'en', count = fallbackTokens) {
   const L = lang === 'zh' ? 'zh' : 'en';
-  const template = TEMPLATES[L][kind];
+  const template = (params.afterCheck === true && AFTER_CHECK_TEMPLATES[L][kind]) || TEMPLATES[L][kind];
   if (!template) throw new Error(`unknown reminder kind: ${kind}`);
   const head = DECLARATION[L];
   let text = '';
@@ -237,7 +251,7 @@ export function renderReminder(kind, params = {}, lang = 'en', count = fallbackT
 /** Board summary (≤ 80 chars, redacted, project-relative only). */
 export function renderSummary(kind, params = {}, lang = 'en') {
   const L = lang === 'zh' ? 'zh' : 'en';
-  const template = SUMMARIES[L][kind] || '';
+  const template = (params.afterCheck === true && AFTER_CHECK_SUMMARIES[L][kind]) || SUMMARIES[L][kind] || '';
   const text = fill(template, {
     cmd: safe(params.cmd, 40),
     runner: safe(params.runner || params.cmd, 40),

@@ -101,6 +101,22 @@ test('「这一轮」 at the end-of-turn gate, 「上一轮」 when delivered wi
   }
 });
 
+test('gap afterCheck (user 2026-12-05): "after the last check" body and summary, same head; other kinds ignore it', async () => {
+  const files = ['templates/c.json'];
+  assert.equal(renderReminder('gap', { files, turn: 'last', afterCheck: true }, 'zh').split('\n')[1], '没跑测试：上一轮最后一次验证之后又改了 templates/c.json，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。');
+  assert.equal(renderReminder('gap', { files, turn: 'last', afterCheck: true }, 'en').split('\n')[1], 'No tests run: templates/c.json changed last turn after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed.');
+  assert.equal(renderSummary('gap', { files, afterCheck: true }, 'zh'), '最后一次验证之后又改了 templates/c.json');
+  assert.equal(renderSummary('gap', { files, afterCheck: true }, 'en'), 'Changed templates/c.json after the last check');
+  assert.equal(renderReminder('stale', { cmd: 'npm test', files, afterCheck: true }, 'en'), renderReminder('stale', { cmd: 'npm test', files }, 'en'));
+  const { AFTER_CHECK_TEMPLATES } = await import('../src/remind/text.js');
+  for (const L of ['zh', 'en']) assert.ok(AFTER_CHECK_TEMPLATES[L].gap.startsWith(`${KIND_NAMES[L].gap}${L === 'zh' ? '：' : ': '}`));
+  const { sbSummaryParse, sbSubjectParts } = await import('../src/ui/model.js');
+  for (const summary of ['最后一次验证之后又改了 templates/c.json', 'Changed templates/c.json after the last check']) {
+    assert.equal(sbSummaryParse({ kind: 'gap', summary })?.values.files, 'templates/c.json', summary);
+    assert.equal(sbSubjectParts({ kind: 'gap', summary })[0].text, 'c.json');
+  }
+});
+
 test('file lists: at most 3 shown, the rest as "等 N 个文件" / "and N more"', () => {
   const files = ['a.js', 'b.js', 'c.js', 'd.js', 'e.js'];
   assert.match(renderReminder('gap', { files }, 'zh'), /a\.js、b\.js、c\.js 等 5 个文件/);

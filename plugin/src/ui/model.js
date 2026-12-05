@@ -678,7 +678,7 @@ export function sbReminderLog(project) {
 const SB_SUBJECT_TEMPLATES = {
   failing: ['[runner] 失败（exit {code}），之后没再通过', '[runner] failed (exit {code}), not passed since'],
   stale: ['改了 [files]，还在用改动前 {cmd} 的通过结果', 'Changed [files] after {cmd} passed'],
-  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards'],
+  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards', '最后一次验证之后又改了 [files]', 'Changed [files] after the last check'],
   loop: ['[runner] 换了参数仍失败 {n} 次', '[runner] failed {n} times with new arguments'],
   conflict: ['和「{other}」同时改了 [file]', 'Also changed [file] in "{other}"'],
   regress: ['[runner] 在「{other}」通过，这里失败', '[runner] passed in "{other}", fails here'],
@@ -711,7 +711,7 @@ export function sbReminderSubject(entry) {
 const SB_SUMMARY_TEMPLATES = {
   failing: ['{runner} 失败（exit {code}），之后没再通过', '{runner} failed (exit {code}), not passed since'],
   stale: ['改了 {files}，还在用改动前 {cmd} 的通过结果', 'Changed {files} after {cmd} passed'],
-  gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards'],
+  gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards', '最后一次验证之后又改了 {files}', 'Changed {files} after the last check'],
   loop: ['{runner} 换了参数仍失败 {n} 次', '{runner} failed {n} times with new arguments'],
   conflict: ['和「{other}」同时改了 {file}', 'Also changed {file} in "{other}"'],
   regress: ['{runner} 在「{other}」通过，这里失败', '{runner} passed in "{other}", fails here'],

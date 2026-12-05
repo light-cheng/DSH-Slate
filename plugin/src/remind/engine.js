@@ -63,6 +63,7 @@ function storedParams(params) {
   if (Number.isFinite(params?.time)) out.time = params.time;
   if (Number.isFinite(params?.n)) out.n = params.n;
   if (Number.isInteger(params?.code)) out.code = params.code;
+  if (params?.afterCheck === true) out.afterCheck = true;
   return out;
 }
 
@@ -1393,6 +1394,11 @@ export function createReminderEngine(deps) {
     const rm = factsOf(rec);
     if (rm.turnCodeEdits.length === 0) return false;
     if (rm.lastVerifyAt >= rm.lastCodeEditAt) return false;
+    // Checked earlier this turn: name only the files changed after that check (user 2026-12-05).
+    if (rm.lastVerifyAt > 0 && rm.lastVerifyAt >= rm.turnStartAt) {
+      const after = [...new Set(rm.files.filter((t) => t.code && t.via === 'tool' && t.turn === rm.turn && t.at > rm.lastVerifyAt).map((t) => t.path))];
+      if (after.length) return holds(rec, 'gap', `turn ${rm.turn}`, { files: after, afterCheck: true }, { collect, via });
+    }
     return holds(rec, 'gap', `turn ${rm.turn}`, { files: rm.turnCodeEdits.slice() }, { collect, via });
   }
 

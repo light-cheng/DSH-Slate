@@ -157,11 +157,95 @@ test('wording: the gate says "this turn"; a reminder delivered with a later turn
     await en.step();
     await en.edit('src/d.js');
     assert.match(textOf(en.turnStopping()[0]), /src\/d\.js changed this turn/);
-    for (const tmpl of Object.values((await import('../src/remind/text.js')).TEMPLATES)) {
+    const text = await import('../src/remind/text.js');
+    for (const tmpl of [...Object.values(text.TEMPLATES), ...Object.values(text.AFTER_CHECK_TEMPLATES)]) {
       for (const [kind, body] of Object.entries(tmpl)) {
         assert.equal(/这一轮|上一轮|this turn|last turn/.test(body), false, `${kind}: turn words only through {turn}`);
       }
     }
+  } finally {
+    await h.close();
+  }
+});
+
+/** Log entries as written to disk (with the `params` a restarted host reminds with). */
+async function rawLog(h) {
+  await h.reminders.flush();
+  const file = join(h.dir, 'dsh-home', 'storages', 'dsh-slate', 'v3', 'state', 'remind', 'log', `${PROJECT}.jsonl`);
+  return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
+// User 2026-12-05: a turn checked before its last edits names only the files changed after
+// that check; the trigger itself is unchanged.
+test('gap after a check this turn: only the files changed after it, "after the last check" wording (zh / en)', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    for (const [id, user, lang] of [['session-zh', '改一下模板', 'zh'], ['session-en', 'update the template', 'en']]) {
+      const s = h.session(id);
+      s.turnStart();
+      s.user(user);
+      await s.step();
+      for (const act of [() => s.edit('src/a.js'), () => s.edit('src/b.js'), () => s.bash('npm test', 0), () => s.edit('templates/c.json')]) {
+        await act();
+        h.advance(1000);
+        await s.step();
+      }
+      const gated = s.turnStopping();
+      assert.equal(gated.length, 1);
+      const entry = (await rawLog(h)).find((e) => e.sessionId === id && e.kind === 'gap');
+      assert.ok(entry, `${lang}: gap still triggers`);
+      assert.deepEqual(entry.params.files, ['templates/c.json'], `${lang}: checked files left out`);
+      assert.equal(entry.params.afterCheck, true, `${lang}: afterCheck kept on the log entry (restored with it)`);
+      if (lang === 'zh') {
+        assert.equal(textOf(gated[0]).split('\n')[1], '没跑测试：这一轮最后一次验证之后又改了 templates/c.json，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。');
+        assert.equal(entry.summary, '最后一次验证之后又改了 templates/c.json');
+      } else {
+        assert.equal(textOf(gated[0]).split('\n')[1], 'No tests run: templates/c.json changed this turn after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed.');
+        assert.equal(entry.summary, 'Changed templates/c.json after the last check');
+      }
+      s.turnEnd();
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test('gap with no check this turn: the whole turn\'s files, wording unchanged (also when the check was last turn)', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+    s.turnStart();
+    s.user('改两个文件');
+    await s.step();
+    for (const act of [() => s.edit('src/a.js'), () => s.edit('src/b.js')]) {
+      await act();
+      h.advance(1000);
+      await s.step();
+    }
+    const gated = s.turnStopping();
+    assert.equal(textOf(gated[0]).split('\n')[1], '没跑测试：这一轮改了 src/a.js、src/b.js，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。');
+    const first = (await rawLog(h)).find((e) => e.kind === 'gap');
+    assert.deepEqual(first.params.files, ['src/a.js', 'src/b.js']);
+    assert.equal(first.params.afterCheck, undefined);
+    assert.equal(first.summary, '改了 src/a.js、src/b.js，之后没有跑验证');
+    s.turnEnd();
+    // A check in the last turn, then only edits this turn: lastVerifyAt < turnStartAt.
+    const t = h.session('session-b');
+    await turn(h, t, [() => t.edit('src/x.js'), () => t.bash('npm test', 0)], { user: '先跑测试' });
+    t.turnStart();
+    t.user('再改');
+    await t.step();
+    for (const act of [() => t.edit('src/y.js'), () => t.edit('src/z.js')]) {
+      await act();
+      h.advance(1000);
+      await t.step();
+    }
+    const g2 = t.turnStopping();
+    assert.equal(textOf(g2[0]).split('\n')[1], '没跑测试：这一轮改了 src/y.js、src/z.js，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。');
+    const e2 = (await rawLog(h)).find((e) => e.sessionId === 'session-b' && e.kind === 'gap');
+    assert.deepEqual(e2.params.files, ['src/y.js', 'src/z.js']);
+    assert.equal(e2.params.afterCheck, undefined);
+    t.turnEnd();
   } finally {
     await h.close();
   }

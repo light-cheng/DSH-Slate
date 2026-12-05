@@ -486,9 +486,10 @@ function alsoText(also, zh) {
  * how often it was pointed out, then the steps. The check-related kinds share one skeleton
  * (run what covers the change; a reminder about one command asks to rerun that command);
  * conflict / relay / recon ask for their own one thing. No Slate, reminder or plugin words.
- * @param {{ zh: boolean, kind: string, reminded?: number, files?: string[], cmd?: string, runner?: string, file?: string, other?: string, prior?: string }} input
+ * A gap with `afterCheck` (user 2026-12-05) names the files changed after the turn's last check.
+ * @param {{ zh: boolean, kind: string, reminded?: number, files?: string[], cmd?: string, runner?: string, file?: string, other?: string, prior?: string, afterCheck?: boolean }} input
  */
-export function buildHandleHerePrompt({ zh = true, kind = 'gap', reminded = 0, files = [], cmd = '', runner = '', file = '', other = '', prior = '' } = {}) {
+export function buildHandleHerePrompt({ zh = true, kind = 'gap', reminded = 0, files = [], cmd = '', runner = '', file = '', other = '', prior = '', afterCheck = false } = {}) {
   const times = timesText(reminded, zh);
   const fileList = filesText(files, zh);
   const q = (s) => `\`${s}\``;
@@ -522,6 +523,10 @@ export function buildHandleHerePrompt({ zh = true, kind = 'gap', reminded = 0, f
     lead = zh
       ? `${runner ? q(runner) : '这条命令'} 在另一个会话${other ? `「${other}」` : ''}里通过，在这里失败，前面已经提醒过${times}。请这样处理：`
       : `${runner ? q(runner) : 'This command'} passes in another session${other ? ` ("${other}")` : ''} but fails here; this was pointed out ${times} already. Please:`;
+  } else if (afterCheck && kind === 'gap') {
+    lead = zh
+      ? `你在最后一次验证之后又改了 ${fileList || '代码'}，之后没有再跑验证，前面已经提醒过${times}。请现在补跑：`
+      : `You changed ${fileList || 'the code'} after the last check and did not run any checks since; this was pointed out ${times} already. Please run them now:`;
   } else {
     lead = zh
       ? `你改了 ${fileList || '代码'} 之后没有跑验证，前面已经提醒过${times}。请现在补跑：`

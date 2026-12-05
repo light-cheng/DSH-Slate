@@ -605,6 +605,7 @@ export function createEngineEndpoints(engine) {
             file: p.file || '',
             other: p.other || '',
             prior: cause.kind === 'gap' && typeof r.lastCheckCommand === 'function' ? r.lastCheckCommand(rec) : '',
+            afterCheck: p.afterCheck === true,
           },
         });
       } else if (errorFix) {

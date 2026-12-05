@@ -603,6 +603,8 @@ ${DSH_HOME}/storages/dsh-slate/
 | 该写交接了 `relay` | 本会话 | 上下文比例到达交接线 `max(0, autoFoldPct − 0.05)`（`autoFoldPct` 取自 `strataBudget` v2 `lines()`，Strata 主控 2026-12-03 定，§3.2.1） | 标准档：每步 `agent/pre-step` 读一次 `pressure`（同步、无 I/O）；克制档不提供 | 提醒后本会话改了项目根或 `docs/` 下的 `.md` 文件（交接已写下）→ 「已写交接 ✓」；或折叠落地后比例回到线下 → 「已失效」 | 标准（**没有 `strataBudget` v2 时整项隐藏、不可开启**） |
 | 该勾清单了 `recon` | 本轮 | 项目有可识别的清单（§2.12）；本轮有 `passed` 的验证且改过代码文件；本轮没改清单文件 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end` | 之后本会话改了清单文件 → 「已勾选 ✓」；下一轮结束仍没改 → 「模型未回应」 | 标准（用户 2026-12-03 下放） |
 
+- `gap` 列哪些文件（用户 2026-12-05）：触发条件不变。本轮有过验证（最后一次验证时间 ≥ 本轮开始）时，`{files}` 只列本轮、经工具、在最后一次验证**之后**改的代码文件，参数带 `afterCheck: true`（随提醒记录持久化，重启后照样用），文案用 §2.11.7 的「验证之后」变体；本轮完全没验证（含验证只在上一轮）时列本轮所有改过的代码文件，文案不变。
+
 - 只对**能投递的会话**提醒：本进程、非 Headless、未归档、未被 §2.5.3 过滤的会话。其他会话的同类问题只在项目板显示（会话行的状态与验证记录照常）。
 - 会话本身处于需介入状态（`approval` / `question` / `error`）时暂停给它发提醒，状态解除后再判定。
 - Slate 派发的会话（`requestId` 前缀 `slate-`）与普通会话一视同仁。
@@ -706,6 +708,7 @@ ${DSH_HOME}/storages/dsh-slate/
 | 测试未通过（0.2.2） | 测试未通过：`{runner}` {time} 失败（exit {code}），之后没有再通过。请先看失败原因，修好后重跑；如果这次失败在预期之内，请直接说明。 | Tests not passing: `{runner}` failed at {time} (exit {code}) and has not passed since. Read the failure, fix it and rerun; if the failure is expected, say so. |
 | 改后没重测 | 改后没重测：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。 | Not retested after changes: `{cmd}` passed at {time}, then you changed {files}. That result may no longer hold; if the change affects behaviour, rerun it before reporting. |
 | 没跑测试 | 没跑测试：{turn}改了 {files}，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。 | No tests run: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed. |
+| 没跑测试（验证之后，`afterCheck`） | 没跑测试：{turn}最后一次验证之后又改了 {files}，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。 | No tests run: {files} changed {turn} after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed. |
 | 反复重试 | 反复重试：`{runner}` 已经失败 {n} 次，参数换过也没过。请先停下来看失败原因，换个思路，不要再小改参数重试。 | Retrying over and over: `{runner}` has failed {n} times with different arguments. Stop and read the failure, then try a different approach instead of tweaking arguments. |
 | 多个会话改同一文件 | 多个会话改同一文件：会话「{other}」在 {time} 也改了 {file}。继续改之前请先看清对方的改动，避免互相覆盖。 | Same file, several sessions: session "{other}" also changed {file} at {time}. Check its change before you continue, so neither overwrites the other. |
 | 测试又失败 | 测试又失败：`{runner}` 在会话「{other}」{time} 通过，这里失败了。可能是本会话的改动造成了回归，请先确认。 | Tests failing again: `{runner}` passed in session "{other}" at {time} but fails here. Check whether a change in this session caused it. |
@@ -713,6 +716,7 @@ ${DSH_HOME}/storages/dsh-slate/
 | 该勾清单了 | 该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。 | Time to tick the checklist: checks passed {turn}. If you finished an item in {file}, mark it `- [x]`. Slate is read-only and will not edit it for you. |
 
 - `{turn}`：收尾前拦截时为「这一轮」/ `this turn`；兜底、下一轮才送到时为「上一轮」/ `last turn`（用户 2026-12-03）。
+- 没跑测试的「验证之后」变体（用户 2026-12-05）：本轮先验证过、之后又改了代码时用，`{files}` 只列验证之后改的文件（§2.11.1 `gap` 行下的说明）。看板摘要同步：「最后一次验证之后又改了 {files}」/ `Changed {files} after the last check`；开头的种类名不变。
 - 提醒的语言跟随该会话最近一条用户消息：含汉字用中文，否则用英文。
 - 文案经 §5.6 脱敏；不出现绝对路径。
 - 测试未通过的「请直接说明」只给模型一个出口，Slate 不解析它的回复，判定只看事实。回应文字复用「已修复，通过 ✓」（问题 16）。

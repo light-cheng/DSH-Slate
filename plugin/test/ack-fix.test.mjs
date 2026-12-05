@@ -245,6 +245,8 @@ test('buildHandleHerePrompt: gap with the earlier command, stale / loop name the
   assert.match(gap, /^你改了 src\/a\.js 之后没有跑验证，前面已经提醒过两次。/);
   assert.match(gap, /这个会话之前跑过的是 npm test/);
   assert.match(gap, /\n4\. 话要短/);
+  assert.match(buildHandleHerePrompt({ zh: true, kind: 'gap', reminded: 2, files: ['t/c.json'], afterCheck: true }), /^你在最后一次验证之后又改了 t\/c\.json，之后没有再跑验证，前面已经提醒过两次。/);
+  assert.match(buildHandleHerePrompt({ zh: false, kind: 'gap', files: ['t/c.json'], afterCheck: true }), /^You changed t\/c\.json after the last check and did not run any checks since;/);
   assert.match(buildHandleHerePrompt({ zh: false, kind: 'stale', cmd: 'npm test', files: ['a', 'b', 'c', 'd', 'e'] }), /You changed a, b, c and 2 more after `npm test` passed[\s\S]*1\. Run this command again and confirm it passes: `npm test`/);
   assert.match(buildHandleHerePrompt({ zh: true, kind: 'loop', runner: 'pytest' }), /^`pytest` 换了参数还是一直失败/);
   assert.match(buildHandleHerePrompt({ zh: true, kind: 'conflict', file: 'src/x.js', other: 'Release' }), /另一个会话「Release」里也改了/);
