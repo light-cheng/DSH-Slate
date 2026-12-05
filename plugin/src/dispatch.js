@@ -420,7 +420,9 @@ export function buildFixInPlacePrompt({ kind, lang = 'zh', command = '', exitCod
   }
   const n = Number.isInteger(reminded) && reminded > 0 ? reminded : 0;
   const times = zh ? (TIMES_ZH[n] || `${n} 次`) : (TIMES_EN[n] || `${n} times`);
-  const lines = [zh
+  // plan §3.5 (E6): the click is the user's own request; say so first, or the model may read it as
+  // one more automated reminder and keep following an earlier 「不要修」 (AC-36 live run, 2026-12-05).
+  const lines = [zh ? '我现在要你把它修好。' : 'I want you to fix this now.', zh
     ? (n ? `这条验证命令失败了，之前已经提醒过你${times}，到现在还是没跑通过。` : '刚才这条验证命令失败了，之后没再跑通过。')
     : (n ? `This check failed, you were already reminded about it ${times}, and it still has not passed.` : 'This check just failed and has not passed since.'), ''];
   if (command) lines.push(zh ? `命令：${command}` : `Command: ${command}`);

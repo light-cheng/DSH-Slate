@@ -50,6 +50,8 @@
 
 2026-12-05 实测（`E2E_MODEL=opencode-go/deepseek-v4.1-flash`，经 Magpie 代理）：rename、probe、tempscript、realfail 四项 PASS，Profile 哈希不变，临时目录已删。前两轮的 NOT REACHED 都出在模型写法上：命令后面加 `| tail`、`; echo $?`，退出码被吞掉；另外没写 `cd`，而宿主本来就在仓库目录里启动。为此 prompt 改为要求原样执行，`cd` 不再算必需步骤。tempscript 里模型把写脚本和跑脚本分成了两条命令，按 SPEC §2.7.3 这次运行不算验证，验证记录为空、没有 ✕ 行；realfail 判 `failing`，报一条 `loop`（`npm test`），两条失败记录。
 
+AC-36 实机验收由主控在沙盒外从仓库根目录运行 `E2E_MODEL=opencode-go/deepseek-v4.1-flash node plugin/scripts/e2e-inject-first.mjs`，沿用上面的 Node 和 Playwright 环境，可用 `E2E_ONLY=fix,replied,fixhere,btier` 选择场景（单选 `fixhere` 会先跑 `replied` 建立升级会话），用 `KEEP_RUNTIME=1` 保留临时目录，报告写入 `test-results/inject-first-e2e-report.json`。
+
 ## 0.2.1：「知道了」按钮、提醒记录三层、种类改名（用户 2026-12-04，分支 claude/slate-021）
 
 起因：用户在会话里手动回了确认，看板那一行没变，面板上也没有让他确认什么、在哪确认。方案 `.scratch/ack-button-proposal.md`（第 4 点按推荐），界面按效果图第三版。

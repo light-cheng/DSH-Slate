@@ -170,7 +170,7 @@ test('dispatchFixInPlace preview: the prompt as it would be sent, nothing sent',
     const before = h.calls.gateway.length;
     const p = await rpc.dispatchFixInPlace({ sessionId: s.id, preview: true });
     assert.equal(p.sessionId, s.id);
-    assert.match(p.prompt, /^This check just failed and has not passed since\./);
+    assert.match(p.prompt, /^I want you to fix this now.\nThis check just failed and has not passed since\./);
     assert.equal(h.calls.gateway.length, before, 'nothing sent');
     const sent = await rpc.dispatchFixInPlace({ sessionId: s.id });
     assert.equal(h.calls.gateway.at(-1).args.request.content[0].text, p.prompt, 'the preview is the text that is sent');
