@@ -25,7 +25,7 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 | Level | Reminders |
 |---|---|
 | **Off** | none; problems only show on the board |
-| **Light** | no tests run; not retested after changes; retrying over and over; same file, several sessions; tests failing again; holds a turn open once before it ends untested; never wakes a stopped session |
+| **Light** | no tests run; Tests not passing; not retested after changes; retrying over and over; same file, several sessions; tests failing again; reminds before the turn ends if code is untested, a check is still failing, or code changed after the last check; never wakes a stopped session |
 | **Standard** (default) | Light, plus time to tick the checklist and time to write a hand-off; immediate for running sessions |
 | **Active** | Standard, plus waking a stopped session when a problem turns up later (30 minutes, then 30 more each time, up to 6 hours between wakes; 5 wakes per session; all adjustable); up to 3 reminders per problem; uses noticeably more tokens |
 
@@ -35,9 +35,10 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 
 ## What you see
 
-- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items and **Edit in this session** on any item (fills the current session's message box, never sends); *Needs you* tags that open into full rows with **Allow once** / **Reject**, answers, **Fix in new session**, **Resume** or **Open session** (approving and answering in place on DSH `0.2.2-rc.5`, otherwise **Open session** only); running sessions; the Slate reminders log; recently done.
+- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items and **Edit in this session** on any item (fills the current session's message box, never sends). The board also lists running sessions, the Slate reminders log and **Recently done**, where failing checks Slate is still handling have a ✕.
+- **Needs you:** open a tag to see what you can do. DSH `0.2.2-rc.5` supports approving and answering in place. You can **Resume** interrupted sessions. On failing and error rows, use **Got it**, **Fix in this session** or **Fix in new session**. Other ↑ reminders offer **Got it** and **Handle in this session**.
 - **All:** every project's sessions in *Needs attention*, *Running* and *Recently done*.
-- **Status bar:** a short status such as `1 to approve` or `2 running`; the icon turns red on errors and failing checks, ice blue for 8 seconds when a session finishes, and moves gently while sessions run (no animation with *reduce motion*).
+- **Status bar:** a short status such as `1 to approve` or `2 running`; the icon turns red on errors and failing checks that need your attention, ice blue for 8 seconds when a session finishes, and moves gently while sessions run (no animation with *reduce motion*).
 
 ![This project board, English, light](assets/screenshots/01-board-en-light.png)
 

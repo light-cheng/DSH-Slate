@@ -10,7 +10,7 @@ Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@ligh
 
 ### v0.2.2 — 未发布 / Unreleased
 
-A patch release. Slate looks at the command that actually runs (`npm test` in `cd X && npm test`), and a script it only guesses is a check from its file name no longer marks a session failing. Nothing to do when upgrading.
+Slate gives the model a chance to fix a failed check before asking you to step in. When a session needs you, you can dismiss the issue or send a follow-up to that session from the board. This release also improves how Slate identifies the command that ran and reads its result.
 
 #### Upgrading from 0.2.1
 
@@ -18,11 +18,22 @@ A patch release. Slate looks at the command that actually runs (`npm test` in `c
 
 #### What changes for you
 
+**When a check fails**
+
+- **Slate reminds the model before the turn ends.** This applies from Light, whose description now says “tested but not passing”. If the model ends without rerunning and has reminders left, the session appears under **Recently done** with a ✕. If the last reminder leaves the check unresolved, or Slate could not send one before the turn ended, the session goes to **Needs attention**.
+- **Retrying over and over can be sent once more before the turn ends.** It counts toward the same problem’s limit.
+
+**Actions under Needs you**
+
+- **Got it clears a failing check, error or ↑ reminder that needs your attention.** The item appears in grey under **Handled**.
+- **Fix in this session sends a request that starts “I want you to fix this now.”** For other ↑ reminders, use **Handle in this session**. Hover to preview the message before sending it.
+
 **The command that runs**
 
 - **The real command is the runner.** In `cd X && npm test`, `set FOO=1 && npm test` or `Set-Location …; npm test` it is `npm test`; different commands after the same `cd` are no longer one runner.
 - **Wrappers are not the runner.** `sudo npm test`, `time cargo test`, `timeout 300 pytest`, `npx vitest` and `pnpm exec jest` count as `npm test`, `cargo test`, `pytest`, `vitest` and `jest`.
 - **Windows paths ending in a backslash are read correctly.** 0.2.1 could miss a test failure behind `cd "C:\project\"`.
+- **Slate reads exit codes printed by the shell.** If the final output line matches the trailing `echo`, Slate can use the exit code printed by `; echo "[exit: $?]"`. After a pipeline, a trailing `echo` of Bash’s `${PIPESTATUS[N]}` or Zsh’s `$pipestatus[N]` records the result for the command at that index.
 
 **Commands that are not tests**
 
@@ -33,14 +44,19 @@ A patch release. Slate looks at the command that actually runs (`npm test` in `c
 **Checks list**
 
 - **The checks list shows checks only.** No ✕ rows for failed probes, temp scripts or other commands that are not checks.
+- **The evidence line shows the check command.** Slate strips leading directory changes such as `cd`, `pushd` and `Set-Location` before shortening the command. For example, `cd /long/path && npm test` shows `npm test`.
+- **No tests run names the files changed after the last check.** If a check ran earlier in the turn, the board and the reminder list only the files edited after it, for example “Changed `cart.js` after the last check”. Files that were already checked are no longer listed.
 
 #### Other changes
 
 - Tests only: new test file `test/failing-intent.test.mjs`.
+- Expanded end-to-end and UI tests for failing checks and inbox actions. AC-22 now takes the median of seven five-run CPU averages for reconciliation, with a 3× time budget on Windows CI.
 
 #### Included PRs
 
 #23 no false "failing" from compound commands and ad-hoc check scripts
+
+#TBD (claude/inject-first)
 
 ### v0.2.1 — 2026-12-04
 
@@ -119,7 +135,7 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 ### v0.2.2 — 未发布 / Unreleased
 
-小版本更新。Slate 看真正执行的那条命令（`cd X && npm test` 里的 `npm test`）；只凭文件名猜是检查的脚本失败时，不再把会话标成未通过。升级时不用做什么。
+验证失败时，Slate 会在收尾前给模型一次修复机会。会话需要你介入时，可以在项目板上确认该问题，或把处理要求发回原会话。这一版也改进了 Slate 识别实际执行的命令和读取退出码的方式。
 
 #### 从 0.2.1 升级
 
@@ -127,11 +143,22 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 #### 有什么变化
 
+**验证失败时**
+
+- **收尾前提醒模型。** 克制档起生效，档位说明新增「测了没通过」。模型没重跑就收尾且提醒未达上限时，会话带 ✕ 留在「近期完成」。最后一次提醒后仍未修好，或 Slate 没能在收尾前提醒，会话进入「需介入」。
+- **「反复重试」可在收尾前再提醒一次。** 这次计入同一个问题的提醒上限。
+
+**「需要确认」里的操作**
+
+- **「知道了」可以清除交给你的验证失败、报错或带 ↑ 的提醒。** 确认后在「已处理」里留下灰色记录。
+- **「在原会话修复」发送的消息以「我现在要你把它修好。」开头。** 其他带 ↑ 的提醒可用「在原会话处理」。悬停可预览将发送的消息。
+
 **真正执行的命令**
 
 - **按真正执行的命令算。** `cd X && npm test`、`set FOO=1 && npm test`、`Set-Location …; npm test` 算 `npm test`；同一个 `cd` 后面的不同命令不再算一个。
 - **包装命令不算 runner。** `sudo npm test`、`time cargo test`、`timeout 300 pytest`、`npx vitest`、`pnpm exec jest` 按 `npm test`、`cargo test`、`pytest`、`vitest`、`jest` 算。
 - **以反斜杠结尾的 Windows 路径能正确识别。** 0.2.1 可能漏掉 `cd "C:\project\"` 后面的测试失败。
+- **读取命令回显的退出码。** 输出末行与末尾的 `echo` 匹配时，Slate 可读取 `; echo "[exit: $?]"` 回显的退出码。管道后用 `echo` 回显 Bash 的 `${PIPESTATUS[N]}` 或 Zsh 的 `$pipestatus[N]` 时，Slate 会记录指定命令的结果。
 
 **不算测试的命令**
 
@@ -142,14 +169,19 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 **验证记录**
 
 - **验证记录只列验证。** 失败的探测、临时脚本等非验证命令不再显示 ✕。
+- **证据行显示验证命令。** Slate 去掉开头的 `cd`、`pushd`、`Set-Location` 等目录切换，再缩短命令。例如，`cd /long/path && npm test` 显示为 `npm test`。
+- **「没跑测试」只列本轮最后一次验证后又改的文件。** 本轮跑过验证时，项目板和提醒只列那次验证之后改的文件，例如「最后一次验证之后又改了 `cart.js`」；已经验证过的文件不再列出。
 
 #### 其他变化
 
 - 只涉及测试：新增测试文件 `test/failing-intent.test.mjs`。
+- 补充验证失败和收件箱操作的端到端与界面测试。AC-22 的对账 CPU 耗时每组跑 5 次取均值，再取 7 组的中位数。Windows CI 的对账 CPU 预算为本地的 3 倍。
 
 #### 包含的 PR
 
 #23 复合命令和临时检查脚本不再误报「测试未通过」
+
+#TBD (claude/inject-first)
 
 ### v0.2.1 — 2026-12-04
 
