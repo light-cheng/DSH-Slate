@@ -56,9 +56,7 @@ Slate gives the model a chance to fix a failed check before asking you to step i
 
 #### Included PRs
 
-#23 no false "failing" from compound commands and ad-hoc check scripts
-
-#TBD (claude/inject-first)
+#23 no false "failing" from compound commands and ad-hoc check scripts · #25 failing reminded in-turn first, inbox actions, exit codes from echo and PIPESTATUS
 
 ### v0.2.1 — 2026-12-04
 
@@ -221,9 +219,7 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 #### 包含的 PR
 
-#23 复合命令和临时检查脚本不再误报「测试未通过」
-
-#TBD (claude/inject-first)
+#23 复合命令和临时检查脚本不再误报「测试未通过」 · #25 测试未通过先在当轮提醒、收件箱操作、读取 echo 与 PIPESTATUS 回显的退出码
 
 ### v0.2.1 — 2026-12-04
 
