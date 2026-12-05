@@ -45,7 +45,14 @@ const PAUSED_STATES = new Set(['approval', 'question', 'error']);
  * (loop: steps without the runner; conflict: the other session; recon: the next turn end;
  * relay: the next pre-step).
  */
-const RESTORED_JUDGED_KINDS = new Set(['stale', 'gap', 'regress']);
+const RESTORED_JUDGED_KINDS = new Set(['failing', 'stale', 'gap', 'regress']);
+/** Kinds keyed on a runner signature (a pass of that runner answers or re-arms them). */
+const RUNNER_KINDS = new Set(['failing', 'stale', 'loop', 'regress']);
+/**
+ * Reminders already about one failing runner: an unanswered `regress` / `loop` sent this
+ * turn takes the place of a `failing` reminder at the gate (user 2026-12-05, E5).
+ */
+const FAILING_DUP_KINDS = new Set(['regress', 'loop']);
 
 /** Template placeholders kept on a log entry so a restarted host can remind again (redacted, one line each). */
 function storedParams(params) {
@@ -55,7 +62,13 @@ function storedParams(params) {
   if (Array.isArray(params?.files)) out.files = params.files.slice(0, 10).map((f) => line(f, 200)).filter(Boolean);
   if (Number.isFinite(params?.time)) out.time = params.time;
   if (Number.isFinite(params?.n)) out.n = params.n;
+  if (Number.isInteger(params?.code)) out.code = params.code;
   return out;
+}
+
+/** A `failing` log entry the model answered by ending the turn without a rerun (E1 甲): the cause stays open. */
+function modelReplied(e) {
+  return e?.kind === 'failing' && e.response === 'ok' && e.responseCode === 'model-replied';
 }
 
 function textOfContent(content) {
@@ -258,8 +271,8 @@ export function createReminderEngine(deps) {
       const latest = new Map();
       for (const e of list) if (e.causeId && e.sessionId) latest.set(`${e.sessionId}\u0000${e.causeId}`, e);
       for (const e of latest.values()) {
-        if (e.kind !== 'loop' && e.kind !== 'stale' && e.kind !== 'regress') continue;
-        if (e.response !== 'pending' && e.response !== 'escalated') continue;
+        if (!RUNNER_KINDS.has(e.kind)) continue;
+        if (e.response !== 'pending' && e.response !== 'escalated' && !modelReplied(e)) continue;
         if (!isPrefixRunnerKey(e.causeKey)) continue;
         const patch = { response: 'ok', responseCode: 'lapsed', responseText: responseText('lapsed', e.lang || 'en'), respondedAt: t };
         if (e.delivery === 'queued' || e.delivery === 'sent') patch.delivery = 'expired';
@@ -300,7 +313,9 @@ export function createReminderEngine(deps) {
           });
           continue;
         }
-        if (e.response !== 'pending' || e.delivery === 'expired' || e.delivery === 'spawned') continue;
+        // A failing reminder the model answered without rerunning (E1 甲) is still open.
+        const replied = modelReplied(e);
+        if ((e.response !== 'pending' && !replied) || e.delivery === 'expired' || e.delivery === 'spawned') continue;
         book.restore({
           id: e.causeId,
           sessionId: e.sessionId,
@@ -308,14 +323,19 @@ export function createReminderEngine(deps) {
           key: e.causeKey,
           attempts: e.attempt,
           lastEntryId: e.id,
-          data: { restored: true, remindAt: e.at, remindStep: 0, lang: e.lang, params: e.params && typeof e.params === 'object' ? e.params : null },
+          data: { restored: true, remindAt: e.at, remindStep: 0, lang: e.lang, params: e.params && typeof e.params === 'object' ? e.params : null, modelReplied: replied },
         });
+        // The session's `failing` read back from its log stays Slate's (not "needs you") until
+        // its next turn, as it was before the restart.
+        if (e.kind === 'failing') restoredOwned.add(e.sessionId);
       }
     }
   }
   const takeovers = new Map();
   /** Session id → when it escalated (ms), for escalations read back from the log after a restart. */
   const restoredEscalations = new Map();
+  /** Sessions whose open `failing` cause was read back from the log (cleared at their next turn). */
+  const restoredOwned = new Set();
 
   /**
    * After the queue is read: a session this process already holds (restored before the
@@ -672,18 +692,28 @@ export function createReminderEngine(deps) {
    * @returns {{ acknowledged: boolean, escalated: boolean }}
    */
   function acknowledge(rec, causeId) {
+    return closeCause(rec, causeId, 'acknowledged');
+  }
+
+  /**
+   * The user closed one cause from the board: 知道了 (`acknowledged`, for good) or 在原会话修复
+   * (`replied`, user 2026-12-05 E6: the click is the user's answer, the cause re-arms once the
+   * runner passes). Works for a cause only known from the log after a restart.
+   */
+  function closeCause(rec, causeId, response) {
+    const acked = response === 'acknowledged';
     const at = now();
     const cause = book.get(causeId);
     let done = false;
     if (cause && cause.sessionId === rec.id && (cause.state === 'active' || cause.state === 'escalated')) {
-      closeByUser(rec, cause, 'acknowledged', { at, quiet: true });
+      closeByUser(rec, cause, response, { at, quiet: true });
       done = true;
     } else if (!cause || cause.sessionId === rec.id) {
       // Not in the book (read back from the log): answer its latest entry, if still open.
       let entry = null;
       for (const list of logs.values()) for (const e of list) if (e.sessionId === rec.id && e.causeId === causeId) entry = e;
-      if (entry && (entry.response === 'pending' || entry.response === 'escalated')) {
-        const patch = { response: 'acknowledged', responseCode: 'acknowledged', responseText: responseText('acknowledged', factsOf(rec).lang), respondedAt: at };
+      if (entry && (entry.response === 'pending' || entry.response === 'escalated' || modelReplied(entry))) {
+        const patch = { response, responseCode: response, responseText: responseText(response, factsOf(rec).lang), respondedAt: at };
         for (const p of pendingOf(rec.id)) {
           if (p.causeId !== causeId || (p.state !== 'queued' && p.state !== 'injected')) continue;
           setPendingState(rec.id, p.id, 'expired');
@@ -691,8 +721,12 @@ export function createReminderEngine(deps) {
           stats.expired += 1;
         }
         updateEntry(entry.projectId || rec.projectId, entry.id, patch);
-        if (cause) book.acknowledge(cause);
-        else book.restore({ id: causeId, sessionId: rec.id, kind: entry.kind, key: entry.causeKey, attempts: entry.attempt, lastEntryId: entry.id, state: 'closed', data: { closedByUser: true, acked: true, restored: true, lang: entry.lang } });
+        if (cause) {
+          if (acked) book.acknowledge(cause);
+          else book.closeByUser(cause);
+        } else {
+          book.restore({ id: causeId, sessionId: rec.id, kind: entry.kind, key: entry.causeKey, attempts: entry.attempt, lastEntryId: entry.id, state: 'closed', data: { closedByUser: true, acked, restored: true, lang: entry.lang } });
+        }
         done = true;
       }
     }
@@ -708,6 +742,48 @@ export function createReminderEngine(deps) {
       onChange();
     }
     return { acknowledged: done, escalated: escalated(rec) };
+  }
+
+  /**
+   * 在原会话修复 (user 2026-12-05, E6): the escalated `failing` cause the user asks to fix in
+   * its own session, with what the prompt needs. Also an escalation only known from the log
+   * after a restart. Throws `slate/cause-not-found` for anything else (a cause Slate still
+   * handles, an answered one, another kind, another session).
+   * @returns {{ causeId: string, kind: 'failing', runner: string, attempts: number, params: object }}
+   */
+  function fixInPlaceCause(rec, causeId) {
+    const c = book.get(causeId);
+    if (c && c.sessionId === rec.id && c.state === 'escalated' && c.kind === 'failing') {
+      return { causeId: c.id, kind: c.kind, runner: c.key, attempts: c.attempts, params: { ...(c.data.params || {}) } };
+    }
+    if (!c && restoredEscalations.has(rec.id)) {
+      let entry = null;
+      for (const list of logs.values()) for (const e of list) if (e.sessionId === rec.id && e.causeId === causeId) entry = e;
+      if (entry && entry.kind === 'failing' && entry.response === 'escalated') {
+        const params = entry.params && typeof entry.params === 'object' ? entry.params : {};
+        return { causeId, kind: 'failing', runner: params.runner || entry.causeKey || '', attempts: entry.attempt || 1, params: { ...params } };
+      }
+    }
+    const err = new Error('Only an escalated failing check can be fixed in its session');
+    err.code = 'slate/cause-not-found';
+    throw err;
+  }
+
+  /** Language of a session's prompts: its latest user message, or null when it never wrote. */
+  function sessionLang(rec) {
+    const rm = factsOf(rec);
+    return rm.langKnown ? rm.lang : null;
+  }
+
+  /** How many times a runner failed in the session's last turn (the prompt says "第 N 次"). */
+  function turnFailCount(rec, sig) {
+    return factsOf(rec).runners.get(sig)?.turnFails.length || 0;
+  }
+
+  /** Whether the session's `failing` is Slate's to handle (snapshot `failingOwned`, §5.3). */
+  function failingOwned(rec) {
+    if (!rec || rec.hidden) return false;
+    return Boolean(rec.slateOwnedFailing) || restoredOwned.has(rec.id);
   }
 
   /** Whether the user can already see this cause: handed to them, or its reminder is in the conversation. */
@@ -779,7 +855,8 @@ export function createReminderEngine(deps) {
    * Turn end: causes read back from the log after a restart (`restoreOpenCauses`) that no
    * live fact judged this turn. Nothing answered them (a rerun would have), so they still
    * hold: reminded again with the logged placeholders, or escalated at the cap. An entry
-   * written before placeholders were logged cannot be worded again and escalates.
+   * written before placeholders were logged (0.2.0) cannot be worded again: it lapses
+   * (「已失效」, user 2026-12-05 E9) rather than escalating for a model that never saw it.
    */
   function judgeRestored(rec, collect) {
     const r = remind();
@@ -792,8 +869,7 @@ export function createReminderEngine(deps) {
         continue;
       }
       stats.judged += 1;
-      const verdict = book.judge(c, { step: factsOf(rec).step, maxRepeats: r.maxRepeats });
-      if (verdict.action !== 'wait') escalateCause(rec, c, c.attempts);
+      respond(rec, c, 'lapsed');
     }
   }
 
@@ -882,6 +958,7 @@ export function createReminderEngine(deps) {
     rm.turnPassed = false;
     rm.turnChecklistEdited = false;
     rm.gated = new Set();
+    restoredOwned.delete(rec.id);
     for (const r of rm.runners.values()) {
       r.turnFails = [];
       r.turnLast = '';
@@ -902,6 +979,10 @@ export function createReminderEngine(deps) {
       const done = new Set();
       for (const c of book.open(rec.id)) {
         if (!userSees(rec, c)) continue;
+        // A `failing` Slate still handles (not escalated) stays open: the next failure of the
+        // runner the model leaves unfixed counts on to the cap (E1 甲), rather than going to
+        // the user unreminded. Only an escalated one is the user's to answer.
+        if (c.kind === 'failing' && c.state !== 'escalated') continue;
         if (c.lastEntryId) done.add(c.lastEntryId);
         closeByUser(rec, c, 'replied', { at: at0, quiet: true });
         changed = true;
@@ -963,14 +1044,15 @@ export function createReminderEngine(deps) {
     }
     // Responses first: a new result answers stale / gap; a pass answers loop / regress.
     // A cause the user closed re-arms on a pass of the same runner (respond → rearm).
+    // A failure of the same runner does not answer `failing`: only a pass does.
     for (const c of answerable(rec.id)) {
       if (book.closedByUser(c)) {
-        if ((c.kind === 'stale' || c.kind === 'loop' || c.kind === 'regress') && c.key === sig && ev.status === 'passed') respond(rec, c, 'rearm');
+        if (RUNNER_KINDS.has(c.kind) && c.key === sig && ev.status === 'passed') respond(rec, c, 'rearm');
         continue;
       }
       if (c.kind === 'stale' && c.key === sig) respond(rec, c, ev.status === 'passed' ? 'rerun-pass' : 'rerun-fail');
       else if (c.kind === 'gap' && (c.data.remindAt || 0) <= ev.at) respond(rec, c, ev.status === 'passed' ? 'check-pass' : 'check-fail');
-      else if ((c.kind === 'loop' || c.kind === 'regress') && c.key === sig && ev.status === 'passed') respond(rec, c, 'fixed');
+      else if ((c.kind === 'loop' || c.kind === 'regress' || c.kind === 'failing') && c.key === sig && ev.status === 'passed') respond(rec, c, 'fixed');
     }
     if (ev.status !== 'failed') return;
     const rem = remind();
@@ -1028,11 +1110,13 @@ export function createReminderEngine(deps) {
     const kind = data.reason?.kind;
     const normalEnd = kind === 'completed' || kind === 'max-tokens' || kind === undefined;
     const collect = [];
-    // loop ②: the same runner ended N turns in a row with a failure.
+    // loop ②: the same runner ended N turns in a row with a failure. A runner `failing`
+    // already handles (its cause exists, and the kind is on) is not reminded twice (E5).
     for (const r of rm.runners.values()) {
       if (r.turnLast === 'failed') r.failTurnStreak += 1;
       else if (r.turnLast === 'passed') r.failTurnStreak = 0;
       if (normalEnd && r.failTurnStreak >= remind().loopThreshold) {
+        if (remind().types.failing && failingCauseOf(rec, r.sig)) continue;
         holds(rec, 'loop', r.sig, { runner: r.sig, n: r.failTurnStreak }, { collect });
       }
     }
@@ -1044,16 +1128,159 @@ export function createReminderEngine(deps) {
       const max = remind().maxRepeats;
       gateSkip = new Set([...rm.gated].filter((id) => !(book.get(id)?.attempts >= max)));
       try {
-        judgeGap(rec, collect);
+        lapseOldGaps(rec);
+        // A failed check already asks for a rerun: no "no tests run" on top of it.
+        if (!failingHandled(rec)) judgeGap(rec, collect);
         judgeStale(rec, collect);
         judgeRecon(rec, collect);
+        judgeHeldFailures(rec, collect);
         judgeRestored(rec, collect);
       } finally {
         gateSkip = null;
       }
+      markModelReplied(rec);
+      rec.slateOwnedFailing = ownsFailing(rec);
     }
     issueCollected(collect);
     sweepConflicts();
+  }
+
+  // ------------------------------------------------------------------ failing (0.2.2, user 2026-12-05)
+  //
+  // 「你能用插入提示的方式在那一轮做完就做完，这种是没办法了才升级给我」: a turn about to end on a
+  // failed tier-A check is held open once with a reminder (the gate). The model fixes it (the
+  // same runner passes: 「已修复，通过 ✓」), or ends anyway: below the cap that is "the model
+  // replied without rerunning" (E1 甲, the cause stays open with its count), at the cap the
+  // session escalates that very turn. Only a failure Slate could not remind (reminders off,
+  // the kind off, a session it cannot reach, a turn that never passed the gate) goes to the
+  // user directly, as before (E3). The state machine keeps `failing` either way (D2); the
+  // engine tells the board whether the user needs to look (`rec.slateOwnedFailing`).
+
+  /** Runners whose last result this turn is a tier-A failure (the state machine's `turnIsFailing`). */
+  function failingRunners(rec) {
+    return [...factsOf(rec).runners.values()].filter((r) => r.turnLast === 'failed');
+  }
+
+  /** The session's `failing` cause of a runner, unless it never started or was resolved. */
+  function failingCauseOf(rec, sig) {
+    const c = book.get(causeIdOf(rec.id, 'failing', sig));
+    return c && c.state !== 'new' && c.state !== 'resolved' ? c : null;
+  }
+
+  /** The latest stored tier-A failure of a runner (exit code and time for the reminder). */
+  function lastFailOf(rec, sig) {
+    const list = rec.evidence || [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const e = list[i];
+      if (e.status === 'failed' && countsAsCheck(e) && sigOf(e.command) === sig) return e;
+    }
+    return null;
+  }
+
+  /** An unanswered `regress` / `loop` of this runner sent this turn (E5): it stands for `failing`. */
+  function dupOfFailing(rec, sig) {
+    const rm = factsOf(rec);
+    return book.open(rec.id).find((c) => FAILING_DUP_KINDS.has(c.kind) && c.key === sig && c.state === 'active' && (c.data.remindAt || 0) >= rm.turnStartAt) || null;
+  }
+
+  /** Whether this turn's failure is being reminded (the kind is on and a runner failed). */
+  function failingHandled(rec) {
+    const r = remind();
+    return Boolean(r.enabled && r.types.failing && failingRunners(rec).length);
+  }
+
+  /**
+   * The gate's `failing` judging: each runner whose last result this turn failed holds a
+   * `failing` cause keyed on the runner (counted across turns), unless a `regress` / `loop`
+   * reminder of the same runner went out this turn: that cause is judged in its place.
+   */
+  function judgeFailing(rec, collect, via) {
+    const r = remind();
+    if (!r.enabled || !r.types.failing) return;
+    for (const run of failingRunners(rec)) {
+      const dup = dupOfFailing(rec, run.sig);
+      if (dup) {
+        if (gateSkip && gateSkip.has(dup.id)) continue;
+        if (!r.types[dup.kind] || !deliverable(rec) || PAUSED_STATES.has(rec.state)) continue;
+        judgeCause(rec, dup, dup.data.params || { runner: run.sig }, { collect, via });
+        continue;
+      }
+      const ev = lastFailOf(rec, run.sig);
+      const code = Number.isInteger(ev?.exitCode) ? ev.exitCode : null;
+      holds(rec, 'failing', run.sig, { runner: run.sig, cmd: ev?.command || run.lastCmd, code, time: ev?.at || run.lastResultAt }, { collect, via, data: { modelReplied: false } });
+    }
+  }
+
+  /**
+   * Turn end: a failure the gate held with the last reminder (at the cap) and the model
+   * still ended on escalates now (rule 6, 「当轮转给我」). Nothing new is reminded here: a
+   * failure that never passed the gate goes to the user directly (E3).
+   */
+  function judgeHeldFailures(rec, collect) {
+    const rm = factsOf(rec);
+    const r = remind();
+    for (const id of rm.gated) {
+      if (gateSkip && gateSkip.has(id)) continue;
+      const c = book.get(id);
+      if (!c || c.state !== 'active' || (c.kind !== 'failing' && !FAILING_DUP_KINDS.has(c.kind)) || !r.types[c.kind]) continue;
+      if (rm.runners.get(c.key)?.turnLast !== 'failed') continue;
+      judgeCause(rec, c, c.data.params || { runner: c.key }, { collect });
+    }
+  }
+
+  /**
+   * E1 甲: a `failing` reminder the gate held this turn, below the cap, the runner still
+   * failing and the model ended: its entry reads 「模型已回复，没重跑」 (`ok` /
+   * `model-replied`). The cause stays open with its count; the next failure of the runner
+   * that the model leaves unfixed counts on, a pass resolves it.
+   */
+  function markModelReplied(rec) {
+    const rm = factsOf(rec);
+    for (const id of rm.gated) {
+      const c = book.get(id);
+      if (!c || c.kind !== 'failing' || c.state !== 'active') continue;
+      if (rm.runners.get(c.key)?.turnLast !== 'failed') continue;
+      c.data.modelReplied = true;
+      if (c.lastEntryId) updateEntry(rec.projectId, c.lastEntryId, { response: 'ok', responseCode: 'model-replied', responseText: responseText('model-replied', rm.lang), respondedAt: now() });
+    }
+  }
+
+  /**
+   * Whether every runner this turn ended failed on is Slate's to handle: its `failing` was
+   * held by the gate this turn (still open or escalated), a `regress` / `loop` reminder of it
+   * went out this turn, or the user pressed 知道了 on it (closed for good, still not "needs
+   * you"). Anything else — no gate, reminders off, a session Slate cannot reach — is not.
+   */
+  function ownsFailing(rec) {
+    const runs = failingRunners(rec);
+    if (!runs.length) return false;
+    const rm = factsOf(rec);
+    return runs.every((run) => {
+      const f = book.get(causeIdOf(rec.id, 'failing', run.sig));
+      if (f && book.acknowledged(f)) return true;
+      if (f && (f.state === 'active' || f.state === 'escalated') && rm.gated.has(f.id)) return true;
+      return book.forSession(rec.id).some((c) => FAILING_DUP_KINDS.has(c.kind) && c.key === run.sig && (c.state === 'active' || c.state === 'escalated') && (c.data.remindAt || 0) >= rm.turnStartAt);
+    });
+  }
+
+  /**
+   * E8 (user 2026-12-05, as recon): a `gap` of an earlier turn still waiting at this turn's
+   * end is closed as 「模型未回应」. Its key is the turn, so no later judging point would
+   * ever answer or escalate it; it would wait forever.
+   */
+  function lapseOldGaps(rec) {
+    const rm = factsOf(rec);
+    for (const c of book.open(rec.id)) {
+      if (c.kind !== 'gap' || c.state !== 'active' || c.key === `turn ${rm.turn}`) continue;
+      book.close(c);
+      if (c.lastEntryId) {
+        const e = entryById(rec.projectId, c.lastEntryId);
+        const patch = { response: 'none', responseCode: 'none', responseText: responseText('none', rm.lang) };
+        if (e && (e.delivery === 'queued' || e.delivery === 'sent')) patch.delivery = 'expired';
+        updateEntry(rec.projectId, c.lastEntryId, patch);
+      }
+      for (const p of pendingOf(rec.id)) if (p.causeId === c.id && (p.state === 'queued' || p.state === 'injected')) setPendingState(rec.id, p.id, 'expired');
+    }
   }
 
   function judgeGap(rec, collect, via) {
@@ -1346,24 +1573,27 @@ export function createReminderEngine(deps) {
 
   /**
    * The turn is about to end (every level but off, user 2026-12-03): hold it open for one
-   * more step when the turn changed code without a check (gap), changed code after a pass
-   * (stale) or passed checks without ticking the checklist (recon, when the level has it).
-   * One notice per step, gap > stale > recon. Each cause holds a turn open at most once a
-   * turn: a model that still ends is let go, the cause stays "no response" and the
-   * `turn/end` judging (the fallback) and later points remind or escalate as usual.
+   * more step when the turn ends on a failed check (failing, user 2026-12-05), changed code
+   * without a check (gap), changed code after a pass (stale) or passed checks without
+   * ticking the checklist (recon, when the level has it). One notice per step,
+   * failing > gap > stale > recon; a failed check already asks for a rerun, so it stands
+   * for gap. Each cause holds a turn open at most once a turn: a model that still ends is
+   * let go, the cause stays "no response" and the `turn/end` judging (the fallback) and
+   * later points remind or escalate as usual.
    * Returns the notice to inject, or null.
    */
   function onTurnStopping(sid) {
     const rec = deps.index.get(sid);
     const r = remind();
     if (!rec || !r.enabled || r.level === 'off') return null;
-    if (!r.types.gap && !r.types.stale && !r.types.recon) return null;
+    if (!r.types.failing && !r.types.gap && !r.types.stale && !r.types.recon) return null;
     const rm = factsOf(rec);
     const collect = [];
     // Causes this turn already held open are let go: not judged again here (no repeat).
     gateSkip = rm.gated;
     try {
-      if (r.types.gap) judgeGap(rec, collect, 'turn-stopping');
+      if (r.types.failing) judgeFailing(rec, collect, 'turn-stopping');
+      if (r.types.gap && !failingHandled(rec)) judgeGap(rec, collect, 'turn-stopping');
       if (r.types.stale) judgeStale(rec, collect);
       if (r.types.recon) judgeRecon(rec, collect);
     } finally {
@@ -1567,6 +1797,11 @@ export function createReminderEngine(deps) {
     verified,
     spawnTakeover,
     acknowledge,
+    closeCause,
+    fixInPlaceCause,
+    sessionLang,
+    turnFailCount,
+    failingOwned,
     takenOverBy: (sid) => takeovers.get(sid) || null,
     escalated,
     escalatedAt,

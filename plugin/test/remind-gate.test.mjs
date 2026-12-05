@@ -36,10 +36,10 @@ async function turn(h, s, actions = [], { user } = {}) {
 
 // ---------------------------------------------------------------- B: levels
 
-test('levels: Light = gap, stale, loop, conflict, regress; Standard adds recon + relay and is the default; Active adds waking', () => {
+test('levels: Light = failing, gap, stale, loop, conflict, regress; Standard adds recon + relay and is the default; Active adds waking', () => {
   const on = (level) => Object.entries(REMIND_PRESETS[level].types).filter(([, v]) => v).map(([k]) => k).sort();
-  assert.deepEqual(on('restrained'), ['conflict', 'gap', 'loop', 'regress', 'stale']);
-  assert.deepEqual(on('standard'), ['conflict', 'gap', 'loop', 'recon', 'regress', 'relay', 'stale']);
+  assert.deepEqual(on('restrained'), ['conflict', 'failing', 'gap', 'loop', 'regress', 'stale']);
+  assert.deepEqual(on('standard'), ['conflict', 'failing', 'gap', 'loop', 'recon', 'regress', 'relay', 'stale']);
   assert.deepEqual(on('active'), on('standard'));
   assert.deepEqual([REMIND_PRESETS.restrained.loopThreshold, REMIND_PRESETS.restrained.maxRepeats], [3, 2]);
   assert.deepEqual([REMIND_PRESETS.standard.loopThreshold, REMIND_PRESETS.standard.maxRepeats], [3, 2]);
@@ -282,6 +282,8 @@ test('log: route says gate / immediate / queue / wake / board; wake and idle tim
       await s.step();
     }
     assert.equal(byKind(h, 'loop')[0].route, 'immediate');
+    // The runner passes again (a failed check would make the gate say 测试未通过 instead of gap).
+    await s.bash('npm test', 0);
     h.advance(1000);
     await s.edit('src/a.js');
     s.turnStopping();

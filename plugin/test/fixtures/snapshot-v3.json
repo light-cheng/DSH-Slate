@@ -331,6 +331,7 @@
       },
       "escalated": false,
       "escalatedAt": null,
+      "failingOwned": false,
       "verified": false,
       "takenOverBy": null,
       "reminder": {

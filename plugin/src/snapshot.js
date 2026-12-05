@@ -91,7 +91,7 @@ export function ratioThresholds(sample) {
  *   reconciledAt: number,
  *   eventAt: number,
  *   userActedAt?: number,
- *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, escalatedAt?: (rec: object) => number, takenOverBy: (id: string) => string | null },
+ *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, escalatedAt?: (rec: object) => number, failingOwned?: (rec: object) => boolean, takenOverBy: (id: string) => string | null },
  * }} input
  */
 export function buildSnapshotBody(input) {
@@ -123,6 +123,9 @@ export function buildSnapshotBody(input) {
       verified: reminders ? Boolean(reminders.verified(rec, state)) : false,
       takenOverBy: (typeof rec.takenOverBy === 'string' && rec.takenOverBy) || reminders?.takenOverBy?.(rec.id) || null,
       reminder: reminders ? reminders.sessionReminder(rec) : null,
+      // 0.2.2 (user 2026-12-05): the reminder engine handles this `failing` (held the turn
+      // with a reminder, or the user acknowledged it). Not "needs you" until it escalates.
+      failingOwned: state === 'failing' && Boolean(reminders?.failingOwned ? reminders.failingOwned(rec) : rec.slateOwnedFailing),
     };
     if (entry.escalated) {
       const at = reminders?.escalatedAt ? reminders.escalatedAt(rec) : rec.escalatedAt;
@@ -145,12 +148,12 @@ export function buildSnapshotBody(input) {
     }
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };
-    if (needsAttention(state, entry.escalated)) c.attention += 1;
+    if (needsAttention(state, entry.escalated, entry.failingOwned)) c.attention += 1;
     else if (state === 'running') c.running += 1;
-    else if (state === 'done') c.done += 1;
+    else if (state === 'done' || entry.failingOwned) c.done += 1;
     counts.set(rec.projectId, c);
   }
-  sessions.sort((a, b) => (displayRank(a.state, a.escalated) - displayRank(b.state, b.escalated)) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
+  sessions.sort((a, b) => (displayRank(a.state, a.escalated, a.failingOwned) - displayRank(b.state, b.escalated, b.failingOwned)) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
 
   for (const pid of input.extraProjectIds || []) {
     if (typeof pid === 'string' && pid && !counts.has(pid)) counts.set(pid, { attention: 0, running: 0, done: 0 });

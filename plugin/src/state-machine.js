@@ -55,13 +55,25 @@ export function setEscalated(rec, on, at = Date.now()) {
   return true;
 }
 
-/** Whether a session needs the user: an attention state, or the escalation flag. */
-export function needsAttention(state, escalated) {
+/**
+ * Whether a session needs the user: an attention state, or the escalation flag.
+ * `owned` (0.2.2, user 2026-12-05 「先注入，处理不了再升级」): the reminder engine is handling
+ * this session's `failing` (it held the turn open with a reminder, or the user acknowledged
+ * it). Such a `failing` needs the user only once it escalated; one the engine could not
+ * remind (reminders off, the kind off, a session it cannot reach, no turn-stopping this
+ * turn) needs the user right away, as before.
+ */
+export function needsAttention(state, escalated, owned = false) {
+  if (state === 'failing' && owned && !escalated) return false;
   return ATTENTION_STATES.has(state) || Boolean(escalated);
 }
 
-/** Sort rank inside the lists: the state's priority, escalated non-attention states after `interrupted`. */
-export function displayRank(state, escalated) {
+/**
+ * Sort rank inside the lists: the state's priority, escalated non-attention states after
+ * `interrupted`; a `failing` the engine handles (not escalated) sorts with `done`.
+ */
+export function displayRank(state, escalated, owned = false) {
+  if (state === 'failing' && owned && !escalated) return STATE_PRIORITY.done;
   if (ATTENTION_STATES.has(state)) return STATE_PRIORITY[state];
   return escalated ? ESCALATED_RANK : (STATE_PRIORITY[state] ?? 99);
 }
@@ -97,6 +109,8 @@ export function createRecord(id) {
     source: 'live',
     escalated: false,
     escalatedAt: 0,
+    /** The reminder engine handles this turn's `failing` (set at `turn/end`, cleared at `turn/start`). */
+    slateOwnedFailing: false,
     takenOverBy: null,
   };
 }
@@ -217,6 +231,7 @@ export function applyEvent(rec, event, env = {}) {
       rec.doneAt = 0;
       rec.retryCount = 0;
       rec.turnChecks = [];
+      rec.slateOwnedFailing = false;
       setState(rec, 'running', at);
       return true;
     }

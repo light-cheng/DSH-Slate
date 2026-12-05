@@ -178,13 +178,16 @@ test('stale after a restart: a rerun of the same runner still answers it', async
   }
 });
 
-test('stale after a restart, an entry from 0.2.0 (no placeholders): escalated at the next turn end', async () => {
+test('stale after a restart, an entry from 0.2.0 (no placeholders): lapsed at the next turn end, not escalated (E9, user 2026-12-05)', async () => {
   const h = await oneStaleThenRestart({ legacy: true });
   try {
     const s = h.session('session-pack');
     await userTurn(h, s, null);
     assert.equal(staleOf(h).length, 1, 'not worded again');
-    assert.equal(staleOf(h)[0].response, 'escalated');
+    assert.equal(staleOf(h)[0].response, 'ok');
+    assert.equal(staleOf(h)[0].responseCode, 'lapsed', '已失效');
+    assert.equal(h.reminders.escalated(s.rec), false, 'never handed to the user for a model that never saw it');
+    assert.equal(sbReminderStatus(staleOf(h)[0]), 'handled');
   } finally {
     await h.close();
   }

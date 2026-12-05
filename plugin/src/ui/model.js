@@ -219,9 +219,24 @@ export function sbIsEscalated(session) {
   return session?.escalated === true;
 }
 
-/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions. */
+/**
+ * 0.2.2 (user 2026-12-05, E2): a `failing` the reminder engine still handles (it held the
+ * turn with a reminder; `failingOwned` in the snapshot) and that has not escalated. It is
+ * not "needs you": it sits under recently done, still with its ✕.
+ */
+export function sbOwnedFailing(session) {
+  return session?.state === 'failing' && session.failingOwned === true && !sbIsEscalated(session);
+}
+
+/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions, minus a `failing` Slate still handles. */
 export function sbNeedsYou(session) {
+  if (sbOwnedFailing(session)) return false;
   return sbIsAttention(session?.state) || sbIsEscalated(session);
+}
+
+/** Recently done (§4.2.1, §4.2.2): `done`, and a `failing` Slate still handles (E2). */
+function sbInDone(session) {
+  return session.state === 'done' || sbOwnedFailing(session);
 }
 
 /** Order inside "needs you": state priority; escalated non-attention after `interrupted`. */
@@ -251,7 +266,7 @@ export function sbCurrentView(snapshot, currentSessionId, fallbackProjectId = ''
   const inProject = sessions.filter((s) => s.projectId === projectId);
   const need = inProject.filter(sbNeedsYou).sort(byNeedThenStateTime);
   const running = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
-  const done = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'done').sort(sbByActivityDesc);
+  const done = inProject.filter((s) => !sbNeedsYou(s) && sbInDone(s)).sort(sbByActivityDesc);
   const unassigned = project?.kind === SB_UNASSIGNED_KIND || projectId === SB_UNASSIGNED_KIND;
   return { projectId, project, unassigned, need, running, done, mine };
 }
@@ -261,15 +276,58 @@ export function sbAllView(snapshot) {
   const sessions = sbSessions(snapshot);
   const attention = sessions.filter(sbNeedsYou).sort(byNeedThenStateTime);
   const running = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
-  const done = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'done').sort(sbByActivityDesc);
+  const done = sessions.filter((s) => !sbNeedsYou(s) && sbInDone(s)).sort(sbByActivityDesc);
   return { attention, running, done };
 }
 
-/** "Fix in new session" (§4.4): failing / error, live origin, host can dispatch. */
+/**
+ * The session's escalated `failing` reminder (its latest one), or null. It keeps the fix
+ * buttons even after the state moved on (a next turn that ended without the runner).
+ */
+export function sbEscalatedFailing(session) {
+  const r = session?.reminder;
+  return sbIsEscalated(session) && r && r.kind === 'failing' && r.response === 'escalated' ? r : null;
+}
+
+/**
+ * Which failure the fix buttons are for (0.2.2, user 2026-12-05): an `error`; a `failing`
+ * that came straight to the user (Slate could not remind it: `failingOwned` false); or an
+ * escalated `failing` reminder (whatever the state is now). A `failing` Slate still handles
+ * gets none. Returns `{ kind: 'error'|'failing', causeId }` (causeId only for an escalated
+ * reminder), or null.
+ */
+export function sbFixTarget(session) {
+  if (!session) return null;
+  const esc = sbEscalatedFailing(session);
+  if (esc) return { kind: 'failing', causeId: typeof esc.causeId === 'string' ? esc.causeId : null };
+  if (session.state === 'error') return { kind: 'error', causeId: null };
+  if (session.state === 'failing' && session.failingOwned !== true) return { kind: 'failing', causeId: null };
+  if (session.state === 'failing' && sbIsEscalated(session)) return { kind: 'failing', causeId: null };
+  return null;
+}
+
+/** "Fix in new session" (§4.4): see `sbFixTarget`; live origin, host can dispatch. */
 export function sbCanFix(session, { protocol, capabilities } = {}) {
-  if (!session || (session.state !== 'failing' && session.state !== 'error')) return false;
+  if (!sbFixTarget(session)) return false;
   if (!SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase())) return false;
   return capabilities?.dispatch === true;
+}
+
+/**
+ * "Fix in this session" (RPC `dispatchFixInPlace`, §5.2): offered where `sbCanFix` is.
+ * `busy`: the session is running (or waits on approval / an answer), so the button is
+ * greyed; `elsewhere`: it runs in another DSH window. The Host checks again on click
+ * (`slate/session-busy`, `slate/session-elsewhere`).
+ * @returns {null | { causeId: string | null, busy: boolean, elsewhere: boolean }}
+ */
+export function sbFixHere(session, opts = {}) {
+  if (!sbCanFix(session, opts)) return null;
+  const target = sbFixTarget(session);
+  return {
+    causeId: target.causeId,
+    busy: ['running', 'approval', 'question'].includes(session.state),
+    elsewhere: session.elsewhere === true,
+  };
 }
 
 /** "Send to this session…" (§4.4): idle / done, live origin, host can dispatch. */
@@ -438,7 +496,7 @@ export function sbChecklistMode(project, unassigned) {
 
 /* ---------------------------------------------------------------- M9: reminders (§4.2.1 ⑤, §4.3) */
 
-export const SB_REMIND_KINDS = ['stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon'];
+export const SB_REMIND_KINDS = ['failing', 'stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon'];
 const SB_HOUR = 3_600_000;
 
 /** Reminders on (§2.11.3): level not `off` and the master switch on. Missing settings → on. */
@@ -522,6 +580,7 @@ export function sbReminderLog(project) {
  * written by another version), and the row then shows the summary itself.
  */
 const SB_SUBJECT_TEMPLATES = {
+  failing: ['[runner] 失败（exit {code}），之后没再通过', '[runner] failed (exit {code}), not passed since'],
   stale: ['改了 [files]，还在用改动前 {cmd} 的通过结果', 'Changed [files] after {cmd} passed'],
   gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards'],
   loop: ['[runner] 换了参数仍失败 {n} 次', '[runner] failed {n} times with new arguments'],
@@ -554,6 +613,7 @@ export function sbReminderSubject(entry) {
  * The snapshot carries no placeholders (they stay on the Host), so the summary is the source.
  */
 const SB_SUMMARY_TEMPLATES = {
+  failing: ['{runner} 失败（exit {code}），之后没再通过', '{runner} failed (exit {code}), not passed since'],
   stale: ['改了 {files}，还在用改动前 {cmd} 的通过结果', 'Changed {files} after {cmd} passed'],
   gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards'],
   loop: ['{runner} 换了参数仍失败 {n} 次', '{runner} failed {n} times with new arguments'],

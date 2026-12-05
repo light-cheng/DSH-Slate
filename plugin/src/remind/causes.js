@@ -14,8 +14,8 @@
  *   (`rearm`); a later occurrence then starts a fresh round.
  * - 知道了 on the board (`acknowledge`, 0.2.1) closes a cause for good: the same
  *   (session, kind, key) never re-arms; only a new key starts a round.
- * - Several causes at once: the first by priority gap > stale > regress > loop > conflict >
- *   relay > recon is delivered, the rest wait for the next step.
+ * - Several causes at once: the first by priority failing > gap > stale > regress > loop >
+ *   conflict > relay > recon is delivered, the rest wait for the next step.
  * Pure bookkeeping: no I/O, no host calls.
  */
 

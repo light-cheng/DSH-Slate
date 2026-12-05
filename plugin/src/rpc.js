@@ -15,6 +15,7 @@
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
 import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
+import { runnerSigOf } from './observer.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -545,6 +546,73 @@ export function createEngineEndpoints(engine) {
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return result;
+    },
+
+    /**
+     * 0.2.2 「在原会话修复」 (user 2026-12-05, E6; SPEC §5.2): send a fix prompt into the
+     * session itself, as the user (queued prompt via dispatch.js). For an escalated
+     * `failing` reminder (`causeId`), or without `causeId` for a session in `error` or in a
+     * `failing` that came straight to the user (Slate could not remind it). Refused while the
+     * session runs (`slate/session-busy`) or runs in another DSH window. With a cause, the
+     * click is the user's answer: the cause closes as `replied`.
+     */
+    async dispatchFixInPlace(payload) {
+      const rec = requireSession(payload.sessionId);
+      const d = engine.dispatch;
+      if (!d || typeof d.triggerPromptInSession !== 'function' || typeof d.buildFixInPlacePrompt !== 'function') throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+      const hasCause = payload.causeId !== undefined && payload.causeId !== null && payload.causeId !== '';
+      if (hasCause && (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId))) {
+        throw rpcError('slate/invalid-params', 'causeId is invalid');
+      }
+      const r = engine.reminders;
+      const state = engine.effectiveState(rec);
+      let cause = null;
+      if (hasCause) {
+        if (!r) throw rpcError('slate/unavailable', 'Reminders are not available');
+        cause = r.fixInPlaceCause(rec, payload.causeId);
+      } else if (state !== 'error' && !(state === 'failing' && !r?.failingOwned?.(rec))) {
+        throw rpcError('slate/cause-not-found', 'Nothing to fix in this session');
+      }
+      if (rec.turnOpen || state === 'running' || state === 'approval' || state === 'question') throw rpcError('slate/session-busy', 'The session is running');
+      if (rec.runningElsewhere === true && !rec.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
+      const workspacePath = rec.workspacePath || rec.cwd;
+      if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
+      const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
+      let prompt;
+      if (!cause && state === 'error') {
+        const err = rec.error || {};
+        prompt = d.buildFixInPlacePrompt({ kind: 'error', lang, errorText: engine.redact(err.message || err.code || ''), at: rec.stateAt, now: now() });
+      } else {
+        const sig = cause ? cause.runner : '';
+        const failed = rec.evidence.filter((e) => e.status === 'failed' && e.interesting !== false && e.tier !== 'B');
+        const ev = [...failed].reverse().find((e) => !sig || runnerSigOf(e.command) === sig) || null;
+        let output = '';
+        if (ev) {
+          try {
+            output = (await outputOf(rec, ev)).content;
+          } catch {
+            output = ev.summary || '';
+          }
+        }
+        const runner = sig || (ev ? runnerSigOf(ev.command) : '');
+        prompt = d.buildFixInPlacePrompt({
+          kind: 'failing',
+          lang,
+          command: ev?.command || cause?.params?.cmd || runner,
+          exitCode: Number.isInteger(ev?.exitCode) ? ev.exitCode : (Number.isInteger(cause?.params?.code) ? cause.params.code : null),
+          at: ev?.at || cause?.params?.time || 0,
+          nth: runner && r?.turnFailCount ? r.turnFailCount(rec, runner) : 0,
+          output: d.outputTail(engine.redact(output)),
+          reminded: cause ? cause.attempts : 0,
+          now: now(),
+        });
+      }
+      const result = await d.triggerPromptInSession(engine.ctx, { workspacePath, targetSessionId: rec.id, prompt: engine.redact(prompt) });
+      let escalated = Boolean(rec.escalated);
+      if (cause) escalated = r.closeCause(rec, cause.causeId, 'replied').escalated;
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { sessionId: result.sessionId, replied: Boolean(cause), escalated };
     },
 
     /**
