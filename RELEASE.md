@@ -8,14 +8,15 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
-### v0.2.2 — 未发布 / Unreleased
+### v0.2.2 — 2026-12-05
 
 Slate gives the model a chance to fix a failed check before asking you to step in. When a session needs you, you can dismiss the issue or send a follow-up to that session from the board. This release also improves how Slate identifies the command that ran and reads its result.
 
 #### Upgrading from 0.2.1
 
-1. **Reminders that named a setup step no longer apply.** A reminder written by 0.2.1 that named a setup step instead of a command (`cd`, `pushd`, `set`, `$env:…`, `Set-Location`, …) can never be answered now, so after the upgrade it shows as "No longer applies" under "Handled", and a session flagged only because of it loses the `↑`.
-2. **Reminders keyed by a wrapper no longer apply either.** Reminders 0.2.1 keyed by the wrapper (`npx vitest`, `sudo`, `time`, …) show as "No longer applies" after the upgrade, like `cd`.
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **Reminders that named a setup step no longer apply.** A reminder written by 0.2.1 that named a setup step instead of a command (`cd`, `pushd`, `set`, `$env:…`, `Set-Location`, …) can never be answered now, so after the upgrade it shows as "No longer applies" under "Handled", and a session flagged only because of it loses the `↑`.
+3. **Reminders keyed by a wrapper no longer apply either.** Reminders 0.2.1 keyed by the wrapper (`npx vitest`, `sudo`, `time`, …) show as "No longer applies" after the upgrade, like `cd`.
 
 #### What changes for you
 
@@ -56,7 +57,7 @@ Slate gives the model a chance to fix a failed check before asking you to step i
 
 #### Included PRs
 
-#23 no false "failing" from compound commands and ad-hoc check scripts · #25 failing reminded in-turn first, inbox actions, exit codes from echo and PIPESTATUS
+#23 no false "failing" from compound commands and ad-hoc check scripts · #25 failing reminded in-turn first, inbox actions, exit codes from echo and PIPESTATUS · #26 release 0.2.2
 
 ### v0.2.1 — 2026-12-04
 
@@ -171,14 +172,15 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
 
-### v0.2.2 — 未发布 / Unreleased
+### v0.2.2 — 2026-12-05
 
 验证失败时，Slate 会在收尾前给模型一次修复机会。会话需要你介入时，可以在项目板上确认该问题，或把处理要求发回原会话。这一版也改进了 Slate 识别实际执行的命令和读取退出码的方式。
 
 #### 从 0.2.1 升级
 
-1. **点名准备步骤的提醒不再适用。** 0.2.1 写下的提醒如果点名的是准备步骤而不是命令（`cd`、`pushd`、`set`、`$env:…`、`Set-Location` 等），现在再也等不到回应，升级后在「已处理」里显示「已失效」；会话只因为它带 `↑` 的，一并去掉。
-2. **以包装命令为键的提醒也一样。** 0.2.1 以包装命令为键的提醒（`npx vitest`、`sudo`、`time` 等）升级后跟 `cd` 一样显示「已失效」。
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **点名准备步骤的提醒不再适用。** 0.2.1 写下的提醒如果点名的是准备步骤而不是命令（`cd`、`pushd`、`set`、`$env:…`、`Set-Location` 等），现在再也等不到回应，升级后在「已处理」里显示「已失效」；会话只因为它带 `↑` 的，一并去掉。
+3. **以包装命令为键的提醒也一样。** 0.2.1 以包装命令为键的提醒（`npx vitest`、`sudo`、`time` 等）升级后跟 `cd` 一样显示「已失效」。
 
 #### 有什么变化
 
@@ -219,7 +221,7 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 #### 包含的 PR
 
-#23 复合命令和临时检查脚本不再误报「测试未通过」 · #25 测试未通过先在当轮提醒、收件箱操作、读取 echo 与 PIPESTATUS 回显的退出码
+#23 复合命令和临时检查脚本不再误报「测试未通过」 · #25 测试未通过先在当轮提醒、收件箱操作、读取 echo 与 PIPESTATUS 回显的退出码 · #26 release 0.2.2
 
 ### v0.2.1 — 2026-12-04
 
