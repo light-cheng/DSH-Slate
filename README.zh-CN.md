@@ -9,7 +9,9 @@
   </picture>
 </p>
 
-DeepSeek Harness（DSH）的项目板。Slate 跟踪本机的全部会话，按项目归并，告诉你哪些需要你、哪些在运行、哪些刚完成。正在工作的会话出了 Slate 看得见的问题（测试通过后又改了代码、改完没验证就要收尾、同一条验证反复失败、两个会话在改同一个文件），它会往那个会话追加一条短提醒。
+给 DeepSeek Harness（DSH）使用的项目板插件。
+
+Slate 跟踪本机的全部会话，按项目归并，告诉你哪些需要你、哪些在运行、哪些刚完成。正在工作的会话出了 Slate 看得见的问题（测试通过后又改了代码、改完没验证就要收尾、同一条验证反复失败、两个会话在改同一个文件），它会往那个会话追加一条短提醒。
 
 界面在右侧栏「项目」Tab、输入框旁的一行灰字，以及它的设置页。
 
@@ -229,6 +231,12 @@ npm pack --dry-run
 ```
 
 浏览器脚本需要 Playwright：装在 `plugin/` 下，或把 `PLAYWRIGHT_ENTRY` 指向某个 `playwright/index.mjs`。实机脚本会在 `.test-runtime/` 下创建临时 `DSH_HOME`、`HOME` 和 profile，绑定 `127.0.0.1` 的随机端口，结束后全部删除，不会碰你自己的 DSH profile。最新测试结果见 [TESTING.md](TESTING.md)，需求见 [SPEC.md](SPEC.md)，发布见 [RELEASE.md](RELEASE.md) 和 [MARKETPLACE.md](MARKETPLACE.md)。
+
+## 发布说明
+
+发布说明为双语，英文在前：[RELEASE.md](RELEASE.md)。
+
+在 GitHub 上新建 release 就会自动发到 npm：tag 写成 `vX.Y.Z`，和 `plugin/package.json` 的 `version` 一致。勾选 **pre-release** 时发布到 `next` 标签。详见 [RELEASE.md](RELEASE.md) 的「如何发布」。
 
 ## 许可
 

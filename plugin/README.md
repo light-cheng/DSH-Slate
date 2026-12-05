@@ -9,7 +9,9 @@
   </picture>
 </p>
 
-Work status across your DeepSeek Harness (DSH) sessions, grouped by project: which sessions need you, which are running, which just finished, and how far the project's checklist has got. When a working session runs into a problem Slate can see, Slate leaves that session one short reminder. It lives in the right sidebar's **Projects** tab, as one line next to the composer, and on its settings page.
+A project board plugin for DeepSeek Harness (DSH).
+
+Work status across your DSH sessions, grouped by project: which sessions need you, which are running, which just finished, and how far the project's checklist has got. When a working session runs into a problem Slate can see, Slate leaves that session one short reminder. It lives in the right sidebar's **Projects** tab, as one line next to the composer, and on its settings page.
 
 ## Tokens: zero when nothing is wrong, one short reminder when something is
 
@@ -75,3 +77,7 @@ In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custo
 0.2.0 no longer has the progress-reporting tools, the task board or the editable project goal; the progress checklist takes the goal's place. The old files are left untouched. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
 
 Source, issues and release notes: <https://github.com/light-cheng/DSH-Slate> · [MIT](https://github.com/light-cheng/DSH-Slate/blob/main/LICENSE)
+
+## Release notes
+
+Release notes are bilingual with English first: [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md).

@@ -9,7 +9,9 @@
   </picture>
 </p>
 
-A project board for DeepSeek Harness (DSH). Slate follows every session on this machine, groups them by project, and shows which ones need you, which are running and which just finished. When a working session goes wrong in a way Slate can see (code changed after the tests passed, nothing tested before finishing, the same check failing again and again, two sessions editing one file), it adds one short reminder to that session.
+A project board plugin for DeepSeek Harness (DSH).
+
+Slate follows every session on this machine, groups them by project, and shows which ones need you, which are running and which just finished. When a working session goes wrong in a way Slate can see (code changed after the tests passed, nothing tested before finishing, the same check failing again and again, two sessions editing one file), it adds one short reminder to that session.
 
 It lives in the right sidebar's **Projects** tab, as one gray line next to the composer, and on its settings page.
 
@@ -229,6 +231,12 @@ npm pack --dry-run
 ```
 
 The browser scripts need Playwright: install it in `plugin/` or set `PLAYWRIGHT_ENTRY` to a `playwright/index.mjs`. The live scripts create a temporary `DSH_HOME`, `HOME` and profiles under `.test-runtime/`, bind `127.0.0.1` on a random port, and delete everything afterwards; they never touch your own DSH profiles. See [TESTING.md](TESTING.md) for the latest results, [SPEC.md](SPEC.md) for the requirements, and [RELEASE.md](RELEASE.md) / [MARKETPLACE.md](MARKETPLACE.md) for publishing.
+
+## Release notes
+
+Release notes are bilingual with English first: [RELEASE.md](RELEASE.md).
+
+Creating a GitHub release publishes the package to npm automatically: tag it `vX.Y.Z`, matching the `version` in `plugin/package.json`. A release marked **pre-release** is published to the `next` dist-tag. See "Publishing" in [RELEASE.md](RELEASE.md).
 
 ## License
 
