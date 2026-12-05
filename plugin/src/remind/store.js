@@ -7,6 +7,7 @@
  *                                        the same `id` supersedes an earlier one; the file is
  *                                        rewritten when it passes 200 entries or 7 days
  *   v3/state/remind/lineage.json         parent → child of Slate dispatches (≤ 500; schema below)
+ *   v3/state/remind/acks.json            0.2.2 「知道了」 on a failing / error state (≤ 500, 7 days)
  *
  * Every write runs on the in-process queue plus the cross-process `.lock` file and an
  * atomic rename (same helpers as `src/store.js`). Read-modify-write merges instead of
@@ -151,6 +152,27 @@ export function parseLineage(raw) {
 }
 
 /**
+ * `v3/state/remind/acks.json` (0.2.2): the user's 「知道了」 on a session's `failing` / `error`
+ * state. `{ version: 1, sessions: { [sessionId]: Ack } }`, Ack = `{ state, stateAt, at,
+ * projectId }`: the state it closed, that state's time (the turn end it came from) and when
+ * the user pressed it. ≤ 500, ≤ 7 days.
+ */
+export const ACKS_MAX = 500;
+
+export function sanitizeAcks(raw, t = Date.now()) {
+  const src = raw && typeof raw.sessions === 'object' && raw.sessions ? raw.sessions : {};
+  const list = [];
+  for (const [sid, a] of Object.entries(src)) {
+    if (typeof sid !== 'string' || !sid || !a || typeof a !== 'object') continue;
+    if (a.state !== 'failing' && a.state !== 'error') continue;
+    if (!Number.isFinite(a.stateAt) || !Number.isFinite(a.at) || t - a.at > LOG_MAX_AGE_MS) continue;
+    list.push([sid, { state: a.state, stateAt: a.stateAt, at: a.at, projectId: typeof a.projectId === 'string' ? a.projectId : '' }]);
+  }
+  list.sort((x, y) => x[1].at - y[1].at);
+  return Object.fromEntries(list.slice(-ACKS_MAX));
+}
+
+/**
  * @param {{ dshHome?: string, now?: () => number }} [options]
  */
 export function createRemindStore(options = {}) {
@@ -163,6 +185,8 @@ export function createRemindStore(options = {}) {
     logDir: join(dir, 'log'),
     lineage: join(dir, 'lineage.json'),
     lineageLock: join(dir, 'lineage.lock'),
+    acks: join(dir, 'acks.json'),
+    acksLock: join(dir, 'acks.lock'),
   };
   const tails = new Map();
   /** Lines appended since the last rewrite, per project (cheap trim check). */
@@ -278,6 +302,27 @@ export function createRemindStore(options = {}) {
     });
   }
 
+  async function readAcks() {
+    return sanitizeAcks(await readJson(paths.acks), now());
+  }
+
+  /**
+   * 0.2.2 「知道了」 on a failing / error state: merge `acks` (sid → ack, or null to drop it)
+   * into `acks.json`. Entries older than 7 days and beyond the newest 500 are dropped.
+   */
+  function saveAcks(acks) {
+    return locked('acks', paths.acksLock, async () => {
+      const disk = await readAcks();
+      for (const [sid, ack] of Object.entries(acks || {})) {
+        if (ack === null) delete disk[sid];
+        else disk[sid] = ack;
+      }
+      const clean = sanitizeAcks({ sessions: disk }, now());
+      await writeAtomicJson(paths.acks, { version: 1, sessions: clean });
+      return clean;
+    });
+  }
+
   // `appendLineage` is the same function under the name M9's store used (one writer, two names).
-  return { paths, readPending, savePending, readLog, appendLog, listLogProjects, readLineage, addLineage, appendLineage: addLineage };
+  return { paths, readPending, savePending, readLog, appendLog, listLogProjects, readLineage, addLineage, appendLineage: addLineage, readAcks, saveAcks };
 }

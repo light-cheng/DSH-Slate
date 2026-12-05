@@ -95,6 +95,8 @@ test('level line copy (§4.9.4), relay hidden without Strata v2, custom line', (
   assert.equal(line(at('standard')), '标准（默认）：包括克制的全部。另外，做完时会提醒把 PROGRESS.md 这类清单里的项勾掉；上下文快满时会提醒先写交接（需要装 Strata）。会话运行中发现问题，马上提醒。同一件事最多提醒 2 次。');
   assert.equal(line(at('standard'), tz, true), line(at('standard')), 'one text with or without Strata v2');
   assert.equal(line(at('active')), '积极：包括标准的全部。另外，会话停下以后才发现的问题，会叫醒它来处理。反复重试 2 次就提醒。同一件事最多提醒 3 次。');
+  // user 2026-12-05: 反复重试 points the turn-end case to 测试未通过.
+  assert.match(tz('settings.kindHint.loop'), /；同一处一直失败着收尾的情况由「测试未通过」处理$/);
   assert.equal(line(at('off'), te), 'Off: no reminders; problems only show on the board.');
   assert.match(line(at('standard'), te), /^Standard \(default\): Everything in Light\. /);
   assert.match(line(at('restrained'), te), /^Light: Reminds the model in these cases: code changed but not tested; /);

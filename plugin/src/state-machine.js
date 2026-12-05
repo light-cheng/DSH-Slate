@@ -456,10 +456,25 @@ export function finalizeCold(rec, { live, now, runningElsewhere = false }) {
 }
 
 /**
- * State after time-based decay (§2.7.2 bottom rows): `done` older than `recentDoneHours`
- * and attention states older than 7 days read as `idle`. Pure; the record is unchanged.
+ * 0.2.2 「知道了」 on a `failing` / `error` (user 2026-12-05, NOTES decisions 1–2): the ack
+ * holds while the session still sits in the very state it closed, from the same turn end
+ * (`stateAt`). The next turn (or any other state change) moves `stateAt`, so a new failure
+ * shows again; the same one replayed from the log does not.
+ * @param {{ state: string, stateAt: number } | null} ack
  */
-export function effectiveState(rec, now, recentDoneHours) {
+export function stateAckHolds(rec, ack) {
+  if (!ack || !rec) return false;
+  if (ack.state !== 'failing' && ack.state !== 'error') return false;
+  return rec.state === ack.state && Number(rec.stateAt) === Number(ack.stateAt);
+}
+
+/**
+ * State after time-based decay (§2.7.2 bottom rows): `done` older than `recentDoneHours`
+ * and attention states older than 7 days read as `idle`; a `failing` / `error` the user
+ * acknowledged (`ack`, `stateAckHolds`) reads as `idle` too. Pure; the record is unchanged.
+ */
+export function effectiveState(rec, now, recentDoneHours, ack = null) {
+  if (stateAckHolds(rec, ack)) return 'idle';
   if (rec.state === 'done' && rec.doneAt && now - rec.doneAt > recentDoneHours * 3600 * 1000) return 'idle';
   if (ATTENTION_STATES.has(rec.state) && now - Math.max(rec.lastEventAt, rec.stateAt) > ATTENTION_EXPIRE_MS) return 'idle';
   return rec.state;

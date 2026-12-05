@@ -261,14 +261,16 @@ export function sbCurrentView(snapshot, currentSessionId, fallbackProjectId = ''
   // through `resolveProject` and keeps that project listed.
   const projectId = mine?.projectId || (typeof fallbackProjectId === 'string' ? fallbackProjectId : '');
   const project = projectId ? projects.get(projectId) || null : null;
-  const empty = { projectId: '', project: null, unassigned: false, need: [], running: [], done: [], mine: null };
+  const empty = { projectId: '', project: null, unassigned: false, need: [], running: [], done: [], acked: [], mine: null };
   if (!projectId) return empty;
   const inProject = sessions.filter((s) => s.projectId === projectId);
   const need = inProject.filter(sbNeedsYou).sort(byNeedThenStateTime);
   const running = inProject.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
   const done = inProject.filter((s) => !sbNeedsYou(s) && sbInDone(s)).sort(sbByActivityDesc);
   const unassigned = project?.kind === SB_UNASSIGNED_KIND || projectId === SB_UNASSIGNED_KIND;
-  return { projectId, project, unassigned, need, running, done, mine };
+  // 0.2.2: acknowledged failing / error, grey under 「已处理 N」 at the bottom of 需要确认.
+  const acked = inProject.filter(sbIsAcked).sort((a, b) => toMs(b.ackedAt) - toMs(a.ackedAt));
+  return { projectId, project, unassigned, need, running, done, acked, mine };
 }
 
 /** "All" view (§4.2.2): needs-you (with escalated) / running / recently done; idle never appears. */
@@ -277,7 +279,8 @@ export function sbAllView(snapshot) {
   const attention = sessions.filter(sbNeedsYou).sort(byNeedThenStateTime);
   const running = sessions.filter((s) => !sbNeedsYou(s) && s.state === 'running').sort(sbByActivityDesc);
   const done = sessions.filter((s) => !sbNeedsYou(s) && sbInDone(s)).sort(sbByActivityDesc);
-  return { attention, running, done };
+  const acked = sessions.filter(sbIsAcked).sort((a, b) => toMs(b.ackedAt) - toMs(a.ackedAt));
+  return { attention, running, done, acked };
 }
 
 /**
@@ -328,6 +331,99 @@ export function sbFixHere(session, opts = {}) {
     busy: ['running', 'approval', 'question'].includes(session.state),
     elsewhere: session.elsewhere === true,
   };
+}
+
+/**
+ * 0.2.2 「知道了」 on a failing / error row (RPC `acknowledgeState`; NOTES decisions 1–4):
+ * wherever the fix buttons are for (`sbFixTarget`), whatever the page's origin.
+ */
+export function sbCanAckState(session) {
+  return Boolean(sbFixTarget(session));
+}
+
+/** Whether the session's context is past its red line (§4.6; no Strata or no sample → low). */
+export function sbContextHigh(session, { settings, capabilities } = {}) {
+  const r = sbRatio(session, { currentSessionId: '', settings, capabilities });
+  return r && r.tone === 'error' ? r.pct : 0;
+}
+
+/**
+ * The fix buttons of a failing / error row (NOTES 「按钮方案」, decisions 6–8 and 11):
+ * `here` (在原会话修复, or 在原会话处理 for a 「要你看」 row) and `fresh` (新建会话修复 / 开新会话接手).
+ * The primary one is always rightmost: `here` when the session is idle and its context low;
+ * `fresh` when the context is past the red line (`ratioRedMin`, default 75%) or the session
+ * runs (here or in another DSH window, `here` greyed). `note` is the small line under them.
+ * @param {{ here: object|null, fresh: boolean }} avail
+ * @returns {{ order: ('here'|'fresh')[], primary: 'here'|'fresh'|'', hereDisabled: boolean, note: null | { kind: 'running'|'elsewhere'|'ctxHigh', pct?: number } }}
+ */
+export function sbFixLayout(session, avail, opts = {}) {
+  const here = avail?.here || null;
+  const fresh = Boolean(avail?.fresh);
+  const busy = Boolean(here && here.busy);
+  const elsewhere = Boolean(here && here.elsewhere);
+  const pct = here ? sbContextHigh(session, opts) : 0;
+  let note = null;
+  if (busy) note = { kind: 'running' };
+  else if (elsewhere) note = { kind: 'elsewhere' };
+  else if (pct && fresh) note = { kind: 'ctxHigh', pct };
+  const herePrimary = !(busy || elsewhere || pct);
+  let order;
+  if (here && fresh) order = herePrimary ? ['fresh', 'here'] : ['here', 'fresh'];
+  else order = here ? ['here'] : fresh ? ['fresh'] : [];
+  const primary = order.length ? order[order.length - 1] : '';
+  return { order, primary: primary === 'here' && (busy || elsewhere) ? '' : primary, hereDisabled: busy || elsewhere, note };
+}
+
+/**
+ * 「在原会话处理」 on a 「要你看」 row (an escalated reminder of another kind): like
+ * `sbFixHere`, for the reminder's cause. Null without a cause id or a dispatching host.
+ * @returns {null | { causeId: string, busy: boolean, elsewhere: boolean }}
+ */
+export function sbHandleHere(session, reminder, { protocol, capabilities } = {}) {
+  if (!session || !reminder || reminder.response !== 'escalated' || !sbIsEscalated(session)) return null;
+  if (typeof reminder.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(reminder.causeId)) return null;
+  if (!SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) || capabilities?.dispatch !== true) return null;
+  return { causeId: reminder.causeId, busy: ['running', 'approval', 'question'].includes(session.state), elsewhere: session.elsewhere === true };
+}
+
+/** A session whose failing / error the user acknowledged (grey 「已处理」 row; `ackedAt` in the snapshot). */
+export function sbIsAcked(session) {
+  return session?.state === 'idle' && typeof session.ackedAt === 'string' && Boolean(session.ackedAt) && (session.ackedState === 'failing' || session.ackedState === 'error');
+}
+
+/** Acknowledged sessions, newest acknowledgement first (`projectId` limits them to one project). */
+export function sbAckedSessions(snapshot, projectId = null) {
+  return sbSessions(snapshot)
+    .filter((s) => sbIsAcked(s) && (projectId === null || s.projectId === projectId))
+    .sort((a, b) => toMs(b.ackedAt) - toMs(a.ackedAt));
+}
+
+/**
+ * A session's problems handed to the user (latest entry of each cause `escalated`), newest
+ * first, from the project's reminder log; the session's own latest reminder counts too (the
+ * log in the snapshot may be cut). Lets a row with both a failing and a 「要你看」 reminder
+ * find each (`session.reminder` is only the newest one).
+ */
+export function sbEscalatedEntries(project, session) {
+  if (!session || !sbIsEscalated(session)) return [];
+  const latest = new Map();
+  const log = (Array.isArray(project?.reminderLog) ? project.reminderLog : []).filter((e) => e && e.sessionId === session.id && typeof e.causeId === 'string');
+  for (const e of log.slice().sort((a, b) => toMs(a.at) - toMs(b.at))) latest.set(e.causeId, e);
+  const r = session.reminder;
+  if (r && typeof r.causeId === 'string' && r.causeId) {
+    const prev = latest.get(r.causeId);
+    if (!prev || toMs(r.at) >= toMs(prev.at)) latest.set(r.causeId, { sessionId: session.id, ...r });
+  }
+  return [...latest.values()].filter((e) => e.response === 'escalated').sort((a, b) => toMs(b.at) - toMs(a.at));
+}
+
+/** Reminder times of one cause from the project log, oldest first: `17:20、17:31` / `17:20, 17:31`. */
+export function sbCauseTimes(project, sessionId, causeId, sep = '、', now = Date.now()) {
+  if (!causeId) return '';
+  const list = (Array.isArray(project?.reminderLog) ? project.reminderLog : [])
+    .filter((e) => e && e.sessionId === sessionId && e.causeId === causeId)
+    .sort((a, b) => toMs(a.at) - toMs(b.at));
+  return list.map((e) => sbFormatClock(e.at, now)).filter(Boolean).join(sep);
 }
 
 /** "Send to this session…" (§4.4): idle / done, live origin, host can dispatch. */

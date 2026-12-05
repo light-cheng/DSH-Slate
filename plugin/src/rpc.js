@@ -564,26 +564,52 @@ export function createEngineEndpoints(engine) {
       if (hasCause && (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId))) {
         throw rpcError('slate/invalid-params', 'causeId is invalid');
       }
+      // 0.2.2: `preview: true` returns the prompt without sending it (the hover preview).
+      const preview = payload.preview === true;
       const r = engine.reminders;
       const state = engine.effectiveState(rec);
       let cause = null;
       if (hasCause) {
         if (!r) throw rpcError('slate/unavailable', 'Reminders are not available');
-        cause = r.fixInPlaceCause(rec, payload.causeId);
-      } else if (state !== 'error' && !(state === 'failing' && !r?.failingOwned?.(rec))) {
+        // A failing cause is fixed; any other escalated kind is 「在原会话处理」 (NOTES 「要你看」).
+        cause = typeof r.handleHereCause === 'function' ? r.handleHereCause(rec, payload.causeId) : r.fixInPlaceCause(rec, payload.causeId);
+      } else if (state !== 'error' && !(state === 'failing' && (!r?.failingOwned?.(rec) || r?.escalated?.(rec)))) {
         throw rpcError('slate/cause-not-found', 'Nothing to fix in this session');
       }
-      if (rec.turnOpen || state === 'running' || state === 'approval' || state === 'question') throw rpcError('slate/session-busy', 'The session is running');
-      if (rec.runningElsewhere === true && !rec.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
+      if (!preview) {
+        if (rec.turnOpen || state === 'running' || state === 'approval' || state === 'question') throw rpcError('slate/session-busy', 'The session is running');
+        if (rec.runningElsewhere === true && !rec.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
+      }
       const workspacePath = rec.workspacePath || rec.cwd;
       if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
       const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
+      // 「未通过 + 要你看」 (NOTES last part): a failing fix also settles an escalated gap / stale.
+      const others = cause && cause.kind !== 'failing'
+        ? []
+        : (typeof r?.escalatedCauses === 'function' ? r.escalatedCauses(rec) : []).filter((c) => c.kind === 'gap' || c.kind === 'stale');
+      const also = others.length ? { files: others[0].params?.files || [], reminded: others[0].attempts } : null;
       let prompt;
-      if (!cause && state === 'error') {
+      if (cause && cause.kind !== 'failing') {
+        const p = cause.params || {};
+        prompt = d.buildFixInPlacePrompt({
+          kind: 'remind',
+          lang,
+          remind: {
+            kind: cause.kind,
+            reminded: cause.attempts,
+            files: Array.isArray(p.files) ? p.files : [],
+            cmd: p.cmd || '',
+            runner: p.runner || cause.key || '',
+            file: p.file || '',
+            other: p.other || '',
+            prior: cause.kind === 'gap' && typeof r.lastCheckCommand === 'function' ? r.lastCheckCommand(rec) : '',
+          },
+        });
+      } else if (!cause && state === 'error') {
         const err = rec.error || {};
         prompt = d.buildFixInPlacePrompt({ kind: 'error', lang, errorText: engine.redact(err.message || err.code || ''), at: rec.stateAt, now: now() });
       } else {
-        const sig = cause ? cause.runner : '';
+        const sig = cause ? (cause.runner || cause.params?.runner || cause.key || '') : '';
         const failed = rec.evidence.filter((e) => e.status === 'failed' && e.interesting !== false && e.tier !== 'B');
         const ev = [...failed].reverse().find((e) => !sig || runnerSigOf(e.command) === sig) || null;
         let output = '';
@@ -605,14 +631,38 @@ export function createEngineEndpoints(engine) {
           output: d.outputTail(engine.redact(output)),
           reminded: cause ? cause.attempts : 0,
           now: now(),
+          also,
         });
       }
+      if (preview) return { sessionId: rec.id, prompt: engine.redact(prompt) };
       const result = await d.triggerPromptInSession(engine.ctx, { workspacePath, targetSessionId: rec.id, prompt: engine.redact(prompt) });
       let escalated = Boolean(rec.escalated);
       if (cause) escalated = r.closeCause(rec, cause.causeId, 'replied').escalated;
+      for (const c of others) escalated = r.closeCause(rec, c.causeId, 'replied').escalated;
       engine.hub.markDirty();
       engine.hub.flushNow?.();
-      return { sessionId: result.sessionId, replied: Boolean(cause), escalated };
+      return { sessionId: result.sessionId, replied: Boolean(cause) || others.length > 0, escalated };
+    },
+
+    /**
+     * 0.2.2 「知道了」 on a `failing` / `error` row of 需要确认 (user 2026-12-05, NOTES decisions
+     * 1–4): the state reads `idle` until the session's next turn (a grey 「已处理」 row, not
+     * done), and every escalated cause of the session closes as `acknowledged` in the same
+     * click (one 知道了 for both). Also for an escalated `failing` whose state already moved on
+     * (only the causes close). Ids only. Nothing to close → `slate/cause-not-found`.
+     */
+    acknowledgeState(payload) {
+      const rec = requireSession(payload.sessionId);
+      const r = engine.reminders;
+      if (!r || typeof r.acknowledgeState !== 'function') throw rpcError('slate/unavailable', 'Reminders are not available');
+      const before = (engine.rawState || engine.effectiveState)(rec);
+      const owned = before === 'failing' && r.failingOwned?.(rec) && !r.escalated?.(rec);
+      if (owned) throw rpcError('slate/cause-not-found', 'Slate is still handling this failure');
+      const result = r.acknowledgeState(rec, before);
+      if (!result.acknowledged) throw rpcError('slate/cause-not-found', 'Nothing to acknowledge in this session');
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { acknowledged: true, state: engine.effectiveState(rec), escalated: Boolean(result.escalated) };
     },
 
     /**

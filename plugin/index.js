@@ -140,7 +140,7 @@ export function createSlateEngine(ctx, options) {
       const child = index.get(e.child);
       const at = typeof e.at === 'number' ? e.at : Date.parse(e.at || 0);
       if (!child) return Number.isFinite(at) && t - at < DISPATCH_UNKNOWN_CHILD_MS;
-      const state = effectiveState(child, t, getSettings().recentDoneHours);
+      const state = effectiveState(child, t, getSettings().recentDoneHours, reminders.stateAckOf(child));
       return state !== 'done' && state !== 'idle';
     });
   }
@@ -313,7 +313,9 @@ export function createSlateEngine(ctx, options) {
     dispatch,
     redact: redactSecrets,
     redactBlock,
-    effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
+    effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, reminders.stateAckOf(rec)),
+    // 0.2.2 「知道了」 on a state (`acknowledgeState`) checks the state as it is before the ack.
+    rawState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
     reminders,
   });
   const endpoints = {
@@ -338,7 +340,7 @@ export function createSlateEngine(ctx, options) {
         while (mountedCwds.size > MOUNTED_PROJECTS_MAX) mountedCwds.delete(mountedCwds.keys().next().value);
       },
       dispatch,
-      effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
+      effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, reminders.stateAckOf(rec)),
       getSettings,
       // §2.12.5: a busy current session with "send to that session" gets the checklist
       // request as a queued inject() (one notice, next step); false = not in this process.

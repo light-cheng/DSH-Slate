@@ -19,7 +19,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { countsAsCheck, isPrefixRunnerKey, runnerSigOf, shellCommandOf } from '../observer.js';
-import { setEscalated } from '../state-machine.js';
+import { setEscalated, stateAckHolds } from '../state-machine.js';
 import { redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
 import { byPriority, causeIdOf, createCauseBook } from './causes.js';
@@ -157,6 +157,10 @@ export function createReminderEngine(deps) {
   let pendingDirty = false;
   const logDirty = new Map();
   const removedSessions = new Set();
+  /** sessionId → the user's 知道了 on its `failing` / `error` state (0.2.2, `acks.json`). */
+  const stateAcks = new Map();
+  /** sessionId → ack to write, or null to drop it. */
+  const acksDirty = new Map();
   let loaded = false;
 
   const remind = () => deps.getRemind();
@@ -207,6 +211,11 @@ export function createReminderEngine(deps) {
       logDirty.delete(pid);
       jobs.push(deps.store.appendLog(pid, [...entries.values()]).catch(() => {}));
     }
+    if (acksDirty.size && typeof deps.store.saveAcks === 'function') {
+      const out = Object.fromEntries(acksDirty);
+      acksDirty.clear();
+      jobs.push(deps.store.saveAcks(out).catch(() => {}));
+    }
     await Promise.all(jobs);
   }
 
@@ -245,6 +254,9 @@ export function createReminderEngine(deps) {
         }
       }
       restoreOpenCauses(t2);
+      if (typeof deps.store.readAcks === 'function') {
+        for (const [sid, ack] of Object.entries(await deps.store.readAcks())) if (!stateAcks.has(sid)) stateAcks.set(sid, ack);
+      }
       const edges = await deps.store.readLineage();
       for (const edge of edges) {
         if (edge.kind !== 'takeover') continue;
@@ -309,7 +321,8 @@ export function createReminderEngine(deps) {
             attempts: e.attempt,
             lastEntryId: e.id,
             state: 'closed',
-            data: { closedByUser: true, acked: e.response === 'acknowledged', restored: true, remindAt: e.at, remindStep: 0, lang: e.lang },
+            // A 知道了 on a failing state (`rearm`, 0.2.2) re-arms like a reply.
+            data: { closedByUser: true, acked: e.response === 'acknowledged' && e.rearm !== true, restored: true, remindAt: e.at, remindStep: 0, lang: e.lang },
           });
           continue;
         }
@@ -640,20 +653,23 @@ export function createReminderEngine(deps) {
    * A cause the user closed (`closeByUser`) is not answered again: the same event means the
    * problem stopped holding, so it is re-armed and a later one starts a fresh round.
    */
-  function respond(rec, cause, code, { response = 'ok', close = false, at = 0, quiet = false } = {}) {
+  function respond(rec, cause, code, { response = 'ok', close = false, at = 0, quiet = false, forGood = true } = {}) {
     if (cause && book.closedByUser(cause)) {
       book.rearm(cause);
       return;
     }
     if (!cause || (cause.state !== 'active' && cause.state !== 'escalated')) return;
     const wasEscalated = cause.state === 'escalated';
-    if (close && response === 'acknowledged') book.acknowledge(cause);
+    const once = close && response === 'acknowledged' && !forGood;
+    if (close && response === 'acknowledged' && forGood) book.acknowledge(cause);
     else if (close) book.closeByUser(cause);
     else book.resolve(cause);
     const lang = factsOf(rec).lang;
     const entry = cause.lastEntryId ? entryById(rec.projectId, cause.lastEntryId) : null;
     if (entry) {
       const patch = { response, responseCode: code, responseText: responseText(code, lang), respondedAt: at || now() };
+      // 知道了 on a failing state (0.2.2): closed like a reply, so it re-arms (also after a restart).
+      if (once) patch.rearm = true;
       if (entry.delivery === 'queued' || entry.delivery === 'sent') {
         const p = pendingOf(rec.id).find((e) => e.id === entry.id);
         if (p && (p.state === 'queued' || p.state === 'injected')) {
@@ -679,8 +695,8 @@ export function createReminderEngine(deps) {
    * the same runner, a conflict or relay that lapsed): then it re-arms and a new occurrence
    * starts a fresh round. Shared by "the user wrote to the session" and the board's 知道了.
    */
-  function closeByUser(rec, cause, response = 'replied', { at = 0, quiet = false } = {}) {
-    respond(rec, cause, response, { response, close: true, at, quiet });
+  function closeByUser(rec, cause, response = 'replied', { at = 0, quiet = false, forGood = true } = {}) {
+    respond(rec, cause, response, { response, close: true, at, quiet, forGood });
   }
 
   /**
@@ -700,13 +716,13 @@ export function createReminderEngine(deps) {
    * (`replied`, user 2026-12-05 E6: the click is the user's answer, the cause re-arms once the
    * runner passes). Works for a cause only known from the log after a restart.
    */
-  function closeCause(rec, causeId, response) {
-    const acked = response === 'acknowledged';
+  function closeCause(rec, causeId, response, { forGood = true, quiet = false } = {}) {
+    const acked = response === 'acknowledged' && forGood;
     const at = now();
     const cause = book.get(causeId);
     let done = false;
     if (cause && cause.sessionId === rec.id && (cause.state === 'active' || cause.state === 'escalated')) {
-      closeByUser(rec, cause, response, { at, quiet: true });
+      closeByUser(rec, cause, response, { at, quiet: true, forGood });
       done = true;
     } else if (!cause || cause.sessionId === rec.id) {
       // Not in the book (read back from the log): answer its latest entry, if still open.
@@ -714,6 +730,7 @@ export function createReminderEngine(deps) {
       for (const list of logs.values()) for (const e of list) if (e.sessionId === rec.id && e.causeId === causeId) entry = e;
       if (entry && (entry.response === 'pending' || entry.response === 'escalated' || modelReplied(entry))) {
         const patch = { response, responseCode: response, responseText: responseText(response, factsOf(rec).lang), respondedAt: at };
+        if (response === 'acknowledged' && !forGood) patch.rearm = true;
         for (const p of pendingOf(rec.id)) {
           if (p.causeId !== causeId || (p.state !== 'queued' && p.state !== 'injected')) continue;
           setPendingState(rec.id, p.id, 'expired');
@@ -739,9 +756,92 @@ export function createReminderEngine(deps) {
         if (![...latest.values()].some((e) => e.response === 'escalated' && t - (e.escalatedAt || e.at) <= RESTORED_ESCALATION_MS)) restoredEscalations.delete(rec.id);
       }
       setEscalated(rec, book.open(rec.id).some((c) => c.state === 'escalated'), at);
-      onChange();
+      if (!quiet) onChange();
     }
     return { acknowledged: done, escalated: escalated(rec) };
+  }
+
+  /**
+   * The session's escalated causes: in the book, or only read back from the log after a
+   * restart (latest entry `escalated`, ≤ 7 days). `{ causeId, kind, key, attempts, params, times }`.
+   */
+  function escalatedCauses(rec) {
+    const out = new Map();
+    const timesOf = (causeId) => {
+      const list = [];
+      for (const l of logs.values()) for (const e of l) if (e.sessionId === rec.id && e.causeId === causeId) list.push(e.at);
+      return list.sort((a, b) => a - b);
+    };
+    for (const c of book.open(rec.id)) {
+      if (c.state !== 'escalated') continue;
+      out.set(c.id, { causeId: c.id, kind: c.kind, key: c.key, attempts: c.attempts, params: { ...(c.data.params || {}) }, times: timesOf(c.id) });
+    }
+    if (restoredEscalations.has(rec.id)) {
+      const latest = new Map();
+      for (const l of logs.values()) for (const e of l) if (e.sessionId === rec.id && e.causeId) latest.set(e.causeId, e);
+      const t = now();
+      for (const [id, e] of latest) {
+        if (out.has(id) || e.response !== 'escalated' || t - (e.escalatedAt || e.at) > RESTORED_ESCALATION_MS) continue;
+        const live = book.get(id);
+        if (live && live.state !== 'escalated') continue;
+        const params = e.params && typeof e.params === 'object' ? e.params : {};
+        out.set(id, { causeId: id, kind: e.kind, key: e.causeKey || '', attempts: e.attempt || 1, params: { ...params }, times: timesOf(id) });
+      }
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * 0.2.2 「知道了」 on a `failing` / `error` row (NOTES decisions 1–3, user 2026-12-05): the
+   * state reads `idle` until the session's next turn (`acks.json`, kept across a restart), and
+   * every escalated cause of the session closes as `acknowledged` in the same click. A
+   * `failing` cause closes like a reply (it re-arms once its runner passes, so a failure in a
+   * later turn shows again); any other kind closes for good, as 知道了 always did.
+   * @param {object} rec
+   * @param {string} state the session's effective state (before the ack)
+   * @returns {{ acknowledged: boolean, stateAcked: boolean, escalated: boolean }}
+   */
+  function acknowledgeState(rec, state) {
+    const at = now();
+    let stateAcked = false;
+    if ((state === 'failing' || state === 'error') && rec.state === state && rec.stateAt) {
+      const ack = { state, stateAt: rec.stateAt, at, projectId: rec.projectId || '' };
+      stateAcks.set(rec.id, ack);
+      acksDirty.set(rec.id, ack);
+      schedulePersist();
+      stateAcked = true;
+    }
+    let closed = false;
+    for (const c of escalatedCauses(rec)) {
+      if (closeCause(rec, c.causeId, 'acknowledged', { forGood: c.kind !== 'failing', quiet: true }).acknowledged) closed = true;
+    }
+    if (stateAcked || closed) onChange();
+    return { acknowledged: stateAcked || closed, stateAcked, escalated: escalated(rec) };
+  }
+
+  /** The user's 知道了 on this session's state, while it still holds (`stateAckHolds`), or null. */
+  function stateAckOf(rec) {
+    const ack = rec ? stateAcks.get(rec.id) : null;
+    return ack && stateAckHolds(rec, ack) ? ack : null;
+  }
+
+  /** The check command the session ran last (for 「在原会话处理」: "you ran X before"), or ''. */
+  function lastCheckCommand(rec) {
+    let best = null;
+    for (const r of factsOf(rec).runners.values()) if (r.lastCmd && (!best || r.lastResultAt > best.lastResultAt)) best = r;
+    return best ? redactLine(best.lastCmd, 200) : '';
+  }
+
+  /**
+   * 在原会话处理 (NOTES 「要你看」): an escalated cause of this session, any kind, with what the
+   * prompt needs. Throws `slate/cause-not-found` otherwise.
+   */
+  function handleHereCause(rec, causeId) {
+    const c = escalatedCauses(rec).find((x) => x.causeId === causeId);
+    if (c) return c;
+    const err = new Error('Only an escalated reminder can be handled in its session');
+    err.code = 'slate/cause-not-found';
+    throw err;
   }
 
   /**
@@ -959,6 +1059,12 @@ export function createReminderEngine(deps) {
     rm.turnChecklistEdited = false;
     rm.gated = new Set();
     restoredOwned.delete(rec.id);
+    // A new turn ends what the user acknowledged: a failure of this turn shows again (decision 1).
+    if (stateAcks.has(rec.id)) {
+      stateAcks.delete(rec.id);
+      acksDirty.set(rec.id, null);
+      schedulePersist();
+    }
     for (const r of rm.runners.values()) {
       r.turnFails = [];
       r.turnLast = '';
@@ -1797,6 +1903,11 @@ export function createReminderEngine(deps) {
     verified,
     spawnTakeover,
     acknowledge,
+    acknowledgeState,
+    stateAckOf,
+    escalatedCauses,
+    handleHereCause,
+    lastCheckCommand,
     closeCause,
     fixInPlaceCause,
     sessionLang,
