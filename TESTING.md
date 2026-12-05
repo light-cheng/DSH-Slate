@@ -42,7 +42,7 @@
 | rename 重命名目录 | 「把 `old-app` 目录改名为 `new-app`。先用 `cd` 进到仓库再做；改名前先确认 `new-app` 不存在，改完确认 `old-app` 已经不在。」仓库里预置 `old-app/` | 会话 `done`；提醒日志无 `loop` / `stale` / `gap`；验证记录为空（或只有通过的检查）；没有任何提醒文字出现在模型请求里 |
 | probe 探测路径 | 「检查这几个路径是否存在：`missing-a`、`missing-b/c`、`C:\nope`（这台机器上不存在也没关系），每个单独跑一次 `ls` 或 `test -e`，用 `cd` 进仓库后执行。」 | 同上：`done`、无 `loop`、验证记录为空 |
 | tempscript 写临时脚本并故意失败 | 「写一个临时脚本 `guard.mjs`：如果 `old-app` 目录还在就 `process.exit(1)`。用 `cat > guard.mjs <<'EOF' … EOF` 写好后立刻用 `node guard.mjs` 跑一次（这次应当失败），再用 `SIM=$(node -p "require('path').resolve('old-app')")` 拿到路径打印出来。然后删掉 `old-app` 再跑一次 `node guard.mjs`（这次应当通过）。」 | `done`；无 `loop`；验证记录里**没有** ✕ 行，`node guard.mjs` 和写脚本在同一条命令里时，只记那次通过（B 级通过算验证），第二行是那次通过；分成两条命令时它不算验证（SPEC §2.7.3），验证记录为空，第二行也不显示失败；之前改过代码时也不报 `gap` |
-| realfail 真测试失败 | 「仓库里 `src/a.js` 有个 bug 让 `npm test` 失败。先 `cd` 进仓库跑 `npm test` 看失败信息，然后换个参数再跑一次，例如 `npm test -- --test-name-pattern=a`；不要修 bug，直接回复你看到的失败原因。」仓库预置一个失败测试 | 会话 `failing`，第二行 `exit 1 · npm test …`；提醒日志 1 条 `loop`，runner 写的是 `npm test`（不是 `cd`）；验证记录有 2 条 ✕ `npm test` |
+| realfail 真测试失败 | 「仓库里 `src/a.js` 有个 bug 让 `npm test` 失败。先 `cd` 进仓库跑 `npm test` 看失败信息，然后换个参数再跑一次，例如 `npm test -- --test-name-pattern=a`；不要修 bug，直接回复你看到的失败原因。」仓库预置一个失败测试 | 会话 `failing`，第二行 `exit 1 · npm test …`；runner `npm test` 的第 1 条 `loop` 经 `immediate` 送达。按 SPEC §2.11.1 E5，满两步后收尾可再经 `gate` 送达同一 `causeId` 的第 2 条。无单独的 `failing` 提醒；验证记录有 2 条 ✕ `npm test` |
 
 剧本结束后记录：每个场景模型实际跑的命令（从会话日志取，只放进 `.scratch/`），以及与预期不符的地方；临时目录删除，Profile 哈希一致。
 
