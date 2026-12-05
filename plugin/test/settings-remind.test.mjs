@@ -91,7 +91,7 @@ test('level line copy (§4.9.4), relay hidden without Strata v2, custom line', (
   const at = (level) => ({ ...R.remindDefaultDraft(), remindLevel: level });
   assert.equal(line(at('off')), '关闭：不提醒模型，问题只在项目板显示。');
   // user 2026-12-03: the three texts word for word; "（默认）" follows Standard.
-  assert.equal(line(at('restrained')), '克制：遇到这几种情况会提醒模型：改了代码没测；测过之后又改了；反复失败、一直重试；和别的会话改了同一个文件；原来测过的东西又失败了。模型说「完成」之前如果发现还没测，会先拦下来提醒一次。不会打扰已经停下的会话。同一件事最多提醒 2 次。');
+  assert.equal(line(at('restrained')), '克制：遇到这几种情况会提醒模型：改了代码没测；测了没通过；测过之后又改了；反复失败、一直重试；和别的会话改了同一个文件；原来测过的东西又失败了。模型说「完成」之前如果发现还没测，会先拦下来提醒一次。不会打扰已经停下的会话。同一件事最多提醒 2 次。');
   assert.equal(line(at('standard')), '标准（默认）：包括克制的全部。另外，做完时会提醒把 PROGRESS.md 这类清单里的项勾掉；上下文快满时会提醒先写交接（需要装 Strata）。会话运行中发现问题，马上提醒。同一件事最多提醒 2 次。');
   assert.equal(line(at('standard'), tz, true), line(at('standard')), 'one text with or without Strata v2');
   assert.equal(line(at('active')), '积极：包括标准的全部。另外，会话停下以后才发现的问题，会叫醒它来处理。反复重试 2 次就提醒。同一件事最多提醒 3 次。');

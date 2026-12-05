@@ -100,7 +100,7 @@ export const en = {
   'settings.level.default': "Default",
   'settings.levelDesc.sep': ": ",
   'settings.levelDesc.off': "no reminders; problems only show on the board.",
-  'settings.levelDesc.restrained': "Reminds the model in these cases: code changed but not tested; changed again after testing; failing again and again, retrying over and over; the same file changed by another session; something that passed before fails again. If the model is about to say it's done without testing, it is stopped and reminded once first. Sessions that have already stopped are left alone. At most 2 reminders per problem.",
+  'settings.levelDesc.restrained': "Reminds the model in these cases: code changed but not tested; tested but not passing; changed again after testing; failing again and again, retrying over and over; the same file changed by another session; something that passed before fails again. If the model is about to say it's done without testing, it is stopped and reminded once first. Sessions that have already stopped are left alone. At most 2 reminders per problem.",
   'settings.levelDesc.standard': "Everything in Light. Also, when the work is done, it reminds the model to tick finished items in a checklist such as PROGRESS.md; when the context is nearly full, it reminds it to write a hand-off first (needs Strata). Problems found while a session is running are reminded right away. At most 2 reminders per problem.",
   'settings.levelDesc.active': "Everything in Standard. Also, a problem found after a session has stopped wakes it up to deal with it. Retrying over and over is flagged after 2 failures. At most 3 reminders per problem.",
   'settings.levelDesc.custom': "Custom",
