@@ -22,6 +22,9 @@ Nothing to do. A reminder written by 0.2.1 that named a setup step instead of a 
 - **Ad-hoc check scripts:** a script Slate only guesses is a check from its name (`python check_backup.py`, `node scripts/verify.mjs`, `./check.sh`) still counts as a check when it passes, so it answers "No tests run" and "Not retested after changes". When it fails, the session is not marked failing and it does not count towards "Retrying over and over" or "Tests failing again". Real tests (`npm test`, `pytest`, `cargo test`, test files such as `tests/x.py`) count as before, pass or fail.
 - **PowerShell and cmd probes:** failures of `Test-Path`, `Get-ChildItem`, `Get-Item`, `Get-Content`, `Resolve-Path`, `Select-String` and file operations such as `Move-Item`, `Rename-Item`, `Remove-Item`, `Copy-Item`, `del`, `robocopy` are ignored, like `ls`, `mv` and `rm`.
 - **Windows paths ending in a backslash:** `cd "C:\project\" && npm test` is now read correctly; 0.2.1 could miss a test failure behind it.
+- **Writing files and setting variables:** `cat > x.mjs <<'EOF' … EOF`, `cat >> …`, `tee` and `Set-Content` are file operations, and `SIM=$(node -p …)` is just an assignment: when they fail, nothing is recorded. Text inside a here-document is file content, so a `npm test` written into a script is not a command. A script the same command writes and then runs (`cat > x.mjs <<'EOF' … EOF` then `node x.mjs`) is treated like an ad-hoc check script.
+- **Checks list shows checks only:** a session's checks list (and the evidence line under its title) no longer shows ✕ rows for failed probes, temp scripts or other commands that are not checks.
+- **Wrapped commands:** `sudo npm test`, `time cargo test`, `timeout 300 pytest`, `npx vitest` and `pnpm exec jest` are the runners `npm test`, `cargo test`, `pytest`, `vitest` and `jest`. Reminders 0.2.1 keyed by the wrapper (`npx vitest`, `sudo`, `time`, …) show as "No longer applies" after the upgrade, like `cd`.
 
 #### Other changes
 
@@ -106,6 +109,9 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 - **临时检查脚本：**只凭文件名猜是检查的脚本（`python check_backup.py`、`node scripts/verify.mjs`、`./check.sh`）通过时照样算验证，能回应「没跑测试」「改后没重测」；失败时不标未通过，也不计入「反复重试」「测试又失败」。真正的测试（`npm test`、`pytest`、`cargo test`、`tests/x.py` 这类测试文件）通过、失败都照旧算。
 - **PowerShell 和 cmd 的探测：**`Test-Path`、`Get-ChildItem`、`Get-Item`、`Get-Content`、`Resolve-Path`、`Select-String` 以及 `Move-Item`、`Rename-Item`、`Remove-Item`、`Copy-Item`、`del`、`robocopy` 等文件操作失败一律忽略，跟 `ls`、`mv`、`rm` 一样。
 - **以反斜杠结尾的 Windows 路径：**`cd "C:\project\" && npm test` 现在能正确识别；0.2.1 可能漏掉它后面的测试失败。
+- **写文件和设变量：**`cat > x.mjs <<'EOF' … EOF`、`cat >> …`、`tee`、`Set-Content` 算文件操作，`SIM=$(node -p …)` 只是赋值，失败时都不留记录。here-document 里的文字是文件内容，写进脚本的 `npm test` 不算命令。同一条命令里写好又执行的脚本（`cat > x.mjs <<'EOF' … EOF` 后接 `node x.mjs`）按临时检查脚本算。
+- **验证记录只列验证：**会话的「验证记录」和标题下的证据行，不再为失败的探测、临时脚本等非验证命令显示 ✕。
+- **带包装的命令：**`sudo npm test`、`time cargo test`、`timeout 300 pytest`、`npx vitest`、`pnpm exec jest` 的 runner 是 `npm test`、`cargo test`、`pytest`、`vitest`、`jest`。0.2.1 以包装命令为键的提醒（`npx vitest`、`sudo`、`time` 等）升级后跟 `cd` 一样显示「已失效」。
 
 #### 其他改动
 
