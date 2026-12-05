@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { countsAsCheck, isPrefixRunnerKey, runnerSigOf, shellCommandOf } from '../observer.js';
 import { setEscalated, stateAckHolds } from '../state-machine.js';
-import { redactLine } from '../redact.js';
+import { hiddenTempPathNote, redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
 import { byPriority, causeIdOf, createCauseBook } from './causes.js';
 import { wakeGapMs } from '../settings.js';
@@ -1848,6 +1848,8 @@ export function createReminderEngine(deps) {
     const p = c.data.params || {};
     const files = [...new Set([...(p.files || []), ...(p.file ? [p.file] : [])])].slice(0, 5);
     const cmd = p.cmd || p.runner || '';
+    // §5.6 (0.2.3): the new session has no original command; say its temp path is hidden.
+    const pathNote = hiddenTempPathNote(cmd, { lang, fresh: true });
     const lines = lang === 'zh'
       ? [
         `接手会话「${title}」。`,
@@ -1855,6 +1857,7 @@ export function createReminderEngine(deps) {
         '## 现场',
         `- 问题：${KIND_NAMES.zh[c.kind]}${entry?.summary ? `，${entry.summary}` : ''}`,
         ...(cmd ? [`- 相关命令：\`${cmd}\``] : []),
+        ...(pathNote ? [`- ${pathNote}`] : []),
         ...(files.length ? [`- 相关文件：${files.join('、')}`] : []),
         ...(rec.progress ? [`- 原会话最后的进展：${rec.progress}`] : []),
         '',
@@ -1866,6 +1869,7 @@ export function createReminderEngine(deps) {
         '## Where it stands',
         `- Problem: ${KIND_NAMES.en[c.kind]}${entry?.summary ? `, ${entry.summary}` : ''}`,
         ...(cmd ? [`- Command: \`${cmd}\``] : []),
+        ...(pathNote ? [`- ${pathNote}`] : []),
         ...(files.length ? [`- Files: ${files.join(', ')}`] : []),
         ...(rec.progress ? [`- Last progress in that session: ${rec.progress}`] : []),
         '',

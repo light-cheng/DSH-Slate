@@ -391,6 +391,34 @@ test('host temp path: fix in a new session and fix in place (send and preview) c
   });
 });
 
+test('hidden temp path (0.2.3): the fix prompts say once that the command\'s temp path is hidden; preview equals send; a plain command gets no note', async () => {
+  const FRESH = '命令里的临时目录路径已隐去（显示为 [temp path]），这类临时路径通常已失效；请在项目里找到对应的测试命令，或按需新建临时目录后再跑。';
+  const HERE = {
+    zh: '命令里的临时目录路径已隐去（显示为 [temp path]）；请用你在本会话里实际跑过的原命令。',
+    en: 'The temp-directory path in this command is hidden (shown as [temp path]); use the original command you ran in this session.',
+  };
+  for (const [cmd, expected] of [['node /tmp/dsh-x/check.test.mjs', 1], ['npm test', 0]]) {
+    await withEngine(async ({ engine, host, a, rpc }) => {
+      for (const e of [ev.turnStart(), ev.bash('c', cmd), ev.result('c', 'FAIL\n[exit code: 1]'), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
+      const fix = await rpc('dispatchFix', { sessionId: 'session-a' });
+      assert.equal(fix.ok, true, JSON.stringify(fix));
+      const fixPrompt = host.state.invokes.find((r) => r.method === 'prompt').args.request.content[0].text;
+      assert.equal(fixPrompt.includes('/tmp/'), false, fixPrompt);
+      assert.equal(fixPrompt.split(FRESH).length - 1, expected, fixPrompt);
+      for (const locale of ['en', 'zh']) {
+        const preview = await rpc('dispatchFixInPlace', { sessionId: 'session-a', preview: true, locale });
+        assert.equal(preview.ok, true, JSON.stringify(preview));
+        assert.equal(preview.value.prompt.split(HERE[locale]).length - 1, expected, preview.value.prompt);
+        if (expected) assert.ok(preview.value.prompt.includes(`node [temp path]\n${HERE[locale]}\n`), preview.value.prompt);
+      }
+      const preview = await rpc('dispatchFixInPlace', { sessionId: 'session-a', preview: true, locale: 'en' });
+      const before = host.state.invokes.length;
+      await rpc('dispatchFixInPlace', { sessionId: 'session-a', locale: 'en' });
+      assert.equal(host.state.invokes.slice(before).find((r) => r.method === 'prompt').args.request.content[0].text, preview.value.prompt);
+    });
+  }
+});
+
 test('refresh is limited to once per 3 s per client; presence validates clientId; saveMilestone is Phase 2', async () => {
   await withEngine(async ({ engine, rpc }) => {
     const first = await rpc('refresh', { clientId: 'win-1' });

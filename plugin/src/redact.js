@@ -130,6 +130,32 @@ export function stripHostTempPaths(text) {
   }
 }
 
+/**
+ * The sentence a prompt adds after a command whose temp path was hidden (SPEC §5.6, 0.2.3):
+ * Slate keeps no original path, so the model is told the placeholder is not a real path.
+ * '' when the command carries no placeholder (the prompt stays word for word).
+ * - `fresh: false`: the model is in the session that ran it, so it has the original command.
+ * - `fresh: true`: a new session has no original command; the temp path is likely gone.
+ * - `short: true`: the in-session wording cut down for the 120-token reminder (§2.11.2).
+ * @param {unknown} command
+ * @param {{ lang?: 'zh'|'en', fresh?: boolean, short?: boolean }} [options]
+ */
+export function hiddenTempPathNote(command, { lang = 'zh', fresh = false, short = false } = {}) {
+  const s = String(command ?? '');
+  const marker = s.includes(TEMP_PATH) ? TEMP_PATH : (s.includes(HOST_TEMP_FILE) ? HOST_TEMP_FILE : '');
+  if (!marker) return '';
+  const zh = lang !== 'en';
+  if (short) return zh ? '命令里的临时路径已隐去，请用你实际跑过的原命令。' : 'Its temp path is hidden; use the command you actually ran.';
+  if (fresh) {
+    return zh
+      ? `命令里的临时目录路径已隐去（显示为 ${marker}），这类临时路径通常已失效；请在项目里找到对应的测试命令，或按需新建临时目录后再跑。`
+      : `The temp-directory path in this command is hidden (shown as ${marker}), and such temp paths are usually gone by now; find the matching test command in the project, or create a new temp directory if needed, then run it.`;
+  }
+  return zh
+    ? `命令里的临时目录路径已隐去（显示为 ${marker}）；请用你在本会话里实际跑过的原命令。`
+    : `The temp-directory path in this command is hidden (shown as ${marker}); use the original command you ran in this session.`;
+}
+
 /** Collapse whitespace and clamp to `max` characters (code points), adding `…` when cut. */
 export function clampLine(text, max) {
   const flat = String(text ?? '').replace(/\s+/g, ' ').trim();

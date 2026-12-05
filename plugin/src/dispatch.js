@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { archivedSessionIds, pathsEqual, resolveBrowserPeer, workspacePathOf, workspaceSessionIdsOf } from './discovery.js';
+import { hiddenTempPathNote } from './redact.js';
 import { canonicalizeWorkspacePath } from './store.js';
 
 export { resolveBrowserPeer } from './discovery.js';
@@ -111,6 +112,9 @@ export function buildFixSessionPrompt({ command = '', exitCode = null, summary =
   ];
   if (goal && String(goal).trim()) lines.push(`- 项目目标：${String(goal).trim()}`);
   if (cleanCommand) lines.push(`- 失败命令：\`${cleanCommand}\``);
+  // §5.6 (0.2.3): a new session has no original command to fall back on.
+  const pathNote = hiddenTempPathNote(cleanCommand, { lang: 'zh', fresh: true });
+  if (pathNote) lines.push(`- ${pathNote}`);
   if (exitCode !== undefined && exitCode !== null) lines.push(`- 退出码：${exitCode}`);
   if (summary && String(summary).trim()) lines.push(`- 错误摘要：${String(summary).trim()}`);
 
@@ -426,6 +430,8 @@ export function buildFixInPlacePrompt({ kind, lang = 'zh', command = '', exitCod
     ? (n ? `这条验证命令失败了，之前已经提醒过你${times}，到现在还是没跑通过。` : '刚才这条验证命令失败了，之后没再跑通过。')
     : (n ? `This check failed, you were already reminded about it ${times}, and it still has not passed.` : 'This check just failed and has not passed since.'), ''];
   if (command) lines.push(zh ? `命令：${command}` : `Command: ${command}`);
+  const pathNote = hiddenTempPathNote(command, { lang: zh ? 'zh' : 'en' });
+  if (pathNote) lines.push(pathNote);
   if (Number.isInteger(exitCode)) lines.push(zh ? `退出码：${exitCode}` : `Exit code: ${exitCode}`);
   if (time) {
     const nthText = nth >= 2 ? (zh ? `（这一轮第 ${nth} 次失败）` : ` (${ORDINAL_EN[nth] ? `${ORDINAL_EN[nth]} failure` : `failure #${nth}`} this turn)`) : '';
@@ -535,6 +541,9 @@ export function buildHandleHerePrompt({ zh = true, kind = 'gap', reminded = 0, f
   if (target) one = zh ? `1. 请补跑这条命令并确认通过：${q(target)}` : `1. Run this command again and confirm it passes: ${q(target)}`;
   else if (prior) one = zh ? `1. 跑能覆盖这次改动的测试或构建。这个会话之前跑过的是 ${prior}，合适就用它。` : `1. Run the tests or build that cover this change. Earlier in this session you ran ${prior}; use it if it fits.`;
   else one = zh ? '1. 跑能覆盖这次改动的测试或构建。' : '1. Run the tests or build that cover this change.';
+  // §5.6 (0.2.3): the named command (lead and step 1) may carry a hidden temp path; one note, after step 1.
+  const pathNote = hiddenTempPathNote(target || prior, { lang: zh ? 'zh' : 'en' });
+  if (pathNote) one += `\n   ${pathNote}`;
   const rest = zh
     ? ['2. 没通过就先查原因再修，修完重跑同一条命令，确认通过。', '3. 如果你认为这次改动不需要跑验证，直接说理由，不要跑无关的命令凑数。', '4. 话要短：跑了什么、结果如何。']
     : ['2. If it fails, find the cause before fixing, then run the same command again and confirm it passes.', '3. If you think this change needs no check, say why; do not run unrelated commands just to have run something.', '4. Keep it short: what you ran and how it went.'];

@@ -374,6 +374,26 @@ test('AC-29 take-over: create + queued prompt + rename "接手：<title>", never
   }
 });
 
+test('take-over brief (§5.6, 0.2.3): a command with a hidden temp path gets the new-session note once; a plain command none', async () => {
+  const NOTE = '命令里的临时目录路径已隐去（显示为 [temp path]），这类临时路径通常已失效；请在项目里找到对应的测试命令，或按需新建临时目录后再跑。';
+  for (const [cmd, expected] of [['node /tmp/dsh-x/check.test.mjs', 1], ['npm test', 0]]) {
+    const h = await remindHost({ settings: { otherSessionAction: 'spawn' } });
+    try {
+      const s = h.session('session-a', { title: 'Cart' });
+      await turn(h, s, [() => s.bash(cmd, 0)], { user: '修购物车' });
+      await unansweredTurn(h, s);
+      const entry = byKind(h, 'stale')[0];
+      await h.engine.endpoints.spawnTakeover({ sessionId: s.id, causeId: entry.causeId });
+      const brief = h.calls.gateway[1].args.request.content[0].text;
+      assert.equal(brief.includes('/tmp/'), false, brief);
+      assert.equal(brief.split(NOTE).length - 1, expected, brief);
+      if (expected) assert.match(brief, /- 相关命令：`node \[temp path\]`\n- 命令里的临时目录路径已隐去/);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
 test('spawnTakeover is refused for an unknown cause, a cause that is neither escalated nor under "spawn", and bad ids', async () => {
   const h = await remindHost();
   try {

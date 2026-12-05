@@ -257,6 +257,73 @@ test('buildHandleHerePrompt: gap with the earlier command, stale / loop name the
   }
 });
 
+// ---------------------------------------------------------------- hidden temp path (SPEC §5.6, 0.2.3)
+
+const NOTE_HERE = {
+  zh: '命令里的临时目录路径已隐去（显示为 [temp path]）；请用你在本会话里实际跑过的原命令。',
+  en: 'The temp-directory path in this command is hidden (shown as [temp path]); use the original command you ran in this session.',
+};
+const NOTE_FRESH_ZH = '命令里的临时目录路径已隐去（显示为 [temp path]），这类临时路径通常已失效；请在项目里找到对应的测试命令，或按需新建临时目录后再跑。';
+const count = (text, part) => text.split(part).length - 1;
+/** The prompt with the placeholder, minus its note, equals the prompt for the same command without one. */
+const withoutNote = (text, note) => text.split(`\n${note}`).join('').split(`\n   ${note}`).join('').split(`\n- ${note}`).join('');
+
+test('hidden temp path: buildFixInPlacePrompt says once, after the command, to use the original command (zh / en); no placeholder, no note', () => {
+  for (const lang of ['zh', 'en']) {
+    const hidden = buildFixInPlacePrompt({ kind: 'failing', lang, command: 'node [temp path]/run.mjs', exitCode: 1, output: 'boom' });
+    assert.equal(count(hidden, NOTE_HERE[lang]), 1, hidden);
+    assert.match(hidden, new RegExp(`(?:命令：|Command: )node \\[temp path\\]/run\\.mjs\\n${NOTE_HERE[lang].replace(/[()[\]]/g, '\\$&')}\\n`));
+    const plain = buildFixInPlacePrompt({ kind: 'failing', lang, command: 'node X/run.mjs', exitCode: 1, output: 'boom' });
+    assert.equal(withoutNote(hidden, NOTE_HERE[lang]).replace('[temp path]', 'X'), plain);
+    assert.equal(/临时目录路径|temp-directory path/.test(plain), false);
+  }
+  const host = buildFixInPlacePrompt({ kind: 'failing', lang: 'en', command: 'cat [host temp file]', exitCode: 1 });
+  assert.match(host, /hidden \(shown as \[host temp file\]\)/);
+});
+
+test('hidden temp path: buildHandleHerePrompt notes it once under step 1 (stale cmd, loop runner, gap prior; zh / en)', () => {
+  for (const zh of [true, false]) {
+    const note = NOTE_HERE[zh ? 'zh' : 'en'];
+    for (const input of [{ kind: 'stale', cmd: 'node [temp path]/t.mjs', files: ['a.js'] }, { kind: 'loop', runner: 'node [temp path]/t.mjs' }, { kind: 'gap', prior: 'node [temp path]/t.mjs', files: ['a.js'] }]) {
+      const hidden = buildHandleHerePrompt({ zh, reminded: 2, ...input });
+      assert.equal(count(hidden, note), 1, hidden);
+      assert.match(hidden, /\n1\. [^\n]*\n {3}[^\n]+\n2\. /, hidden);
+      const plainInput = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === 'string' ? v.replace('[temp path]', 'X') : v]));
+      assert.equal(withoutNote(hidden, note).split('[temp path]').join('X'), buildHandleHerePrompt({ zh, reminded: 2, ...plainInput }));
+    }
+    assert.equal(/临时目录路径|temp-directory path/.test(buildHandleHerePrompt({ zh, kind: 'stale', cmd: 'npm test', files: ['a.js'] })), false);
+  }
+});
+
+test('hidden temp path: buildFixSessionPrompt (a new session) says the path is likely gone, once; no placeholder, no note', async () => {
+  const { buildFixSessionPrompt } = await import('../src/dispatch.js');
+  const hidden = buildFixSessionPrompt({ command: 'node [temp path]/run.mjs', exitCode: 1 });
+  assert.equal(count(hidden, NOTE_FRESH_ZH), 1, hidden);
+  assert.match(hidden, /- 失败命令：`node \[temp path\]\/run\.mjs`\n- 命令里的临时目录路径已隐去/);
+  const plain = buildFixSessionPrompt({ command: 'node X/run.mjs', exitCode: 1 });
+  assert.equal(withoutNote(hidden, NOTE_FRESH_ZH).split('[temp path]').join('X'), plain);
+  assert.equal(/临时目录路径/.test(plain), false);
+});
+
+test('hidden temp path: 在原会话处理 / 在原会话修复 previews carry the note and equal what is sent', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard', remindMaxRepeats: 1 } });
+  try {
+    const rpc = h.engine.endpoints;
+    const s = h.session('session-tmp');
+    await turn(h, s, { user: '打包', actions: [() => s.bash('node /tmp/dsh-x/check.test.mjs', 0)] });
+    await turn(h, s, { user: '再改一下', actions: [() => s.edit('src/start.js'), () => s.bash('npm run lint', 0)] });
+    const esc = ofKind(h, 'stale')[0];
+    assert.equal(esc.response, 'escalated');
+    const p = await rpc.dispatchFixInPlace({ sessionId: s.id, causeId: esc.causeId, preview: true });
+    assert.equal(p.prompt.includes('/tmp/'), false, p.prompt);
+    assert.equal(count(p.prompt, NOTE_HERE.zh), 1, p.prompt);
+    await rpc.dispatchFixInPlace({ sessionId: s.id, causeId: esc.causeId });
+    assert.equal(h.calls.gateway.at(-1).args.request.content[0].text, p.prompt, 'the preview is the text that is sent');
+  } finally {
+    await h.close();
+  }
+});
+
 // ---------------------------------------------------------------- model
 
 test('sbFixLayout: primary rightmost; context past the red line or a running session puts 新建会话修复 first', () => {
