@@ -583,8 +583,10 @@ export function createEngineEndpoints(engine) {
       const workspacePath = rec.workspacePath || rec.cwd;
       if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
       const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
-      // 「未通过 + 要你看」 (NOTES last part): a failing fix also settles an escalated gap / stale.
-      const others = cause && cause.kind !== 'failing'
+      // 「未通过 + 要你看」 (NOTES last part): a failing fix also settles an escalated gap / stale
+      // (its prompt names them). An error fix handles the error only: its prompt does not.
+      const errorFix = !cause && state === 'error';
+      const others = (cause && cause.kind !== 'failing') || errorFix
         ? []
         : (typeof r?.escalatedCauses === 'function' ? r.escalatedCauses(rec) : []).filter((c) => c.kind === 'gap' || c.kind === 'stale');
       const also = others.length ? { files: others[0].params?.files || [], reminded: others[0].attempts } : null;
@@ -605,7 +607,7 @@ export function createEngineEndpoints(engine) {
             prior: cause.kind === 'gap' && typeof r.lastCheckCommand === 'function' ? r.lastCheckCommand(rec) : '',
           },
         });
-      } else if (!cause && state === 'error') {
+      } else if (errorFix) {
         const err = rec.error || {};
         prompt = d.buildFixInPlacePrompt({ kind: 'error', lang, errorText: engine.redact(err.message || err.code || ''), at: rec.stateAt, now: now() });
       } else {

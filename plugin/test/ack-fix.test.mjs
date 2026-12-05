@@ -204,6 +204,32 @@ test('在原会话处理 on an escalated stale: the handle-here prompt names the
   }
 });
 
+test('在原会话修复 on an error handles the error only: an escalated stale of the session stays escalated', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard', remindMaxRepeats: 1 } });
+  try {
+    const rpc = h.engine.endpoints;
+    const s = h.session('session-pack');
+    await turn(h, s, { user: '打包', actions: [() => s.bash('npm test', 0)] });
+    await turn(h, s, { user: '再改一下', actions: [() => s.edit('src/start.js'), () => s.bash('npm run lint', 0)] });
+    assert.equal(ofKind(h, 'stale')[0].response, 'escalated');
+    // The next turn (the model running on, no user message) ends in an API error.
+    s.turnStart();
+    await s.step();
+    s.emit({ type: 'turn/end', data: { turn: s.turn, reason: { kind: 'error', error: { code: '529', message: 'API Error: 529 Overloaded' } } } });
+    assert.equal(s.rec.state, 'error');
+    assert.equal(ofKind(h, 'stale')[0].response, 'escalated', 'fixture: still escalated before the click');
+    const p = await rpc.dispatchFixInPlace({ sessionId: s.id, preview: true });
+    assert.equal(/npm test/.test(p.prompt), false, 'the error prompt does not name the stale');
+    const res = await rpc.dispatchFixInPlace({ sessionId: s.id });
+    assert.equal(res.replied, false);
+    assert.equal(res.escalated, true);
+    assert.equal(ofKind(h, 'stale')[0].response, 'escalated', 'the stale is not recorded as replied');
+    assert.equal(s.rec.escalated, true);
+  } finally {
+    await h.close();
+  }
+});
+
 // ---------------------------------------------------------------- prompts
 
 test('buildFixInPlacePrompt: a failing fix also settles an escalated 没跑测试 (one sentence after step 3)', () => {

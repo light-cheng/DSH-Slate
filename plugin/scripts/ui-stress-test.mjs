@@ -1725,7 +1725,8 @@ async function main() {
         // 0.2.2 (NOTES 「按钮方案」, shot-needs-both): failing (straight to you) + 「↑ 要你看」 on one
         // session: 知道了 (text) · 在原会话修复 · 新建会话修复 (primary: context 79%), and the fourth
         // button 开新会话接手 behind 「⋯」. No 打开会话 button: the session row above opens it.
-        const failBtns = failInbox.locator('.sl-fix[data-fix-for="ses_fail0"] > .sl-ib-actions > button');
+        // 「⋯」 sits in span.sl-fix-more (it anchors its menu), one level below the other buttons.
+        const failBtns = failInbox.locator('.sl-fix[data-fix-for="ses_fail0"] > .sl-ib-actions > button, .sl-fix[data-fix-for="ses_fail0"] > .sl-ib-actions > .sl-fix-more > button');
         assert.deepEqual(await failBtns.allTextContents(), [t('知道了', 'Got it'), t('在原会话修复', 'Fix in this session'), t('新建会话修复', 'Fix in new session'), '⋯']);
         assert.equal(await failInbox.locator('[data-action="ack"]').getAttribute('class'), 'sl-text-btn', '知道了 is a text button');
         assert.deepEqual(await failInbox.locator('.sl-ib-actions > button.is-primary').allTextContents(), [t('新建会话修复', 'Fix in new session')], 'one primary: 新建会话修复 at 79%');
