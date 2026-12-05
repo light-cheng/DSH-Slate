@@ -12,7 +12,7 @@ Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@ligh
 
 #### What changes for you
 
-- **Host temp-file paths no longer show up in Slate.** The note DSH adds to a cut tool result keeps its byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests and the board; other temp-directory paths show as `[temp path]`. Saved summaries from earlier versions are rebuilt once after the upgrade.
+- **Host temp-file paths no longer show up in Slate.** The note DSH adds to a cut tool result keeps its byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests and the board; other temp-directory paths show as `[temp path]`. Saved summaries from earlier versions are rebuilt once after the upgrade, and the session cache no longer stores working directories or other absolute paths.
 
 #### Included PRs
 
@@ -146,7 +146,7 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 #### 有什么变化
 
-- **Slate 不再显示宿主的临时文件路径。** DSH 截断工具结果时加的那行提示保留省略字节数，路径显示为 `[host temp file]`，验证记录摘要、「查看输出」、两种修复和看板都是如此；其他临时目录路径显示为 `[temp path]`。旧版本保存的摘要升级后重建一次。
+- **Slate 不再显示宿主的临时文件路径。** DSH 截断工具结果时加的那行提示保留省略字节数，路径显示为 `[host temp file]`，验证记录摘要、「查看输出」、两种修复和看板都是如此；其他临时目录路径显示为 `[temp path]`。旧版本保存的摘要升级后重建一次，会话缓存也不再保存工作目录和其他绝对路径。
 
 #### 包含的 PR
 

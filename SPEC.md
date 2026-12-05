@@ -1672,7 +1672,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
   - 快照与 SSE 不含绝对路径；
   - 详情中的改动路径相对于项目根目录；
   - 必须显示路径时，home 目录用 `~` 代替（vendor 的 `displayPath`）。
-  - 宿主 / 系统临时目录路径不保留（0.2.3，`stripHostTempPaths`，`redactLine` / `redactBlock` 与修复提示词都经过）。宿主截断大工具结果时末行写的 `(Omitted N bytes. Full formatted result stored at: <路径>)` 保留省略字节数，路径换成 `[host temp file]`；其他临时路径（`/var/folders/…`、`/private/var/folders/…`、`/tmp/…`、`/private/tmp/…`、`/var/tmp/…`、`C:\Users\<名>\AppData\Local\Temp\…`、`C:\Windows\Temp\…`、字面 `%TEMP%\…` / `%TMP%\…` / `$env:TEMP\…` / `$TMPDIR/…`、UNC `\\server\share\…`）换成 `[temp path]`。只换路径本身，同行其他文字和后续行（退出码等）保留；两个占位中英文界面都不翻译。证据摘要在截短之前先做这一步（`summarizeOutput`）。派生缓存 `cache/sessions.json` 的 `cacheVersion` 升到 2，旧摘要丢弃后从日志重建。
+  - 宿主 / 系统临时目录路径不保留（0.2.3，`stripHostTempPaths`，`redactLine` / `redactBlock` 与修复提示词都经过）。宿主截断大工具结果时末行写的 `(Omitted N bytes. Full formatted result stored at: <路径>)` 保留省略字节数，路径换成 `[host temp file]`；其他临时路径（`/var/folders/…`、`/private/var/folders/…`、`/tmp/…`、`/private/tmp/…`、`/var/tmp/…`、`C:\Users\<名>\AppData\Local\Temp\…`、`C:\Windows\Temp\…`、字面 `%TEMP%\…` / `%TMP%\…` / `$env:TEMP\…` / `$TMPDIR/…`、UNC `\\server\share\…`）换成 `[temp path]`。只换路径本身，同行其他文字和后续行（退出码等）保留；两个占位中英文界面都不翻译。证据摘要在截短之前先做这一步（`summarizeOutput`）。派生缓存 `cache/sessions.json` 的 `cacheVersion` 升到 2，旧摘要丢弃后从日志重建。`cache/sessions.json` 不存 `cwd` 和其他绝对路径，重启后从会话列表、projcache、日志 header 重新取（顺序：实时会话、`session/list` 的 `cwd`、宿主 `readHeader`、注册表工作区、projcache、冷日志 header）；命令、输出摘要等文字里出现的会话自身目录（家目录和临时目录以外的）写入缓存时换成 `.`，内存里保留原文。
 - Strata 的 `summary`、Mem0 的摘要原文都不落盘；项目背景只存在于内存和快照中。
 - 新方向：提醒正文、提醒记录摘要、接手简报、清单条目文字都经过脱敏；提醒正文与简报只用项目相对路径。提醒记录不存模型的回复原文，只存「回应」判定结果。
 - 测试遵循隔离规则：临时 `DSH_HOME` 和 Profile；不碰 `~/.dsh` 下的 `desktop` / `web`；Mem0 使用测试 user id，不写、不删真实记忆；Magpie 凭据只通过临时进程环境传入。

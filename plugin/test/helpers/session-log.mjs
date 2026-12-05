@@ -44,11 +44,12 @@ export function escapedDir(cwd) {
   return `--${String(cwd).replace(/[/\\.:]/g, '-')}--`;
 }
 
-export async function writeSessionLog(dshHome, cwd, id, events, { perFrame = 3, createdAt = 1795852668274 } = {}) {
+/** `headerCwd: null` writes a header without `cwd` (the log is still filed under `cwd`). */
+export async function writeSessionLog(dshHome, cwd, id, events, { perFrame = 3, createdAt = 1795852668274, headerCwd = cwd } = {}) {
   const dir = join(dshHome, 'sessions', escapedDir(cwd), id);
   await mkdir(dir, { recursive: true });
   const file = join(dir, 'session.v4.jsonl.zstd');
-  const header = { type: 'session', version: 4, id, createdAt, cwd, isSeeded: false, delegationDepth: 0 };
+  const header = { type: 'session', version: 4, id, createdAt, ...(headerCwd === null ? {} : { cwd: headerCwd }), isSeeded: false, delegationDepth: 0 };
   await writeFile(file, encodeLog(header, events, perFrame));
   return file;
 }
