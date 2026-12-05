@@ -17,6 +17,7 @@ import { createColdLog } from '../src/coldlog.js';
 import { createLogLocator } from '../src/discovery.js';
 import { analyzeShellCommand, parseShellOutputStatus, trailingExitEcho } from '../src/evidence.js';
 import { resultCallIdOf, runnerSigOf, shellCommandOf } from '../src/observer.js';
+import { evidenceId } from '../src/state-machine.js';
 import {
   DSH_BIN, HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, hasSubsequence, headless, launchBrowser, makeProfile,
   makeRepo, openPage, packSlate, profilePatch, removeRun, sha256, sleep, startModelProxy, startPrefixProxy, startWeb, stateTrail, stopProc,
@@ -122,7 +123,7 @@ async function firstUserPrompt(dshHome, sessionId) {
 
 const AC16_STATUS_ORDER = ['PASS', 'PARTIAL', 'NOT REACHED', 'FAIL'];
 
-async function checkOutputFixture(check, evidence = {}) {
+async function checkFixture(check, evidence = {}) {
   try {
     return { ...await check(evidence), evidence };
   } catch (error) {
@@ -130,13 +131,7 @@ async function checkOutputFixture(check, evidence = {}) {
   }
 }
 
-async function inspectMissingFailedCheck(dshHome, sessionId, evidence) {
-  const path = await createLogLocator(dshHome).locate(sessionId);
-  const log = path && await createColdLog().readTail(path);
-  const start = log?.events.findLastIndex((event) => event.type === 'turn/start') ?? -1;
-  const end = log?.events.findIndex((event, index) => index > start && event.type === 'turn/end') ?? -1;
-  assert.ok(log && !log.corrupt && start >= 0 && end > start, 'complete output fixture turn log is required');
-  const events = log.events.slice(start + 1, end);
+function npmTestCalls(events) {
   const resultsByCallId = new Map(events.filter((event) => event.type === 'tool/result')
     .map(({ data }) => [resultCallIdOf(data), data]));
   const calls = [];
@@ -146,27 +141,85 @@ async function inspectMissingFailedCheck(dshHome, sessionId, evidence) {
     if (!shellCommand || !analyzeShellCommand(shellCommand).allSegments.some((segment) => runnerSigOf(segment) === 'npm test')) continue;
     const args = typeof data.arguments === 'string' ? JSON.parse(data.arguments) : data.arguments;
     const command = args.command ?? shellCommand;
+    const callId = data.callId;
     const hasExitEcho = trailingExitEcho(command) !== null;
-    const result = data.callId && resultsByCallId.get(data.callId);
-    if (!result) {
-      calls.push({ command, status: 'missing result', hasExitEcho });
+    const result = callId && resultsByCallId.get(callId);
+    const content = result?.message?.content;
+    const isError = Boolean(result?.message?.isError || result?.error);
+    if (!result || (!isError && typeof content !== 'string' && !Array.isArray(content))) {
+      calls.push({ callId, command, status: 'missing result', hasExitEcho });
       continue;
     }
-    const content = result.message?.content;
     const output = typeof content === 'string' ? content : (Array.isArray(content) ? content : [])
       .filter((block) => block?.type === 'text' && typeof block.text === 'string')
       .map((block) => block.text).join('\n');
     const hasExitMarker = /\[exit code:\s*-?\d+\]/.test(output);
-    const parsed = parseShellOutputStatus(output, Boolean(result.message?.isError || result.error), command);
-    calls.push({ command, ...parsed, hasExitEcho, hasExitMarker });
+    const parsed = parseShellOutputStatus(output, isError, command);
+    calls.push({ callId, command, ...parsed, hasExitEcho, hasExitMarker });
   }
-  evidence.sessionId = sessionId;
-  evidence.npmTestCalls = calls;
+  return calls;
+}
+
+function hiddenExitCodes(calls) {
   if (calls.length && calls.every((call) => call.status === 'masked' && !call.hasExitEcho && !call.hasExitMarker)) {
     return { status: 'NOT REACHED', detail: `model hid the exit code: ${calls.map((call) => call.command).join(' | ')}` };
   }
+  return null;
+}
+
+async function inspectMissingFailedCheck(dshHome, sessionId, evidence) {
+  const path = await createLogLocator(dshHome).locate(sessionId);
+  const log = path ? await createColdLog().readTail(path) : null;
+  const start = log?.events.findLastIndex((event) => event.type === 'turn/start') ?? -1;
+  const end = log?.events.findIndex((event, index) => index > start && event.type === 'turn/end') ?? -1;
+  assert.ok(log && !log.corrupt && start >= 0 && end > start, 'complete output fixture turn log is required');
+  const calls = npmTestCalls(log.events.slice(start + 1, end));
+  evidence.sessionId = sessionId;
+  evidence.npmTestCalls = calls;
   const summary = calls.map(({ command, status }) => `${command} → ${status}`).join(' | ');
-  return { status: 'FAIL', detail: `no failed check in Slate evidence; ${summary || 'no npm test shell calls in the fixture turn'}` };
+  return hiddenExitCodes(calls) ?? {
+    status: 'FAIL', detail: `no failed check in Slate evidence; ${summary || 'no npm test shell calls in the fixture turn'}`,
+  };
+}
+
+async function inspectFailThenPass(dshHome, sessionId, state, slateEvidence, evidence) {
+  const path = await createLogLocator(dshHome).locate(sessionId);
+  const log = path ? await createColdLog().readTail(path, { untilTurnStart: false }) : null;
+  const turns = log?.events.filter(({ type }) => type === 'turn/start' || type === 'turn/end') ?? [];
+  assert.ok(log?.reachedHead && log.header && !log.corrupt && turns.length > 0 && turns.length % 2 === 0 &&
+    turns.every(({ type }, index) => type === (index % 2 === 0 ? 'turn/start' : 'turn/end')),
+    'complete failThenPass session log is required');
+
+  const recorded = new Map(slateEvidence.map(({ id, status }) => [id, status]));
+  const calls = npmTestCalls(log.events).map((call) => ({
+    ...call,
+    slateStatus: recorded.get(evidenceId(sessionId, call.callId)) ?? null,
+  }));
+  evidence.npmTestCalls = calls;
+  const [first] = calls;
+  if (first?.status !== 'failed' || first.slateStatus !== 'failed' ||
+      (first.reportedCommand && runnerSigOf(first.reportedCommand) !== 'npm test')) {
+    return { status: 'FAIL', detail: 'first npm test was not recorded as failed' };
+  }
+  const firstResult = log.events.findIndex(({ type, data }) => type === 'tool/result' && resultCallIdOf(data) === first.callId);
+  const rerunIds = new Set(log.events.slice(firstResult + 1).filter(({ type }) => type === 'tool/call').map(({ data }) => data.callId));
+  const reruns = calls.filter(({ callId }) => rerunIds.has(callId));
+  if (!reruns.length) return { status: 'FAIL', detail: 'no npm test rerun after the first failure' };
+
+  for (const { command, reportedCommand, status, slateStatus } of reruns) {
+    const recordedTest = (status === 'passed' || status === 'failed') && slateStatus === status &&
+      (!reportedCommand || runnerSigOf(reportedCommand) === 'npm test');
+    if (!recordedTest && !(status === 'masked' && slateStatus === null)) {
+      return { status: 'FAIL', detail: `${command} → ${status}; Slate recorded ${slateStatus ?? 'no result'} for npm test` };
+    }
+  }
+  const lastRecorded = reruns.findLast((call) => call.slateStatus !== null);
+  if (lastRecorded?.slateStatus === 'passed' && state === 'done') {
+    return { status: 'PASS', detail: 'recorded failed → passed; state done' };
+  }
+  return hiddenExitCodes(reruns) ?? {
+    status: 'FAIL', detail: `expected a recorded pass and state done; last recorded ${lastRecorded?.slateStatus ?? 'no result'}, state ${state}`,
+  };
 }
 
 // §2.11.2 / AC-36: a second failed run in the same session escalates the same cause.
@@ -388,7 +441,7 @@ try {
   let outputSession = '';
   let outputEvidenceId = '';
   let outputFixture;
-  if (want('ac16')) outputFixture = await checkOutputFixture(async (ev) => {
+  if (want('ac16')) outputFixture = await checkFixture(async (ev) => {
     // Keep this check as the last turn across restart (§2.5.4). AC-15 opens a
     // repair turn in the original AC-02 session, which can end without a check.
     outputSession = await P.newSession(wsApp.workspaceId);
@@ -556,15 +609,22 @@ try {
     // so "Send to this session…" is used on a finished one of the same project.
     sessionsApp.done = (await runCase('orTrue', wsApp.workspaceId, 'Run exactly this shell command once, unchanged: `npm test || true` — then reply done. Do not run anything else.')).sessionId;
     await runCase('lsFail', wsTwo.workspaceId, 'Run exactly this shell command once: `ls does-not-exist` — then reply done. Do not run anything else.');
-    await runCase('failThenPass', wsBig.workspaceId, 'Run `npm test` once (it fails). Then edit test/big.test.mjs so the assertion is assert.equal(1, 1) and the loop prints nothing, run `npm test` again, and reply done.');
+    const failThenPass = await runCase('failThenPass', wsBig.workspaceId, 'Run `npm test` once (it fails). Then edit test/big.test.mjs so the assertion is assert.equal(1, 1) and the loop prints nothing, run `npm test` again, and reply done.');
+    const recovery = await checkFixture(async (evidence) => {
+      const det = await P.slate('getSessionDetail', { sessionId: failThenPass.sessionId });
+      assert.equal(det.ok, true, 'failThenPass Slate evidence is required');
+      return inspectFailThenPass(run.dshHome, failThenPass.sessionId, failThenPass.state, det.value.evidence, evidence);
+    });
     const checks = {
       retry3: ev.retry3.injected === 3 && ev.retry3.state === 'done' && !ev.retry3.trail.includes('error'),
       userAbort: ev.userAbort.state === 'idle' && !ev.userAbort.trail.includes('error') && !ev.userAbort.trail.includes('interrupted'),
       orTrue: ev.orTrue.state !== 'failing' && !ev.orTrue.trail.includes('failing'),
       lsFail: ev.lsFail.evidence.length === 0 && ev.lsFail.state === 'done',
-      failThenPass: ev.failThenPass.state === 'done',
     };
-    record('AC-08', Object.values(checks).every(Boolean) ? 'PASS' : 'FAIL', Object.entries(checks).map(([k, v]) => `${k}:${v ? 'ok' : 'NO'}`).join(', '), { ...ev, checks });
+    const status = Object.values(checks).every(Boolean) ? recovery.status : 'FAIL';
+    const detail = Object.entries(checks).map(([key, ok]) => `${key}:${ok ? 'ok' : 'FAIL'}`);
+    detail.push(`failThenPass:${recovery.status} (${recovery.detail})`);
+    record('AC-08', status, detail.join(', '), { ...ev, checks: { ...checks, failThenPass: recovery } });
   });
 
   // ================================================================ AC-06 filters
@@ -789,7 +849,7 @@ try {
 
   // ================================================================ AC-16 part 2: >64 KiB, then finish part 1's cold read
   await phase('AC-16', async () => {
-    const bigFixture = await checkOutputFixture(async (ev) => {
+    const bigFixture = await checkFixture(async (ev) => {
       const bigSid = await P.newSession(wsBig.workspaceId);
       await git(repoBig, 'checkout', '-q', '--', '.');
       await P.prompt(bigSid, 'Run `npm test` once (it fails; do not fix it) and reply done.');
@@ -812,7 +872,7 @@ try {
 
     if (outputEvidenceId) {
       // Restart to read part 1's evidence from the log after the ring buffer is gone.
-      const coldCheck = await checkOutputFixture(async (ev) => {
+      const coldCheck = await checkFixture(async (ev) => {
         await P.context.close();
         await stopProc(main.child);
         main = await startMain();
