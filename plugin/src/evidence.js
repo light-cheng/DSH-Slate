@@ -45,6 +45,156 @@ function extractResultText(content) {
     .join('\n');
 }
 
+/**
+ * Inside double quotes `\"` normally escapes the quote. A Windows path ending in a backslash
+ * (`cd "C:\proj\" && npm test`) would then swallow the rest of the line, so when `\"` is
+ * followed by whitespace, the end, or a shell operator, the backslash is literal and the
+ * quote closes (§2.7.3 rule 8). Only when the quoted text so far looks like a Windows path
+ * (starts with a drive `C:` or already holds a `\` separator), so `"a \"b\" c"` keeps its
+ * escaped quotes.
+ * @param {string} text
+ * @param {number} i index of the backslash
+ * @param {number} quoteStart index of the opening quote
+ */
+export function isWindowsPathQuoteEnd(text, i, quoteStart) {
+  if (text[i + 1] !== '"') return false;
+  const after = text[i + 2];
+  if (!(after === undefined || /[\s&|;)]/.test(after))) return false;
+  const inside = text.slice(quoteStart + 1, i);
+  return /^[A-Za-z]:/.test(inside) || /\\[^"]/.test(inside);
+}
+
+const HEREDOC_WORD_RE = /^[A-Za-z_][A-Za-z0-9_.-]*/;
+
+/**
+ * Remove here-document bodies (`<<EOF`, `<<'EOF'`, `<<"EOF"`, `<<-EOF`, `<<\EOF`) and
+ * PowerShell here-strings (`@'…'@`, `@"…"@`) from a shell line, keeping the marker. A body is
+ * file content, not commands: `npm test` written into a script must never read as a check
+ * (§2.7.3 rule 8). The line that ends the body is dropped with it; the newline after it stays
+ * as a statement separator. A body with no end line runs to the end of the command.
+ * @param {string} command
+ * @returns {string}
+ */
+export function stripHeredocBodies(command) {
+  const src = String(command || '');
+  if (!src.includes('<<') && !/@['"][ \t]*\r?\n/.test(src)) return src;
+  let out = '';
+  let quote = '';
+  let quoteStart = -1;
+  let atWordStart = true;
+  const pending = [];
+
+  /**
+   * From line start `from`, the first line `matches` accepts: `{ start, stop }` (stop = its
+   * newline or the end), or `{ start: -1, stop: src.length }` when no line closes the body.
+   */
+  const skipBody = (from, matches) => {
+    let j = from;
+    while (j < src.length) {
+      const nl = src.indexOf('\n', j);
+      const stop = nl < 0 ? src.length : nl;
+      if (matches(src.slice(j, stop).replace(/\r$/, ''))) return { start: j, stop };
+      if (nl < 0) break;
+      j = nl + 1;
+    }
+    return { start: -1, stop: src.length };
+  };
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < src.length && !isWindowsPathQuoteEnd(src, i, quoteStart)) {
+        out += src[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = '';
+      }
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < src.length) {
+      out += ch + src[i + 1];
+      i += 1;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '#' && atWordStart) {
+      // A comment runs to the end of the line; a `<<` inside it starts nothing.
+      while (i < src.length && src[i] !== '\n') out += src[i++];
+      i -= 1;
+      continue;
+    }
+    if ((ch === "'" || ch === '"') && src[i - 1] === '@' && /^[ \t]*\r?\n/.test(src.slice(i + 1))) {
+      // PowerShell here-string: body until a line starting with `'@` / `"@`.
+      const close = `${ch}@`;
+      const bodyStart = src.indexOf('\n', i) + 1;
+      const { start } = skipBody(bodyStart, (line) => line.trimStart().startsWith(close));
+      out += `${ch}${close}`;
+      i = start >= 0 ? src.indexOf(close, start) + 1 : src.length - 1;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      quoteStart = i;
+      out += ch;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '<' && src[i + 1] === '<') {
+      if (src[i + 2] === '<') {
+        out += '<<<';
+        i += 2;
+        atWordStart = false;
+        continue;
+      }
+      let j = i + 2;
+      const dash = src[j] === '-';
+      if (dash) j += 1;
+      while (src[j] === ' ' || src[j] === '\t') j += 1;
+      let delim = '';
+      let end = j;
+      const q = src[j];
+      if (q === "'" || q === '"') {
+        const close = src.indexOf(q, j + 1);
+        if (close > j + 1) {
+          delim = src.slice(j + 1, close);
+          end = close + 1;
+        }
+      } else {
+        const m = src.slice(src[j] === '\\' ? j + 1 : j).match(HEREDOC_WORD_RE);
+        if (m) {
+          delim = m[0];
+          end = (src[j] === '\\' ? j + 1 : j) + delim.length;
+        }
+      }
+      if (delim) {
+        pending.push({ delim, dash });
+        out += src.slice(i, end);
+        i = end - 1;
+        atWordStart = false;
+        continue;
+      }
+    }
+    if (ch === '\n' && pending.length) {
+      out += ch;
+      let next = i + 1;
+      for (const { delim, dash } of pending.splice(0)) {
+        const { stop } = skipBody(next, (line) => (dash ? line.replace(/^\t+/, '') : line).trim() === delim);
+        next = stop + 1;
+      }
+      // Resume on the newline that ended the last body, so it still separates statements.
+      i = next - 2;
+      atWordStart = true;
+      continue;
+    }
+    out += ch;
+    atWordStart = /[\s;|&(\n{]/.test(ch);
+  }
+  return out;
+}
+
 const PURE_SETUP_PATTERNS = [
   /^cd(?:\s|$)/i,
   /^pushd(?:\s|$)/i,
@@ -54,6 +204,10 @@ const PURE_SETUP_PATTERNS = [
   /^umask(?:\s|$)/,
   /^set\s+(?:-[a-zA-Z]+|-o\s+[a-zA-Z0-9_-]+)/,
   /^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"])*"|'[^']*'|\S*)$/,
+  // `VAR=$(…)` / ``VAR=`…` ``: an assignment, not the check (§2.7.3 rule 8)
+  /^[A-Za-z_][A-Za-z0-9_]*=(?:"?\$\([\s\S]*\)"?|"?`[^`]*`"?)$/,
+  // Writing a file from a here-document (`cat > x.mjs <<'EOF'`, body already removed)
+  /^cat\s+(?:-[A-Za-z]+\s+)*(?:\d?>>?\s*\S+\s+<<-?\s*\S+|<<-?\s*\S+\s+\d?>>?\s*\S+)$/,
   /^\$env:[A-Za-z_][A-Za-z0-9_]*\s*=/i,
   /^\$erroractionpreference\s*=/i,
 ];
@@ -215,7 +369,7 @@ function extractNestedShellCommand(segment) {
  * }}
  */
 export function analyzeShellCommand(command, opts = {}) {
-  const src = stripShellComments(String(command || '')).trim();
+  const src = stripShellComments(stripHeredocBodies(String(command || ''))).trim();
   const depth = Number(opts.depth || 0);
   if (!src) {
     return { masked: false, statements: [], exitCodeSegments: [], allSegments: [] };
