@@ -33,15 +33,15 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 
 ## awesome-dsh-plugin Submission
 
-Submitted via [awesome-dsh-plugin/awesome-dsh-plugin#17699](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699) (`data/plugins/light-cheng__DSH-Slate--plugin.yml`). The entry below is the text to use once 0.2.0 is released; until then the published entry still describes 0.1.2:
+Submitted via [awesome-dsh-plugin/awesome-dsh-plugin#21162](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162) (`data/plugins/light-cheng__DSH-Slate--plugin.yml`). The entry describes 0.2.1:
 
 ```yaml
 url: https://github.com/light-cheng/DSH-Slate/tree/main/plugin
 name: light-cheng/DSH-Slate
 category: workflow
 description:
-  en: "Work status across your DSH sessions, grouped by project: what needs you, what is running, what just finished, and the project's progress checklist. Zero tokens when nothing is wrong; when a working session hits a problem (stale or missing checks, repeated failures, two sessions editing one file), one short reminder. Four reminder levels, off with one switch. Works with DSH-Strata and DSH-Mem0."
-  zh: "按项目查看 DSH 各会话的工作状态：哪些需要你、哪些在运行、哪些刚完成，以及项目的进度清单。没有问题时 0 Token；正在工作的会话出问题时（验证过期或缺失、反复失败、两个会话改同一个文件）只追加一条短提醒。4 档提醒强度，一处即可关闭。可与 DSH-Strata、DSH-Mem0 联动。"
+  en: "Session work status for DeepSeek Harness, grouped by project: what needs you, what is running, what just finished, and the project's progress checklist. Zero tokens when nothing is wrong; when a working session hits a problem (such as No tests run; Not retested after changes; Retrying over and over; Same file, several sessions), one short reminder is appended to that session, an unanswered one is handed to you, and Got it stops further reminders about it. Four reminder levels, off with one switch. Works with DSH-Strata and DSH-Mem0."
+  zh: "为 DeepSeek Harness 提供按项目归并的会话工作状态：哪些需要你、哪些在运行、哪些刚完成，以及项目的进度清单。没有问题时 0 Token；正在工作的会话出问题时（如没跑测试、改后没重测、反复重试、多个会话改同一文件），往该会话追加一条短提醒，没有回应就转给你，点「知道了」后不再提醒这个问题。4 档提醒强度，一处即可关闭。可与 DSH-Strata、DSH-Mem0 联动。"
 icon: https://raw.githubusercontent.com/light-cheng/DSH-Slate/main/plugin/icon.png
 ```
 

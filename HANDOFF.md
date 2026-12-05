@@ -1,7 +1,7 @@
 # DSH-Slate · 实施交接
 
-更新时间：2026-11-30
-当前阶段：**0.2.0 新方向 M8–M11 已合入 main（PR #9、#10、#12、#13，锁修复 #11）；M12 集成验收在分支 `claude/slate-020-m12-accept-da47df`，以 PR 交主控评审，之后交用户亲测。** 线上最新发布版本仍是 `0.1.2`。`plugin/package.json` 保持 `0.2.0`；未打 tag、未建 Release、未发 npm，版本号另开 PR。
+更新时间：2026-12-05
+当前阶段：**线上最新发布版本是 `0.2.1`（2026-12-04，PR #21、#22）。0.2.2 的修复（复合命令与临时检查脚本不再误报「测试未通过」）已合入 main（PR #23），还没发版。** `plugin/package.json` 仍是 `0.2.1`；0.2.2 的版本号、tag 和 Release 另做。0.2.2 的发布说明草稿在 [RELEASE.md](RELEASE.md)。
 
 ## 从这里开始
 
@@ -82,25 +82,27 @@ Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示�
 
 ## 下一步
 
-1. 主控评审 M12 PR（分支 `claude/slate-020-m12-accept-da47df`，AC 清单在 PR 描述里），合入 main。
+1. 发 0.2.2：另开 PR 把 `plugin/package.json` 改成 `0.2.2`，RELEASE.md 里 `v0.2.2 — 未发布 / Unreleased` 换成发版日期。
 2. 用户用 tarball 在自己的 Profile 亲测（不要用 `link:`）：
    ```sh
    cd plugin && npm pack
-   dsh plugin --profile desktop add ./lightcheng-dsh-slate-0.2.0.tgz @deepseek-ai/schemastery
+   dsh plugin --profile desktop add ./lightcheng-dsh-slate-0.2.2.tgz @deepseek-ai/schemastery
    ```
-3. 用户明确下令后才发布：
+3. 用户明确下令后才发布：Release 标题照 Mem0 写成 `v0.2.2 — 中文要点 / English points`，正文用 RELEASE.md 里 v0.2.2 那一节（英文在前，`---` 后接中文，不带版本标题）。
    ```sh
    git push origin main
-   gh release create v0.2.0 --target main --title "v0.2.0" --notes-file RELEASE.md
+   gh release create v0.2.2 --target main --title "<标题>" --notes-file <正文文件>
    ```
-   Release 触发 `.github/workflows/release.yml`，经 npm OIDC 发布 `@lightcheng/dsh-slate@0.2.0`。发布后按 MARKETPLACE.md 更新 awesome-dsh-plugin 条目。
+   Release 触发 `.github/workflows/release.yml`，经 npm OIDC 发布 `@lightcheng/dsh-slate@0.2.2`。市场条目（awesome-dsh-plugin PR #21162）按 MARKETPLACE.md 维护。
 4. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。
 5. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。
 6. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
 
 ## 历史版本
 
-- `v0.1.2`（线上 `latest`）：`ops_bash` 证据核验、Windows 命令匹配。
+- `v0.2.1`（线上 `latest`，2026-12-04）：「知道了」、三层提醒记录、种类改名、重启后恢复提醒（PR #21、#22）。
+- `v0.2.0`（2026-12-04）：整体重写为宿主侧监控与短提醒（PR #1–#20）。
+- `v0.1.2`：`ops_bash` 证据核验、Windows 命令匹配。
 - `v0.1.1`：失效会话跳转守卫、任务删除、Windows 修复。
 - `v0.1.0`：首个公开版本，三平台 CI、npm OIDC、awesome-dsh-plugin PR #17699。
 - 旧版本地 0.2.0 草案（工具汇报模型）已被本次重构取代，结果见 TESTING.md 的历史一节。

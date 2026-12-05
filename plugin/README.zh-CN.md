@@ -9,7 +9,9 @@
   </picture>
 </p>
 
-按项目查看 DeepSeek Harness（DSH）各会话的工作状态：哪些会话需要你、哪些在运行、哪些刚完成，以及项目的进度清单做到了哪一项。正在工作的会话出现 Slate 看得到的问题时，Slate 会给那个会话留一条短提醒。界面在右侧栏「项目」Tab、输入框旁的一行短句，以及设置页。
+给 DeepSeek Harness（DSH）使用的项目板插件。
+
+按项目查看 DSH 各会话的工作状态：哪些会话需要你、哪些在运行、哪些刚完成，以及项目的进度清单做到了哪一项。正在工作的会话出现 Slate 看得到的问题时，Slate 会给那个会话留一条短提醒。界面在右侧栏「项目」Tab、输入框旁的一行短句，以及设置页。
 
 ## Token：没有问题时 0 Token，有问题时一条短提醒
 
@@ -75,3 +77,7 @@
 0.2.0 不再有汇报进度的工具、任务看板和可编辑的项目目标，进度清单取代了目标。旧文件不会被改动。0.1.x 的旧记录保存在 `~/.dsh/storages/dsh-slate/projects/`（JSON 文件），0.2.0 不再显示。
 
 源码、问题反馈与更新说明：<https://github.com/light-cheng/DSH-Slate> · [MIT](https://github.com/light-cheng/DSH-Slate/blob/main/LICENSE)
+
+## 发布说明
+
+发布说明为双语，英文在前：[RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md)。

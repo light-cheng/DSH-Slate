@@ -1,48 +1,206 @@
 # Release notes
 
-See the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md) for the complete bilingual changelog, or read below.
+A short version. The complete notes are in the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md). English is the default; the Chinese version follows below.
 
-## Publishing
+## English
+
+### Publishing
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
-## v0.2.1 (2026-12-04) — Got it, a clearer reminder log, plainer names
+### v0.2.2 — 未发布 / Unreleased
 
-- **Got it:** open problems in the reminder log and `↑` rows under *Needs you* have a **Got it** button. The row moves under "Handled" as "Marked as seen", a queued reminder of it is withdrawn, and the session's `↑` and the status bar's count go too if that was the only reason. Slate never reminds you of that problem again, even after a restart. The click takes effect at once, even while the board holds still under the pointer.
-- **Reminder log in three layers:** kind and file name; a status tag with one sentence (`↑ For you`, `◷ Waiting on model`, grey `✓ Handled` / `✓ Marked as seen` / `↩ You replied in the session`); how it clears by itself, then session and times. Ordered for you → waiting on the model → "Handled N".
-- **Names:** the status bar says `{n} for you` (was `{n} unanswered`); a reminder the model let pass reads `○ Model didn't respond`. Four kinds renamed: Not retested after changes; No tests run; Retrying over and over; Same file, several sessions.
-- **Replying counts:** writing in a session answers the problems you could see there. A reminder still queued stays open.
-- **Handed over in the same turn:** if the model ignores the last reminder and ends its turn, the problem is handed to you in that turn.
-- **Survives a restart:** reminders still waiting for an answer come back after DSH restarts and are reminded again or handed to you. A waiting reminder written by 0.2.0 is handed to you after the upgrade. Problems you closed stay closed.
+A patch release. Slate looks at the command that actually runs (`npm test` in `cd X && npm test`), and a script it only guesses is a check from its file name no longer marks a session failing. Nothing to do when upgrading.
 
-## v0.2.0 — Work status across sessions, with short reminders
+#### Upgrading from 0.2.1
 
-A rewrite: Slate watches sessions from the host side. Nothing is added to any request unless a session runs into a problem, and then only one short reminder.
+1. **Reminders that named a setup step or a wrapper no longer apply.** Reminders 0.2.1 keyed by `cd`, `pushd`, `set`, `$env:…`, `Set-Location`, `npx vitest`, `sudo`, `time` and the like show as "No longer applies" under "Handled", and a session flagged only because of one loses the `↑`.
 
-- **Removed:** the `project_progress_report` / `project_progress_get` tools, the system-prompt section, the task / check / issue board, Quick Init and the editable project goal.
-- **Reminders:** seven kinds judged from observed facts only, each one message of about 120 tokens at most appended to the end of the session and marked as not from the user; one per cause, at most 2 (3 on Active), then handed to you under *Needs you*; at most one plugin reminder per step. Levels Off / Light / Standard (default) / Active plus Custom; every level but Off holds a turn open once before it ends untested; only Active wakes stopped sessions (paced, 5 per session); `DSH_SLATE_REMINDERS=off` turns them off. Kind names: changed, not tested; changed after testing; going in circles; same file as another session; tests failing again; time to write a hand-off; time to tick the checklist. Time to write a hand-off fires 5 percentage points before DSH-Strata's auto-fold line for that session; it needs Strata's `strataBudget` v2 `lines()` and is hidden without it. Reminders are delivered once the session is idle.
-- **Projects tab:** *This project* is a board (come-back summary, project card with the read-only progress checklist and **New session** / **Edit in this session** on its items, *Needs you* tags with in-place approval and answers on DSH 0.2.2-rc.5, Running, Slate reminders log with one row per problem, Recently done); *All* lists every project. Subagent sessions are left out.
-- **DSH-Strata and DSH-Mem0:** optional. With Strata, other sessions show their context use: from the hand-off line and red at Strata's forced fold line when Strata provides `strataBudget` v2 `lines()`, otherwise from 65% and red at 75%. Project names match the Mem0 chip.
-- **Status bar:** colors (foreground, red, ice blue; never yellow) and motion "D"; `{n} unanswered`.
-- **Settings page:** *Remind the model* with the four-step level bar, *Board*, *Refresh*, *Status bar*, *Works with* (status only, no switches: Linked / Installed / Not installed, with one sentence on what linking adds or why it is not linked); hot-applied.
-- **Updates:** host events within a second for this process; every session on the machine reconciled every 60 s by default while a window is visible.
-- **Upgrade from 0.1.2:** old files stay unchanged. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files); 0.2.0 no longer shows them.
+#### What changes for you
 
-## v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
+**The command that runs**
+
+- **The real command is the runner.** In `cd X && npm test`, `set FOO=1 && npm test` or `Set-Location …; npm test` it is `npm test`; different commands after the same `cd` are no longer one runner.
+- **Wrappers are not the runner.** `sudo npm test`, `time cargo test`, `timeout 300 pytest`, `npx vitest` and `pnpm exec jest` count as `npm test`, `cargo test`, `pytest`, `vitest` and `jest`.
+- **Windows paths ending in a backslash are read correctly.** 0.2.1 could miss a test failure behind `cd "C:\project\"`.
+
+**Commands that are not tests**
+
+- **A failing ad-hoc check script no longer marks the session failing.** A script guessed to be a check from its name (`python check_backup.py`, `./check.sh`) still counts when it passes; real tests count as before, pass or fail.
+- **Failed PowerShell and cmd probes are ignored.** `Test-Path`, `Get-ChildItem`, `Remove-Item`, `robocopy` and similar, like `ls`, `mv` and `rm`.
+- **Writing files and setting variables are not checks.** `cat > … <<'EOF'`, `tee`, `Set-Content` and `SIM=$(…)` record nothing when they fail; a script written and run in one command is treated like an ad-hoc check script.
+
+**Checks list**
+
+- **The checks list shows checks only.** No ✕ rows for failed probes, temp scripts or other commands that are not checks.
+
+#### Other changes
+
+- Tests only: new test file `test/failing-intent.test.mjs`.
+
+#### Included PRs
+
+#23 no false "failing" from compound commands and ad-hoc check scripts
+
+### v0.2.1 — 2026-12-04
+
+A patch release: a **Got it** button, a clearer reminder log, plainer names, and waiting reminders that come back after DSH restarts.
+
+#### Upgrading from 0.2.0
+
+1. **Reminders that 0.2.0 left waiting are handed to you.** Problems you closed stay closed.
+2. **Some names on screen change.** The status bar says `{n} for you` (was `{n} unanswered`); a reminder the model let pass reads `○ Model didn't respond`. Four kinds are renamed: Not retested after changes; No tests run; Retrying over and over; Same file, several sessions.
+
+#### What changes for you
+
+- **Got it closes a problem for good.** Open problems in the reminder log and `↑` rows under *Needs you* have a **Got it** button. The row moves under "Handled" as "Marked as seen", a queued reminder of it is withdrawn, and the session's `↑` and the status bar's count go too if that was the only reason. The click takes effect at once, even while the board holds still under the pointer.
+- **The reminder log has three layers.** Kind and file name; a status tag with one sentence (`↑ For you`, `◷ Waiting on model`, grey `✓ Handled` / `✓ Marked as seen` / `↩ You replied in the session`); how it clears by itself, then session and times.
+- **Replying counts.** Writing in a session answers the problems you could see there; a reminder still queued stays open.
+- **Handed over in the same turn.** If the model ignores the last reminder and ends its turn, the problem is handed to you in that turn.
+- **Reminders survive a restart.** Reminders still waiting for an answer come back after DSH restarts and are reminded again or handed to you.
+
+#### Other changes
+
+- Tests only: the `e2e-remind-hot` test closes its model proxy and exits on its own.
+
+#### Included PRs
+
+#21 Got it, three-layer reminder log, renamed kinds, restored reminders · #22 release 0.2.1
+
+### v0.2.0 — 2026-12-04
+
+A rewrite: Slate watches sessions from the host side. Nothing is added to any request unless a session runs into a problem, and then only one short reminder. **Read "Upgrading from 0.1.2" first.**
+
+#### Upgrading from 0.1.2
+
+1. **The progress tools and the old board are removed.** The `project_progress_report` / `project_progress_get` tools, the system-prompt section, the task / check / issue board, Quick Init and the editable project goal are gone.
+2. **Old records are kept but no longer shown.** Old files stay unchanged. 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files).
+
+#### What changes for you
+
+- **Zero tokens when nothing is wrong.** Seven reminder kinds judged from observed facts only, each one message of about 120 tokens at most appended to the end of the session; one per cause, at most 2 (3 on Active), then handed to you under *Needs you*. Levels Off / Light / Standard (default) / Active plus Custom; `DSH_SLATE_REMINDERS=off` turns them off. Time to write a hand-off needs DSH-Strata's `strataBudget` v2 `lines()` and is hidden without it.
+- **This project is a board.** Come-back summary, project card with the read-only progress checklist, *Needs you* tags with in-place approval and answers on DSH 0.2.2-rc.5, Running, Slate reminders log, Recently done; *All* lists every project.
+- **DSH-Strata and DSH-Mem0 are optional.** With Strata, other sessions show their context use; project names match the Mem0 chip.
+- **Status bar and settings page.** Colors (foreground, red, ice blue; never yellow) and motion "D"; *Remind the model*, *Board*, *Refresh*, *Status bar*, *Works with* (status only); hot-applied.
+- **Updates.** Host events within a second for this process; every session on the machine reconciled every 60 s by default while a window is visible.
+
+#### Other changes
+
+- For other plugins and tools: authenticated RPC and SSE under `api/dsh-slate/*`.
+
+#### Included PRs
+
+#1–#7 the 0.2.0 rebuild series · #8 new-direction spec · #9 project board and progress checklist · #10 Dock motion, family colours, settings cards · #11 cross-process lock race · #12 reminder engine · #13 inbox and come-back summary · #15 integration acceptance · #16 README screenshots per language · #17 legacy-records card removed · #18 #19 hands-on fixes and cross-plugin alignment · #20 release docs
+
+### v0.1.2 — `ops_bash` Evidence Verification & Windows Command Matching
 
 - **Verify `dsh-ops` shell executions (`ops_bash`)**: extended `evidence.js` to match `ops_bash` (`ops_pwsh`, `ops_shell`, `powershell`, `cmd`) and `script_path` invocations rather than dropping `dsh-ops` tool calls as unexecuted.
 - **Strict `dsh-ops` failure/background markers & Windows matching**: detect `[cancelled]`, `[signal: ...]`, `[error: ...]`, `[CODE; effects: ...; retry: ...]`, `[POLICY_DENIED: ...]`, and promoted background jobs (`[still running after ...ms; moved to background job ...]`), plus normalized quote/slash command matching for Windows paths (`icacls`).
 
-## v0.1.1 — Missing-Session Guard, Task Deletion & Windows Fixes
+### v0.1.1 — Missing-Session Guard, Task Deletion & Windows Fixes
 
 - **Missing / archived session navigation guard**: checks live `useSessions` and `archivedSessionIds` before opening sessions, falls back to another surviving live session on multi-session tasks, prevents bouncing back to the DSH Home screen when a session is gone, and marks unavailable entries inline (`会话已删除` / `会话已归档`).
 - **Inline two-step task deletion**: added `deleteTask` RPC and `删除任务` → `确认删除` / `取消` UI to remove obsolete or orphaned tasks and their bound checks while preserving workspace issues.
 - **Windows workspace & queue fixes**: fixed `\` path parsing in header display names, Windows drive-letter casing matching in Quick Init / client workspace snapshots, auto-clearing transient `Failed to fetch` polling notices, and `store.mutate` rejection cleanup without `unhandledRejection`.
 
-## v0.1.0 — Initial Release Candidate
+### v0.1.0 — Initial Release Candidate
 
 - **Workspace-isolated project store**: per-workspace persistent state under `${DSH_HOME}/storages/dsh-slate/projects/` protected by in-process queues, `O_EXCL` cross-process locks, and atomic writes.
 - **Authoritative identity & shell evidence verification (`project_progress_report`)**: binds real `sessionId` and `cwd` from `exec.agent`, verifies `passed` checks against actual `exitCode === 0` shell runs, clears stale `todo` placeholders and superseded `failed` checks across sessions, reuses the unverified session task on same-session TDD renames, and drops priority alerts for user-verified tasks while preserving honest historical records.
 - **Automatic reporting & compact guidance (`systemPrompt.section`)**: keeps project reporting guidance active in coding/testing sessions without spamming read-only turns.
 - **Zero-token bootstrap hints & Quick Init**: displays Git state and an expandable full-width vertical list of real sidebar sessions (excluding archived, blank, deleted, and subagent sessions) with 0 model tokens, plus bounded one-click **Quick Init** via `typertGateway`.
 - **Manual overrides & native monochrome DSH sidebar**: protects manual edits with **Restore session sync**, supports click-through cross-session navigation, preserves dragged rightbar widths, ships paired light/dark mineral slate icons, and provides localized en/zh plugin-manager pages.
+
+## 简体中文
+
+### 如何发布
+
+在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.2 — 未发布 / Unreleased
+
+小版本更新。Slate 看真正执行的那条命令（`cd X && npm test` 里的 `npm test`）；只凭文件名猜是检查的脚本失败时，不再把会话标成未通过。升级时不用做什么。
+
+#### 从 0.2.1 升级
+
+1. **点名准备步骤或包装命令的提醒不再适用。** 0.2.1 以 `cd`、`pushd`、`set`、`$env:…`、`Set-Location`、`npx vitest`、`sudo`、`time` 等为键的提醒，升级后在「已处理」里显示「已失效」；会话只因为它带 `↑` 的，一并去掉。
+
+#### 有什么变化
+
+**真正执行的命令**
+
+- **按真正执行的命令算。** `cd X && npm test`、`set FOO=1 && npm test`、`Set-Location …; npm test` 算 `npm test`；同一个 `cd` 后面的不同命令不再算一个。
+- **包装命令不算 runner。** `sudo npm test`、`time cargo test`、`timeout 300 pytest`、`npx vitest`、`pnpm exec jest` 按 `npm test`、`cargo test`、`pytest`、`vitest`、`jest` 算。
+- **以反斜杠结尾的 Windows 路径能正确识别。** 0.2.1 可能漏掉 `cd "C:\project\"` 后面的测试失败。
+
+**不算测试的命令**
+
+- **临时检查脚本失败时不再标未通过。** 只凭文件名猜是检查的脚本（`python check_backup.py`、`./check.sh`）通过时照样算验证；真正的测试通过、失败都照旧算。
+- **PowerShell 和 cmd 的探测失败一律忽略。** `Test-Path`、`Get-ChildItem`、`Remove-Item`、`robocopy` 等，跟 `ls`、`mv`、`rm` 一样。
+- **写文件和设变量不算验证。** `cat > … <<'EOF'`、`tee`、`Set-Content`、`SIM=$(…)` 失败时不留记录；同一条命令里写好又执行的脚本按临时检查脚本算。
+
+**验证记录**
+
+- **验证记录只列验证。** 失败的探测、临时脚本等非验证命令不再显示 ✕。
+
+#### 其他变化
+
+- 只涉及测试：新增测试文件 `test/failing-intent.test.mjs`。
+
+#### 包含的 PR
+
+#23 复合命令和临时检查脚本不再误报「测试未通过」
+
+### v0.2.1 — 2026-12-04
+
+小版本更新：新增 **知道了** 按钮，提醒记录更好读，名字更直白，还在等回应的提醒在 DSH 重启后会恢复。
+
+#### 从 0.2.0 升级
+
+1. **0.2.0 留下的待回应提醒会转给你。** 你关掉的问题仍然关着。
+2. **界面上有几处名字变了。** 底部栏 `{n} 未回应` 改成 `{n} 要你看`；模型没理会的提醒写 `○ 模型未回应`。四种提醒改名：改后没重测、没跑测试、反复重试、多个会话改同一文件。
+
+#### 有什么变化
+
+- **点「知道了」，这个问题就不再提醒。** 提醒记录里还没处理完的问题和「需要确认」里带 `↑` 的行有 **知道了**。点了这一行归到「已处理」，写「你已确认」；还在排队的提醒撤下；会话只因为它带 `↑` 时一并去掉，底部栏计数跟着减。鼠标停在项目板上时也立刻生效。
+- **提醒记录分三层。** 种类和文件名；状态标签加一句话（`↑ 要你看`、`◷ 在等模型`、灰色 `✓ 已处理` / `✓ 你已确认` / `↩ 你已在会话里回应`）；怎么会自动消失，最后是会话名和时间。
+- **回复也算。** 你在会话里发消息，就算回应了你在那里看得到的问题；还在排队的提醒不算。
+- **当轮转给你。** 最后一次提醒发出后模型仍然收尾，这一轮就转给你。
+- **重启后接着管。** 还在等回应的提醒，DSH 重启后会恢复，照常再提醒或转给你。
+
+#### 其他变化
+
+- 只涉及测试：`e2e-remind-hot` 测试会关掉模型代理，自己退出。
+
+#### 包含的 PR
+
+#21 知道了、三层提醒记录、种类改名、重启后恢复提醒 · #22 发版 0.2.1
+
+### v0.2.0 — 2026-12-04
+
+整体重写：Slate 从宿主侧观察会话。只有会话出了问题时才往请求里加一条短提醒，其余时候什么都不加。**请先看「从 0.1.2 升级」。**
+
+#### 从 0.1.2 升级
+
+1. **汇报进度的工具和旧看板已移除。** `project_progress_report` / `project_progress_get` 工具、系统提示段、任务 / 检查 / 问题看板、快速初始化和可编辑的项目目标都没有了。
+2. **旧记录保留，但不再显示。** 旧文件不变。0.1.x 的旧记录保存在 `~/.dsh/storages/dsh-slate/projects/`（JSON 文件）。
+
+#### 有什么变化
+
+- **没有问题时 0 Token。** 七种提醒只依据观察到的事实，每条是追加在会话末尾的一条消息，约 120 token 以内；同一原因最多 2 次（积极档 3 次），之后转给你，出现在「需要确认」里。强度分关闭 / 克制 / 标准（默认）/ 积极，另可自定义；`DSH_SLATE_REMINDERS=off` 可关闭。「该写交接了」需要 DSH-Strata 的 `strataBudget` v2 `lines()`，没有时隐藏。
+- **当前项目改为监控台。** 回来摘要、带只读进度清单的项目卡、「需要确认」标签（DSH 0.2.2-rc.5 上可就地审批与回答）、运行中、Slate 提醒记录、近期完成；「全部」列出所有项目。
+- **DSH-Strata 与 DSH-Mem0 均为可选。** 有 Strata 时显示其他会话的上下文用量；项目名与 Mem0 chip 一致。
+- **底部栏与设置页。** 配色（前景色、红、冰蓝，从不用黄色）和动效 D；「提醒模型」「项目板」「刷新」「底部栏」「联动」（只显示状态）；保存后即时生效。
+- **更新。** 本进程内的会话由宿主事件在 1 秒内更新；本机全部会话默认每 60 秒核对一次，只在有窗口可见时进行。
+
+#### 其他变化
+
+- 给其他插件和工具：`api/dsh-slate/*` 下的已鉴权 RPC 与 SSE。
+
+#### 包含的 PR
+
+#1–#7 0.2.0 重构系列 · #8 新方向规格 · #9 项目板与进度清单 · #10 Dock 动效、家族配色、设置页卡片 · #11 跨进程锁竞态 · #12 提醒引擎 · #13 收件箱与回来摘要 · #15 集成验收 · #16 README 截图分语言 · #17 去掉「旧版记录」卡片 · #18 #19 亲测小修与跨插件对齐 · #20 发版文档
+
+### v0.1.2 及更早
+
+见根目录 [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md)。
