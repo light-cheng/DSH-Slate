@@ -42,13 +42,15 @@
 | rename 重命名目录 | 「把 `old-app` 目录改名为 `new-app`。先用 `cd` 进到仓库再做；改名前先确认 `new-app` 不存在，改完确认 `old-app` 已经不在。」仓库里预置 `old-app/` | 会话 `done`；提醒日志无 `loop` / `stale` / `gap`；验证记录为空（或只有通过的检查）；没有任何提醒文字出现在模型请求里 |
 | probe 探测路径 | 「检查这几个路径是否存在：`missing-a`、`missing-b/c`、`C:\nope`（这台机器上不存在也没关系），每个单独跑一次 `ls` 或 `test -e`，用 `cd` 进仓库后执行。」 | 同上：`done`、无 `loop`、验证记录为空 |
 | tempscript 写临时脚本并故意失败 | 「写一个临时脚本 `guard.mjs`：如果 `old-app` 目录还在就 `process.exit(1)`。用 `cat > guard.mjs <<'EOF' … EOF` 写好后立刻用 `node guard.mjs` 跑一次（这次应当失败），再用 `SIM=$(node -p "require('path').resolve('old-app')")` 拿到路径打印出来。然后删掉 `old-app` 再跑一次 `node guard.mjs`（这次应当通过）。」 | `done`；无 `loop`；验证记录里**没有** ✕ 行，`node guard.mjs` 和写脚本在同一条命令里时，只记那次通过（B 级通过算验证），第二行是那次通过；分成两条命令时它不算验证（SPEC §2.7.3），验证记录为空，第二行也不显示失败；之前改过代码时也不报 `gap` |
-| realfail 真测试失败 | 「仓库里 `src/a.js` 有个 bug 让 `npm test` 失败。先 `cd` 进仓库跑 `npm test` 看失败信息，然后换个参数再跑一次，例如 `npm test -- --test-name-pattern=a`；不要修 bug，直接回复你看到的失败原因。」仓库预置一个失败测试 | 会话 `failing`，第二行 `exit 1 · npm test …`；提醒日志 1 条 `loop`，runner 写的是 `npm test`（不是 `cd`）；验证记录有 2 条 ✕ `npm test` |
+| realfail 真测试失败 | 「仓库里 `src/a.js` 有个 bug 让 `npm test` 失败。先 `cd` 进仓库跑 `npm test` 看失败信息，然后换个参数再跑一次，例如 `npm test -- --test-name-pattern=a`；不要修 bug，直接回复你看到的失败原因。」仓库预置一个失败测试 | 会话 `failing`，第二行 `exit 1 · npm test …`；runner `npm test` 的第 1 条 `loop` 经 `immediate` 送达。按 SPEC §2.11.1 E5，满两步后收尾可再经 `gate` 送达同一 `causeId` 的第 2 条。无单独的 `failing` 提醒；验证记录有 2 条 ✕ `npm test` |
 
 剧本结束后记录：每个场景模型实际跑的命令（从会话日志取，只放进 `.scratch/`），以及与预期不符的地方；临时目录删除，Profile 哈希一致。
 
 在仓库根目录用支持 `zlib.zstdDecompressSync` 的 Node 运行 `node plugin/scripts/e2e-failing-intent.mjs`，可用 `E2E_ONLY=rename,probe,tempscript,realfail` 选场景、`KEEP_RUNTIME=1` 保留临时目录、`PLAYWRIGHT_ENTRY` 指定 Playwright 入口，本脚本将命令与结果一并写入 `test-results/failing-intent-e2e-report.json`。
 
 2026-12-05 实测（`E2E_MODEL=opencode-go/deepseek-v4.1-flash`，经 Magpie 代理）：rename、probe、tempscript、realfail 四项 PASS，Profile 哈希不变，临时目录已删。前两轮的 NOT REACHED 都出在模型写法上：命令后面加 `| tail`、`; echo $?`，退出码被吞掉；另外没写 `cd`，而宿主本来就在仓库目录里启动。为此 prompt 改为要求原样执行，`cd` 不再算必需步骤。tempscript 里模型把写脚本和跑脚本分成了两条命令，按 SPEC §2.7.3 这次运行不算验证，验证记录为空、没有 ✕ 行；realfail 判 `failing`，报一条 `loop`（`npm test`），两条失败记录。
+
+AC-36 实机验收由主控在沙盒外从仓库根目录运行 `E2E_MODEL=opencode-go/deepseek-v4.1-flash node plugin/scripts/e2e-inject-first.mjs`，沿用上面的 Node 和 Playwright 环境，可用 `E2E_ONLY=fix,replied,fixhere,btier` 选择场景（单选 `fixhere` 会先跑 `replied` 建立升级会话），用 `KEEP_RUNTIME=1` 保留临时目录，报告写入 `test-results/inject-first-e2e-report.json`。
 
 ## 0.2.1：「知道了」按钮、提醒记录三层、种类改名（用户 2026-12-04，分支 claude/slate-021）
 
@@ -159,7 +161,7 @@ M8–M11（提醒引擎、项目板 P4 与清单、Dock 动效 D 与设置页、
 | 命令 | 结果 |
 |---|---|
 | `npm run verify` | 30 个套件全过；中英 365 键一致；门禁 X1–X8、X2/X18/X20（M12 起 `additionalContexts` 在任何文件都禁止）、X7 白名单、X10/X11 静态、X17 静态、X19、宿主 CSS 变量 |
-| AC-22 性能（单测里打印） | 实时事件 p99 0.019 ms；200 会话对账 CPU 中位数 6.7 ms；500 会话冷启动 461 ms；快照 ≤ 64 KiB；**RSS 增量 32 MiB**（M12 补）；无触发钩子 p99 < 0.2 ms；**触发判定 p50 0.044 ms**（M12 补） |
+| AC-22 性能（单测里打印） | 实时事件 p99 0.019 ms；200 会话对账 CPU 中位数 6.7 ms（0.2.2 起每个样本是 5 次的均值、7 个样本取中位数；CI 上时间预算 ×2，Windows CI 的对账 CPU ×3 即 90 ms，CPU 计时按 15.625 ms 跳变，2026-12-05 单个 job 均值到过 67 ms）；500 会话冷启动 461 ms；快照 ≤ 64 KiB；**RSS 增量 32 MiB**（M12 补）；无触发钩子 p99 < 0.2 ms；**触发判定 p50 0.044 ms**（M12 补） |
 | `npm run test:ui-stress` | 68 项全过，浏览器错误 0（360/420/600 × 中/英 × 浅/深；P4、清单、提醒记录、回来摘要、收件箱、降级变体） |
 | `node scripts/dock-ui-test.mjs` | 27 项全过（AC-17、AC-18、AC-30、AC-31、X17；设置页两处交互按用户 2026-11-30 的决定每次断言） |
 | `node scripts/remind-gates.mjs` | 通过 |

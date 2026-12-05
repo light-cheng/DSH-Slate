@@ -293,9 +293,11 @@ async function main() {
       // Custom: open, flip a kind → "Custom (from Active)"; back to preset.
       await sp.locator('[data-slate-custom-toggle]').click();
       const kinds = await sp.locator('[data-slate-custom] .slate-toggle-label').allInnerTexts();
-      assert.deepEqual(kinds, ['Not retested after changes', 'No tests run', 'Retrying over and over', 'Same file, several sessions', 'Tests failing again', 'Time to tick the checklist'], 'hand-offs hidden without Strata v2');
+      // Eight kinds (failing first, user 2026-12-05); hand-offs hidden without Strata v2 → seven shown.
+      assert.deepEqual(kinds, ['Tests not passing', 'Not retested after changes', 'No tests run', 'Retrying over and over', 'Same file, several sessions', 'Tests failing again', 'Time to tick the checklist'], 'hand-offs hidden without Strata v2');
+      assert.equal(await sp.getByRole('switch', { name: 'Tests not passing' }).getAttribute('aria-checked'), 'true', 'failing is on at Active');
       await sp.getByRole('switch', { name: 'Time to tick the checklist' }).click();
-      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): not retested after changes; no tests run; retrying over and over; same file, several sessions; tests failing again · retries after 2 · at most 3\.$/);
+      assert.match(await sp.locator('[data-slate-level-line]').innerText(), /^Custom \(from Active\): tests not passing; not retested after changes; no tests run; retrying over and over; same file, several sessions; tests failing again · retries after 2 · at most 3\.$/);
       assert.deepEqual(await sp.locator('[data-slate-custom] .slate-segment').allInnerTexts(), ['2 times', '3 times', '4 times', '1 time', '2 times', '3 times']);
       assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['Hand a problem to you after reminding it']);
       await sp.locator('[data-slate-back-to-preset]').click();
@@ -545,6 +547,7 @@ async function main() {
       // User 2026-12-03: the wake count sits in the spacing group; the per-problem limit says where it goes.
       assert.equal((await sp.locator('[data-slate-wake-max]').innerText()).replace(/\s+/g, ''), '同一会话最多叫醒次，你给它发消息后重新计');
       await sp.locator('[data-slate-custom-toggle]').click();
+      assert.deepEqual(await sp.locator('[data-slate-custom] .slate-toggle-label').allInnerTexts(), ['测试未通过', '改后没重测', '没跑测试', '反复重试', '多个会话改同一文件', '测试又失败', '该勾清单了'], 'zh: eight kinds, failing first; hand-offs hidden without Strata v2');
       assert.deepEqual((await sp.locator('[data-slate-custom] .slate-field > .slate-label').allInnerTexts()).slice(-1), ['同一问题提醒几次后，转给你']);
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-custom-zh-${colorScheme}.png`), '[data-slate-remind]');
       await sp.locator('[data-slate-custom-toggle]').click();
@@ -773,6 +776,34 @@ async function main() {
       await page.waitForFunction(() => !document.querySelector('.slate-dock'));
       await emit(snapshotWith());
       await page.locator('.slate-dock').waitFor();
+
+      // 0.2.2 (user 2026-12-05, E2): a failing Slate still handles (`failingOwned`, not escalated)
+      // is neither red nor counted; one that came straight to you is. Only the failing session
+      // needs you besides the stopped and escalated ones, so the short line shows it directly.
+      {
+        const onlyFailing = (owned) => snapshotWith((s) => setSession(setSession(setSession(setSession(s, 'ses_fx01error', { state: 'idle' }), 'ses_fx02approval', { state: 'idle' }), 'ses_fx03question', { state: 'idle' }), 'ses_fx04failing', { state: 'failing', failingOwned: owned, escalated: false }));
+        const red = await page.evaluate(() => {
+          const el = document.createElement('span');
+          el.style.color = 'var(--dsw-alias-state-error-primary)';
+          document.querySelector('.slate-dock').appendChild(el);
+          const c = getComputedStyle(el).color;
+          el.remove();
+          return c;
+        });
+        const glyphColor = () => page.evaluate(() => getComputedStyle(document.querySelector('.slate-glyph')).color);
+        await emit(onlyFailing(false));
+        await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === '1 failing');
+        await page.waitForTimeout(700);
+        assert.equal(await glyphColor(), red, 'failing straight to you: red');
+        await emit(onlyFailing(true));
+        await page.waitForFunction(() => !/failing/i.test(document.querySelector('.slate-dock-text')?.textContent || ''));
+        await page.waitForTimeout(700);
+        assert.notEqual(await glyphColor(), red, 'failing Slate still handles: not red');
+        assert.equal(await label(), '1 stopped', 'not counted: the next kind shows');
+        note('0.2.2 E2: a failing Slate still handles is not red and not counted in the Dock; one that came straight to you is red');
+        await emit(snapshotWith());
+        await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === '1 error');
+      }
 
       // Two failed fetches → unavailable.
       await page.route('**/api/dsh-slate/rpc', (route) => route.fulfill({ status: 500, body: 'down' }));

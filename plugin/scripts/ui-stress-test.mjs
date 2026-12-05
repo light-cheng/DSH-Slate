@@ -262,7 +262,7 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     // S5 (§4.6): Strata v2 lines in the snapshot move the thresholds; same badge, same tones.
     add(mk('ses_lvl046v2', p0, 'done', 43 * 60_000, { title: 'Level 0.46 session (Strata v2 lines)', ratio: 0.46, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
     add(mk('ses_lvl061v2', p0, 'done', 44 * 60_000, { title: 'Level 0.61 session (Strata v2 lines)', ratio: 0.61, ratioShowMin: 0.45, ratioRedMin: 0.6 }));
-    add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true }));
+    add(mk('ses_fail0', p0, 'failing', 6 * 60_000, { title: '排查旧版单帧解压截断问题', ratio: 0.79, reminder: remind(3, 7 * 60_000, 'npm test -- auth 一直失败，两次提醒没有回应'), escalated: true, failure: { command: 'npm test -- auth', exitCode: 1, at: iso(6 * 60_000), nth: 1 } }));
     add(mk('ses_appr0', p0, 'approval', 2 * 60_000, { title: '修复 Desktop 协议下 SSE 断连', ratio: 0.68 }));
     add(mk('ses_esc0', p0, 'done', 25 * 60_000, { title: '更新 README 截图', escalated: true, reminder: remind(3, 26 * 60_000, '说「截图已更新」，但没跑 e2e') }));
     add(mk('ses_done0', p0, 'done', 3 * 3_600_000, { title: 'Done session that can receive a task', reminder: remind(4, 3 * 3_600_000, '补跑 npm run verify') }));
@@ -899,6 +899,9 @@ async function main() {
           else if (endpoint === 'dispatchSession') value = { sessionId: payload.targetSessionId || rpc.currentId, reused: true };
           else if (endpoint === 'spawnTakeover') value = { sessionId: rpc.currentId };
           else if (endpoint === 'acknowledgeReminder') value = { acknowledged: true, escalated: false };
+          // 0.2.2 (§5.2): 知道了 on a failing / error row; 在原会话修复 / 处理 (preview: the prompt only).
+          else if (endpoint === 'acknowledgeState') value = { acknowledged: true, state: 'idle', escalated: false };
+          else if (endpoint === 'dispatchFixInPlace') value = payload.preview === true ? { sessionId: payload.sessionId, prompt: rpc.previewPrompt || 'preview' } : { sessionId: rpc.currentId, replied: true, escalated: false };
           else return route.fulfill({ json: { ok: false, error: { code: 'slate/unknown-endpoint', message: endpoint } } });
           return route.fulfill({ json: { ok: true, value } });
         });
@@ -1038,6 +1041,15 @@ async function main() {
         assert.equal(await detail.locator('.sl-output-trunc').count(), 1, 'truncated output is labelled');
         assert.equal(await detail.locator('[data-action="fix"]').count(), 1, 'fix offered on failing');
         assert.equal(await detail.locator('[data-action="dispatch"]').count(), 0, 'dispatch not offered on failing');
+        // 0.2.2 (shot-session-row): the detail gets the inbox's buttons — 知道了 (text) · secondary ·
+        // primary (rightmost). ses_fail0 is at 79% (past the red line): 新建会话修复 is primary and
+        // the note says why; 打开会话 is only in the row's ⋯ menu.
+        const detailFix = detail.locator('.sl-fix[data-fix-for="ses_fail0"]');
+        assert.deepEqual(await detailFix.locator('.sl-ib-actions > button').allTextContents(), [t('知道了', 'Got it'), t('在原会话修复', 'Fix in this session'), t('新建会话修复', 'Fix in new session')], 'detail buttons: 知道了 · secondary · primary');
+        assert.equal(await detailFix.locator('[data-action="ack"]').getAttribute('class'), 'sl-text-btn', '知道了 is a text button');
+        assert.deepEqual(await detailFix.locator('.sl-ib-actions > button.is-primary').allTextContents(), [t('新建会话修复', 'Fix in new session')], 'one primary, rightmost');
+        assert.equal(await detailFix.locator('.sl-fix-note').textContent(), t('上下文 79%，建议新会话', 'Context 79%, a new session is better'));
+        assert.equal(await detail.locator('[data-action="open"]').count(), 0, 'no 打开会话 button in a failing detail');
         await auditView(page, `${combo}-detail-open`, { view: 'all', currentId });
         await panel.screenshot({ path: join(shotsDir, `m9-${combo}-all-expanded.png`) });
         // only one row expanded at a time
@@ -1275,6 +1287,13 @@ async function main() {
         assert.equal(await chip('ses_fail0').getAttribute('aria-expanded'), 'true');
         assert.match(await openRow.locator('.sl-line2').textContent(), /exit 1/, 'reason only after opening');
         assert.match(await openRow.locator('.sl-remind').textContent(), t(/^Slate · 没跑测试 → ↑ 提醒 2 次模型没补跑 → 请你看一下$/, /^Slate · No tests run → ↑ Reminded 2×, model didn't run a check → take a look$/));
+        // 0.2.2 (NOTES 「打开会话」): the row under an open chip opens its session (no 打开会话 button,
+        // no expand), and says so with 「打开 ↗」. Not clicked here: it would leave the page.
+        assert.equal(await openRow.locator('.sl-row').getAttribute('data-opens'), 'session');
+        assert.equal(await openRow.locator('.sl-row').getAttribute('aria-expanded'), null, 'chip row does not expand');
+        assert.equal(await openRow.locator('.sl-row').getAttribute('title'), t('打开会话', 'Open session'));
+        assert.equal(await openRow.locator('.sl-open-hint').textContent(), t('打开 ↗', 'Open ↗'));
+        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="open"]').count(), 0, 'no 打开会话 button under a failing chip');
         await chip('ses_esc0').click();
         assert.equal(await root.locator('.sl-chip-open .sl-row-wrap').count(), 1, 'one chip open at a time');
         const escRow = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_esc0"]');
@@ -1651,6 +1670,19 @@ async function main() {
         ibSnap.settings.otherSessionAction = 'spawn';
         ibSnap.sessions.push({ ...ibSnap.sessions.find((x) => x.id === 'ses_appr0'), id: 'ses_int0', title: t('重构提醒引擎（强杀后）', 'Refactor reminder engine (killed)'), state: 'interrupted', live: false, line2: { kind: 'interrupted', text: '' }, reminder: null });
         ibSnap.sessions.find((x) => x.id === 'ses_fail0').live = true;
+        // 0.2.2 rows (NOTES 「按钮方案」, SPEC §4.2.4): an escalated failing (idle, context 31%), an
+        // escalated failing whose session runs again, an error, and a failing Slate still handles.
+        {
+          const ago = (ms) => new Date(Date.now() - ms).toISOString();
+          const proto = ibSnap.sessions.find((x) => x.id === 'ses_appr0');
+          const failure = { command: 'cd "/work/shop" && npm test -- --test-name-pattern "cart totals round half up"', exitCode: 1, at: ago(2 * 60_000), nth: 2 };
+          const escFailing = (id, hex) => ({ at: ago(3 * 60_000), sessionId: id, causeId: `c${hex}`, kind: 'failing', delivery: 'delivered', attempt: 2, summary: 'npm test exit 1', response: 'escalated', responseCode: 'escalated', responseText: '' });
+          const add = (s) => ibSnap.sessions.push({ ...proto, ratio: undefined, ratioAt: undefined, escalated: false, reminder: null, live: true, ...s });
+          add({ id: 'ses_failesc', title: t('合计四舍五入', 'Round the totals'), state: 'failing', stateAt: ago(2 * 60_000), ratio: 0.31, ratioAt: ago(60_000), failingOwned: false, escalated: true, escalatedAt: ago(2 * 60_000), line2: { kind: 'failing', text: 'exit 1 · npm test -- --test-name-pattern …' }, failure, reminder: escFailing('ses_failesc', 'a1a1a1a1a1a1a1a1') });
+          add({ id: 'ses_failrun', title: t('优惠码叠加', 'Stack coupon codes'), state: 'running', stateAt: ago(30_000), ratio: 0.31, ratioAt: ago(60_000), escalated: true, escalatedAt: ago(5 * 60_000), line2: { kind: 'todo', text: 'todo 1/2 · 叠加规则' }, failure, reminder: escFailing('ses_failrun', 'b2b2b2b2b2b2b2b2') });
+          add({ id: 'ses_err0', title: t('导出订单', 'Export orders'), state: 'error', stateAt: ago(4 * 60_000), line2: { kind: 'error', text: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' } });
+          add({ id: 'ses_failown', title: t('整理样式', 'Tidy styles'), state: 'failing', stateAt: ago(60_000), lastActivityAt: ago(60_000), failingOwned: true, line2: { kind: 'failing', text: 'exit 1 · npm run lint' }, failure: { ...failure, command: 'npm run lint', nth: 1 } });
+        }
         await push(ibSnap);
         await page.waitForTimeout(200);
         await chip('ses_appr0').click();
@@ -1690,33 +1722,61 @@ async function main() {
         await chip('ses_fail0').click();
         const failInbox = root.locator('.sl-inbox[data-inbox-for="ses_fail0"]');
         await failInbox.waitFor({ state: 'visible', timeout: 3000 });
-        // 0.2.1: 打开会话 → 知道了 → 开新会话接手, all .sl-btn-sm; the block in three layers.
-        assert.deepEqual(await failInbox.locator('.sl-ib-actions button').allTextContents(), [t('新建会话修复', 'Fix in new session'), t('打开会话', 'Open session'), t('知道了', 'Got it'), t('开新会话接手', 'Start a new session to take over')]);
+        // 0.2.2 (NOTES 「按钮方案」, shot-needs-both): failing (straight to you) + 「↑ 要你看」 on one
+        // session: 知道了 (text) · 在原会话修复 · 新建会话修复 (primary: context 79%), and the fourth
+        // button 开新会话接手 behind 「⋯」. No 打开会话 button: the session row above opens it.
+        // 「⋯」 sits in span.sl-fix-more (it anchors its menu), one level below the other buttons.
+        const failBtns = failInbox.locator('.sl-fix[data-fix-for="ses_fail0"] > .sl-ib-actions > button, .sl-fix[data-fix-for="ses_fail0"] > .sl-ib-actions > .sl-fix-more > button');
+        assert.deepEqual(await failBtns.allTextContents(), [t('知道了', 'Got it'), t('在原会话修复', 'Fix in this session'), t('新建会话修复', 'Fix in new session'), '⋯']);
+        assert.equal(await failInbox.locator('[data-action="ack"]').getAttribute('class'), 'sl-text-btn', '知道了 is a text button');
+        assert.deepEqual(await failInbox.locator('.sl-ib-actions > button.is-primary').allTextContents(), [t('新建会话修复', 'Fix in new session')], 'one primary: 新建会话修复 at 79%');
+        assert.equal(await failInbox.locator('.sl-fix-note').getAttribute('data-note'), 'ctxHigh');
+        assert.equal(await failInbox.locator('.sl-fix-note').textContent(), t('上下文 79%，建议新会话', 'Context 79%, a new session is better'));
+        assert.equal(await failInbox.locator('[data-action="open"]').count(), 0, 'no 打开会话 button');
+        assert.equal(await failInbox.locator('[data-action="takeover"]').count(), 0, '开新会话接手 only behind ⋯');
+        // Three layers of the failure block; its hint is left to the 要你看 block (one 知道了 for both).
+        const failBlock = failInbox.locator('[data-inbox="failing"]');
+        assert.equal(await failBlock.locator('.sl-ib-kind').textContent(), t('未通过', 'Failing'));
+        assert.equal(await failBlock.locator('.sl-tag[data-tone="fail"]').textContent(), '✕exit 1');
+        assert.equal(await failBlock.locator('.sl-rl-hint').count(), 0, 'one hint for both');
         const escBlock = failInbox.locator('[data-inbox="escalated"]');
         assert.equal(await escBlock.locator('.sl-ib-kind').textContent(), t('没跑测试', 'No tests run'));
         assert.equal(await escBlock.locator('.sl-tag[data-tone="handed"]').textContent(), t('↑要你看', '↑For you'));
         assert.equal(await escBlock.locator('.sl-rl-lead').textContent(), t('提醒 2 次模型没补跑 →', 'Reminded 2×, model didn\'t run a check →'));
-        assert.equal(await escBlock.locator('.sl-rl-hint').textContent(), t('模型补跑测试或构建，或你在会话里回复，都会自动消失', 'Clears once the model runs a test or build, or when you reply in the session'));
+        assert.equal(await escBlock.locator('.sl-rl-hint').textContent(), t('命令再跑通过、模型补跑测试或构建，或你在会话里回复，都会自动消失；点「知道了」两件一起消掉', 'Both go away when the command passes, the model runs a test or build, or you reply in the session; Got it clears both'));
         // 320px panel (user 2026-12-04): the tag + sentence line measured here for the report.
         console.log(`[0.2.1] inbox handed sentence: ${await escBlock.locator('.sl-rl-st').evaluate((el) => `${Math.round(el.getBoundingClientRect().height)}px high, ${Math.round(el.getBoundingClientRect().width)}px wide`)}`);
+        const needCount = async () => Number(((await root.locator('[data-section="need"] > .sl-sec-head').textContent()) || '').match(/\((\d+)\)/)?.[1]);
+        const needBefore = await needCount();
         rpc.calls.length = 0;
         await failInbox.locator('[data-action="ack"]').click();
         await page.waitForTimeout(300);
-        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeReminder').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: ibSnap.sessions.find((x) => x.id === 'ses_fail0').reminder.causeId }]);
-        assert.equal(rpc.calls.some((c) => c.endpoint === 'spawnTakeover'), false, 'nothing opens by itself');
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeState').map((c) => c.payload), [{ sessionId: 'ses_fail0' }], '知道了 → acknowledgeState, id only');
+        assert.equal(rpc.calls.some((c) => c.endpoint === 'acknowledgeReminder' || c.endpoint === 'spawnTakeover' || c.endpoint === 'dispatchFixInPlace'), false, 'nothing else is sent or opened');
         // §4.5: the answered snapshot shows at once with the pointer still on the list; then
-        // the original one is put back (after leaving) for the take-over steps below.
+        // the original one is put back (after leaving) for the take-over steps below. The Host
+        // reads the state as idle (ackedState / ackedAt) and closes the escalated cause.
         {
           const acked = structuredClone(ibSnap);
           acked.revision = ++revision;
           const ses = acked.sessions.find((x) => x.id === 'ses_fail0');
-          ses.escalated = false;
+          Object.assign(ses, { state: 'idle', ackedState: 'failing', ackedAt: new Date().toISOString(), escalated: false });
           ses.reminder = { ...ses.reminder, response: 'acknowledged', respondedAt: new Date().toISOString() };
           assert.equal(await root.locator('.sl-body').evaluate((el) => el.matches(':hover')), true, 'pointer still on the list');
           await push(acked);
-          await page.waitForFunction(() => !document.querySelector('.sl-inbox[data-inbox-for="ses_fail0"] [data-inbox="escalated"]'), null, { timeout: 1000 });
+          await page.waitForFunction(() => !document.querySelector('.sl-chip[data-session-id="ses_fail0"]'), null, { timeout: 1000 });
           assert.equal(await root.locator('.sl-body').getAttribute('data-frozen'), 'true', 'applied through the freeze, not after it');
-          assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="ack"]').count(), 0);
+          assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count(), 0, 'its inbox closes with the chip');
+          assert.equal(await needCount(), needBefore - 1, '需要确认 count drops by one');
+          // shot-needs-after: a grey 「已处理 1」 record at the bottom of 需要确认.
+          const ackedGroup = root.locator('[data-section="need"] .sl-acked');
+          assert.equal(await ackedGroup.locator('.sl-rl-group').textContent(), t('已处理 1', 'Handled 1'));
+          const ackedRow = ackedGroup.locator('.sl-acked-row[data-session-id="ses_fail0"]');
+          assert.equal(await ackedRow.getAttribute('data-acked'), 'failing');
+          assert.equal(await ackedRow.locator('.sl-glyph').textContent(), '✕');
+          assert.match(await ackedRow.locator('.sl-acked-tag').textContent(), t(/^✓ 你已确认 · \d{2}:\d{2}$/, /^✓ Marked as seen · \d{2}:\d{2}$/));
+          assert.equal(await ackedRow.locator('button').count(), 0, 'the grey record has no buttons');
+          await panel.screenshot({ path: join(shotsDir, `m11-${combo}-inbox-acked.png`) });
           await settle();
           const back = structuredClone(ibSnap);
           back.revision = ++revision;
@@ -1728,7 +1788,10 @@ async function main() {
         await auditView(page, `${combo}-inbox-escalated`, { view: 'current', currentId });
         await page.evaluate(() => { const b = document.querySelector('.sl-body'); if (b) b.scrollTop = 0; });
         await panel.screenshot({ path: join(shotsDir, `m11-${combo}-inbox-escalated.png`) });
-        await failInbox.locator('[data-action="takeover"]').click();
+        // 开新会话接手 behind 「⋯」 (NOTES decision 14): open the menu, then pick it.
+        await failInbox.locator('[data-action="more"]').click();
+        assert.deepEqual(await failInbox.locator('.sl-fix-menu [role="menuitem"]').allTextContents(), [t('开新会话接手', 'Start a new session to take over')]);
+        await failInbox.locator('.sl-fix-menu [data-action="takeover"]').click();
         await page.waitForTimeout(300);
         assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'spawnTakeover').map((c) => c.payload), [{ sessionId: 'ses_fail0', causeId: ibSnap.sessions.find((x) => x.id === 'ses_fail0').reminder.causeId }]);
         // Setting "send": no take-over button.
@@ -1738,7 +1801,8 @@ async function main() {
         // The clicked button went disabled while busy (no blur in Chrome): the 500 ms watchdog releases the freeze.
         await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
         if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
-        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0);
+        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="more"]').count(), 0, 'setting "send": no ⋯ (nothing behind it)');
+        assert.deepEqual(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] .sl-fix > .sl-ib-actions > button').allTextContents(), [t('知道了', 'Got it'), t('在原会话修复', 'Fix in this session'), t('新建会话修复', 'Fix in new session')]);
         // Confirmed (user 2026-11-30): with "spawn" but the session not in this DSH window → no take-over button.
         const elsewhereSnap = structuredClone(ibSnap);
         elsewhereSnap.revision = ++revision;
@@ -1747,9 +1811,93 @@ async function main() {
         await settle();
         if (!(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').count())) await chip('ses_fail0').click();
         await root.locator('.sl-inbox[data-inbox-for="ses_fail0"]').waitFor({ state: 'visible', timeout: 3000 });
-        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="takeover"]').count(), 0, 'not in this window: no take-over');
+        assert.equal(await root.locator('.sl-inbox[data-inbox-for="ses_fail0"] [data-action="more"]').count(), 0, 'not in this window: no take-over behind ⋯');
         await chip('ses_fail0').click();
-        pass(`${combo}: inbox — jump-only approval, Resume on interrupted, take over only with the spawn setting and only on click`);
+        pass(`${combo}: inbox — jump-only approval, Resume on interrupted; failing + 要你看: 知道了 · fixes · ⋯, one 知道了 → acknowledgeState, chip gone, count −1, grey 已处理; take over only behind ⋯ with the spawn setting`);
+
+        // ---- 0.2.2 failing / error rows (NOTES 「按钮方案」, shot-fix-states, shot-escalation)
+        await settle();
+        const fixSnap = structuredClone(ibSnap);
+        fixSnap.revision = ++revision;
+        await push(fixSnap);
+        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
+        const fixBtns = (id, extra = '') => root.locator(`.sl-inbox[data-inbox-for="${id}"] .sl-fix > .sl-ib-actions > button${extra}`);
+        const openChip = async (id) => {
+          if (!(await root.locator(`.sl-inbox[data-inbox-for="${id}"]`).count())) await chip(id).click();
+          await root.locator(`.sl-inbox[data-inbox-for="${id}"]`).waitFor({ state: 'visible', timeout: 3000 });
+        };
+        // Escalated failing, idle, context 31%: ↑ on the chip and the row, the third (reminder)
+        // line, row 74px; 知道了 · 新建会话修复 · 在原会话修复 (primary, rightmost).
+        assert.equal(await chip('ses_failesc').locator('.sl-up').count(), 1, 'escalated failing chip carries ↑');
+        await openChip('ses_failesc');
+        const escRowF = root.locator('.sl-chip-open .sl-row-wrap[data-session-id="ses_failesc"]');
+        assert.equal(await escRowF.locator('.sl-line1 .sl-up').count(), 1, 'escalated failing row carries ↑');
+        assert.equal(await escRowF.locator('.sl-row').getAttribute('data-remind'), 'true');
+        assert.equal(await escRowF.locator('.sl-remind').textContent(), t('Slate · 测试未通过 → ↑ 提醒 2 次没修好 → 请你看一下', 'Slate · Tests not passing → ↑ Reminded 2×, still not fixed → take a look'));
+        const escRowH = await escRowF.locator('.sl-row').evaluate((el) => el.getBoundingClientRect().height);
+        assert.ok(Math.abs(escRowH - 74) <= 1, `escalated failing row is 74px with its reminder line, got ${escRowH}`);
+        assert.deepEqual(await fixBtns('ses_failesc').allTextContents(), [t('知道了', 'Got it'), t('新建会话修复', 'Fix in new session'), t('在原会话修复', 'Fix in this session')], 'idle, low context: 在原会话修复 rightmost');
+        assert.deepEqual(await fixBtns('ses_failesc', '.is-primary').allTextContents(), [t('在原会话修复', 'Fix in this session')]);
+        const escInbox = root.locator('.sl-inbox[data-inbox-for="ses_failesc"]');
+        assert.equal(await escInbox.locator('.sl-fix-note').count(), 0, 'no note when 在原会话修复 is primary');
+        const escFail = escInbox.locator('[data-inbox="failing"]');
+        assert.equal(await escFail.locator('.sl-tag[data-tone="fail"]').textContent(), '✕exit 1');
+        assert.match(await escFail.locator('.sl-rl-when').textContent(), t(/^\d{2}:\d{2} · 本轮第 2 次$/, /^\d{2}:\d{2} · failure 2 this turn$/));
+        assert.equal(await escFail.locator('.sl-code').textContent(), 'cd "/work/shop" && npm test -- --test-name-pattern "cart totals round half up"', 'the whole command, not cut');
+        assert.equal(await escFail.locator('.sl-rl-hint').textContent(), t('已提醒模型 2 次，它没修好就收尾了，现在交给你。命令再跑通过，或这个会话开始下一轮，会自动消失；判断是误报就点「知道了」', 'The model was reminded 2 times and ended without fixing it, so it is yours now. It goes away when the command passes, or when this session starts its next turn; if it is a false alarm, press Got it'));
+        // Hover 在原会话修复 → the prompt preview (dispatchFixInPlace with preview: true, nothing sent).
+        rpc.previewPrompt = t('这条验证命令失败了，之前已经提醒过你两次，到现在还是没跑通过。', 'This check failed, you were already reminded about it twice, and it still has not passed.');
+        rpc.calls.length = 0;
+        await escInbox.locator('[data-action="fix-here"]').hover();
+        const preview = escInbox.locator('.sl-fix-preview[data-preview-for="ses_failesc"]');
+        await preview.locator('.sl-fix-preview-text', { hasText: rpc.previewPrompt }).waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await preview.locator('.sl-fix-preview-head').textContent(), t('以你的身份发到这个会话，然后打开它', 'Sent as you to this session, which then opens'));
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'dispatchFixInPlace').map((c) => c.payload), [{ sessionId: 'ses_failesc', locale, causeId: 'ca1a1a1a1a1a1a1a1', preview: true }], 'preview: ids, locale, preview flag');
+        await panel.screenshot({ path: join(shotsDir, `m11-${combo}-fix-preview.png`) });
+        // Click: the same call without preview (the Host builds and sends the prompt).
+        rpc.calls.length = 0;
+        await escInbox.locator('[data-action="fix-here"]').click();
+        await page.waitForTimeout(300);
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'dispatchFixInPlace').map((c) => c.payload), [{ sessionId: 'ses_failesc', locale, causeId: 'ca1a1a1a1a1a1a1a1' }], '在原会话修复 → dispatchFixInPlace');
+        await settle();
+        await push({ ...structuredClone(fixSnap), revision: ++revision });
+        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
+        // Escalated failing whose session runs again: 在原会话修复 greyed with the running note,
+        // 新建会话修复 primary (rightmost); no preview on the greyed button.
+        await openChip('ses_failrun');
+        assert.deepEqual(await fixBtns('ses_failrun').allTextContents(), [t('知道了', 'Got it'), t('在原会话修复', 'Fix in this session'), t('新建会话修复', 'Fix in new session')], 'running: 在原会话修复 moves left');
+        const runInbox = root.locator('.sl-inbox[data-inbox-for="ses_failrun"]');
+        assert.equal(await runInbox.locator('[data-action="fix-here"]').isDisabled(), true, 'running: 在原会话修复 greyed');
+        assert.deepEqual(await fixBtns('ses_failrun', '.is-primary').allTextContents(), [t('新建会话修复', 'Fix in new session')]);
+        assert.equal(await runInbox.locator('.sl-fix-note').getAttribute('data-note'), 'running');
+        assert.equal(await runInbox.locator('.sl-fix-note').textContent(), t('会话正在运行，停下后才能发到原会话', 'The session is running; it can take this once it stops'));
+        // Error row: three layers, the hint says why it comes straight to you; same buttons.
+        await openChip('ses_err0');
+        const errInbox = root.locator('.sl-inbox[data-inbox-for="ses_err0"]');
+        assert.equal(await errInbox.locator('[data-inbox="error"] .sl-tag[data-tone="fail"]').textContent(), t('!报错', '!Error'));
+        assert.equal(await errInbox.locator('[data-inbox="error"] .sl-rl-hint').textContent(), t('会话停在报错上，模型已经停了，Slate 没法先提醒它，所以直接交给你。这个会话开始下一轮会自动消失；不用处理就点「知道了」', 'The session stopped on an error and the model has stopped, so Slate could not remind it first and this comes straight to you. It goes away when this session starts its next turn; if nothing needs doing, press Got it'));
+        assert.deepEqual(await fixBtns('ses_err0').allTextContents(), [t('知道了', 'Got it'), t('新建会话修复', 'Fix in new session'), t('在原会话修复', 'Fix in this session')], 'error row: 知道了 · 新建会话修复 · 在原会话修复');
+        rpc.calls.length = 0;
+        await errInbox.locator('[data-action="ack"]').click();
+        await page.waitForTimeout(300);
+        assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'acknowledgeState').map((c) => c.payload), [{ sessionId: 'ses_err0' }], 'error 知道了 → acknowledgeState');
+        await settle();
+        await push({ ...structuredClone(fixSnap), revision: ++revision });
+        await root.locator('.sl-body[data-frozen="false"]').waitFor({ timeout: 3000 });
+        // E2: a failing Slate still handles sits under 近期完成 with its ✕, no chip, no buttons
+        // (checked as a row in All, where recently done lists rows rather than one line).
+        assert.equal(await chip('ses_failown').count(), 0, 'owned failing: no chip');
+        await setView('all');
+        assert.equal(await root.locator('[data-section="attention"] .sl-row-wrap[data-session-id="ses_failown"]').count(), 0, 'owned failing: not in needs-you');
+        const ownRow = root.locator('[data-section="done"] .sl-row-wrap[data-session-id="ses_failown"]');
+        assert.equal(await ownRow.count(), 1, 'owned failing: under recently done');
+        assert.equal(await ownRow.locator('.sl-line1 .sl-glyph').textContent(), '✕');
+        assert.equal(await ownRow.locator('.sl-up').count(), 0);
+        await ownRow.locator('.sl-row').click();
+        await ownRow.locator('.sl-detail').waitFor({ state: 'visible', timeout: 5000 });
+        assert.equal(await ownRow.locator('.sl-fix, [data-action="ack"], [data-action="fix"], [data-action="fix-here"], [data-action="takeover"]').count(), 0, 'owned failing: no 知道了 / fix buttons');
+        await ownRow.locator('.sl-row').click();
+        pass(`${combo}: 0.2.2 rows — escalated failing ↑ + reminder line 74px; primary rightmost and swapped by context / running (greyed); hover preview; fix-here call; error row; owned failing under recently done without buttons`);
 
         // ---- X12 degraded: no Strata (with and without stray ratios), no Mem0, empty All
         await settle();

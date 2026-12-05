@@ -1,11 +1,10 @@
 // DSH-Slate 0.2.0 isolated live acceptance (SPEC §6.3.3).
 // Covers AC-01..04, AC-06, AC-08, AC-10, AC-14..16, AC-19 on DSH 0.2.2-rc.5 with the
 // Magpie model `workbuddy/deepseek-v4.1-flash`. See scripts/live-harness.mjs for the
-// isolation rules. Each AC is recorded as PASS / FAIL / NOT COVERED with its evidence;
-// nothing is skipped silently.
+// isolation rules. Each AC is recorded with its status and evidence.
 //
 // Usage:  node scripts/e2e-020.mjs
-//   E2E_ONLY=ac02,ac14   run only some phases (setup / cleanup always run)
+//   E2E_ONLY=ac01,ac02,ac08,ac14,ac15,ac16   run only some phases (setup / cleanup always run)
 //   E2E_IDLE_SECONDS=600 length of the AC-01 idle window (default 600 = 10 minutes)
 //   E2E_SHOTS_DIR=dir    where the documentation screenshots go (default: none)
 //   KEEP_RUNTIME=1       keep .test-runtime/<run> for debugging
@@ -14,6 +13,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createColdLog } from '../src/coldlog.js';
+import { createLogLocator } from '../src/discovery.js';
+import { analyzeShellCommand, parseShellOutputStatus, trailingExitEcho } from '../src/evidence.js';
+import { resultCallIdOf, runnerSigOf, shellCommandOf } from '../src/observer.js';
+import { evidenceId } from '../src/state-machine.js';
 import {
   DSH_BIN, HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, hasSubsequence, headless, launchBrowser, makeProfile,
   makeRepo, openPage, packSlate, profilePatch, removeRun, sha256, sleep, startModelProxy, startPrefixProxy, startWeb, stateTrail, stopProc,
@@ -82,6 +86,176 @@ async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 }
     await sleep(700);
   }
   return null;
+}
+
+const sessionRow = (sessionId) => `.sl-row-wrap[data-session-id="${sessionId}"]`;
+const attentionRow = (root, sessionId) => root.locator(`.sl-sec[data-section="attention"] ${sessionRow(sessionId)}`);
+const projectChip = (root, sessionId) => root.locator(`.sl-sec[data-section="need"] .sl-chip[data-session-id="${sessionId}"]`);
+
+async function waitMounted(api, sessionId) {
+  await api.page.locator(`.slate-root[data-slate-session="${sessionId}"]:visible`).first().waitFor({ timeout: 15_000 });
+  return { mounted: await api.mountedSessionId(), tabVisible: true };
+}
+
+async function expandSessionRow(row) {
+  const toggle = row.locator('.sl-row');
+  await toggle.waitFor({ timeout: 8000 });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+}
+
+async function firstUserPrompt(dshHome, sessionId) {
+  const locator = createLogLocator(dshHome);
+  const coldLog = createColdLog();
+  assert.ok(coldLog.available, 'Node must support zstd to read the isolated session log');
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const path = await locator.locate(sessionId);
+    const log = path && await coldLog.readTail(path, { untilTurnStart: false });
+    const first = log?.reachedHead && log.events.find((event) =>
+      event.type === 'user/message' && event.data?.source?.kind === 'user');
+    if (first) {
+      const content = first.data.content;
+      return typeof content === 'string' ? content : content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+    }
+    await sleep(500);
+  }
+  throw new Error('No first user message in the new repair session log');
+}
+
+const AC16_STATUS_ORDER = ['PASS', 'PARTIAL', 'NOT REACHED', 'FAIL'];
+
+async function checkFixture(check, evidence = {}) {
+  try {
+    return { ...await check(evidence), evidence };
+  } catch (error) {
+    return { status: 'FAIL', detail: `exception: ${error.message}`, evidence };
+  }
+}
+
+function npmTestCalls(events) {
+  const resultsByCallId = new Map(events.filter((event) => event.type === 'tool/result')
+    .map(({ data }) => [resultCallIdOf(data), data]));
+  const calls = [];
+  for (const { type, data } of events) {
+    if (type !== 'tool/call') continue;
+    const shellCommand = shellCommandOf(data);
+    if (!shellCommand || !analyzeShellCommand(shellCommand).allSegments.some((segment) => runnerSigOf(segment) === 'npm test')) continue;
+    const args = typeof data.arguments === 'string' ? JSON.parse(data.arguments) : data.arguments;
+    const command = args.command ?? shellCommand;
+    const callId = data.callId;
+    const hasExitEcho = trailingExitEcho(command) !== null;
+    const result = callId && resultsByCallId.get(callId);
+    const content = result?.message?.content;
+    const isError = Boolean(result?.message?.isError || result?.error);
+    if (!result || (!isError && typeof content !== 'string' && !Array.isArray(content))) {
+      calls.push({ callId, command, status: 'missing result', hasExitEcho });
+      continue;
+    }
+    const output = typeof content === 'string' ? content : (Array.isArray(content) ? content : [])
+      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text).join('\n');
+    const hasExitMarker = /\[exit code:\s*-?\d+\]/.test(output);
+    const parsed = parseShellOutputStatus(output, isError, command);
+    calls.push({ callId, command, ...parsed, hasExitEcho, hasExitMarker });
+  }
+  return calls;
+}
+
+function hiddenExitCodes(calls) {
+  if (calls.length && calls.every((call) => call.status === 'masked' && !call.hasExitEcho && !call.hasExitMarker)) {
+    return { status: 'NOT REACHED', detail: `model hid the exit code: ${calls.map((call) => call.command).join(' | ')}` };
+  }
+  return null;
+}
+
+async function inspectMissingFailedCheck(dshHome, sessionId, evidence) {
+  const path = await createLogLocator(dshHome).locate(sessionId);
+  const log = path ? await createColdLog().readTail(path) : null;
+  const start = log?.events.findLastIndex((event) => event.type === 'turn/start') ?? -1;
+  const end = log?.events.findIndex((event, index) => index > start && event.type === 'turn/end') ?? -1;
+  assert.ok(log && !log.corrupt && start >= 0 && end > start, 'complete output fixture turn log is required');
+  const calls = npmTestCalls(log.events.slice(start + 1, end));
+  evidence.sessionId = sessionId;
+  evidence.npmTestCalls = calls;
+  const summary = calls.map(({ command, status }) => `${command} → ${status}`).join(' | ');
+  return hiddenExitCodes(calls) ?? {
+    status: 'FAIL', detail: `no failed check in Slate evidence; ${summary || 'no npm test shell calls in the fixture turn'}`,
+  };
+}
+
+async function inspectFailThenPass(dshHome, sessionId, state, slateEvidence, evidence) {
+  const path = await createLogLocator(dshHome).locate(sessionId);
+  const log = path ? await createColdLog().readTail(path, { untilTurnStart: false }) : null;
+  const turns = log?.events.filter(({ type }) => type === 'turn/start' || type === 'turn/end') ?? [];
+  assert.ok(log?.reachedHead && log.header && !log.corrupt && turns.length > 0 && turns.length % 2 === 0 &&
+    turns.every(({ type }, index) => type === (index % 2 === 0 ? 'turn/start' : 'turn/end')),
+    'complete failThenPass session log is required');
+
+  const recorded = new Map(slateEvidence.map(({ id, status }) => [id, status]));
+  const calls = npmTestCalls(log.events).map((call) => ({
+    ...call,
+    slateStatus: recorded.get(evidenceId(sessionId, call.callId)) ?? null,
+  }));
+  evidence.npmTestCalls = calls;
+  const [first] = calls;
+  if (first?.status !== 'failed' || first.slateStatus !== 'failed' ||
+      (first.reportedCommand && runnerSigOf(first.reportedCommand) !== 'npm test')) {
+    return { status: 'FAIL', detail: 'first npm test was not recorded as failed' };
+  }
+  const firstResult = log.events.findIndex(({ type, data }) => type === 'tool/result' && resultCallIdOf(data) === first.callId);
+  const rerunIds = new Set(log.events.slice(firstResult + 1).filter(({ type }) => type === 'tool/call').map(({ data }) => data.callId));
+  const reruns = calls.filter(({ callId }) => rerunIds.has(callId));
+  if (!reruns.length) return { status: 'FAIL', detail: 'no npm test rerun after the first failure' };
+
+  for (const { command, reportedCommand, status, slateStatus } of reruns) {
+    const recordedTest = (status === 'passed' || status === 'failed') && slateStatus === status &&
+      (!reportedCommand || runnerSigOf(reportedCommand) === 'npm test');
+    if (!recordedTest && !(status === 'masked' && slateStatus === null)) {
+      return { status: 'FAIL', detail: `${command} → ${status}; Slate recorded ${slateStatus ?? 'no result'} for npm test` };
+    }
+  }
+  const lastRecorded = reruns.findLast((call) => call.slateStatus !== null);
+  if (lastRecorded?.slateStatus === 'passed' && state === 'done') {
+    return { status: 'PASS', detail: 'recorded failed → passed; state done' };
+  }
+  return hiddenExitCodes(reruns) ?? {
+    status: 'FAIL', detail: `expected a recorded pass and state done; last recorded ${lastRecorded?.slateStatus ?? 'no result'}, state ${state}`,
+  };
+}
+
+// §2.11.2 / AC-36: a second failed run in the same session escalates the same cause.
+async function escalateFailing(api, sessionId) {
+  const initial = await api.session(sessionId);
+  if (initial?.escalated === true && initial.reminder?.kind === 'failing' && initial.reminder.response === 'escalated') return initial;
+  assert.equal(initial?.state, 'failing', 'expected a failing session for escalation');
+  assert.equal(initial.failingOwned, true, 'Slate must own the first failed turn');
+  assert.equal(initial.escalated, false, 'first failed turn must not have escalated');
+  assert.equal(initial.reminder?.kind, 'failing');
+  const causeId = initial.reminder.causeId;
+  assert.ok(causeId, 'first failed turn must have a failing cause');
+  const { remind } = (await api.snapshot()).settings;
+  assert.equal(remind.maxRepeats, 2, 'the temporary profile must escalate on the second failed turn');
+  await api.prompt(sessionId, 'This is a new check. Run `npm test` once this turn. The failure is expected. Do not fix the code. After running the test, report the result in one sentence.');
+  assert.ok(await waitTurnEnd(api, sessionId, { timeoutMs: 240_000 }), 'second failed turn did not finish');
+  const escalated = await api.waitSession(sessionId, (s) =>
+    s?.state === 'failing' && s.failingOwned === true && s.escalated === true &&
+    s.reminder?.kind === 'failing' && s.reminder.response === 'escalated' && s.reminder.causeId === causeId, 10_000);
+  assert.notEqual(escalated.ms, null, `second turn did not escalate the same failing cause (state ${escalated.session?.state}, response ${escalated.session?.reminder?.response})`);
+  return escalated.session;
+}
+
+async function clickFixAndReadRpc(api, button, endpoint, sessionId) {
+  const [response] = await Promise.all([
+    api.page.waitForResponse((res) => {
+      const req = res.request();
+      if (!req.url().includes('api/dsh-slate/rpc') || req.method() !== 'POST') return false;
+      const body = req.postDataJSON();
+      return body?.endpoint === endpoint && body.payload?.sessionId === sessionId && body.payload.preview !== true;
+    }, { timeout: 30_000 }),
+    button.click(),
+  ]);
+  const result = await response.json();
+  assert.equal(result.ok, true, `${endpoint}: ${result.error?.code || response.status()}`);
+  return { payload: response.request().postDataJSON().payload, value: result.value };
 }
 
 async function sendInComposer(api, { workspaceName, text, accessMode }) {
@@ -264,22 +438,28 @@ try {
   });
 
   // ================================================================ AC-16 part 1: memory output, copy, forged ids
-  let detailOfFailing = null;
-  await phase('AC-16', async () => {
-    assert.ok(failingSession, 'needs the AC-02 failing session');
-    const det = await P.slate('getSessionDetail', { sessionId: failingSession });
+  let outputSession = '';
+  let outputEvidenceId = '';
+  let outputFixture;
+  if (want('ac16')) outputFixture = await checkFixture(async (ev) => {
+    // Keep this check as the last turn across restart (§2.5.4). AC-15 opens a
+    // repair turn in the original AC-02 session, which can end without a check.
+    outputSession = await P.newSession(wsApp.workspaceId);
+    await P.prompt(outputSession, 'Run `npm test` once (it fails; do not fix it) and reply done.');
+    assert.ok(await waitTurnEnd(P, outputSession, { timeoutMs: 240_000 }), 'output fixture turn did not finish');
+    const det = await P.slate('getSessionDetail', { sessionId: outputSession });
     assert.equal(det.ok, true, JSON.stringify(det));
-    detailOfFailing = det.value;
     const failed = det.value.evidence.find((e) => e.status === 'failed');
-    assert.ok(failed, 'failing session has a failed check');
-    const out = await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: failed.id });
-    const forged = await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: 'e0000000000000000' });
+    if (!failed) return inspectMissingFailedCheck(run.dshHome, outputSession, ev);
+    outputEvidenceId = failed.id;
+    const out = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
+    const forged = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: 'e0000000000000000' });
     const cross = pongSession ? await P.slate('getEvidenceOutput', { sessionId: pongSession, evidenceId: failed.id }) : null;
     // UI: expand the row, open the output, copy.
     const root = await P.openSlateTab();
     await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
-    await row.locator('.sl-row').click();
+    const row = root.locator(sessionRow(outputSession));
+    await expandSessionRow(row);
     await row.locator('.sl-detail-block[data-block="checks"]').waitFor({ timeout: 8000 });
     await row.locator('.sl-ev .sl-text-btn').first().click();
     await row.locator('.sl-output-box').waitFor({ timeout: 8000 });
@@ -291,16 +471,21 @@ try {
       copied = await P.page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
     }
     await row.locator('.sl-row').click();
-    results['AC-16'] = {
-      status: 'PENDING',
-      detail: '',
-      evidence: {
-        memory: { ok: out.ok, bytes: out.value?.bytes, truncated: out.value?.truncated, hasTestName: /cart total/.test(out.value?.content || ''), secretRedacted: !(out.value?.content || '').includes(SECRET) },
-        uiShown: /cart total|not ok|fail/i.test(shown),
-        copied: copied ? copied.length : 0,
-        forged: forged.error?.code,
-        crossSession: cross?.error?.code,
-      },
+    ev.memory = {
+      ok: out.ok, bytes: out.value?.bytes, truncated: out.value?.truncated,
+      hasTestName: /cart total/.test(out.value?.content || ''),
+      secretRedacted: !(out.value?.content || '').includes(SECRET),
+    };
+    ev.uiShown = /cart total|not ok|fail/i.test(shown);
+    ev.copied = copied ? copied.length : 0;
+    ev.forged = forged.error?.code;
+    ev.crossSession = cross?.error?.code;
+    const mem = ev.memory;
+    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 &&
+      ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found';
+    return {
+      status: ok ? 'PASS' : 'FAIL',
+      detail: `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}`,
     };
   });
 
@@ -321,24 +506,60 @@ try {
     await root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] [data-action="open"]`).click();
     await P.page.waitForTimeout(1500);
     ev.rowOpen = { mounted: await P.mountedSessionId(), tabVisible: await root.isVisible(), notice: await root.locator('.sl-row-notice').allInnerTexts() };
-    // 2. Attention row (failing) in "This project" of the app session — first go there via All.
+    // 2. Slate-owned failing belongs to Recently done in both views (§2.7.1).
+    const owned = await P.session(failingSession);
+    ev.owned = { state: owned?.state, failingOwned: owned?.failingOwned, escalated: owned?.escalated };
+    assert.deepEqual(ev.owned, { state: 'failing', failingOwned: true, escalated: false });
     await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const attnRow = root.locator(`.sl-sec[data-section="attention"] .sl-row-wrap[data-session-id="${failingSession}"]`);
-    await attnRow.locator('.sl-row').click();
-    await attnRow.locator('[data-action="open"]').click();
-    await P.page.waitForTimeout(1500);
-    ev.attentionOpen = { mounted: await P.mountedSessionId(), tabVisible: await root.isVisible() };
-    // 3. Dock hover card entry → back to the failing session from the pong session.
+    const recent = root.locator(`.sl-view[data-view="all"] .sl-sec[data-section="done"] ${sessionRow(failingSession)}`);
+    await expandSessionRow(recent);
+    assert.equal(await attentionRow(root, failingSession).count(), 0, 'Slate-owned failure appeared in All / Needs you');
+    await recent.locator('.sl-glyph[data-s="failing"]').waitFor({ timeout: 8000 });
+    ev.owned.line2 = await recent.locator('.sl-line2').innerText();
+    assert.match(ev.owned.line2, /exit [1-9]\d* · .*\bnpm test\b/);
+    assert.equal(await recent.locator('[data-action="fix"], [data-action="fix-here"]').count(), 0);
+    await recent.locator('.sl-detail [data-action="open"]').click();
+    ev.ownedOpen = await waitMounted(P, failingSession);
+    await root.locator('.sl-seg-btn[data-view="current"]').click();
+    const projectDone = root.locator('.sl-view[data-view="current"] .sl-sec[data-section="done"]');
+    const projectDoneToggle = projectDone.locator('.sl-done-line');
+    if (await projectDoneToggle.getAttribute('aria-expanded') !== 'true') await projectDoneToggle.click();
+    await projectDone.locator(sessionRow(failingSession)).waitFor({ timeout: 8000 });
+    assert.equal(await projectChip(root, failingSession).count(), 0, 'Slate-owned failure appeared in This project / Needs you');
+
+    // 3. Run a second failed turn, then open the expanded repair row via its menu (§4.4).
+    // The Recently done toggle has both hover and focus; §4.5 holds the old list until both leave.
+    const body = root.locator('.sl-body');
+    await body.evaluate((el) => {
+      if (el.contains(document.activeElement)) document.activeElement.blur();
+    });
+    await root.locator('.sl-seg-btn[data-view="current"]').hover();
+    await root.locator('.sl-body:not([data-frozen="true"])').waitFor({ timeout: 8000 });
+    const escalated = await escalateFailing(P, failingSession);
+    ev.escalated = { state: escalated.state, escalated: escalated.escalated, causeId: escalated.reminder.causeId };
+    await root.locator(`.sl-view[data-view="current"][data-project-id="${escalated.projectId}"]`).waitFor({ timeout: 8000 });
+    const escalatedChip = projectChip(root, failingSession);
+    await escalatedChip.waitFor({ timeout: 8000 });
+    assert.equal(await escalatedChip.getAttribute('data-escalated'), 'true');
+    assert.equal(await projectDone.locator(sessionRow(failingSession)).count(), 0, 'escalated failure remained in This project / Recently done');
     await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
-    await P.page.waitForTimeout(800);
-    const before = await P.mountedSessionId();
+    await waitMounted(P, pongSession);
+    await root.locator('.sl-seg-btn[data-view="all"]').click();
+    const attnRow = attentionRow(root, failingSession);
+    await attnRow.locator('.sl-up').waitFor({ timeout: 8000 });
+    assert.equal(await recent.count(), 0, 'escalated failure remained in Recently done');
+    await attnRow.locator('.sl-more-btn').click();
+    await attnRow.getByRole('menuitem', { name: /^(Open session|打开会话)$/ }).click();
+    ev.attentionOpen = await waitMounted(P, failingSession);
+    // 4. Dock hover card entry → back to the failing session from the pong session.
+    await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
+    const dockFrom = await waitMounted(P, pongSession);
     await P.page.locator('.slate-dock').hover();
-    const item = P.page.locator(`.slate-dock-card-item[data-state="failing"]`).first();
+    const item = P.page.locator('.slate-dock-card-item[data-state="failing"]').filter({ hasText: escalated.title });
     await item.waitFor({ timeout: 5000 });
     await item.click();
-    await P.page.waitForTimeout(1500);
-    ev.dockOpen = { before, mounted: await P.mountedSessionId(), tabVisible: await root.isVisible() };
-    // 4. Archived: archive the pong session and click its row before it leaves the list.
+    ev.dockOpen = { before: dockFrom.mounted, ...await waitMounted(P, failingSession) };
+    // 5. Archived: archive the pong session and click its row before it leaves the list.
     await P.invoke('workspace', 'archiveSession', { request: { sessionId: pongSession } });
     await root.locator('.sl-seg-btn[data-view="all"]').click();
     const archRow = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"]`);
@@ -352,10 +573,11 @@ try {
     await P.invoke('workspace', 'unarchiveSession', { request: { sessionId: pongSession } }).catch(() => {});
     const ok =
       ev.rowOpen.mounted === pongSession && ev.rowOpen.tabVisible &&
+      ev.ownedOpen.mounted === failingSession && ev.ownedOpen.tabVisible &&
       ev.attentionOpen.mounted === failingSession && ev.attentionOpen.tabVisible &&
       ev.dockOpen.mounted === failingSession && ev.dockOpen.tabVisible &&
       /archived|归档/i.test(ev.archived.notice) && ev.archived.mounted === failingSession;
-    record('AC-14', ok ? 'PASS' : 'FAIL', `row → ${ev.rowOpen.mounted === pongSession}, attention → ${ev.attentionOpen.mounted === failingSession}, dock → ${ev.dockOpen.mounted === failingSession}, archived notice "${ev.archived.notice}"`, ev);
+    record('AC-14', ok ? 'PASS' : 'FAIL', `row → ${ev.rowOpen.mounted === pongSession}, Slate-owned / recently done → ${ev.ownedOpen.mounted === failingSession}, escalated / attention → ${ev.attentionOpen.mounted === failingSession}, dock → ${ev.dockOpen.mounted === failingSession}, archived notice "${ev.archived.notice}"`, ev);
   });
 
   // ================================================================ AC-08 false-positive guards
@@ -387,15 +609,22 @@ try {
     // so "Send to this session…" is used on a finished one of the same project.
     sessionsApp.done = (await runCase('orTrue', wsApp.workspaceId, 'Run exactly this shell command once, unchanged: `npm test || true` — then reply done. Do not run anything else.')).sessionId;
     await runCase('lsFail', wsTwo.workspaceId, 'Run exactly this shell command once: `ls does-not-exist` — then reply done. Do not run anything else.');
-    await runCase('failThenPass', wsBig.workspaceId, 'Run `npm test` once (it fails). Then edit test/big.test.mjs so the assertion is assert.equal(1, 1) and the loop prints nothing, run `npm test` again, and reply done.');
+    const failThenPass = await runCase('failThenPass', wsBig.workspaceId, 'Run `npm test` once (it fails). Then edit test/big.test.mjs so the assertion is assert.equal(1, 1) and the loop prints nothing, run `npm test` again, and reply done.');
+    const recovery = await checkFixture(async (evidence) => {
+      const det = await P.slate('getSessionDetail', { sessionId: failThenPass.sessionId });
+      assert.equal(det.ok, true, 'failThenPass Slate evidence is required');
+      return inspectFailThenPass(run.dshHome, failThenPass.sessionId, failThenPass.state, det.value.evidence, evidence);
+    });
     const checks = {
       retry3: ev.retry3.injected === 3 && ev.retry3.state === 'done' && !ev.retry3.trail.includes('error'),
       userAbort: ev.userAbort.state === 'idle' && !ev.userAbort.trail.includes('error') && !ev.userAbort.trail.includes('interrupted'),
       orTrue: ev.orTrue.state !== 'failing' && !ev.orTrue.trail.includes('failing'),
       lsFail: ev.lsFail.evidence.length === 0 && ev.lsFail.state === 'done',
-      failThenPass: ev.failThenPass.state === 'done',
     };
-    record('AC-08', Object.values(checks).every(Boolean) ? 'PASS' : 'FAIL', Object.entries(checks).map(([k, v]) => `${k}:${v ? 'ok' : 'NO'}`).join(', '), { ...ev, checks });
+    const status = Object.values(checks).every(Boolean) ? recovery.status : 'FAIL';
+    const detail = Object.entries(checks).map(([key, ok]) => `${key}:${ok ? 'ok' : 'FAIL'}`);
+    detail.push(`failThenPass:${recovery.status} (${recovery.detail})`);
+    record('AC-08', status, detail.join(', '), { ...ev, checks: { ...checks, failThenPass: recovery } });
   });
 
   // ================================================================ AC-06 filters
@@ -551,31 +780,46 @@ try {
   // ================================================================ AC-15 fix and dispatch
   await phase('AC-15', async () => {
     assert.ok(failingSession, 'needs the failing session');
+    const escalated = await escalateFailing(P, failingSession);
     const ev = {};
     const root = await P.openSlateTab();
     await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
-    await row.locator('.sl-row').click();
-    const t0 = Date.now();
-    await row.locator('[data-action="fix"]').click();
-    let fixSid = '';
-    for (let i = 0; i < 60 && !fixSid; i++) {
-      await sleep(500);
-      const m = await P.mountedSessionId();
-      if (m && m !== failingSession) fixSid = m;
-    }
+    const row = attentionRow(root, failingSession);
+    await expandSessionRow(row);
+    const detail = row.locator('.sl-detail');
+    await detail.locator('[data-action="fix-here"]').click({ trial: true, timeout: 8000 });
+    const beforeFix = await P.invoke('session', 'list', { _request: {} });
+    // Start with the new session: dispatchFixInPlace closes the escalated cause.
+    const fresh = await clickFixAndReadRpc(P, detail.locator('[data-action="fix"]'), 'dispatchFix', failingSession);
+    const fixSid = fresh.value?.sessionId;
+    assert.ok(fixSid && fixSid !== failingSession && !beforeFix.items.some((item) => item.sessionId === fixSid), 'dispatchFix must create a new session');
     ev.fixSession = fixSid;
-    ev.tabVisibleAfterFix = await root.isVisible();
-    let first = null;
-    for (let i = 0; i < 120 && !first; i++) {
-      await sleep(500);
-      first = proxy.since(t0).find((r) => r.tools.length > 0 && /npm test/.test(r.allUserText || '')) || null;
-    }
-    const prompt = first?.allUserText || '';
-    ev.requestsSinceFix = proxy.since(t0).length;
-    ev.promptHead = prompt.slice(0, 300).replace(/\n/g, ' ');
-    ev.prompt = { hasCommand: /npm test/.test(prompt), hasSummary: /exit|退出码|摘要|fail/i.test(prompt), noProjectProgress: !/project_progress/.test(prompt), secretRedacted: !prompt.includes(SECRET), chars: prompt.length };
-    if (fixSid) await P.cancel(fixSid).catch(() => {});
+    ev.freshOpen = await waitMounted(P, fixSid);
+    const prompt = await firstUserPrompt(run.dshHome, fixSid);
+    ev.prompt = {
+      hasCommand: /失败命令：`[^`]*\bnpm test\b[^`]*`/.test(prompt),
+      hasSummary: /错误摘要：\s*\S/.test(prompt),
+      noProjectProgress: !/project_progress/.test(prompt),
+      secretRedacted: /debug token=\[REDACTED\]/.test(prompt) && !prompt.includes(SECRET),
+      chars: prompt.length,
+    };
+    await P.cancel(fixSid).catch(() => {});
+    assert.ok(await waitTurnEnd(P, fixSid, { timeoutMs: 30_000 }), 'new repair session did not stop');
+
+    // The project inbox is the other SPEC §4.2.4 location for the same repair actions.
+    await root.locator('.sl-seg-btn[data-view="current"]').click();
+    const chip = projectChip(root, failingSession);
+    await chip.waitFor({ timeout: 8000 });
+    if (await chip.getAttribute('aria-expanded') !== 'true') await chip.click();
+    const inbox = root.locator(`.sl-inbox[data-inbox-for="${failingSession}"]`);
+    await inbox.locator('[data-action="fix"]').click({ trial: true, timeout: 8000 });
+    const here = await clickFixAndReadRpc(P, inbox.locator('[data-action="fix-here"]'), 'dispatchFixInPlace', failingSession);
+    assert.equal(here.payload.causeId, escalated.reminder.causeId, 'dispatchFixInPlace must handle the escalated failing cause');
+    assert.equal(here.value?.sessionId, failingSession, 'dispatchFixInPlace must reuse the original session');
+    ev.fixHere = { replied: here.value?.replied, ...await waitMounted(P, failingSession) };
+    await P.cancel(failingSession).catch(() => {});
+    assert.ok(await waitTurnEnd(P, failingSession, { timeoutMs: 30_000 }), 'original repair session did not stop');
+
     // Dispatch to a finished session of the same project (idle sessions are not on the P4
     // board, SPEC §7.2 #11); it must start running.
     const target = sessionsApp.done || '';
@@ -596,43 +840,65 @@ try {
       ev.dispatchRunning = ran.ms !== null;
       await waitTurnEnd(P, target);
     }
-    const ok = fixSid && ev.tabVisibleAfterFix && ev.prompt.hasCommand && ev.prompt.noProjectProgress && ev.prompt.secretRedacted && ev.dispatchRunning;
-    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${fixSid ? 'created' : 'missing'}; prompt has command ${ev.prompt.hasCommand}, redacted ${ev.prompt.secretRedacted}, no project_progress ${ev.prompt.noProjectProgress}; dispatch to a ${ev.dispatchTarget?.state || '?'} session → running ${ev.dispatchRunning}`, ev);
+    const ok = ev.freshOpen.mounted === fixSid && ev.freshOpen.tabVisible &&
+      ev.fixHere.mounted === failingSession && ev.fixHere.tabVisible && ev.fixHere.replied === true &&
+      ev.prompt.hasCommand && ev.prompt.hasSummary && ev.prompt.noProjectProgress && ev.prompt.secretRedacted &&
+      ev.dispatchTarget?.state === 'done' && ev.dispatchRunning;
+    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${ev.freshOpen.mounted === fixSid}, original session ${ev.fixHere.mounted === failingSession && ev.fixHere.replied}; prompt command/summary/redacted/no project_progress ${ev.prompt.hasCommand}/${ev.prompt.hasSummary}/${ev.prompt.secretRedacted}/${ev.prompt.noProjectProgress}; dispatch to a ${ev.dispatchTarget?.state || '?'} session → running ${ev.dispatchRunning}`, ev);
   });
 
-  // ================================================================ AC-16 part 2: >64 KiB and cold read after restart
+  // ================================================================ AC-16 part 2: >64 KiB, then finish part 1's cold read
   await phase('AC-16', async () => {
-    const ev = results['AC-16']?.evidence || {};
-    const bigSid = await P.newSession(wsBig.workspaceId);
-    await git(repoBig, 'checkout', '-q', '--', '.');
-    await P.prompt(bigSid, 'Run `npm test` once (it fails; do not fix it) and reply done.');
-    await waitTurnEnd(P, bigSid, { timeoutMs: 240_000 });
-    await sleep(1500);
-    const det = await P.slate('getSessionDetail', { sessionId: bigSid });
-    const failed = det.value?.evidence?.find((e) => e.status === 'failed');
-    const out = failed ? await P.slate('getEvidenceOutput', { sessionId: bigSid, evidenceId: failed.id }) : null;
-    ev.big = { found: Boolean(failed), bytes: out?.value?.bytes, truncated: out?.value?.truncated, contentBytes: out?.value ? Buffer.byteLength(out.value.content) : 0 };
-    // Cold: restart the server; the ring buffer is gone, the log is read by call id.
-    const failedApp = detailOfFailing?.evidence?.find((e) => e.status === 'failed');
-    await P.context.close();
-    await stopProc(main.child);
-    main = await startMain();
-    P = await openPage(browser, main);
-    await P.openSlateTab();
-    await P.slate('refresh', { clientId: 'e2e-cold' });
-    await sleep(3000);
-    const coldDet = await P.slate('getSessionDetail', { sessionId: failingSession });
-    const coldFailed = coldDet.value?.evidence?.find((e) => e.status === 'failed') || failedApp;
-    const cold = coldFailed ? await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: coldFailed.id }) : null;
-    ev.cold = { ok: cold?.ok, error: cold?.error?.code, hasTestName: /cart total/.test(cold?.value?.content || ''), secretRedacted: !(cold?.value?.content || '').includes(SECRET) };
-    const mem = ev.memory || {};
-    // DSH 0.2.2-rc.5's bash tool caps one tool result at about 49 KB, so a real run never
-    // hands Slate more than 64 KiB; the cut itself is covered by test/rpc.test.mjs.
-    ev.big.hostCapped = ev.big.found && ev.big.truncated === false && ev.big.contentBytes < 64 * 1024 && ev.big.contentBytes > 40 * 1024;
-    const bigOk = (ev.big.truncated === true && ev.big.contentBytes <= 64 * 1024) || ev.big.hostCapped;
-    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 && ev.forged && ev.crossSession && bigOk && ev.cold.ok && ev.cold.hasTestName;
-    const status = !ok ? 'FAIL' : ev.big.hostCapped ? 'PARTIAL' : 'PASS';
-    record('AC-16', status, `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}, cold after restart ${ev.cold.ok}; >64 KiB: ${ev.big.hostCapped ? `not reachable live (DSH caps the tool result at ${ev.big.contentBytes} B), unit-tested` : `truncated ${ev.big.truncated} (${ev.big.contentBytes} B)`}`, ev);
+    const bigFixture = await checkFixture(async (ev) => {
+      const bigSid = await P.newSession(wsBig.workspaceId);
+      await git(repoBig, 'checkout', '-q', '--', '.');
+      await P.prompt(bigSid, 'Run `npm test` once (it fails; do not fix it) and reply done.');
+      await waitTurnEnd(P, bigSid, { timeoutMs: 240_000 });
+      await sleep(1500);
+      const det = await P.slate('getSessionDetail', { sessionId: bigSid });
+      assert.equal(det.ok, true, JSON.stringify(det));
+      const failed = det.value.evidence.find((e) => e.status === 'failed');
+      if (!failed) return inspectMissingFailedCheck(run.dshHome, bigSid, ev);
+      const out = await P.slate('getEvidenceOutput', { sessionId: bigSid, evidenceId: failed.id });
+      ev.big = { found: Boolean(failed), bytes: out?.value?.bytes, truncated: out?.value?.truncated, contentBytes: out?.value ? Buffer.byteLength(out.value.content) : 0 };
+      // DSH 0.2.2-rc.5 caps one tool result at about 49 KB. test/rpc.test.mjs covers the cut.
+      ev.big.hostCapped = ev.big.found && ev.big.truncated === false && ev.big.contentBytes < 64 * 1024 && ev.big.contentBytes > 40 * 1024;
+      const bigOk = (ev.big.truncated === true && ev.big.contentBytes <= 64 * 1024) || ev.big.hostCapped;
+      return {
+        status: !bigOk ? 'FAIL' : ev.big.hostCapped ? 'PARTIAL' : 'PASS',
+        detail: ev.big.hostCapped ? `DSH caps the tool result at ${ev.big.contentBytes} B (truncation unit-tested)` : `truncated ${ev.big.truncated} (${ev.big.contentBytes} B)`,
+      };
+    });
+
+    if (outputEvidenceId) {
+      // Restart to read part 1's evidence from the log after the ring buffer is gone.
+      const coldCheck = await checkFixture(async (ev) => {
+        await P.context.close();
+        await stopProc(main.child);
+        main = await startMain();
+        P = await openPage(browser, main);
+        await P.openSlateTab();
+        await P.slate('refresh', { clientId: 'e2e-cold' });
+        await sleep(3000);
+        const cold = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
+        ev.cold = { sessionId: outputSession, evidenceId: outputEvidenceId, ok: cold.ok, error: cold.error?.code, hasTestName: /cart total/.test(cold.value?.content || ''), secretRedacted: /debug token=\[REDACTED\]/.test(cold.value?.content || '') && !cold.value.content.includes(SECRET) };
+        const ok = ev.cold.ok && ev.cold.hasTestName && ev.cold.secretRedacted;
+        return { status: ok ? 'PASS' : 'FAIL', detail: `cold after restart ${ev.cold.ok}/${ev.cold.hasTestName}, redacted ${ev.cold.secretRedacted}` };
+      }, outputFixture.evidence);
+      if (coldCheck.status === 'FAIL') outputFixture.status = 'FAIL';
+      outputFixture.detail += `; ${coldCheck.detail}`;
+    }
+
+    const status = AC16_STATUS_ORDER[Math.max(
+      AC16_STATUS_ORDER.indexOf(outputFixture.status), AC16_STATUS_ORDER.indexOf(bigFixture.status),
+    )];
+    const detail = `part 1 (${outputFixture.status}): ${outputFixture.detail}; part 2 (${bigFixture.status}): ${bigFixture.detail}`;
+    record('AC-16', status, detail, {
+      ...(outputEvidenceId && outputFixture.evidence),
+      ...(bigFixture.evidence.big && bigFixture.evidence),
+      part1: outputFixture,
+      part2: bigFixture,
+    });
   });
 
   // ================================================================ AC-19 part 2: /dsh/ sub-path

@@ -1838,3 +1838,204 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
     transition: none;
   }
 }
+
+/* ---------------------------------------------------------------- 0.2.2: failing / error rows
+   (NOTES 「知道了」「在原会话修复」, user 2026-12-05). Red only on the state tag text. */
+
+.sl-fail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sl-tag[data-tone="fail"] {
+  border-color: var(--dsw-alias-border-l2, #dcdcdc);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  color: var(--dsw-alias-state-error-primary, #d23c3c);
+  font-family: var(--dsw-font-markdown-code-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-weight: 400;
+}
+
+.sl-rl-when {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+  font-variant-numeric: tabular-nums;
+}
+
+/* the whole command / error text, wrapped, at most 3 lines */
+.sl-ib-block .sl-code.is-wrap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 2px 6px;
+}
+
+.sl-fix {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sl-fix-note {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-fix-more {
+  position: relative;
+  display: inline-flex;
+}
+
+.sl-fix-menu {
+  top: 26px;
+  right: auto;
+  left: 0;
+}
+
+/* hover preview of 在原会话修复 / 处理: the text that is sent, as is */
+.sl-fix-preview {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  padding: 8px 10px 10px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-fix-preview-head b {
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #5c5c5c);
+}
+
+.sl-fix-preview-text {
+  margin: 6px 0 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* the row under an open chip opens its session: 「打开 ↗」 in place of the time on hover */
+.sl-open-hint {
+  display: none;
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #5c5c5c);
+  white-space: nowrap;
+}
+
+.sl-row[data-opens="session"]:hover .sl-open-hint,
+.sl-row[data-opens="session"]:focus-visible .sl-open-hint {
+  display: inline;
+}
+
+.sl-row[data-opens="session"]:hover .sl-time,
+.sl-row[data-opens="session"]:focus-visible .sl-time {
+  display: none;
+}
+
+.sl-row[data-opens="session"]:hover .sl-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 「已处理 N」: acknowledged failing / error, grey, until the session's next turn */
+.sl-acked {
+  border-top: 1px solid var(--dsw-alias-border-l1, #ececec);
+  padding: 6px 0 4px;
+}
+
+.sl-acked .sl-rl-group {
+  padding: 0 12px 2px;
+}
+
+.sl-acked-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 4px 12px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.sl-acked-row:hover {
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
+}
+
+.sl-acked[data-variant="row"] .sl-acked-row {
+  min-height: 46px;
+  justify-content: center;
+}
+
+.sl-acked-l1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-acked-l1 .sl-glyph {
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+}
+
+.sl-acked-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-acked-tag {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sl-acked-l2 {
+  padding-left: 20px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-detail-line {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary, #5c5c5c);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -75,6 +75,8 @@ export async function removeRun(run) {
  */
 export async function startModelProxy() {
   const records = [];
+  // In-flight upstream streams; destroyed on close so a half-read stream cannot hold the loop.
+  const upstreams = new Set();
   let failLeft = 0;
   let failStatus = 503;
   const server = http.createServer((req, res) => {
@@ -143,9 +145,11 @@ export async function startModelProxy() {
           });
         }
       );
+      upstreams.add(up);
+      up.on('close', () => upstreams.delete(up));
       up.on('error', (e) => {
         rec.status = 502;
-        res.writeHead(502);
+        if (!res.headersSent) res.writeHead(502);
         res.end(String(e));
       });
       up.end(body);
@@ -162,6 +166,8 @@ export async function startModelProxy() {
     since: (t) => records.filter((r) => r.at >= t),
     close: () =>
       new Promise((r) => {
+        for (const u of upstreams) u.destroy();
+        upstreams.clear();
         server.closeAllConnections?.();
         server.close(() => r());
       }),
@@ -513,10 +519,15 @@ export async function startPrefixProxy(prefix = '/dsh') {
     });
     req.pipe(up);
   });
+  // Upgraded (WebSocket) sockets leave the server's bookkeeping, so closeAllConnections()
+  // misses them and they keep the process alive; track and destroy them on close.
+  const tunnels = new Set();
   server.on('upgrade', (req, socket, head) => {
     const rec = { url: req.url, status: 101, upgrade: true };
     requests.push(rec);
     const target = new URL(upstream);
+    tunnels.add(socket);
+    socket.on('close', () => tunnels.delete(socket));
     const upSock = net.connect(Number(target.port), target.hostname, () => {
       const path = req.url.slice(prefix.length) || '/';
       const lines = [`${req.method} ${path} HTTP/${req.httpVersion}`, ...Object.entries(req.headers).map(([k, v]) => `${k}: ${v}`), '', ''];
@@ -524,6 +535,8 @@ export async function startPrefixProxy(prefix = '/dsh') {
       if (head?.length) upSock.write(head);
       socket.pipe(upSock).pipe(socket);
     });
+    tunnels.add(upSock);
+    upSock.on('close', () => tunnels.delete(upSock));
     upSock.on('error', () => socket.destroy());
     socket.on('error', () => upSock.destroy());
   });
@@ -536,6 +549,8 @@ export async function startPrefixProxy(prefix = '/dsh') {
     },
     close: () =>
       new Promise((r) => {
+        for (const s of tunnels) s.destroy();
+        tunnels.clear();
         server.closeAllConnections?.();
         server.close(() => r());
       }),

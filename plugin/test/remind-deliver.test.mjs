@@ -152,11 +152,16 @@ test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn
     assert.equal(byKind(h, 'loop').length, 1, 'two failures are enough');
     await s.step();
     h.advance(1000);
+    await s.bash('npm test', 0); // passes again: loop answered, nothing failing at the gate
+    await s.step();
+    h.advance(1000);
     await s.edit('src/a.js');
     const gated = s.turnStopping();
     assert.equal(gated.length, 1, 'gate: a missing check injects before the turn may end');
     assert.match(gated[0].content[0].text, /No tests run/);
-    assert.equal(s.turnStopping().length, 0, 'not twice at once (2 steps apart)');
+    // The edit came after the pass: stale is held next (each cause once a turn), then nothing.
+    assert.match(s.turnStopping()[0]?.content[0].text || '', /Not retested after changes/);
+    assert.equal(s.turnStopping().length, 0, 'gap is not held twice in a turn');
     const st = await s.step();
     assert.equal(st.slate.length, 1, 'the gate notice is claimed by the next step');
     s.turnEnd();

@@ -564,14 +564,14 @@ function SbProjectCard({ t, view, ctx, onWrite }) {
 
 /* ---------------------------------------------------------- needs you: chips (§4.2.1 ③) */
 
-function SbNeedChips({ t, sessions, projects, ctx }) {
+function SbNeedChips({ t, sessions, projects, ctx, acked = [] }) {
   const [openId, setOpenId] = sbUseState('');
   const open = sessions.find((s) => s.id === openId) || null;
   return h(
     'section',
     { className: 'sl-sec sl-need', 'data-section': 'need' },
     h('div', { className: 'sl-sec-head' }, t('board.need', { n: sessions.length })),
-    h(
+    sessions.length === 0 ? null : h(
       'div',
       { className: 'sl-chips' },
       sessions.map((s) => {
@@ -606,7 +606,8 @@ function SbNeedChips({ t, sessions, projects, ctx }) {
           h(SbRow, { t, session: open, project: projects.get(open.projectId) || null, showProject: false, ctx, chipOpen: true }),
           h(SbInbox, { key: open.id, t, session: open, project: projects.get(open.projectId) || null, ctx })
         )
-      : null
+      : null,
+    h(SbAckedGroup, { t, sessions: acked, ctx, variant: 'line' })
   );
 }
 
@@ -686,6 +687,305 @@ function SbInboxQuestion({ q, picked, disabled, onPick }) {
   );
 }
 
+/* ------------------------------- 0.2.2: failing / error rows (NOTES 「知道了」「在原会话修复」) */
+
+const SB_PREVIEW_DELAY_MS = 400;
+
+/**
+ * Buttons of a failing / error / 「要你看」 row: 知道了 (text button, leftmost) · the secondary
+ * fix (outlined) · the primary fix (filled, always rightmost; `sbFixLayout`), a small note
+ * under them, and the prompt preview while 「在原会话修复 / 处理」 is hovered.
+ * - `ack`: `{ endpoint, payload }` for 知道了, or null;
+ * - `here`: `{ causeId, busy, elsewhere }` (`sbFixHere` / `sbHandleHere`) and `hereLabel`;
+ * - `fresh`: `{ label, endpoint, payload, action }` for the new-session button, or null;
+ * - `menu`: extra `{ label, endpoint, payload, action }` items behind 「⋯」 (decision 14).
+ */
+function SbFixActions({ t, session, ctx, ack, here, hereLabel, fresh, menu = [] }) {
+  const [busy, setBusy] = sbUseState('');
+  const [sent, setSent] = sbUseState(false);
+  const [error, setError] = sbUseState('');
+  const [menuOpen, setMenuOpen] = sbUseState(false);
+  const [preview, setPreview] = sbUseState({ open: false, text: '', loading: false });
+  const timer = sbUseRef(null);
+  const cache = sbUseRef('');
+  sbUseEffect(() => () => clearTimeout(timer.current), []);
+  const layout = sbFixLayout(session, { here, fresh: Boolean(fresh) }, { settings: ctx.settings, capabilities: ctx.capabilities });
+  const herePayload = { sessionId: session.id, locale: ctx.locale, ...(here && here.causeId ? { causeId: here.causeId } : {}) };
+
+  const run = async (key, fn) => {
+    if (busy) return;
+    setBusy(key);
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      const code = err?.code || '';
+      setError(code === 'slate/session-busy' ? t('sidebar.fix.running') : code === 'slate/session-elsewhere' ? t('inbox.resumeElsewhere') : t('sidebar.action.failed', { message: sbErrorMessage(t, err) }));
+    } finally {
+      setBusy('');
+    }
+  };
+  const doAck = () =>
+    run('ack', async () => {
+      ctx.letNextThrough?.();
+      try {
+        await ctx.callRpc(ack.endpoint, ack.payload);
+      } catch (err) {
+        ctx.letNextThrough?.(false);
+        throw err;
+      }
+    });
+  const doHere = () =>
+    run('here', async () => {
+      setPreview({ open: false, text: cache.current, loading: false });
+      const res = await ctx.callRpc('dispatchFixInPlace', herePayload);
+      setSent(true);
+      ctx.navigate((res && res.sessionId) || session.id, { force: true });
+    });
+  const doCall = (item) =>
+    run(item.action, async () => {
+      const res = await ctx.callRpc(item.endpoint, item.payload);
+      if (res && typeof res.sessionId === 'string' && res.sessionId) ctx.navigate(res.sessionId, { force: true });
+    });
+
+  const showPreview = () => {
+    clearTimeout(timer.current);
+    if (!here || layout.hereDisabled || sent) return;
+    timer.current = setTimeout(() => {
+      if (cache.current) {
+        setPreview({ open: true, text: cache.current, loading: false });
+        return;
+      }
+      setPreview({ open: true, text: '', loading: true });
+      ctx.callRpc('dispatchFixInPlace', { ...herePayload, preview: true }).then(
+        (res) => {
+          cache.current = typeof res?.prompt === 'string' ? res.prompt : '';
+          setPreview((p) => (p.open ? { open: true, text: cache.current, loading: false } : p));
+        },
+        () => setPreview({ open: false, text: '', loading: false })
+      );
+    }, SB_PREVIEW_DELAY_MS);
+  };
+  const hidePreview = () => {
+    clearTimeout(timer.current);
+    setPreview((p) => (p.open ? { ...p, open: false } : p));
+  };
+
+  const buttons = [];
+  if (ack) buttons.push(h('button', { key: 'ack', type: 'button', className: 'sl-text-btn', 'data-action': 'ack', disabled: Boolean(busy), onClick: () => void doAck() }, t('board.remindLog.ack')));
+  for (const k of layout.order) {
+    const primary = layout.primary === k;
+    if (k === 'here') {
+      buttons.push(
+        h(
+          'button',
+          {
+            key: 'here',
+            type: 'button',
+            className: `sl-btn-sm${primary ? ' is-primary' : ''}`,
+            'data-action': 'fix-here',
+            disabled: Boolean(busy) || sent || layout.hereDisabled,
+            title: layout.hereDisabled ? (layout.note?.kind === 'elsewhere' ? t('inbox.resumeElsewhere') : t('sidebar.fix.running')) : undefined,
+            onMouseEnter: showPreview,
+            onMouseLeave: hidePreview,
+            onFocus: showPreview,
+            onBlur: hidePreview,
+            onClick: () => void doHere(),
+          },
+          sent ? t('sidebar.fix.sent') : busy === 'here' ? t('inbox.working') : hereLabel
+        )
+      );
+    } else if (fresh) {
+      buttons.push(
+        h(
+          'button',
+          { key: 'fresh', type: 'button', className: `sl-btn-sm${primary ? ' is-primary' : ''}`, 'data-action': fresh.action, disabled: Boolean(busy), onClick: () => void doCall(fresh) },
+          busy === fresh.action ? t('inbox.working') : fresh.label
+        )
+      );
+    }
+  }
+  if (menu.length) {
+    buttons.push(
+      h(
+        'span',
+        { key: 'more', className: 'sl-fix-more' },
+        h('button', { type: 'button', className: 'sl-btn-sm', 'data-action': 'more', 'aria-haspopup': 'menu', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-label': t('sidebar.more'), title: t('sidebar.more'), onClick: () => setMenuOpen(!menuOpen) }, '⋯'),
+        menuOpen
+          ? h(
+              'div',
+              { className: 'sl-menu sl-fix-menu', role: 'menu', onKeyDown: (e) => e.key === 'Escape' && setMenuOpen(false) },
+              menu.map((item) =>
+                h('button', { key: item.action, type: 'button', role: 'menuitem', className: 'sl-menu-item', 'data-action': item.action, disabled: Boolean(busy), onClick: () => { setMenuOpen(false); void doCall(item); } }, item.label)
+              )
+            )
+          : null
+      )
+    );
+  }
+  let note = '';
+  if (layout.note?.kind === 'running') note = t('sidebar.fix.running');
+  else if (layout.note?.kind === 'elsewhere') note = t('inbox.resumeElsewhere');
+  else if (layout.note?.kind === 'ctxHigh') note = t('sidebar.fix.ctxHigh', { pct: layout.note.pct });
+  const head = t('sidebar.fix.previewHead', { target: '\u0000' }).split('\u0000');
+  return h(
+    'div',
+    { className: 'sl-fix', 'data-fix-for': session.id },
+    h('div', { className: 'sl-ib-actions' }, buttons),
+    note ? h('div', { className: 'sl-fix-note', 'data-note': layout.note.kind }, note) : null,
+    preview.open
+      ? h(
+          'div',
+          { className: 'sl-fix-preview', role: 'tooltip', 'data-preview-for': session.id },
+          h('div', { className: 'sl-fix-preview-head' }, head[0], h('b', null, t('sidebar.fix.previewTarget')), head[1] || ''),
+          h('pre', { className: 'sl-fix-preview-text' }, preview.loading ? t('sidebar.fix.previewLoading') : preview.text)
+        )
+      : null,
+    error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+  );
+}
+
+/**
+ * The failure of a failing / error row in three layers (NOTES 「收件箱内容改成三层」):
+ * 1. 「未通过」/「报错」 + what happened; 2. the red outlined tag 「✕ exit 1」/「! 报错」 + time;
+ * the whole command / error text in a monospace block (≤ 3 lines); 3. the small hint (how it
+ * goes away, when to press 知道了). `meta` replaces the time line's tail; `hint` false drops it.
+ */
+function SbFailureBlock({ t, session, kind, failingEsc, project, ctx, meta = '', hint = true }) {
+  const now = ctx.rowNow;
+  if (kind === 'error') {
+    const raw = typeof session.line2?.text === 'string' ? session.line2.text.trim() : '';
+    return h(
+      'div',
+      { className: 'sl-ib-block sl-fail', 'data-inbox': 'error' },
+      h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, t('inbox.error.title')), t('inbox.error.what')),
+      h('div', { className: 'sl-rl-st' }, h('span', { className: 'sl-tag', 'data-tone': 'fail' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, '!'), t('inbox.error.title')), h('span', { className: 'sl-rl-when' }, sbFormatClock(session.stateAt, now))),
+      raw ? h('code', { className: 'sl-code is-wrap', title: raw }, raw) : null,
+      hint ? h('div', { className: 'sl-rl-hint' }, t('inbox.hint.error')) : null
+    );
+  }
+  const f = session.failure || null;
+  const code = f && Number.isInteger(f.exitCode) ? f.exitCode : null;
+  const when = [sbFormatClock(f?.at || session.stateAt, now)];
+  if (meta) when.push(meta);
+  else if (f && f.nth >= 2) when.push(t('inbox.failing.nth', { n: f.nth }));
+  const command = f?.command || (typeof session.line2?.text === 'string' ? session.line2.text.replace(/^exit -?\d+ · /, '') : '');
+  let lead = '';
+  if (failingEsc) {
+    const n = Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1;
+    const times = sbCauseTimes(project, session.id, failingEsc.causeId, ctx.locale === 'en' ? ', ' : '、', now);
+    lead = t('inbox.hint.failingHanded', { n, times: times && n > 1 ? t('inbox.hint.times', { times }) : '' });
+  } else {
+    lead = sbRemindOn(ctx.settings) ? t('inbox.hint.failingDirect') : t('inbox.hint.failingOff');
+  }
+  return h(
+    'div',
+    { className: 'sl-ib-block sl-fail', 'data-inbox': 'failing' },
+    h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, t('inbox.failing.title')), t('inbox.failing.what')),
+    h(
+      'div',
+      { className: 'sl-rl-st' },
+      h('span', { className: 'sl-tag', 'data-tone': 'fail' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, '✕'), code === null ? t('inbox.failing.title') : `exit ${code}`),
+      h('span', { className: 'sl-rl-when' }, when.filter(Boolean).join(' · '))
+    ),
+    command ? h('code', { className: 'sl-code is-wrap', title: command }, command) : null,
+    hint ? h('div', { className: 'sl-rl-hint' }, `${lead}${t('inbox.hint.failingWhen')}`) : null
+  );
+}
+
+/**
+ * 「已处理 N」 at the bottom of 需要确认 (NOTES decision 4): sessions whose failing / error the
+ * user acknowledged, grey, until their next turn. `variant` `line` (project board: one line,
+ * the tag on the right) or `row` (All: a compressed two-line row, what it was after the tag).
+ * A click opens the session.
+ */
+function SbAckedGroup({ t, sessions, ctx, variant = 'line', showProject = false, projects = null }) {
+  if (!sessions.length) return null;
+  return h(
+    'div',
+    { className: 'sl-acked', 'data-variant': variant },
+    h('div', { className: 'sl-rl-group' }, t('board.remindLog.done', { n: sessions.length })),
+    sessions.map((s) => {
+      const title = sbSessionTitle(t, s);
+      const tag = `✓ ${t('remind.tag.acked', { time: sbFormatClock(s.ackedAt, ctx.rowNow) })}`;
+      const project = showProject && projects ? projects.get(s.projectId) : null;
+      const prefix = project ? (project.kind === SB_UNASSIGNED_KIND ? t('sidebar.project.unassigned') : project.name || '') : '';
+      const line2 = sbLine2(t, { ...s, state: s.ackedState });
+      return h(
+        'button',
+        { key: s.id, type: 'button', className: 'sl-acked-row', 'data-session-id': s.id, 'data-acked': s.ackedState, onClick: () => ctx.navigate(s.id) },
+        h(
+          'span',
+          { className: 'sl-acked-l1' },
+          h('span', { className: 'sl-glyph', 'aria-hidden': 'true' }, SB_GLYPHS[s.ackedState]),
+          prefix ? h('span', { className: 'sl-proj-prefix' }, `${prefix} ·`) : null,
+          h('span', { className: 'sl-acked-t', title }, title),
+          variant === 'line' ? h('span', { className: 'sl-acked-tag' }, tag) : h('span', { className: 'sl-time' }, sbFormatTime(t, s.ackedAt, ctx.rowNow))
+        ),
+        variant === 'row' ? h('span', { className: 'sl-acked-l2' }, line2.empty ? tag : `${tag} · ${line2.text}`) : null
+      );
+    })
+  );
+}
+
+/**
+ * The inbox / detail parts of a failing or error row (0.2.2): the failure block, the 「要你看」
+ * block when the session also has an escalated reminder of another kind (one 知道了 for both,
+ * decision 3; 开新会话接手 behind 「⋯」, decision 14), and `SbFixActions`.
+ */
+function sbFixParts({ t, session, project, ctx, target }) {
+  const escalated = sbEscalatedEntries(project, session);
+  const failingEsc = sbEscalatedFailing(session) || escalated.find((e) => e.kind === 'failing') || null;
+  const other = escalated.find((e) => e.kind !== 'failing') || null;
+  const blocks = [];
+  if (target.kind === 'error') blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'error', project, ctx }));
+  else {
+    const meta = other && failingEsc ? t('inbox.failing.remindedShort', { n: Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1 }) : '';
+    blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'failing', failingEsc, project, ctx, meta, hint: !other }));
+  }
+  if (other) blocks.push(sbEscalatedBlock({ t, r: other, both: target.kind === 'failing' }));
+  const fixHere = ctx.fixHere(session);
+  const here = fixHere ? { ...fixHere, causeId: target.kind === 'failing' ? (failingEsc?.causeId || fixHere.causeId || null) : null } : null;
+  const fresh = ctx.canFix(session) ? { label: t('sidebar.action.fix'), endpoint: 'dispatchFix', payload: { sessionId: session.id }, action: 'fix' } : null;
+  const menu = [];
+  if (other && sbCanTakeover(ctx, session, other)) menu.push({ label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: other.causeId }, action: 'takeover' });
+  const actions = h(SbFixActions, {
+    key: 'fix',
+    t,
+    session,
+    ctx,
+    ack: { endpoint: 'acknowledgeState', payload: { sessionId: session.id } },
+    here,
+    hereLabel: t('sidebar.action.fixHere'),
+    fresh,
+    menu,
+  });
+  return { blocks, actions };
+}
+
+/** 「开新会话接手」: the setting is 「开新会话接手」, the session runs in this window, a cause id. */
+function sbCanTakeover(ctx, session, r) {
+  return ctx.settings?.otherSessionAction === 'spawn' && session.live === true && typeof r?.causeId === 'string' && Boolean(r.causeId) && ctx.canDispatchNew && !session.takenOverBy;
+}
+
+/** The 「↑ 要你看」 block (0.2.1 three layers); `both`: its hint says one 知道了 clears both. */
+function sbEscalatedBlock({ t, r, both = false }) {
+  const w = sbReminderWording(t, r, { status: 'handed', where: 'inbox' });
+  const summary = sbSummaryParts(r);
+  let hint = w ? sbRenderParts(w.hint) : null;
+  if (both) {
+    const v = { ...(sbSummaryParse(r)?.values || {}) };
+    hint = sbRenderParts(sbFillParts(t('inbox.hint.both', { when: t(`remind.when.${r.kind === 'stale' && !v.cmd ? 'staleBare' : r.kind}`) }), v));
+  }
+  return h(
+    'div',
+    { key: 'esc', className: 'sl-ib-block', 'data-inbox': 'escalated' },
+    h('div', { className: 'sl-ib-l1' }, h('span', { className: 'sl-ib-kind' }, sbReminderKind(t, r.kind)), sbRenderParts(summary)),
+    w ? h('div', { className: 'sl-rl-st' }, h(SbTag, { tone: 'handed', t }), h('span', { className: 'sl-rl-lead' }, sbRenderParts(w.lead)), ' ', sbRenderParts(w.ask)) : null,
+    hint ? h('div', { className: 'sl-rl-hint' }, hint) : null
+  );
+}
+
 /**
  * Action area under the open "Needs you" row (§4.2.4). Approvals and questions are answered
  * in place only through src/inbox.js; anything it cannot read (no `uiSession`, unverified
@@ -749,6 +1049,41 @@ function SbInbox({ t, session, project, ctx }) {
   const openBtn = (label = t('sidebar.action.open')) => h('button', { key: 'open', type: 'button', className: 'sl-btn-sm', 'data-action': 'open', onClick: () => ctx.navigate(session.id) }, label);
   const blocks = [];
   const buttons = [];
+
+  // 0.2.2: a failing / error row (and an escalated failing whose state moved on): three
+  // layers, 知道了 · secondary fix · primary fix; 打开会话 is the session row above.
+  const target = sbFixTarget(session);
+  if (target && !asks && session.state !== 'interrupted') {
+    const parts = sbFixParts({ t, session, project, ctx, target });
+    return h(
+      'div',
+      { className: 'sl-inbox', 'data-inbox-for': session.id, 'data-inbox-mode': 'fix' },
+      parts.blocks,
+      parts.actions,
+      session.takenOverBy ? h('div', { className: 'sl-ib-note' }, t('remind.takenOverBy', { title: ctx.titleOf(session.takenOverBy) || session.takenOverBy })) : null
+    );
+  }
+  // 0.2.2: a 「要你看」 row alone (state not needing you): 知道了 · 开新会话接手 · 在原会话处理.
+  if (!asks && session.state !== 'interrupted' && session.state !== 'error' && session.state !== 'failing' && sbIsEscalated(session) && session.reminder) {
+    const r = session.reminder;
+    const here = ctx.handleHere(session, r);
+    const fresh = sbCanTakeover(ctx, session, r) ? { label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: r.causeId }, action: 'takeover' } : null;
+    return h(
+      'div',
+      { className: 'sl-inbox', 'data-inbox-for': session.id, 'data-inbox-mode': 'escalated' },
+      sbEscalatedBlock({ t, r }),
+      h(SbFixActions, {
+        t,
+        session,
+        ctx,
+        ack: sbCanAcknowledge(r) ? { endpoint: 'acknowledgeReminder', payload: { sessionId: session.id, causeId: r.causeId } } : null,
+        here,
+        hereLabel: t('inbox.handleHere'),
+        fresh,
+      }),
+      session.takenOverBy ? h('div', { className: 'sl-ib-note' }, t('remind.takenOverBy', { title: ctx.titleOf(session.takenOverBy) || session.takenOverBy })) : null
+    );
+  }
 
   if (session.state === 'approval') {
     if (read) {
@@ -1242,6 +1577,41 @@ function SbDetail({ t, session, project, ctx }) {
   const fixable = canFix(session);
   const dispatchable = canDispatch(session);
   const [resumeNote, setResumeNote] = sbUseState('');
+  // 0.2.2 (NOTES decision 13, shot-session-row): a failing / error row gets the inbox's buttons
+  // (知道了 · secondary fix · primary fix); 打开会话 is in the row's 「⋯」 menu. An escalated
+  // failing opens with a 「Slate 提醒」 block saying how often the model was reminded.
+  const target = sbFixTarget(session);
+  if (target) {
+    const escalated = sbEscalatedEntries(project, session);
+    const failingEsc = target.kind === 'failing' ? sbEscalatedFailing(session) || escalated.find((e) => e.kind === 'failing') || null : null;
+    const other = escalated.find((e) => e.kind !== 'failing') || null;
+    const fixHere = ctx.fixHere(session);
+    const failedEv = data?.evidence?.find((e) => e.status === 'failed' && e.id);
+    const menu = other && sbCanTakeover(ctx, session, other) ? [{ label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: other.causeId }, action: 'takeover' }] : [];
+    let remindBlock = null;
+    if (failingEsc) {
+      const n = Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1;
+      const times = sbCauseTimes(project, session.id, failingEsc.causeId, ctx.locale === 'en' ? ', ' : '、', now);
+      const text = t('inbox.detailRemindFailing', { kind: sbReminderKind(t, 'failing'), n, times: times && n > 1 ? t('inbox.hint.times', { times }) : '' });
+      remindBlock = h('div', { key: 'remind', className: 'sl-detail-block', 'data-block': 'remind' }, h('div', { className: 'sl-detail-label' }, t('inbox.detailRemind')), h('div', { className: 'sl-detail-line', title: text }, text));
+    }
+    return h(
+      'div',
+      { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
+      remindBlock,
+      blocks,
+      h(SbFixActions, {
+        t,
+        session,
+        ctx,
+        ack: { endpoint: 'acknowledgeState', payload: { sessionId: session.id } },
+        here: fixHere ? { ...fixHere, causeId: target.kind === 'failing' ? (failingEsc?.causeId || fixHere.causeId || null) : null } : null,
+        hereLabel: t('sidebar.action.fixHere'),
+        fresh: fixable ? { label: t('sidebar.action.fix'), endpoint: 'dispatchFix', payload: failedEv ? { sessionId: session.id, evidenceId: failedEv.id } : { sessionId: session.id }, action: 'fix' } : null,
+        menu,
+      })
+    );
+  }
   return h(
     'div',
     { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
@@ -1326,8 +1696,14 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
   const projectName = showProject && project ? (project.kind === SB_UNASSIGNED_KIND ? t('sidebar.project.unassigned') : project.name || '') : '';
   const canSave = sbCanSaveToMemory(session, project, { settings, capabilities });
 
+  // 0.2.2 (NOTES 「打开会话」): the row under an open chip opens its session (the inbox below
+  // it is the detail); hovering says so with 「打开 ↗」 in place of the time.
   const toggle = () => {
     setMenuId('');
+    if (chipOpen) {
+      navigate(session.id);
+      return;
+    }
     setExpandedId(expanded ? '' : session.id);
   };
 
@@ -1349,8 +1725,10 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
         'data-remind': reminder ? 'true' : undefined,
         role: 'button',
         tabIndex: 0,
-        'aria-expanded': expanded ? 'true' : 'false',
-        'aria-controls': expanded ? `sl-detail-${session.id}` : undefined,
+        'aria-expanded': chipOpen ? undefined : expanded ? 'true' : 'false',
+        'aria-controls': expanded && !chipOpen ? `sl-detail-${session.id}` : undefined,
+        'data-opens': chipOpen ? 'session' : undefined,
+        title: chipOpen ? t('sidebar.action.open') : undefined,
         onClick: toggle,
         onKeyDown: (e) => {
           if (e.target !== e.currentTarget) return;
@@ -1380,7 +1758,8 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
               `${ratio.pct}%`
             )
           : null,
-        time ? h('span', { className: 'sl-time' }, time) : null
+        time ? h('span', { className: 'sl-time' }, time) : null,
+        chipOpen ? h('span', { className: 'sl-open-hint', 'aria-hidden': 'true' }, t('sidebar.row.openHint')) : null
       ),
       h('div', { className: 'sl-line2', 'data-empty': line2.empty ? 'true' : 'false', title: line2.empty ? undefined : line2.text }, line2.text),
       // §4.3 reminder line: only the newest Slate reminder, one line.
@@ -1445,7 +1824,7 @@ function SbRow({ t, session, project, showProject, ctx, chipOpen = false }) {
         )
       : null,
     notice && notice.id === session.id ? h('div', { className: 'sl-row-notice', role: 'status' }, notice.text) : null,
-    expanded ? h(SbDetail, { t, session, project, ctx }) : null
+    expanded && !chipOpen ? h(SbDetail, { t, session, project, ctx }) : null
   );
 }
 
@@ -1491,7 +1870,7 @@ function SbCurrentView({ t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, 
     v = { ...base, project: { ...(base.project || {}), ...projectOverride.project } };
   }
   const project = v.project || { projectId: v.projectId, name: '', kind: '' };
-  const nothing = !v.need.length && !v.running.length && !v.done.length;
+  const nothing = !v.need.length && !v.running.length && !v.done.length && !v.acked.length;
   const away = ctx.awayOn ? awaySummary(t, snapshot, ctx.awayLast, { projectId: v.projectId }) : null;
 
   return h(
@@ -1499,7 +1878,7 @@ function SbCurrentView({ t, snapshot, ctx, collapsed, toggleCollapsed, onWrite, 
     { className: 'sl-view', 'data-view': 'current', 'data-project-id': v.projectId },
     h(SbAwayBanner, { t, away, onClose: ctx.closeAway }),
     h(SbProjectCard, { t, view: v, ctx, onWrite }),
-    v.need.length ? h(SbNeedChips, { t, sessions: v.need, projects, ctx }) : null,
+    v.need.length || v.acked.length ? h(SbNeedChips, { t, sessions: v.need, projects, ctx, acked: v.acked }) : null,
     v.running.length
       ? h(SbSection, { id: 'running', title: t('sidebar.section.running', { n: v.running.length }) }, h(SbRows, { t, sessions: v.running, projects, showProject: false, ctx }))
       : null,
@@ -1516,7 +1895,7 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
     ['attention', 'sidebar.section.attention', v.attention],
     ['running', 'sidebar.section.running', v.running],
     ['done', 'sidebar.section.recentDone', v.done],
-  ].filter(([, , list]) => list.length > 0);
+  ].filter(([id, , list]) => list.length > 0 || (id === 'attention' && v.acked.length > 0));
   // §4.2.2: the come-back banner counts every project and leaves the checklist out.
   const away = ctx.awayOn ? awaySummary(t, snapshot, ctx.awayLast, { projectId: null }) : null;
   const banner = h(SbAwayBanner, { t, away, onClose: ctx.closeAway });
@@ -1536,7 +1915,9 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
           collapsed: collapsed[id] === true,
           onToggle: () => toggleCollapsed(id, !(collapsed[id] === true)),
         },
-        h(SbRows, { t, sessions: list, projects, showProject: true, ctx })
+        h(SbRows, { t, sessions: list, projects, showProject: true, ctx }),
+        // 0.2.2: acknowledged failing / error rows, grey and compressed, under 「已处理 N」.
+        id === 'attention' ? h(SbAckedGroup, { t, sessions: v.acked, ctx, variant: 'row', showProject: true, projects }) : null
       )
     )
   );
@@ -1789,6 +2170,9 @@ function SlateSidebar(props) {
     capabilities: snapshot?.capabilities || {},
     now: rowNow,
     canFix: (s) => sbCanFix(s, { protocol, capabilities: snapshot?.capabilities }),
+    // 0.2.2: 在原会话修复 / 在原会话处理 (RPC dispatchFixInPlace).
+    fixHere: (s) => sbFixHere(s, { protocol, capabilities: snapshot?.capabilities }),
+    handleHere: (s, r) => sbHandleHere(s, r, { protocol, capabilities: snapshot?.capabilities }),
     canDispatch: (s) => sbCanDispatch(s, { protocol, capabilities: snapshot?.capabilities }),
     // M9: new-session dispatch from a checklist item, and "ask the model" hint buttons.
     canDispatchNew: SB_DISPATCH_PROTOCOLS.has(String(protocol || '').toLowerCase()) && snapshot?.capabilities?.dispatch === true,

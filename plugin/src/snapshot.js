@@ -9,8 +9,9 @@
  */
 
 import { compactCommandTitle } from './legacy.js';
+import { stripLeadingDirectoryCommands } from './shell-command.js';
 import { displayRank, effectiveState, needsAttention } from './state-machine.js';
-import { countsAsCheck } from './observer.js';
+import { countsAsCheck, runnerSigOf } from './observer.js';
 import { snapshotSettings } from './settings.js';
 import { RATIO_SHOW_MIN, RATIO_RED_MIN } from './interop.js';
 import { UNASSIGNED_ID } from './identity.js';
@@ -23,7 +24,7 @@ export const REMINDER_LOG_ON_TRIM = 20;
 const iso = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
 
 function shortCommand(cmd) {
-  return compactCommandTitle(cmd || '', 48);
+  return compactCommandTitle(stripLeadingDirectoryCommands(String(cmd || '')), 48);
 }
 
 /** Display title by §2.5.1 priority ('' when none is known). */
@@ -91,7 +92,7 @@ export function ratioThresholds(sample) {
  *   reconciledAt: number,
  *   eventAt: number,
  *   userActedAt?: number,
- *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, escalatedAt?: (rec: object) => number, takenOverBy: (id: string) => string | null },
+ *   reminders?: { sessionReminder: (rec: object) => object | null, projectLog: (projectId: string) => object[], verified: (rec: object, state: string) => boolean, escalated: (rec: object) => boolean, escalatedAt?: (rec: object) => number, failingOwned?: (rec: object) => boolean, stateAckOf?: (rec: object) => { state: string, stateAt: number, at: number } | null, takenOverBy: (id: string) => string | null },
  * }} input
  */
 export function buildSnapshotBody(input) {
@@ -102,7 +103,9 @@ export function buildSnapshotBody(input) {
   for (const rec of input.records) {
     // AC-06 backstop (user 2026-12-02): a record marked as a subagent never reaches the board.
     if (!rec.projectId || rec.hidden || rec.subagent) continue;
-    const state = effectiveState(rec, now, settings.recentDoneHours);
+    // 0.2.2 「知道了」 on a failing / error: the state reads idle until the next turn.
+    const ack = reminders?.stateAckOf ? reminders.stateAckOf(rec) : null;
+    const state = effectiveState(rec, now, settings.recentDoneHours, ack);
     const lastActivity = Math.max(rec.lastEventAt || 0, rec.updatedAt || 0, rec.logMtime || 0);
     const entry = {
       id: rec.id,
@@ -123,10 +126,31 @@ export function buildSnapshotBody(input) {
       verified: reminders ? Boolean(reminders.verified(rec, state)) : false,
       takenOverBy: (typeof rec.takenOverBy === 'string' && rec.takenOverBy) || reminders?.takenOverBy?.(rec.id) || null,
       reminder: reminders ? reminders.sessionReminder(rec) : null,
+      // 0.2.2 (user 2026-12-05): the reminder engine handles this `failing` (held the turn
+      // with a reminder, or the user acknowledged it). Not "needs you" until it escalates.
+      failingOwned: state === 'failing' && Boolean(reminders?.failingOwned ? reminders.failingOwned(rec) : rec.slateOwnedFailing),
     };
     if (entry.escalated) {
       const at = reminders?.escalatedAt ? reminders.escalatedAt(rec) : rec.escalatedAt;
       entry.escalatedAt = iso(at);
+    }
+    // 0.2.2 (additive): the failed check of a failing row in 需要确认 (three layers: exit code,
+    // time, "N-th this turn", the whole command up to 3 lines), for a failing state or an
+    // escalated session (its failing reminder may outlive the state).
+    if (state === 'failing' || (entry.escalated && entry.reminder?.kind === 'failing')) {
+      const failed = [...rec.evidence].reverse().find((e) => e.status === 'failed' && countsAsCheck(e));
+      if (failed) {
+        const sig = runnerSigOf(failed.command);
+        const nth = reminders?.turnFailCount ? reminders.turnFailCount(rec, sig) : 0;
+        entry.failure = { command: failed.command, exitCode: typeof failed.exitCode === 'number' ? failed.exitCode : null, at: iso(failed.at), nth: Number.isInteger(nth) ? nth : 0 };
+      }
+    }
+    // 0.2.2 (additive): the grey 「已处理」 row of an acknowledged failing / error, kept as long
+    // as recently done (NOTES decision 4); the second line still says what it was.
+    if (ack && state === 'idle' && now - ack.at <= settings.recentDoneHours * 3600 * 1000) {
+      entry.ackedState = ack.state;
+      entry.ackedAt = iso(ack.at);
+      entry.line2 = line2Of(rec, ack.state);
     }
     // §4.4 "Resume": a session our records call interrupted may still run in another DSH process.
     if (rec.runningElsewhere === true && !rec.live) entry.elsewhere = true;
@@ -145,12 +169,12 @@ export function buildSnapshotBody(input) {
     }
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };
-    if (needsAttention(state, entry.escalated)) c.attention += 1;
+    if (needsAttention(state, entry.escalated, entry.failingOwned)) c.attention += 1;
     else if (state === 'running') c.running += 1;
-    else if (state === 'done') c.done += 1;
+    else if (state === 'done' || entry.failingOwned) c.done += 1;
     counts.set(rec.projectId, c);
   }
-  sessions.sort((a, b) => (displayRank(a.state, a.escalated) - displayRank(b.state, b.escalated)) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
+  sessions.sort((a, b) => (displayRank(a.state, a.escalated, a.failingOwned) - displayRank(b.state, b.escalated, b.failingOwned)) || String(b.lastActivityAt).localeCompare(String(a.lastActivityAt)));
 
   for (const pid of input.extraProjectIds || []) {
     if (typeof pid === 'string' && pid && !counts.has(pid)) counts.set(pid, { attention: 0, running: 0, done: 0 });
@@ -198,7 +222,7 @@ function byteSize(value) {
  */
 export function trimSnapshot(body, maxBytes = SNAPSHOT_MAX_BYTES) {
   if (byteSize({ ...body, revision: 0 }) <= maxBytes) return body;
-  let sessions = body.sessions.filter((s) => s.state !== 'idle' || s.escalated);
+  let sessions = body.sessions.filter((s) => s.state !== 'idle' || s.escalated || s.ackedAt);
   const fits = () => byteSize({ ...body, sessions, revision: 0 }) <= maxBytes;
   if (!fits()) {
     body = { ...body, projects: body.projects.map((p) => (Array.isArray(p.reminderLog) && p.reminderLog.length > REMINDER_LOG_ON_TRIM ? { ...p, reminderLog: p.reminderLog.slice(0, REMINDER_LOG_ON_TRIM) } : p)) };

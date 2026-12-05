@@ -23,8 +23,8 @@ export const NOTICE_SOURCE_KIND = 'dsh-slate';
 export const NOTICE_FORM = 'notice';
 
 export const KIND_NAMES = Object.freeze({
-  zh: Object.freeze({ stale: '改后没重测', gap: '没跑测试', loop: '反复重试', conflict: '多个会话改同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' }),
-  en: Object.freeze({ stale: 'Not retested after changes', gap: 'No tests run', loop: 'Retrying over and over', conflict: 'Same file, several sessions', regress: 'Tests failing again', relay: 'Time to write a hand-off', recon: 'Time to tick the checklist' }),
+  zh: Object.freeze({ failing: '测试未通过', stale: '改后没重测', gap: '没跑测试', loop: '反复重试', conflict: '多个会话改同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' }),
+  en: Object.freeze({ failing: 'Tests not passing', stale: 'Not retested after changes', gap: 'No tests run', loop: 'Retrying over and over', conflict: 'Same file, several sessions', regress: 'Tests failing again', relay: 'Time to write a hand-off', recon: 'Time to tick the checklist' }),
 });
 
 /**
@@ -39,6 +39,7 @@ export const TURN_WORDS = Object.freeze({
 /** §2.11.7 bodies, `{…}` placeholders. The head of each is the kind's name (KIND_NAMES). */
 export const TEMPLATES = Object.freeze({
   zh: Object.freeze({
+    failing: '测试未通过：`{runner}` {time} 失败（exit {code}），之后没有再通过。请先看失败原因，修好后重跑；如果这次失败在预期之内，请直接说明。',
     stale: '改后没重测：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。',
     gap: '没跑测试：{turn}改了 {files}，之后没有跑过测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。',
     loop: '反复重试：`{runner}` 已经失败 {n} 次，参数换过也没过。请先停下来看失败原因，换个思路，不要再小改参数重试。',
@@ -48,6 +49,7 @@ export const TEMPLATES = Object.freeze({
     recon: '该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。',
   }),
   en: Object.freeze({
+    failing: 'Tests not passing: `{runner}` failed at {time} (exit {code}) and has not passed since. Read the failure, fix it and rerun; if the failure is expected, say so.',
     stale: 'Not retested after changes: `{cmd}` passed at {time}, then you changed {files}. That result may no longer hold; if the change affects behaviour, rerun it before reporting.',
     gap: 'No tests run: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.',
     loop: 'Retrying over and over: `{runner}` has failed {n} times with different arguments. Stop and read the failure, then try a different approach instead of tweaking arguments.',
@@ -58,9 +60,24 @@ export const TEMPLATES = Object.freeze({
   }),
 });
 
+/**
+ * gap when the turn was checked before its last edits (user 2026-12-05): `params.afterCheck`
+ * selects these, and `{files}` lists only what changed after that check. Same head.
+ */
+export const AFTER_CHECK_TEMPLATES = Object.freeze({
+  zh: Object.freeze({ gap: '没跑测试：{turn}最后一次验证之后又改了 {files}，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。' }),
+  en: Object.freeze({ gap: 'No tests run: {files} changed {turn} after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed.' }),
+});
+
+const AFTER_CHECK_SUMMARIES = Object.freeze({
+  zh: Object.freeze({ gap: '最后一次验证之后又改了 {files}' }),
+  en: Object.freeze({ gap: 'Changed {files} after the last check' }),
+});
+
 /** Short board summaries (≤ 80 chars, facts only; §2.11.6). */
 const SUMMARIES = Object.freeze({
   zh: Object.freeze({
+    failing: '{runner} 失败（exit {code}），之后没再通过',
     stale: '改了 {files}，还在用改动前 {cmd} 的通过结果',
     gap: '改了 {files}，之后没有跑验证',
     loop: '{runner} 换了参数仍失败 {n} 次',
@@ -70,6 +87,7 @@ const SUMMARIES = Object.freeze({
     recon: '验证通过，提醒勾选 {file}',
   }),
   en: Object.freeze({
+    failing: '{runner} failed (exit {code}), not passed since',
     stale: 'Changed {files} after {cmd} passed',
     gap: 'Changed {files}, no check afterwards',
     loop: '{runner} failed {n} times with new arguments',
@@ -88,6 +106,7 @@ export const RESPONSE_TEXTS = Object.freeze({
     'check-pass': '已补跑，通过 ✓',
     'check-fail': '已补跑，未通过',
     fixed: '已修复，通过 ✓',
+    'model-replied': '模型已回复，没重跑',
     stopped: '已停手',
     handoff: '已写交接 ✓',
     ticked: '已勾选 ✓',
@@ -103,6 +122,7 @@ export const RESPONSE_TEXTS = Object.freeze({
     'check-pass': 'Checked, passed ✓',
     'check-fail': 'Checked, failed',
     fixed: 'Fixed, passed ✓',
+    'model-replied': 'Model replied without rerunning',
     stopped: 'Stopped',
     handoff: 'Hand-off written ✓',
     ticked: 'Ticked ✓',
@@ -170,6 +190,11 @@ export function formatClock(ms) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** `{code}` (failing): the exit code, `?` when the result carried none. */
+function exitCodeText(code) {
+  return Number.isInteger(code) ? String(code) : '?';
+}
+
 function fill(template, values) {
   return template.replace(/\{([a-z]+)\}/g, (_m, k) => (values[k] === undefined ? '' : String(values[k])));
 }
@@ -184,15 +209,15 @@ const SHRINK_STEPS = Object.freeze([
 
 /**
  * Render a reminder body (declaration + fact + suggestion) within the token limit.
- * @param {string} kind one of the seven kinds
- * @param {{ cmd?: string, runner?: string, time?: number, files?: string[], file?: string, other?: string, n?: number, turn?: 'this'|'last' }} params
+ * @param {string} kind one of the eight kinds
+ * @param {{ cmd?: string, runner?: string, time?: number, files?: string[], file?: string, other?: string, n?: number, code?: number, turn?: 'this'|'last', afterCheck?: boolean }} params
  * @param {'zh'|'en'} lang
  * @param {(text: string) => number} [count]
  * @returns {string}
  */
 export function renderReminder(kind, params = {}, lang = 'en', count = fallbackTokens) {
   const L = lang === 'zh' ? 'zh' : 'en';
-  const template = TEMPLATES[L][kind];
+  const template = (params.afterCheck === true && AFTER_CHECK_TEMPLATES[L][kind]) || TEMPLATES[L][kind];
   if (!template) throw new Error(`unknown reminder kind: ${kind}`);
   const head = DECLARATION[L];
   let text = '';
@@ -205,6 +230,7 @@ export function renderReminder(kind, params = {}, lang = 'en', count = fallbackT
       file: safe(params.file, step.maxLen),
       other: safe(params.other, step.other) || (L === 'zh' ? '另一个会话' : 'another session'),
       n: Number.isFinite(params.n) ? params.n : '',
+      code: exitCodeText(params.code),
       turn: TURN_WORDS[L][params.turn === 'this' ? 'this' : 'last'],
     });
     text = `${head}\n${body}`;
@@ -225,7 +251,7 @@ export function renderReminder(kind, params = {}, lang = 'en', count = fallbackT
 /** Board summary (≤ 80 chars, redacted, project-relative only). */
 export function renderSummary(kind, params = {}, lang = 'en') {
   const L = lang === 'zh' ? 'zh' : 'en';
-  const template = SUMMARIES[L][kind] || '';
+  const template = (params.afterCheck === true && AFTER_CHECK_SUMMARIES[L][kind]) || SUMMARIES[L][kind] || '';
   const text = fill(template, {
     cmd: safe(params.cmd, 40),
     runner: safe(params.runner || params.cmd, 40),
@@ -233,6 +259,7 @@ export function renderSummary(kind, params = {}, lang = 'en') {
     file: safe(params.file, 40),
     other: safe(params.other, 24) || (L === 'zh' ? '另一个会话' : 'another session'),
     n: Number.isFinite(params.n) ? params.n : '',
+    code: exitCodeText(params.code),
   });
   return clip(text, 80);
 }

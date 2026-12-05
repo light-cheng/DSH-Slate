@@ -331,6 +331,13 @@
       },
       "escalated": false,
       "escalatedAt": null,
+      "failingOwned": false,
+      "failure": {
+        "command": "npm test",
+        "exitCode": 1,
+        "at": "2026-11-28T05:51:00.000Z",
+        "nth": 1
+      },
       "verified": false,
       "takenOverBy": null,
       "reminder": {
@@ -553,6 +560,8 @@
         "kind": "progress",
         "text": "Stopped by the user before the second step."
       },
+      "ackedState": "failing",
+      "ackedAt": "2026-11-28T05:45:00.000Z",
       "escalated": false,
       "escalatedAt": null,
       "verified": false,
