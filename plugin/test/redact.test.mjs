@@ -113,11 +113,32 @@ test('temp-directory paths anywhere in a line: only the path is replaced', () =>
   }
 });
 
+test('file:// URIs naming a temp directory: the whole URI is replaced, line:col kept', () => {
+  const cases = [
+    ['file:///tmp', 'open file:///tmp/offline.html now', `open ${TEMP_PATH} now`],
+    ['file:///private/tmp', 'see file:///private/tmp/x/a.txt.', `see ${TEMP_PATH}.`],
+    ['file:///var/folders (node:test)', 'at file:///var/folders/ab/cd1234/T/dsh-x/test/a.test.mjs:3:1', `at ${TEMP_PATH}:3:1`],
+    ['file:///private/var/folders in parens', 'at TestContext.<anonymous> (file:///private/var/folders/ab/cd/T/w/test/a.test.mjs:3:1)', `at TestContext.<anonymous> (${TEMP_PATH}:3:1)`],
+    ['file:///var/tmp', 'wrote file:///var/tmp/cache.bin', `wrote ${TEMP_PATH}`],
+    ['file://localhost/tmp', 'file://localhost/tmp/a.js:9', `${TEMP_PATH}:9`],
+    ['Windows Users temp', 'at file:///C:/Users/me/AppData/Local/Temp/w/test/a.test.mjs:3:1 ok', `at ${TEMP_PATH}:3:1 ok`],
+    ['Windows %20 user name, lower-case drive', 'file:///c:/Users/Alice%20Smith/AppData/Local/Temp/a.mjs:2:5', `${TEMP_PATH}:2:5`],
+    ['Windows system temp', 'file:///D:/Windows/Temp/z.log done', `${TEMP_PATH} done`],
+    ['quoted', `import "file:///tmp/x/y.mjs";`, `import "${TEMP_PATH}";`],
+  ];
+  for (const [label, input, want] of cases) {
+    assert.equal(stripHostTempPaths(input), want, label);
+    assert.equal(redactLine(input, 200), want, `${label}: redactLine`);
+    assert.equal(redactBlock(input, 1000).content, want, `${label}: redactBlock`);
+  }
+});
+
 test('ordinary paths, URLs and text are not touched by the temp-path rules', () => {
   const home = homedir();
   for (const text of [
     'npm test', 'src/app/tmp/x.js', './tmp/x', 'a/tmp/b', '~/tmp/d', 'cd /tmp && ls', '/tmpfoo/bar',
-    'http://host/tmp/x', 'file:///tmp/offline.html', '/etc/hosts', '/Users/me/proj/test/a.js',
+    'http://host/tmp/x', 'https://h/var/folders/x', 'file:///etc/hosts', 'file:///tmpfoo/x', 'file:///C:/Temp2/x',
+    'file:///C:/Users/me/proj/a.js', '/etc/hosts', '/Users/me/proj/test/a.js',
     'C:\\Users\\me\\proj\\b.js', 'C:\\Temp2\\x', 'echo %TEMP%', 'Temporary files: 3', 'the /var/log/app.log file',
     'Omitted 5 bytes. nothing stored', '1/2 passed',
   ]) {

@@ -96,11 +96,19 @@ const HOST_NOTICE = /(Omitted[ \t]+[\d,]+[ \t]+bytes\.[ \t]*Full formatted resul
 // follow the path on the line survive (a space inside a path is only taken whole in the
 // host notice above, and in the user-name segment below).
 const WIN_REST = String.raw`(?:[\\/][^\s\\/"'\x60<>|:*?()]*)*`;
+// Rest of a path or file URI after its temp root: stops at `:` (line numbers stay) and leaves
+// a sentence's closing `.`.
+const POSIX_REST = String.raw`(?:[^\s"'\x60()<>[\]{}|;&,:]*[^\s"'\x60()<>[\]{}|;&,:.])?`;
 const TEMP_PATH_PATTERNS = [
+  // `file://` URIs naming a local temp directory (node:test prints `file:///private/var/folders/…/a.test.mjs:3:1`):
+  // the whole URI, scheme included, becomes the placeholder. POSIX roots as below; Windows
+  // `file:///C:/Users/<name>/AppData/Local/Temp/…` (`%20` in the name) and `file:///C:/Windows/Temp/…`.
+  // Other schemes (`http://h/tmp/x`) are left alone.
+  new RegExp(String.raw`(?<![\w.+-])file:\/\/(?:localhost)?(?:(?:\/private)?\/(?:var\/folders|var\/tmp|tmp)\/${POSIX_REST}|\/[A-Za-z]:\/(?:Users\/[^\s/\\"'\x60<>|:*?]+\/AppData\/Local\/Temp|Windows\/Temp)(?![\w.%-])(?:\/${POSIX_REST})?)`, 'gi'),
   // POSIX: macOS per-user temp (`/var/folders`, `/private/var/folders`), `/tmp`, `/private/tmp`,
-  // `/var/tmp`. Must start a token: `a/tmp/x`, `./tmp`, `~/tmp`, URLs (`http://h/tmp/x`,
-  // `file:///tmp/x`) are left alone. Stops at `:` so `/tmp/x.js:12:3` keeps its line number,
-  // and leaves a sentence's closing `.`.
+  // `/var/tmp`. Must start a token: `a/tmp/x`, `./tmp`, `~/tmp`, URLs (`http://h/tmp/x`) are
+  // left alone; `file://` URIs are taken whole above. Stops at `:` so `/tmp/x.js:12:3` keeps
+  // its line number, and leaves a sentence's closing `.`.
   /(?<![\w.~/\\-])(?:\/private)?\/(?:var\/folders|var\/tmp|tmp)\/(?:[^\s"'`()<>[\]{}|;&,:]*[^\s"'`()<>[\]{}|;&,:.])?/g,
   // Windows: `C:\Users\<name, spaces allowed>\AppData\Local\Temp\…`, `~\AppData\Local\Temp\…`,
   // `C:\Windows\Temp\…`, either slash.

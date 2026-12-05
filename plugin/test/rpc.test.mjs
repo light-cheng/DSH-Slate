@@ -270,11 +270,14 @@ test('cold output: the tool/result is read back from the session log by call id'
 const HOST_PATH = '/var/folders/aa/bb1234/T/dsh-tool-results/call_x.txt';
 const hostNotice = (n) => `(Omitted ${n} bytes. Full formatted result stored at: ${HOST_PATH})`;
 const KEPT_NOTICE = (n) => `(Omitted ${n} bytes. Full formatted result stored at: [host temp file])`;
+// node:test prints the failing file as a file:// URI; under a temp directory the whole URI is hidden.
+const FILE_URI_LINE = '    at TestContext.<anonymous> (file:///private/var/folders/aa/bb1234/T/dsh-w/test/a.test.mjs:3:1)';
+const KEPT_FILE_URI_LINE = '    at TestContext.<anonymous> ([temp path]:3:1)';
 
 test('host temp path: getSessionDetail and getEvidenceOutput (ring buffer, short output) carry the placeholder only', async () => {
   await withEngine(async ({ engine, a, rpc }) => {
     // Longer than the short-output limit, within the ring buffer's 64 KiB.
-    const long = `${'not ok - case failed with a long reason\n'.repeat(400)}${hostNotice(14512)}\n[exit code: 1]`;
+    const long = `${'not ok - case failed with a long reason\n'.repeat(400)}${FILE_URI_LINE}\n${hostNotice(14512)}\n[exit code: 1]`;
     const short = `${hostNotice(42)}\n[exit code: 1]`;
     for (const e of [ev.turnStart(), ev.bash('c1', 'npm test'), ev.result('c1', long), ev.bash('c2', 'npm run lint'), ev.result('c2', short), ev.turnEnd()]) engine.tracker.handleEvent(a, e);
     const detail = await rpc('getSessionDetail', { sessionId: 'session-a' });
@@ -286,6 +289,8 @@ test('host temp path: getSessionDetail and getEvidenceOutput (ring buffer, short
     assert.equal(ring.value.truncated, false);
     assert.ok(ring.value.content.endsWith(`${KEPT_NOTICE(14512)}\n[exit code: 1]`), ring.value.content.slice(-200));
     assert.equal(ring.value.content.includes('/var/folders'), false);
+    assert.equal(ring.value.content.includes('file://'), false);
+    assert.ok(ring.value.content.includes(`\n${KEPT_FILE_URI_LINE}\n`), 'file:// URI under a temp directory replaced whole, line:col kept');
     const shortOut = await rpc('getEvidenceOutput', { sessionId: 'session-a', evidenceId: lint.id });
     assert.equal(typeof engine.index.get('session-a').evidence.find((e) => e.id === lint.id).output, 'string', 'short output is kept on the evidence');
     assert.equal(shortOut.value.content, `${KEPT_NOTICE(42)}\n[exit code: 1]`);
@@ -369,7 +374,7 @@ test('M13 / AC-37: getEvidenceOutput reads an earlier turn\'s output from the lo
     const repo = join(home, 'repos', 'Hist');
     await mkdir(repo, { recursive: true });
     const t = Date.now() - 3600e3;
-    const turn1 = `not ok 1 - login rejects a bad password\n  token: ${FAKE_SK}\n  home ${home}/repos/Hist/src/login.js\n${hostNotice(14512)}\n[exit code: 1]`;
+    const turn1 = `not ok 1 - login rejects a bad password\n  token: ${FAKE_SK}\n  home ${home}/repos/Hist/src/login.js\n${FILE_URI_LINE}\n${hostNotice(14512)}\n[exit code: 1]`;
     const huge = `${'y'.repeat(70 * 1024)}\n[exit code: 1]`;
     await writeSessionLog(home, repo, 'session-h', [
       ev.turnStart(1, t), ev.bash('t1', 'npm test', t), ev.result('t1', turn1, { time: t }), ev.turnEnd({ kind: 'completed' }, t, 1),
@@ -400,6 +405,8 @@ test('M13 / AC-37: getEvidenceOutput reads an earlier turn\'s output from the lo
       assert.equal(out.value.content.includes('/var/folders'), false, 'no host temp path');
       assert.equal(out.value.content.includes(home), false, 'no absolute home path');
       assert.ok(out.value.content.includes(KEPT_NOTICE(14512)));
+      assert.equal(out.value.content.includes('file://'), false, 'no file:// URI to a temp directory');
+      assert.ok(out.value.content.includes(`\n${KEPT_FILE_URI_LINE}\n`), 'file:// URI replaced whole, line:col kept');
       assert.equal(out.value.truncated, false);
 
       clock += 1000;
