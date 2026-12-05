@@ -14,6 +14,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createColdLog } from '../src/coldlog.js';
+import { createLogLocator } from '../src/discovery.js';
 import {
   DSH_BIN, HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, hasSubsequence, headless, launchBrowser, makeProfile,
   makeRepo, openPage, packSlate, profilePatch, removeRun, sha256, sleep, startModelProxy, startPrefixProxy, startWeb, stateTrail, stopProc,
@@ -97,6 +99,24 @@ async function expandSessionRow(row) {
   const toggle = row.locator('.sl-row');
   await toggle.waitFor({ timeout: 8000 });
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+}
+
+async function firstUserPrompt(dshHome, sessionId) {
+  const locator = createLogLocator(dshHome);
+  const coldLog = createColdLog();
+  assert.ok(coldLog.available, 'Node must support zstd to read the isolated session log');
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const path = await locator.locate(sessionId);
+    const log = path && await coldLog.readTail(path, { untilTurnStart: false });
+    const first = log?.reachedHead && log.events.find((event) =>
+      event.type === 'user/message' && event.data?.source?.kind === 'user');
+    if (first) {
+      const content = first.data.content;
+      return typeof content === 'string' ? content : content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+    }
+    await sleep(500);
+  }
+  throw new Error('No first user message in the new repair session log');
 }
 
 // §2.11.2 / AC-36: a second failed run in the same session escalates the same cause.
@@ -315,22 +335,27 @@ try {
   });
 
   // ================================================================ AC-16 part 1: memory output, copy, forged ids
-  let detailOfFailing = null;
+  let outputSession = '';
+  let outputEvidenceId = '';
   await phase('AC-16', async () => {
-    assert.ok(failingSession, 'needs the AC-02 failing session');
-    const det = await P.slate('getSessionDetail', { sessionId: failingSession });
+    // Keep this check as the last turn across restart (§2.5.4). AC-15 opens a
+    // repair turn in the original AC-02 session, which can end without a check.
+    outputSession = await P.newSession(wsApp.workspaceId);
+    await P.prompt(outputSession, 'Run `npm test` once (it fails; do not fix it) and reply done.');
+    assert.ok(await waitTurnEnd(P, outputSession, { timeoutMs: 240_000 }), 'output fixture turn did not finish');
+    const det = await P.slate('getSessionDetail', { sessionId: outputSession });
     assert.equal(det.ok, true, JSON.stringify(det));
-    detailOfFailing = det.value;
     const failed = det.value.evidence.find((e) => e.status === 'failed');
     assert.ok(failed, 'failing session has a failed check');
-    const out = await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: failed.id });
-    const forged = await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: 'e0000000000000000' });
+    outputEvidenceId = failed.id;
+    const out = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
+    const forged = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: 'e0000000000000000' });
     const cross = pongSession ? await P.slate('getEvidenceOutput', { sessionId: pongSession, evidenceId: failed.id }) : null;
     // UI: expand the row, open the output, copy.
     const root = await P.openSlateTab();
     await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
-    await row.locator('.sl-row').click();
+    const row = root.locator(sessionRow(outputSession));
+    await expandSessionRow(row);
     await row.locator('.sl-detail-block[data-block="checks"]').waitFor({ timeout: 8000 });
     await row.locator('.sl-ev .sl-text-btn').first().click();
     await row.locator('.sl-output-box').waitFor({ timeout: 8000 });
@@ -394,11 +419,20 @@ try {
     assert.equal(await projectChip(root, failingSession).count(), 0, 'Slate-owned failure appeared in This project / Needs you');
 
     // 3. Run a second failed turn, then open the expanded repair row via its menu (§4.4).
+    // The Recently done toggle has both hover and focus; §4.5 holds the old list until both leave.
+    const body = root.locator('.sl-body');
+    await body.evaluate((el) => {
+      if (el.contains(document.activeElement)) document.activeElement.blur();
+    });
+    await root.locator('.sl-seg-btn[data-view="current"]').hover();
+    await root.locator('.sl-body:not([data-frozen="true"])').waitFor({ timeout: 8000 });
     const escalated = await escalateFailing(P, failingSession);
     ev.escalated = { state: escalated.state, escalated: escalated.escalated, causeId: escalated.reminder.causeId };
+    await root.locator(`.sl-view[data-view="current"][data-project-id="${escalated.projectId}"]`).waitFor({ timeout: 8000 });
     const escalatedChip = projectChip(root, failingSession);
     await escalatedChip.waitFor({ timeout: 8000 });
     assert.equal(await escalatedChip.getAttribute('data-escalated'), 'true');
+    assert.equal(await projectDone.locator(sessionRow(failingSession)).count(), 0, 'escalated failure remained in This project / Recently done');
     await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
     await waitMounted(P, pongSession);
     await root.locator('.sl-seg-btn[data-view="all"]').click();
@@ -639,20 +673,13 @@ try {
     const detail = row.locator('.sl-detail');
     await detail.locator('[data-action="fix-here"]').click({ trial: true, timeout: 8000 });
     const beforeFix = await P.invoke('session', 'list', { _request: {} });
-    const t0 = Date.now();
     // Start with the new session: dispatchFixInPlace closes the escalated cause.
     const fresh = await clickFixAndReadRpc(P, detail.locator('[data-action="fix"]'), 'dispatchFix', failingSession);
     const fixSid = fresh.value?.sessionId;
     assert.ok(fixSid && fixSid !== failingSession && !beforeFix.items.some((item) => item.sessionId === fixSid), 'dispatchFix must create a new session');
     ev.fixSession = fixSid;
     ev.freshOpen = await waitMounted(P, fixSid);
-    let first = null;
-    for (let i = 0; i < 120 && !first; i++) {
-      first = proxy.since(t0).find((r) => r.tools.length > 0 && /定位并修复这条失败的验证命令/.test(r.lastUser || '')) || null;
-      if (!first) await sleep(500);
-    }
-    const prompt = first?.allUserText || '';
-    ev.requestsSinceFix = proxy.since(t0).length;
+    const prompt = await firstUserPrompt(run.dshHome, fixSid);
     ev.prompt = {
       hasCommand: /失败命令：`[^`]*\bnpm test\b[^`]*`/.test(prompt),
       hasSummary: /错误摘要：\s*\S/.test(prompt),
@@ -717,7 +744,7 @@ try {
     const out = failed ? await P.slate('getEvidenceOutput', { sessionId: bigSid, evidenceId: failed.id }) : null;
     ev.big = { found: Boolean(failed), bytes: out?.value?.bytes, truncated: out?.value?.truncated, contentBytes: out?.value ? Buffer.byteLength(out.value.content) : 0 };
     // Cold: restart the server; the ring buffer is gone, the log is read by call id.
-    const failedApp = detailOfFailing?.evidence?.find((e) => e.status === 'failed');
+    assert.ok(outputEvidenceId, 'the output fixture did not produce a failed check before restart');
     await P.context.close();
     await stopProc(main.child);
     main = await startMain();
@@ -725,16 +752,16 @@ try {
     await P.openSlateTab();
     await P.slate('refresh', { clientId: 'e2e-cold' });
     await sleep(3000);
-    const coldDet = await P.slate('getSessionDetail', { sessionId: failingSession });
-    const coldFailed = coldDet.value?.evidence?.find((e) => e.status === 'failed') || failedApp;
-    const cold = coldFailed ? await P.slate('getEvidenceOutput', { sessionId: failingSession, evidenceId: coldFailed.id }) : null;
-    ev.cold = { ok: cold?.ok, error: cold?.error?.code, hasTestName: /cart total/.test(cold?.value?.content || ''), secretRedacted: !(cold?.value?.content || '').includes(SECRET) };
+    const cold = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
+    ev.cold = { sessionId: outputSession, evidenceId: outputEvidenceId, ok: cold.ok, error: cold.error?.code, hasTestName: /cart total/.test(cold.value?.content || ''), secretRedacted: /debug token=\[REDACTED\]/.test(cold.value?.content || '') && !cold.value.content.includes(SECRET) };
     const mem = ev.memory || {};
     // DSH 0.2.2-rc.5's bash tool caps one tool result at about 49 KB, so a real run never
     // hands Slate more than 64 KiB; the cut itself is covered by test/rpc.test.mjs.
     ev.big.hostCapped = ev.big.found && ev.big.truncated === false && ev.big.contentBytes < 64 * 1024 && ev.big.contentBytes > 40 * 1024;
     const bigOk = (ev.big.truncated === true && ev.big.contentBytes <= 64 * 1024) || ev.big.hostCapped;
-    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 && ev.forged && ev.crossSession && bigOk && ev.cold.ok && ev.cold.hasTestName;
+    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 &&
+      ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found' &&
+      bigOk && ev.cold.ok && ev.cold.hasTestName && ev.cold.secretRedacted;
     const status = !ok ? 'FAIL' : ev.big.hostCapped ? 'PARTIAL' : 'PASS';
     record('AC-16', status, `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}, cold after restart ${ev.cold.ok}; >64 KiB: ${ev.big.hostCapped ? `not reachable live (DSH caps the tool result at ${ev.big.contentBytes} B), unit-tested` : `truncated ${ev.big.truncated} (${ev.big.contentBytes} B)`}`, ev);
   });
