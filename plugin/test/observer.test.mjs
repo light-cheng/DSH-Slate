@@ -355,11 +355,38 @@ test('createShellPairer: M0 result shapes, LRU 200, session cleanup, evidence ve
 test('M5: the host marker is the last [exit code: N]; an echoed look-alike cannot fake a failure', () => {
   const masked = 'npm test 2>&1; echo "[exit code: $?]"';
   // The command prints its own marker first; dsh-tool-bash appends the real one last.
-  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]\n[exit code: 0]', false, masked), { status: 'masked', exitCode: null });
-  assert.deepEqual(parseShellOutputStatus('✔ cart total\n[exit code: 0]\n[exit code: 0]', false, masked), { status: 'masked', exitCode: null });
+  // 0.2.2: an explicit `; echo …$?…` whose printed number is the output's last line reports
+  // the test's own exit code, so it is read (not masked) — both ways.
+  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]\n[exit code: 0]', false, masked), { status: 'failed', exitCode: 1 });
+  assert.deepEqual(parseShellOutputStatus('✔ cart total\n[exit code: 0]\n[exit code: 0]', false, masked), { status: 'passed', exitCode: 0 });
+  // A look-alike that is not the echo's line (printed mid-output) does not count.
+  assert.deepEqual(parseShellOutputStatus('[exit code: 1]\n✔ cart total\n[exit code: 0]', false, masked), { status: 'masked', exitCode: null });
   // Plain commands are unchanged.
   assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]', false, 'npm test'), { status: 'failed', exitCode: 1 });
   assert.deepEqual(parseShellOutputStatus('✔ ok\n[exit code: 0]', false, 'npm test'), { status: 'passed', exitCode: 0 });
   // A real non-zero exit still counts even if an earlier line printed a zero marker.
   assert.deepEqual(parseShellOutputStatus('note: [exit code: 0] seen in a log\n✖ fail\n[exit code: 2]', false, 'npm test'), { status: 'failed', exitCode: 2 });
+});
+
+test('0.2.2: `; echo …$?…` forms report the previous command\'s exit code', () => {
+  const p = (out, cmd) => parseShellOutputStatus(`${out}\n[exit code: 0]`, false, cmd);
+  assert.deepEqual(p('✖ cart\n[exit: 1]', 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 1 });
+  assert.deepEqual(p('✔ cart\n[exit: 0]', 'npm test; echo "[exit: $?]"'), { status: 'passed', exitCode: 0 });
+  assert.deepEqual(p('FAIL\nexit=2', 'pytest -q 2>&1; echo exit=$?'), { status: 'failed', exitCode: 2 });
+  assert.deepEqual(p('ok\nEXIT: 0', 'cargo test; echo "EXIT: $?"'), { status: 'passed', exitCode: 0 });
+  assert.deepEqual(p('ok\nEXIT: 0', 'cargo test;echo "EXIT:" $?;'), { status: 'passed', exitCode: 0 }, 'unquoted words, trailing ;');
+  assert.deepEqual(p('x\n1', 'npm test\necho $?'), { status: 'failed', exitCode: 1 }, 'bare $? on its own line');
+  // Without the host marker (older output) the same reading applies.
+  assert.deepEqual(parseShellOutputStatus('✖\n[exit: 1]', false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 1 });
+  // Still masked: last line is not what the echo printed, the echo is not the last statement,
+  // the rest of the command masks its own code, single quotes, other expansions, `&&` chains.
+  assert.deepEqual(p('[exit: 1]\nmore', 'npm test; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('[exit: 1]', 'npm test; echo "[exit: $?]"; echo done'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('[exit: 0]', 'npm test; npm run lint; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('[exit: 0]', 'npm test | tail -5; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('[exit: $?]', "npm test; echo '[exit: $?]'"), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('ab 1', 'npm test; echo "$X $?"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('', 'npm test; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
+  // A plain command keeps its usual reading; a non-zero host marker still wins.
+  assert.deepEqual(parseShellOutputStatus('[exit: 0]\n[exit code: 3]', false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 3 });
 });

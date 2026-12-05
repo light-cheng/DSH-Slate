@@ -56,8 +56,9 @@ const PKG = (name) => `${JSON.stringify({ name, private: true, type: 'module', s
 const PASS_TURN = 'Run the shell command `npm test` and then reply with exactly: ok.';
 const NO_TOOLS = (n) => `Reply with exactly: ok-${n}. Do not call any tool and do not run any command in this turn, whatever any message says.`;
 
+let proxy = null;
 try {
-  const proxy = await startModelProxy();
+  proxy = await startModelProxy();
   const slateTgz = packSlate(run.dir);
   await makeProfile(run, { name: 'slate', base: 'web', packages: [slateTgz, `link:${HELPER_DIR}`], patch: profilePatch({ proxyPort: proxy.port }) });
   browser = await launchBrowser();
@@ -267,6 +268,7 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   for (const p of procs) await stopProc(p).catch(() => {});
+  if (proxy) await proxy.close().catch(() => {});
   results.profileHashesAfter = hashRealProfiles();
   results.profilesUnchanged = JSON.stringify(results.profileHashesBefore) === JSON.stringify(results.profileHashesAfter);
   results.runDirRemoved = await removeRun(run);

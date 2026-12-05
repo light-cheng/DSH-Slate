@@ -617,6 +617,58 @@ export function hasMaskedExitCode(command) {
   return analyzeShellCommand(command).masked;
 }
 
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * `cmd; echo "[exit: $?]"` (also `exit=$?`, `EXIT: $?`, any echo text with one `$?`):
+ * the trailing echo reports the previous statement's exit code. Returns that echo's
+ * output template as a RegExp with one capture group for the number, plus the command
+ * without the echo, or null when the command does not end in such an echo.
+ * Single-quoted `$?` does not expand and is not accepted.
+ * @param {string} command
+ * @returns {{ rest: string, pattern: RegExp } | null}
+ */
+export function trailingExitEcho(command) {
+  const src = String(command || '').replace(/\s+$/, '').replace(/;$/, '').replace(/\s+$/, '');
+  const m = /(^|[;\n])[ \t]*echo[ \t]+(?:-[neE]+[ \t]+)?((?:"[^"]*"|[^\s;&|<>'"`]+)(?:[ \t]+(?:"[^"]*"|[^\s;&|<>'"`]+))*)$/.exec(src);
+  if (!m || !m[1]) return null;
+  const arg = m[2];
+  if ((arg.match(/\$(?:\?|\{\?\})/g) || []).length !== 1) return null;
+  const rest = src.slice(0, m.index).trim();
+  if (!rest) return null;
+  // The echo must be its own top-level statement (not inside a group, loop or `&&` chain).
+  const parsed = analyzeShellCommand(src);
+  const lastStmt = parsed.statements[parsed.statements.length - 1] || '';
+  if (!/^echo\b/.test(lastStmt) || !/\$(?:\?|\{\?\})/.test(lastStmt)) return null;
+  const words = [...arg.matchAll(/"([^"]*)"|([^\s"]+)/g)].map((w) => (w[1] !== undefined ? w[1] : w[2]));
+  const text = words.join(' ').trim().replace(/\s+/g, ' ');
+  const parts = text.split(/\$(?:\?|\{\?\})/);
+  // Other expansions (`$x`, `$(…)`) make the printed text unpredictable.
+  if (parts.length !== 2 || /[$`\\]/.test(parts.join(''))) return null;
+  const lit = (s) => escapeRegExp(s).replace(/ /g, '\\s+');
+  return { rest, pattern: new RegExp(`^${lit(parts[0])}(-?\\d+)${lit(parts[1])}$`) };
+}
+
+/**
+ * When the command ends in an explicit `echo …$?…` and the output's last line (before the
+ * host's own marker) is exactly what that echo printed, return the echoed number. The rest
+ * of the command must not mask its own exit code (`a; b; echo $?` still hides `a`).
+ * @param {string} text
+ * @param {string} command
+ * @returns {number | null}
+ */
+export function echoedExitCode(text, command) {
+  const echo = trailingExitEcho(command);
+  if (!echo || hasMaskedExitCode(echo.rest)) return null;
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+  // Drop the host marker dsh-tool-bash appends after the command's own output.
+  if (lines.length && /^\[exit code:\s*-?\d+\]$/.test(lines[lines.length - 1])) lines.pop();
+  const last = lines[lines.length - 1];
+  if (last === undefined) return null;
+  const hit = echo.pattern.exec(last);
+  return hit ? Number(hit[1]) : null;
+}
+
 /**
  * Parse rendered bash/pwsh tool output markers produced by `dsh-tool-bash`.
  * @param {string} text
@@ -652,14 +704,19 @@ export function parseShellOutputStatus(text, isError, command = '') {
       exitCode: parsedExitCode !== null && parsedExitCode !== 0 ? parsedExitCode : null,
     };
   }
+  // `cmd; echo "[exit: $?]"`: the echoed number is cmd's exit code, so it is no longer masked.
+  const unmasked = () => {
+    const code = echoedExitCode(text, command);
+    return code === null ? { status: 'masked', exitCode: null } : { status: code === 0 ? 'passed' : 'failed', exitCode: code };
+  };
   if (parsedExitCode !== null) {
     if (parsedExitCode === 0 && hasMaskedExitCode(command)) {
-      return { status: 'masked', exitCode: null };
+      return unmasked();
     }
     return { status: parsedExitCode === 0 ? 'passed' : 'failed', exitCode: parsedExitCode };
   }
   if (hasMaskedExitCode(command)) {
-    return { status: 'masked', exitCode: null };
+    return unmasked();
   }
   return { status: 'passed', exitCode: 0 };
 }

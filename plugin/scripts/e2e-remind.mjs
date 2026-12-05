@@ -2,14 +2,20 @@
 //   AC-01  no trigger → Slate adds nothing (first agent request byte-identical with / without
 //          Slate after masking host time stamps and the web port; no Slate text in any request;
 //          empty reminder log); level "off" with a triggering script → nothing either.
-//   AC-24  a stale-check reminder: the previous request is a byte-identical prefix of the next,
-//          exactly one Slate notice was added; its provider token cost (gateway replay with and
-//          without it) ≤ 140; the next request's cache hit covers it (gateway replay).
-//   AC-29  idle session + "send": inject only, 0 model requests for 5 s, delivered with the next
-//          turn; active: wake within the budget, then queue; "board": nothing delivered;
-//          "spawn": spawnTakeover creates a session titled 「接手：…」 with a brief that has no
-//          absolute path, lineage.json written; Host restart: the queued reminder is re-injected
-//          when the session is restored (P23).
+//   AC-24  a stale-check reminder: the request before the notice is a byte-identical prefix of
+//          the one that carries it, exactly one Slate notice was added; its provider token cost
+//          (gateway replay with and without it) ≤ 140; the following request's cache hit covers
+//          it (gateway replay).
+//   AC-29  The edit-then-lint turn ends while the session runs, so SPEC §2.11.4 holds it at
+//          `agent/turn-stopping` and the notice reaches the model in that same turn (log
+//          `delivered`, 0.2.1+); nothing is left for the stopped session. Hence: idle session +
+//          "send": delivered in-turn, 0 model requests for 5 s afterwards, not running; "board":
+//          the gate still delivers (§2.11.5 only covers sessions that are not running) and the
+//          next turn starts with no new notice; "spawn": spawnTakeover on the still-open cause
+//          creates a session titled 「接手：…」 with a brief that has no absolute path, lineage.json
+//          written; Host restart: nothing undelivered is pending, and the restored session's first
+//          request carries the notice exactly once (from its history, not re-injected).
+//          active: wake within the budget, then queue.
 // The model's own behaviour is random: only what Slate controls is asserted.
 // Isolation: temporary DSH_HOME + HOME (live-harness), 127.0.0.1 random port, --no-open, the
 // user's ~/.dsh profiles hashed before and after. Usage:
@@ -40,6 +46,7 @@ const mask = (body) => JSON.stringify(body).replace(HOST_TIME, '<host-time>').re
 const run = await createRun('slate-m8-remind');
 const procs = [];
 let browser = null;
+let proxy = null;
 
 async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 } = {}) {
   const t0 = Date.now();
@@ -75,7 +82,7 @@ function replay(body) {
 }
 
 try {
-  const proxy = await startModelProxy();
+  proxy = await startModelProxy();
   const slateTgz = packSlate(run.dir);
   const repo = join(run.dir, 'remind-app');
   await makeRepo(repo, {
@@ -111,6 +118,7 @@ try {
   const EDIT_LINT_TURN = 'Use the write tool to create the file src/extra.js containing `export const extra = 1;`, then run the shell command `npm run lint`, then reply with exactly: done. Do not run npm test.';
   const CLEAN_TURN = 'Use the write tool to create the file src/clean.js containing `export const clean = 1;`, then run the shell command `npm test`, then reply with exactly: done.';
   const snapSession = async (env, sid) => (await env.api.snapshot()).sessions.find((s) => s.id === sid) || null;
+  const noticesIn = (q) => (q?.body?.messages || []).filter((m) => DECL.test(textOf(m))).length;
 
   // ------------------------------------------------------------------ AC-01
   const firstReq = {};
@@ -168,33 +176,39 @@ try {
     const idleReqs = proxy.since(tIdle).length;
     const list = await env.api.invoke('session', 'list', { _request: {} });
     const running = (list.items || []).find((i) => i.sessionId === sid)?.running;
-    // stale when the model ran the lint as told, gap when it skipped it: either way a reminder
-    record('AC-29 send (idle)', ['stale', 'gap'].includes(reminder?.kind) && reminder.delivery === 'sent' && idleReqs === 0 && running === false, `stale reminder ${reminder ? `${reminder.kind}/${reminder.delivery}` : 'missing'}; model requests in the 5 s after: ${idleReqs}; session running: ${running}`, { reminder });
+    // stale when the model ran the lint as told, gap when it skipped it: either way a reminder.
+    // SPEC §2.11.4: held at turn-stopping and delivered in the same turn (not queued for later).
+    const inTurn = turn2.some((q) => noticesIn(q) > 0);
+    record('AC-29 send (idle)', ['stale', 'gap'].includes(reminder?.kind) && reminder.delivery === 'delivered' && inTurn && idleReqs === 0 && running === false, `reminder ${reminder ? `${reminder.kind}/${reminder.delivery}` : 'missing'} (expected delivered by the turn-stopping gate); notice in the same turn's requests: ${inTurn}; model requests in the 5 s after: ${idleReqs}; session running: ${running}`, { reminder });
     const t3 = Date.now();
     await say(env, sid, 'Reply with exactly: ok-3.');
     const turn3 = agentReqs(t3);
     const t4 = Date.now();
     await say(env, sid, 'Reply with exactly: ok-4.');
     const turn4 = agentReqs(t4);
-    const prev = turn2.at(-1);
-    const next = turn3[0];
+    // The gate injects after the model's last reply: the notice first appears in a turn-2
+    // request; the one before it is the reference prefix, the one after shows the cache hit.
+    const seq = [...turn2, ...turn3, ...turn4];
+    const k = seq.findIndex((q) => noticesIn(q) > 0);
+    const prev = k > 0 ? seq[k - 1] : null;
+    const next = k >= 0 ? seq[k] : null;
+    const following = k >= 0 ? seq[k + 1] : null;
     const pm = prev?.body?.messages || [];
     const nm = next?.body?.messages || [];
     let prefix = pm.length > 0 && nm.length > pm.length;
     for (let i = 0; prefix && i < pm.length; i++) if (JSON.stringify(pm[i]) !== JSON.stringify(nm[i])) prefix = false;
-    const sameTools = prev && next && prev.toolsSha === next.toolsSha && prev.systemSha === next.systemSha;
+    const sameTools = Boolean(prev && next && prev.toolsSha === next.toolsSha && prev.systemSha === next.systemSha);
     const added = nm.slice(pm.length);
     const noticeIdx = nm.findIndex((m) => DECL.test(textOf(m)));
-    const notices = nm.filter((m) => DECL.test(textOf(m))).length;
-    const lastUserIdx = nm.map((m) => m.role === 'user' && textOf(m).includes('ok-3')).lastIndexOf(true);
-    const withoutNotice = { ...next.body, messages: nm.filter((_m, i) => i !== noticeIdx) };
-    const rWithout = await replay(withoutNotice);
-    const rWith = await replay(next.body);
-    const rAfter = turn4[0] ? await replay(turn4[0].body) : { prompt: NaN, hit: NaN };
+    const notices = noticesIn(next);
+    const withoutNotice = next ? { ...next.body, messages: nm.filter((_m, i) => i !== noticeIdx) } : null;
+    const rWithout = withoutNotice ? await replay(withoutNotice) : { prompt: NaN, hit: NaN };
+    const rWith = next ? await replay(next.body) : { prompt: NaN, hit: NaN };
+    const rAfter = following ? await replay(following.body) : { prompt: NaN, hit: NaN };
     const delta = rWith.prompt - rWithout.prompt;
     const cacheCovers = Number.isFinite(rAfter.hit) && rAfter.hit >= rWith.prompt - 128;
     const after = await snapSession(env, sid);
-    record('AC-24', prefix && sameTools && notices === 1 && noticeIdx >= pm.length && delta > 0 && delta <= 140 && cacheCovers, `previous request is a byte-identical prefix of the next: ${prefix} (system + tools same: ${sameTools}); added ${added.length} messages (${added.map((m) => m.role).join(',')}), Slate notices: ${notices} at index ${noticeIdx} (user prompt at ${lastUserIdx}); notice costs ${delta} provider tokens (replay ${rWith.prompt} vs ${rWithout.prompt}); next request cache hit ${rAfter.hit}/${rAfter.prompt} (covers the notice: ${cacheCovers}); log delivery now ${after?.reminder?.delivery}`, { replay: { with: rWith, without: rWithout, after: rAfter } });
+    record('AC-24', k >= 0 && k < turn2.length && prefix && sameTools && notices === 1 && noticeIdx >= pm.length && delta > 0 && delta <= 140 && cacheCovers, `notice first seen in request ${k} (turn 2 has ${turn2.length}); request before it is a byte-identical prefix: ${prefix} (system + tools same: ${sameTools}); added ${added.length} messages (${added.map((m) => m.role).join(',')}), Slate notices: ${notices} at index ${noticeIdx}; notice costs ${delta} provider tokens (replay ${rWith.prompt} vs ${rWithout.prompt}); following request cache hit ${rAfter.hit}/${rAfter.prompt} (covers the notice: ${cacheCovers}); log delivery now ${after?.reminder?.delivery}`, { replay: { with: rWith, without: rWithout, after: rAfter } });
     await save();
 
     await stop(env);
@@ -202,8 +216,11 @@ try {
   await save();
 
   // ------------------------------------------------------------------ AC-29 restart (P23)
-  // A queued reminder is handed over again after a Host restart. E2E_RESTART_REPEAT runs the
-  // case N times, each with a fresh session and a fresh restart.
+  // The gate delivers the reminder in its own turn, so nothing undelivered is pending at the
+  // stop; after the restart the notice must reach the model exactly once (it is already in the
+  // session's history) — a re-inject of a delivered entry would make it two. Re-injecting a
+  // still-queued entry is unit-tested (remind-deliver). E2E_RESTART_REPEAT runs the case N
+  // times, each with a fresh session and a fresh restart.
   if (want('restart')) {
     const repeat = Math.max(1, Number(process.env.E2E_RESTART_REPEAT) || 1);
     const runs = [];
@@ -223,13 +240,14 @@ try {
       const restored = (restartReq?.body?.messages || []).filter((m) => DECL.test(textOf(m))).length;
       const afterRestart = await snapSession(env, sidR);
       const pendingAfter = await pendingOf(sidR);
-      const ok = ['stale', 'gap'].includes(queued?.kind) && queued?.delivery === 'sent' && restored === 1 && afterRestart?.reminder?.delivery === 'delivered';
+      const undelivered = pendingBefore.filter((e) => e.state === 'queued' || e.state === 'injected').length;
+      const ok = ['stale', 'gap'].includes(queued?.kind) && queued?.delivery === 'delivered' && undelivered === 0 && restored === 1;
       runs.push({ i, ok, queued: queued && `${queued.kind}/${queued.delivery}`, restored, after: afterRestart?.reminder?.delivery, pendingBefore, pendingStopped, pendingAfter });
       console.log(`restart #${i + 1}: ${ok ? 'ok' : 'FAIL'} queued ${queued?.kind}/${queued?.delivery}; notices in the first request after restore: ${restored}; log after: ${afterRestart?.reminder?.delivery}; pending ${JSON.stringify(pendingBefore)} → ${JSON.stringify(pendingStopped)} → ${JSON.stringify(pendingAfter)}`);
     }
     await stop(env);
     const passed = runs.filter((r) => r.ok).length;
-    record('AC-29 restart re-inject', passed === runs.length, `${passed}/${runs.length} restarts: the queued reminder reached the first request after the restore exactly once and the log moved to delivered`, { runs });
+    record('AC-29 restart re-inject', passed === runs.length, `${passed}/${runs.length} restarts: the reminder was delivered in-turn before the stop, nothing undelivered was pending, and the first request after the restore carries it exactly once`, { runs });
   }
   await save();
 
@@ -240,10 +258,15 @@ try {
     await say(env, sid, PASS_TURN);
     await say(env, sid, EDIT_LINT_TURN);
     const r = (await snapSession(env, sid))?.reminder;
+    const history = noticesIn(agentReqs(0).filter((q) => q.body?.messages?.length).at(-1));
     const t3 = Date.now();
     await say(env, sid, 'Reply with exactly: ok-3.');
-    const carried = agentReqs(t3).some((q) => (q.body?.messages || []).some((m) => DECL.test(textOf(m))));
-    record('AC-29 board', r?.delivery === 'board' && !carried, `reminder ${r?.kind}/${r?.delivery}; next turn carries Slate text: ${carried}`);
+    // "board" applies to sessions that are not running (§2.11.5): the in-turn gate still
+    // delivers, but nothing is queued for the stopped session, so the next turn's first
+    // request has no notice beyond the one already in its history.
+    const firstNext = noticesIn(agentReqs(t3)[0]);
+    const carried = firstNext > history;
+    record('AC-29 board', r?.delivery === 'delivered' && history === 1 && !carried, `reminder ${r?.kind}/${r?.delivery} (gate, in-turn); notices in the history ${history}, in the next turn's first request ${firstNext}; a new one carried: ${carried}`);
     await stop(env);
   }
   await save();
@@ -268,7 +291,8 @@ try {
     const lineage = JSON.parse(await readFile(join(run.dshHome, 'storages', 'dsh-slate', 'v3', 'state', 'remind', 'lineage.json'), 'utf8').catch(() => '{}'));
     const edge = (lineage.edges || []).find((e) => e.child === child && e.parent === sid);
     const expectTitle = `Take over: ${before?.title || ''}`;
-    const ok = res.ok && r?.delivery === 'board' && Boolean(item) && title === expectTitle && brief && !brief.includes(run.dir) && !brief.includes(repo) && Boolean(edge) && !item.parentSessionId;
+    // The gate delivered it in-turn; "spawn" only adds the take-over button for the open cause.
+    const ok = res.ok && r?.delivery === 'delivered' && Boolean(item) && title === expectTitle && brief && !brief.includes(run.dir) && !brief.includes(repo) && Boolean(edge) && !item.parentSessionId;
     record('AC-29 spawn', ok, `delivery before the click: ${r?.delivery}; spawnTakeover ${res.ok ? 'ok' : JSON.stringify(res.error)}; new session title "${title}" (expected "${expectTitle}"); brief found: ${Boolean(brief)}, absolute path in it: ${brief.includes(run.dir)}; lineage edge: ${Boolean(edge)}; not a fork (no parent): ${!item?.parentSessionId}`, { title, briefHead: brief.slice(0, 200) });
     await stop(env);
   }
@@ -314,10 +338,14 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   for (const p of procs) await stopProc(p).catch(() => {});
+  // The model proxy's LISTEN socket kept the process alive after the report was saved.
+  if (proxy) await proxy.close().catch(() => {});
   results.profileHashesAfter = hashRealProfiles();
   results.profilesUnchanged = JSON.stringify(results.profileHashesBefore) === JSON.stringify(results.profileHashesAfter);
   results.runDirRemoved = await removeRun(run);
   results.finishedAt = new Date().toISOString();
   await save();
   console.log('saved', OUT, 'profiles unchanged:', results.profilesUnchanged, 'run dir removed:', results.runDirRemoved);
+  const failed = Object.values(results.checks).filter((c) => c.status !== 'PASS').length;
+  process.exitCode = results.error || failed || !results.profilesUnchanged ? 1 : 0;
 }
