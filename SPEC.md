@@ -401,7 +401,7 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 | 提问挂起：活跃会话出现 `name === 'ask_user_question'` 的 `tool/call`（立即生效），或 pending 列表出现该会话（`agentId`）的 `user-questions/request`（方案审阅只有这一路，P18） | 会话为 `running` | `question`，记 `{ callId?, askedAt }`。不用 `userQuestions.active` 投影（阻塞式提问不进入它），也不用文本启发式猜 |
 | 提问解除：同一 `callId` 的 `tool/result`，或 pending 列表里该会话的 `user-questions/request` 消失 | — | `running` |
 | `llm/retry` | — | 保持 `running`，`retryCount + 1` |
-| `turn/end`，`reason.kind` 为 `completed` 或 `max-tokens` | 本轮最后一条受关注证据是 `failed`，且之后没有同一 `runnerSignature` 的 `passed` | `failing` |
+| `turn/end`，`reason.kind` 为 `completed` 或 `max-tokens` | 本轮最后一条受关注证据是 `failed`，且之后没有同一 `runnerSignature` 的 `passed`。「受关注的失败」只算 A 级验证（§2.7.3 第 2 条）；runner 取自组合命令里真正的验证命令（§2.7.3 第 8 条，0.2.2） | `failing` |
 | `turn/end`，`reason.kind` 为 `completed` 或 `max-tokens` | 其他情况 | `done`，记 `doneAt` |
 | `turn/end`，`reason.kind === 'aborted'` 且 `reason.reason.kind` 为 `user`、`parent` 或 `hook` | — | `idle`（主动停止，不算需介入） |
 | `turn/end`，`reason.kind === 'aborted'` 且 `reason.reason.kind === 'disposed'` | 宿主关停时中止 | `interrupted` |
@@ -421,11 +421,16 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 
 1. `llm/retry` 只要没有终止就不算报错；用户中止不算报错。
 2. 只有 `isInterestingShellCommand` 为真的命令才能产生 `failing`。纯探测命令（`isPureInspectionCommand`）失败一律忽略；`parseShellOutputStatus` 返回 `masked`（`|| true`、`set +e`、`; exit 0` 等掩盖）时既不算通过也不算失败。
-3. 同一轮内，后来同一 `runnerSignature` 的 `passed` 覆盖先前的 `failed`。
+   - **验证分两级**（0.2.2，用户 D1「按推荐」）：`shellCheckTier` 返回 A 或 B。**A 级**是确定的测试、构建、lint、类型检查：`DIRECT_INTERESTING_EXES`（`vitest`、`pytest`、`tsc`、`eslint` …）、包管理器的验证子命令（`npm test`、`pnpm run lint` …）、`cargo` / `go` / `dotnet` / `mvn` / `gradle` / `make` 等的验证子命令、`python -m pytest` 之类，以及路径里带 `test` / `tests` / `spec` 的直接执行（`python tests/x.py`、`node test/a.test.mjs`、`python test_x.py`）。**B 级**是只凭文件名猜的直接脚本执行：`node` / `python` / `bash` 跑的脚本或 `./x.sh`，路径只命中 `check`、`verify`、`validate`、`build`、`ci`、`lint`、`smoke`、`e2e`（例：`python check_backup.py`、`node scripts/verify.mjs`）。
+   - B 级**通过**算验证（`gap` 算补跑、`stale` 算重跑、同一 runner 的 `passed` 照样覆盖失败）；B 级**失败**只留一条非受关注证据（`interesting: false`、`tier: 'B'`），不产生 `failing`，不进 `loop`、`regress`，也不算 `stale` / `gap` 的回应。模型临时写的检查脚本故意失败（「确认旧目录已经不在」）是常见的试探。一条命令里只要有一段是 A 级，整条按 A 级。
+   - 0.2.2 起这些 PowerShell / cmd 命令也按纯探测处理，失败一律忽略：探测与导航 `Test-Path`、`Get-ChildItem` / `gci`、`Get-Item` / `gi`、`Get-Content` / `gc`、`Resolve-Path`、`Get-Location`、`Select-String` / `sls`、`Write-Host`、`Write-Output`、`Set-Location` / `sl`、`Push-Location`、`Pop-Location`、`chdir`、`setx`，管道里的 `Select-Object`、`Where-Object`、`ForEach-Object`、`Sort-Object`、`Measure-Object`、`Format-Table`、`Format-List`、`Out-Null`、`Out-String`；文件操作（跟 `mv` / `cp` / `rm` 一致）`Move-Item`、`Rename-Item`、`Remove-Item`、`Copy-Item`、`New-Item`、`ren`、`rename`、`move`、`copy`、`del`、`erase`、`rd`、`md`、`xcopy`、`robocopy`。原有的 `dir`、`where`、`type`、`findstr` 不变。
+3. 同一轮内，后来同一 `runnerSignature`（按第 8 条取）的 `passed` 覆盖先前的 `failed`。
 4. runtime-context 快照不算用户输入，也不触发任何状态变化。
 5. 断线重连或页面重载时，首次看到的事件如果早于 15 秒前，只更新状态，不触发 Dock 驻留或冰蓝闪动。
 6. Dock 统计不含 Dock 所在的当前会话（它就在用户眼前）；侧栏 `当前项目` 照常列出。
 7. 同一会话 id 出现在多个工作区里时只算一次，以 registry 中最近一次活动所在的工作区为准。
+8. **runner 取真正的命令**（0.2.2）：0.2.1 及以前 runner 签名只看整条命令的第一个词，`cd "C:/p" && npm test` 的 runner 是 `cd`，于是所有 `cd X && …` 都算同一个 runner（失败被别的命令「覆盖」、不同命令凑成「反复重试 `cd`」）。现在 `primaryCommandOf` 先按 `&&`、`;`、`||`、`|`、换行切段，丢掉准备段：`cd`、`chdir`、`pushd`、`popd`、`Set-Location` / `sl`、`Push-Location`、`Pop-Location`，环境变量赋值（`FOO=1`、`env FOO=1`、`export FOO=1`、cmd 的 `set FOO=1`、PowerShell 的 `$env:FOO="1"` / `$env:FOO = "1"`、`setx`），`source` / `.`，以及 `echo`、`printf`、`Write-Host`、`Write-Output`、`true`、`:`；剩下的段里取第一个验证段（A 或 B 级），一个都没有就取第一个剩下的段。`bash -c "…"`、`cmd /c "…"`、`pwsh -Command "…"` 跟进外壳里面再取。签名 `runnerSigOf(command) = runnerSignature(normalizeCommandLoose(primaryCommandOf(command)))`，状态机（本轮检查）、提醒引擎（`loop` / `regress` / `stale` 的键和文案里的 runner）、跨会话 `regress` 比对三处统一用它。
+   - 引号：双引号里 `\"` 一般是转义的引号；但当 `\"` 后面紧跟空白、行尾或 `&` `|` `;` `)`，且引号里已有的内容像 Windows 路径（以盘符 `C:` 开头，或已经有 `\` 分隔符）时，`\` 按普通字符、`"` 按闭引号处理。这样 `cd "C:\proj\" && npm test` 不会把后半句吞进引号（0.2.1 会漏掉这条测试失败），`"a \"b\" c"` 照旧。
 
 ### 2.8 证据提取（全部 0 Token）与文件改动
 
@@ -582,11 +587,11 @@ ${DSH_HOME}/storages/dsh-slate/
 
 | 种类 | 键 | 触发条件 | 判定时机 | 回应（原因解除）条件 | 最低档 |
 |---|---|---|---|---|---|
-| 改后没重测 `stale` | runner 签名 | 本会话某个 runner 最后一次 `passed` 之后，本会话又改了代码文件，而本轮结束时没有同一 runner 的新结果 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end`（`completed` / `max-tokens`） | 同一 runner 有了新结果（通过或失败都算已回应；失败时转由状态机标 `failing`）→ 记录「已重跑，通过 ✓」或「已重跑，未通过」 | 克制 |
-| 没跑测试 `gap` | 本轮 | 本轮改了代码文件，最后一次代码改动之后没有任何受关注的验证命令结果（`isInterestingShellCommand` 为真且不是纯探测），本轮要正常结束 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end` | 之后出现任何受关注验证的结果 → 「已补跑，通过 ✓」 | 克制 |
-| 反复重试 `loop` | runner 签名 | ①同一 runner 在本轮内失败达 N 次（N = 3，积极档 2），且这 N 次的命令文本**不全相同**（参数换过）；或 ②同一 runner 连续 N 轮都以失败收尾。**完全相同的命令连续重复不算**：宿主自带的 `repeat-tool-reminder`（阈值 3 / 5 / 8，默认开启）已覆盖 | 第 N 次失败的 `tool/result` 之后；② 在 `turn/end` | 同一 runner 通过 → 「已修复，通过 ✓」；或提醒后 3 步内没再调用该 runner → 「已停手」 | 克制 |
+| 改后没重测 `stale` | runner 签名 | 本会话某个 runner 最后一次 `passed` 之后，本会话又改了代码文件，而本轮结束时没有同一 runner 的新结果 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end`（`completed` / `max-tokens`） | 同一 runner 有了新结果（通过或失败都算已回应；失败时转由状态机标 `failing`；B 级失败不算新结果，§2.7.3 第 2 条）→ 记录「已重跑，通过 ✓」或「已重跑，未通过」 | 克制 |
+| 没跑测试 `gap` | 本轮 | 本轮改了代码文件，最后一次代码改动之后没有任何受关注的验证命令结果（`isInterestingShellCommand` 为真且不是纯探测；B 级只算通过，§2.7.3 第 2 条），本轮要正常结束 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end` | 之后出现任何受关注验证的结果 → 「已补跑，通过 ✓」 | 克制 |
+| 反复重试 `loop` | runner 签名（按 §2.7.3 第 8 条从组合命令里取，0.2.2） | 只算 A 级失败（B 级失败不计次，§2.7.3 第 2 条）。①同一 runner 在本轮内失败达 N 次（N = 3，积极档 2），且这 N 次的命令文本**不全相同**（参数换过）；或 ②同一 runner 连续 N 轮都以失败收尾。**完全相同的命令连续重复不算**：宿主自带的 `repeat-tool-reminder`（阈值 3 / 5 / 8，默认开启）已覆盖 | 第 N 次失败的 `tool/result` 之后；② 在 `turn/end` | 同一 runner 通过 → 「已修复，通过 ✓」；或提醒后 3 步内没再调用该 runner → 「已停手」 | 克制 |
 | 多个会话改同一文件 `conflict` | 文件相对路径 | 本会话用 `write` / `edit` 改了文件 F；同一工作树根、同一相对路径的 F 在过去 30 分钟内被同项目另一个未归档会话改过（对方的来源可以是文件工具或按轮 diff；bash 猜测的不算） | 本会话改动 F 的 `tools/post-execute` 之后 | 提醒后 2 步内本会话没再改 F → 「已停手」；或对方会话已结束本轮且 30 分钟内没再改 F → 「已失效」 | 克制 |
-| 测试又失败 `regress` | runner 签名 | 本会话 runner R 失败；同项目另一会话在过去 24 小时内 R 通过过；本会话在那次通过之后改过代码文件 | 失败的 `tool/result` 之后 | 本会话 R 通过 → 「已修复，通过 ✓」 | 克制（用户 2026-12-03 下放） |
+| 测试又失败 `regress` | runner 签名（按 §2.7.3 第 8 条取，0.2.2） | 本会话 runner R 失败（只算 A 级失败）；同项目另一会话在过去 24 小时内 R 通过过；本会话在那次通过之后改过代码文件 | 失败的 `tool/result` 之后 | 本会话 R 通过 → 「已修复，通过 ✓」 | 克制（用户 2026-12-03 下放） |
 | 该写交接了 `relay` | 本会话 | 上下文比例到达交接线 `max(0, autoFoldPct − 0.05)`（`autoFoldPct` 取自 `strataBudget` v2 `lines()`，Strata 主控 2026-12-03 定，§3.2.1） | 标准档：每步 `agent/pre-step` 读一次 `pressure`（同步、无 I/O）；克制档不提供 | 提醒后本会话改了项目根或 `docs/` 下的 `.md` 文件（交接已写下）→ 「已写交接 ✓」；或折叠落地后比例回到线下 → 「已失效」 | 标准（**没有 `strataBudget` v2 时整项隐藏、不可开启**） |
 | 该勾清单了 `recon` | 本轮 | 项目有可识别的清单（§2.12）；本轮有 `passed` 的验证且改过代码文件；本轮没改清单文件 | 收尾前拦截 `agent/turn-stopping`；兜底 `turn/end` | 之后本会话改了清单文件 → 「已勾选 ✓」；下一轮结束仍没改 → 「模型未回应」 | 标准（用户 2026-12-03 下放） |
 
@@ -650,6 +655,8 @@ ${DSH_HOME}/storages/dsh-slate/
 - 原因解除、会话归档或删除时条目作废。队列 ≤ 256 KiB，超出先丢最旧的已作废条目。
 
 **重启后恢复**（用户 2026-12-04）：原因簿只在内存里。宿主重启后读提醒记录：每个原因最新一条仍是 `pending`（且未作废、未派发新会话、不超过 7 天）的，按记录里的 `causeId`、`attempt` 和 `params` 放回原因簿，状态为「已提醒」。之后同一 runner 重跑照样算回应；下一个 `turn/end` 若没有活的事实判它，就用记录里的 `params` 按同样的事实再提醒，到上限则升级。0.2.0 写的记录没有 `params`，不能重新措辞，直接升级。读回的原因在用户写消息之前沿用记录里的语言。最新一条是 `escalated` 的会话，重启后仍显示升级（≤ 7 天）。
+
+**旧键作废**（0.2.2，用户 D4「按推荐」）：0.2.1 及以前 runner 取整条命令的第一个词，`loop` / `stale` / `regress` 的键可能是 `cd`、`chdir`、`pushd`、`popd`、`set`、`export`、`setx`、`source`、`set-location`、`sl`、`push-location`、`pop-location`、`$env:…` 这类准备段（`isPrefixRunnerKey`）。0.2.2 不再产生这种键，读回的原因永远等不到同 runner 的回应。所以读回记录时，**先于**上面的恢复和升级读回：每个原因最新一条是 `pending` 或 `escalated` 的、种类是这三种之一、键是准备段的，直接改写为 `response: ok`、`responseCode: lapsed`（「已失效」/ `No longer applies`），排队或已发出的改 `delivery: expired`，待投递队列里同一原因的项一并作废；它不放回原因簿，也不再算升级。项目板按「已处理」显示（`sbReminderStatus` → `handled`，灰标「✓ 已处理」）。不等 7 天自然过期。
 
 **叫醒（只在积极档，用户 2026-12-03）**：会话停下后发现问题，第一次立刻叫醒；之后同一会话第 k 次与第 k+1 次叫醒之间至少隔 min(第一次后隔 + (k−1) × 每次多隔, 最长) 分钟：第一次后隔 `remindWakeFirstMinutes`（5–720，默认 30）、每次多隔 `remindWakeStepMinutes`（0–720，默认 30；填 0 就是固定间隔）、最长 `remindWakeMaxHours` 小时（1–24，默认 6）；「最长」比「第一次后隔」还短时按「第一次后隔」算。默认即 30、60、90……分钟，最长 360 分钟。每个会话最多叫醒 `remindWakeMax` 次（1–50，默认 5）。次数与间隔按会话计，用户给这个会话发消息后（`isUserAction`，与 `userActedAt` 同一判定）清零。所有会话共用一个上限：每小时最多 6 次（写死，不进设置页）。不能叫醒时改用 `inject()`，提醒记录写原因。
 - 叫醒计数只在内存里，**不跨重启保留**：重启 Desktop / 宿主几乎总是用户在场时做的，等同于「用户来过」，按规则本就清零；全局每小时 6 次的上限在重启后照样兜住花费；不必为两个宿主共用 DSH_HOME 时的计数合并再加一份落盘与锁。
@@ -1675,7 +1682,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | AC-05 | 多帧 zstd | 用 ≥ 50 帧的日志夹具：结果与逐帧全量解码一致；追加一帧后只增量走新增部分（解码字节数可断言）；尾部截断或损坏时不崩溃，回退到最后一个完整帧；字节流中嵌入魔数巧合时不误切 | FR-04 |
 | AC-06 | 过滤 | `[dsh-mem0:delegated review]` 会话、subagent 会话、空白草稿、已归档会话都不出现；subagent 在运行中和结束后（运行中、近期完成）都不出现，实时事件不建记录、不触发提醒（**已确认（用户 2026-12-02）**）；runtime-context 快照不改变任何状态 | FR-04, FR-06 |
 | AC-07 | 项目身份 | 同一仓库的两个 worktree 合并为一个项目；带 origin 的仓库显示名为小写 `dsh-slate`，并与 Mem0 chip 文本逐字相等；home 目录与 `default-workspace` 的会话进入「未归属项目」；vendor 文件 sha256 与 Mem0 源文件一致 | FR-05 |
-| AC-08 | 防误报 | `llm/retry` 3 次后成功的会话不进入 `error`；用户中止进入 `idle`；`npm test \|\| true` 不产生 `failing`；`ls` 失败不产生证据；先失败后同一 runner 通过时为 `done` | FR-06, FR-08 |
+| AC-08 | 防误报 | `llm/retry` 3 次后成功的会话不进入 `error`；用户中止进入 `idle`；`npm test \|\| true` 不产生 `failing`；`ls` 失败不产生证据；先失败后同一 runner 通过时为 `done`。0.2.2 加（`test/failing-intent.test.mjs`）：`cd X && npm test` 失败后 `cd X && npm run lint` 通过仍是 `failing`；`cd X && npm test` 换参数连失败两次报「反复重试 `npm test`」并 `failing`；`cd X && python check_x.py` 失败两次不报反复重试、本轮以 `done` 收尾；B 级脚本通过算验证（不报没跑测试）；`Test-Path`、`Get-ChildItem`、`Move-Item`、`robocopy` 等失败不产生证据；`cd "C:\p\" && npm test` 仍识别为验证；重启读回键为 `cd` 的旧提醒标为已失效 | FR-06, FR-08 |
 | AC-09 | 清单来源与并发 | 两个窗口同时 `setChecklistSource`：只有一个成功，另一个返回 `slate/conflict` 且界面提示；重启后设置仍在；`..`、绝对路径、软链接逃逸、非 `.md`、不存在的文件都被拒绝；文件锁与原子写的并发单元测试 ≥ 50 次全部无丢失；任何操作后项目里的文件 SHA-256 不变（Slate 只读） | FR-09 |
 | AC-10 | 0.1.2 升级 | 隔离环境安装 `0.1.2` tarball，生成带手工目标和任务的 v1 状态，然后原地安装 0.2.0：目标和验收标准迁移进 v3（`source: legacy`）；项目板不显示目标；设置页没有「旧版记录」卡片，`listLegacy` / `exportLegacy` 返回 `slate/unknown-endpoint`（§2.9.4，已确认 2026-11-30）；v1 文件 SHA-256 不变；本地 v2 文件可读、不崩溃、逐字节不变；`setGoal` 返回 `slate/unknown-endpoint` | FR-10, FR-09 |
 | AC-11 | 侧栏 UI（P4） | 浅色与深色、中文与英文、360 / 420 / 600px 宽度下：`当前项目` 从上到下依次为回来摘要、项目卡（清单窗口 + 背景）、需要确认标签行、运行中、Slate 提醒记录、近期完成一行，空段隐藏；需要确认只显示标签，点开才出现完整行与报错原因 / 待审批命令，同一时刻只展开一个；被升级的标签带 `↑`；会话行为 2 行 54±1px 或带提醒行 74±1px，提醒行只显示最新一条；`全部` 的三态分组符合 §4.2.2；同一会话不会同时出现在需要确认和运行中 | FR-11, FR-27 |
@@ -1712,7 +1719,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 |---|---|
 | `test/zero-token.test.mjs` | 用模拟 ctx 加载插件：`tools.register`、`systemPrompt.section` 和 `system-prompt/assemble` 的调用次数都为 0；无 `connection` 时什么都不挂载。新方向：没有触发时 pre-step / post-execute 监听器原样返回 `next()` 的结果（深比较相等）、`inject` / `followup` 调用 0 次；只有触发时才追加且只追加 1 条；强度「关闭」时 0 条 |
 | `test/coldlog.test.mjs` | 帧索引、可跳过帧、增量追加、尾部损坏、魔数巧合、8 MiB 上限、zstd 不可用时的降级 |
-| `test/state-machine.test.mjs` | §2.7.2 每一行的迁移（含 `turn/end` 各 `reason.kind`、`question` 的进入与解除、pending 列表兜底），以及 §2.7.3 的 7 条防误报规则 |
+| `test/state-machine.test.mjs` | §2.7.2 每一行的迁移（含 `turn/end` 各 `reason.kind`、`question` 的进入与解除、pending 列表兜底），以及 §2.7.3 的 8 条防误报规则 |
+| `test/failing-intent.test.mjs`（0.2.2） | §2.7.3 第 2 条验证分级与 PowerShell / cmd 探测、第 8 条 runner 抽取与 Windows 路径引号、§2.11.2 重启时旧键作废，AC-08 的 0.2.2 用例；含守卫用例（真 `npm test` 连失败仍报 loop + `failing`） |
 | `test/identity.test.mjs` | origin、common-dir、cwd、home、默认工作区、alias 归并、显示名规范化；vendor sha256 |
 | `test/observer.test.mjs` | 保留原有噪声过滤与掩盖用例，新增 `counts` 识别 |
 | `test/legacy.test.mjs` | v1 和 v2 读取、目标优先级、迁移后旧文件不变（导出已随「旧版记录」卡片删除，§2.9.4） |

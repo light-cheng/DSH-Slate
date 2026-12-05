@@ -10,6 +10,15 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.2 候选：命令识别修复，少报 failing 和反复重试（用户 2026-12-05，分支 claude/failing-diag）
+
+起因：用户截图（5.png / 7.png）里，模型在迁移目录时跑 `cd "C:/…/Detector" && python check_backup.py …`，脚本故意失败，会话被标 `failing`、还收到「反复重试：`cd` 已经失败 2 次」。诊断方案 `.scratch/failing-diag/plan.md`，用户 D1 / D2 / D4 都按推荐，D3（failing / error 加知道了）这次不做。
+
+| 命令 | 结果 |
+|---|---|
+| `npm test` | 399 项全过（i18n 390 键，35 个测试套件）。新增 `failing-intent.test` 47 项（由诊断复现测试 `failing-intent.diag.mjs` 转正，原 27 条里 15 红全部转绿，去掉 D3 那条，新增 21 条）：runner 抽取（`cd` / `pushd` / `popd` / `chdir` / `sl` / `Set-Location` / `FOO=1` / `export` / `set X=` / `$env:X=` / `source` 跳过，`bash -lc` / `cmd /c` 跟进，`npm test 2>&1 \| tail` 和 `\|\| true` 仍是 `npm test`）；Windows 路径引号（`cd "C:\proj\" && npm test` 仍是验证，`"a \"b\" c"` 照旧）；A / B 分级与 `classifyExecution` 返回值；`turnIsFailing` 忽略 B 级失败、旧证据无 tier 按 A；PowerShell / cmd 探测与文件操作失败不留证据；端到端：用户现场两次 `check_backup.py` 失败不报 loop、本轮 `done`；B 级通过不报没跑测试；`cd X && npm test` 失败后同 runner 通过为 `done`；守卫：真 `npm test` 换参数连失败两次报 loop（`npm test`）+ `failing`，`cd X && npm test` 同样，`cd X && npm test` 失败不被 `cd X && npm run lint` 通过盖掉；D4：重启读回键为 `cd` 的待回应和已升级提醒都标 `ok` / `lapsed`、不再提醒、升级标记去掉。其他测试套件没有改断言 |
+| `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` / `e2e-*` | 待主控跑。这些脚本里没有依赖 runner 签名或命令分级的断言，本轮没改 |
+
 ## 0.2.1：「知道了」按钮、提醒记录三层、种类改名（用户 2026-12-04，分支 claude/slate-021）
 
 起因：用户在会话里手动回了确认，看板那一行没变，面板上也没有让他确认什么、在哪确认。方案 `.scratch/ack-button-proposal.md`（第 4 点按推荐），界面按效果图第三版。
