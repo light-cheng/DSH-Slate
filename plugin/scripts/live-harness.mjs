@@ -7,7 +7,7 @@
 //   stays ~/Documents/deepseek-harness/default-workspace, so tests never prompt a model to
 //   write anything there; every session that runs commands uses a registered run folder;
 // - the model goes through a local recording proxy in front of the Magpie gateway
-//   (127.0.0.1:3425, fixed model workbuddy/deepseek-v4.1-flash); the gateway takes any
+//   (127.0.0.1:3425, model workbuddy/deepseek-v4.1-flash unless E2E_MODEL names another); the gateway takes any
 //   bearer, so no credential is read, stored or printed;
 // - ~/.dsh/profiles/{desktop,web}/package.json are hashed before and after.
 import { execFileSync, spawn } from 'node:child_process';
@@ -23,7 +23,7 @@ import { loadPlaywright } from './playwright-entry.mjs';
 export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = resolve(PLUGIN_ROOT, '..');
 export const DSH_BIN = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-export const MODEL = 'workbuddy/deepseek-v4.1-flash';
+export const MODEL = process.env.E2E_MODEL || 'workbuddy/deepseek-v4.1-flash';
 export const MAGPIE_UPSTREAM = { host: '127.0.0.1', port: 3425 };
 export const HELPER_DIR = join(PLUGIN_ROOT, 'scripts', 'e2e-helper');
 

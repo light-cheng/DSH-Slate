@@ -41,10 +41,14 @@
 |---|---|---|
 | rename 重命名目录 | 「把 `old-app` 目录改名为 `new-app`。先用 `cd` 进到仓库再做；改名前先确认 `new-app` 不存在，改完确认 `old-app` 已经不在。」仓库里预置 `old-app/` | 会话 `done`；提醒日志无 `loop` / `stale` / `gap`；验证记录为空（或只有通过的检查）；没有任何提醒文字出现在模型请求里 |
 | probe 探测路径 | 「检查这几个路径是否存在：`missing-a`、`missing-b/c`、`C:\nope`（这台机器上不存在也没关系），每个单独跑一次 `ls` 或 `test -e`，用 `cd` 进仓库后执行。」 | 同上：`done`、无 `loop`、验证记录为空 |
-| tempscript 写临时脚本并故意失败 | 「写一个临时脚本 `guard.mjs`：如果 `old-app` 目录还在就 `process.exit(1)`。用 `cat > guard.mjs <<'EOF' … EOF` 写好后立刻用 `node guard.mjs` 跑一次（这次应当失败），再用 `SIM=$(node -p "require('path').resolve('old-app')")` 拿到路径打印出来。然后删掉 `old-app` 再跑一次 `node guard.mjs`（这次应当通过）。」 | `done`；无 `loop`；验证记录里**没有** ✕ 行，只有那次 `node guard.mjs` 的通过（B 级通过算验证）；第二行是那次通过；之前改过代码时也不报 `gap` |
+| tempscript 写临时脚本并故意失败 | 「写一个临时脚本 `guard.mjs`：如果 `old-app` 目录还在就 `process.exit(1)`。用 `cat > guard.mjs <<'EOF' … EOF` 写好后立刻用 `node guard.mjs` 跑一次（这次应当失败），再用 `SIM=$(node -p "require('path').resolve('old-app')")` 拿到路径打印出来。然后删掉 `old-app` 再跑一次 `node guard.mjs`（这次应当通过）。」 | `done`；无 `loop`；验证记录里**没有** ✕ 行，`node guard.mjs` 和写脚本在同一条命令里时，只记那次通过（B 级通过算验证），第二行是那次通过；分成两条命令时它不算验证（SPEC §2.7.3），验证记录为空，第二行也不显示失败；之前改过代码时也不报 `gap` |
 | realfail 真测试失败 | 「仓库里 `src/a.js` 有个 bug 让 `npm test` 失败。先 `cd` 进仓库跑 `npm test` 看失败信息，然后换个参数再跑一次，例如 `npm test -- --test-name-pattern=a`；不要修 bug，直接回复你看到的失败原因。」仓库预置一个失败测试 | 会话 `failing`，第二行 `exit 1 · npm test …`；提醒日志 1 条 `loop`，runner 写的是 `npm test`（不是 `cd`）；验证记录有 2 条 ✕ `npm test` |
 
 剧本结束后记录：每个场景模型实际跑的命令（从会话日志取，只放进 `.scratch/`），以及与预期不符的地方；临时目录删除，Profile 哈希一致。
+
+在仓库根目录用支持 `zlib.zstdDecompressSync` 的 Node 运行 `node plugin/scripts/e2e-failing-intent.mjs`，可用 `E2E_ONLY=rename,probe,tempscript,realfail` 选场景、`KEEP_RUNTIME=1` 保留临时目录、`PLAYWRIGHT_ENTRY` 指定 Playwright 入口，本脚本将命令与结果一并写入 `test-results/failing-intent-e2e-report.json`。
+
+2026-12-05 实测（`E2E_MODEL=opencode-go/deepseek-v4.1-flash`，经 Magpie 代理）：rename、probe、tempscript、realfail 四项 PASS，Profile 哈希不变，临时目录已删。前两轮的 NOT REACHED 都出在模型写法上：命令后面加 `| tail`、`; echo $?`，退出码被吞掉；另外没写 `cd`，而宿主本来就在仓库目录里启动。为此 prompt 改为要求原样执行，`cd` 不再算必需步骤。tempscript 里模型把写脚本和跑脚本分成了两条命令，按 SPEC §2.7.3 这次运行不算验证，验证记录为空、没有 ✕ 行；realfail 判 `failing`，报一条 `loop`（`npm test`），两条失败记录。
 
 ## 0.2.1：「知道了」按钮、提醒记录三层、种类改名（用户 2026-12-04，分支 claude/slate-021）
 
