@@ -1090,10 +1090,21 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 |---|---|---|
 | `approval` | `待审批：<工具名>` + 命令或理由（等宽 12px，最多 3 行，可展开） | `允许一次` · `拒绝` · `打开会话` |
 | `question` / 方案审阅 | 每个问题的标题与选项（单选为按钮组，多选为勾选框） | `提交` · `跳过` · `打开会话`。问题带自由输入、或超过 3 个问题时只给 `打开会话回答` |
-| `error` | 报错信息 | `新建会话修复`（条件同 §4.4）· `打开会话` |
-| `failing`（0.2.2） | 失败命令与摘要。只在升级后（升级原因种类为 failing，**即使状态已变成 done**）或兜底路径（Slate 没拦到，`failingOwned` 为假）出现；Slate 在管、还没升级的不在这里（§2.7.1） | `打开会话` · `在原会话修复`（`dispatchFixInPlace`，§5.2；会话在跑时置灰）· `新建会话修复` · `知道了`（只在升级时） |
+| `error`（0.2.2 起三层） | ①「报错」600 + 「会话停在一次报错上，模型没有继续」；② 红色描边标签「! 报错」+ 11px 时间；报错原文放等宽块（最多折 3 行）；③ 小字「会话停在报错上，模型已经停了，Slate 没法先提醒它，所以直接交给你。这个会话开始下一轮会自动消失；不用处理就点「知道了」」 | 修复按钮组（见下） |
+| `failing`（0.2.2） | 三层：①「未通过」600 + 「最后一条验证命令失败，之后没再跑通过」；② 红色描边标签「✕ exit N」+ 时间（同一轮第 2 次起加「本轮第 N 次」，取快照 `failure`，§5.3）；完整命令放等宽块（最多折 3 行，不再截成一行）；③ 小字说明为什么交给你 + 怎么自动消失：已升级时「已提醒模型 N 次（时间、时间），它没修好就收尾了，现在交给你。」，兜底路径「Slate 没能先提醒模型，所以直接交给你。」（提醒总开关或强度为关闭时「模型提醒已关闭，所以直接交给你。」），后接「命令再跑通过，或这个会话开始下一轮，会自动消失；判断是误报就点「知道了」」。只在已升级（升级原因种类为 failing，**即使状态已变成 done 或又在运行**）或兜底路径（`failingOwned` 为假：提醒关闭、failing 种类关闭、会话不能投递、本轮没经过 `turn-stopping`）时出现；Slate 在管、还没升级的不在这里（§2.7.1） | 修复按钮组（见下） |
 | `interrupted` | `上次运行未结束` | `续跑`（§4.4 中断续跑）· `打开会话` |
-| 升级标记 | 与提醒记录同一套三层（0.2.1）：种类 + 摘要（文件名悬停看全路径）；`↑ 要你看` 标签 + 粗体「提醒 N 次模型没补跑 →」+「让它补跑测试或构建」；小字「{条件}，或你在会话里回复，都会自动消失」 | `打开会话` · `知道了`（0.2.1，`acknowledgeReminder`）· `开新会话接手`（「其他会话出问题时」设为开新会话接手、且该会话运行在当前 DSH 窗口时；**已确认（用户 2026-11-30）**）。全部 `.sl-btn-sm`，不用实心主按钮（实心留给标签） |
+| 升级标记 | 与提醒记录同一套三层（0.2.1）：种类 + 摘要（文件名悬停看全路径）；`↑ 要你看` 标签 + 粗体「提醒 N 次模型没补跑 →」+「让它补跑测试或构建」；小字「{条件}，或你在会话里回复，都会自动消失」 | 0.2.2：`知道了`（文字按钮，0.2.1 `acknowledgeReminder`）· `开新会话接手` · `在原会话处理`（`dispatchFixInPlace` 带该原因的 `causeId`，§5.2），主次规则同下。`开新会话接手` 只在「其他会话出问题时」设为开新会话接手、且该会话运行在当前 DSH 窗口时出现（**已确认（用户 2026-11-30）**） |
+
+**修复按钮组（0.2.2，用户 2026-12-05；效果图 `.scratch/ack-state-spec/`，NOTES「按钮方案」）**
+
+- **出现在哪**：`知道了` 和两个修复按钮（`在原会话修复`、`新建会话修复`）出现在**已升级的 failing 行**、**兜底路径直接进需介入的 failing 行**和**报错行**上（`sbFixTarget`）。兜底行和报错行没有「先注入」这一步，小字写明为什么直接交给你（效果图原则：「这些行同样带修复按钮，小字说明为什么直接交给你」）。**Slate 还在管、没升级的 failing 行一个按钮都没有**：它在「近期完成」里带 ✕，第 2 行 `exit N · 命令`，展开后的操作行只有 `打开会话`，Dock 不红、不计数（§2.7.1、§4.8）。
+- **每行最多三个**：`知道了`（`.sl-text-btn` 文字按钮，最左）· 次要修复（`.sl-btn-sm` 描边）· 主要修复（`.sl-btn-sm.is-primary` 实心，**永远在最右**）。不默认收「⋯」。两个修复按钮需要协议为 `http:`、`https:`、`dsh-app:` 之一且宿主能派发（同 §4.4）；`知道了` 不受此限。
+- **主次随会话状况对调**（`sbFixLayout`）：会话空闲且上下文没过红线 → `在原会话修复` 为主；上下文过红线（`ratioRedMin`，没有时 0.75，§4.6；没接 Strata 或没有水位按「低」）→ `新建会话修复` 为主，`在原会话修复` 描边，按钮下一行 11px 小字「上下文 {pct}%，建议新会话」；会话正在跑（`running` / `approval` / `question`）→ `在原会话修复` 置灰，小字「会话正在运行，停下后才能发到原会话」，`新建会话修复` 为主；在另一个 DSH 窗口里跑时同样置灰，小字用「这个会话在另一个 DSH 窗口里运行」。
+- **同一会话既未通过又「↑ 要你看」**：上下放两块（未通过块不带小字，未通过已升级时时间后写「已提醒模型 N 次，没修好」；要你看块小字改成「命令再跑通过、{条件}，或你在会话里回复，都会自动消失；点「知道了」两件一起消掉」），只放一个 `知道了`、一个 `在原会话修复`；会多出的第四个 `开新会话接手` 收进按钮行末的「⋯」菜单。
+- **`知道了`**：failing / 报错行调 `acknowledgeState`（§5.2），会话读作 idle，芯片去掉、「需要确认」计数减一；「需要确认」底部出现「已处理 N」小组，留一条灰记录（状态 glyph、会话名、「✓ 你已确认 · HH:mm」，点击打开会话），留到该会话下一轮开始，最长同「近期完成」的时间窗；「全部」视图里是「需要确认」组下压缩变灰的两行会话行。不转 done，不进「近期完成」，Dock 不闪冰蓝。
+- **`在原会话修复` / `在原会话处理`**：悬停（或聚焦）400ms 后在按钮下方显示提示词预览（`dispatchFixInPlace` 带 `preview: true`，只取提示词不发送），框头「以你的身份发到这个会话，然后打开它」，框里是将发出去的原文。点击后按钮显示「已发送」并打开会话；这一行等会话开始下一轮（转运行中）自然离开「需要确认」，不另记「知道了」。发送失败按钮恢复，原位显示错误（`slate/session-busy` 显示「会话正在运行…」，`slate/session-elsewhere` 显示「这个会话在另一个 DSH 窗口里运行」）。
+- **`打开会话` 按钮去掉**：收件箱里芯片下的会话行就是这个会话，点它直接打开（不展开详情）；悬停时底色 layer-2、标题下划线、时间换成「打开 ↗」，`title` 为「打开会话」。审批、回答、中断行的 `打开会话` 按钮不变。
+- 已升级的 failing 行和「要你看」行同一套记号：芯片和会话行带 `↑`，会话行带第三行提醒「Slate · 测试未通过 → ↑ 提醒 N 次没修好 → 请你看一下」（行高 74px，§4.3）。兜底路径直接进来的 failing 行不带 `↑`。
 
 - 实现：Client 在 `inject` 里加 `uiSession`，读 `ctx.uiSession.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction`（P29）。`kind: 'approval'` 调 `.answer('allowed-once' | 'rejected')`；`kind: 'question' | 'plan-review'` 调 `.answer({ answers: [{ id, selected }] })` 或 `.dismiss()`。只在 `answerable === true` 时显示作答按钮。
 - **契约风险**：这些是宿主 UI 包的公开类，不是有文档的插件契约。`src/inbox.js` 做适配层：按宿主版本固定（`engines.dsh` 范围内，以 `0.2.2-rc.5` 的形状为基线），读取时校验形状；形状不符、没有 `uiSession`、会话不在本宿主（其他进程 / Headless）、`answerable` 不为真时，一律只显示 `打开会话`。适配层有单元测试（形状夹具）与实机测试（AC-33）。
@@ -1128,7 +1139,7 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
   8. 最近一条阶段里程碑：`阶段：<topic>`
   9. 以上都没有时显示 tertiary 的 `—`。这是行内空值，不属于降级占位。
 - 命令简写用 `compactCommandTitle(cmd, 48)`。
-- 点击整行展开详情（§4.4），同一时刻只展开一行；`Enter` / `Space` 也可以展开，并设置 `aria-expanded`。
+- 点击整行展开详情（§4.4），同一时刻只展开一行；`Enter` / `Space` 也可以展开，并设置 `aria-expanded`。例外（0.2.2）：「需要确认」芯片展开后芯片下的那一行点击直接打开会话，不展开、不设 `aria-expanded`，悬停时时间换成「打开 ↗」（§4.2.4）。
 - 悬停时右端出现 `⋯` 溢出菜单（§4.7）。键盘聚焦时同样出现。
 
 ### 4.4 展开详情
@@ -1140,10 +1151,11 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 3. **待办**：todo 列表最多 8 项，用文字标出状态，不画进度条（清单细进度条的例外不适用于 todo）。
 4. **阶段**：最多 3 条 Strata 折叠 topic。
 5. **操作行**：
-   - `打开会话`，始终显示；
-   - `新建会话修复`，仅当状态为 `error`，或有已升级的 failing 原因（状态可以已变成 done），或兜底路径的 `failing`（`failingOwned` 为假；Slate 在管、还没升级的 failing 不显示，0.2.2），且协议为 `http:`、`https:`、`dsh-app:` 之一，且宿主有 `typertGateway`；
-   - `派发到此会话…`，仅当会话为 `idle` 或 `done`：弹出行内输入框，用户写一句任务后投递；
-   - `续跑`（新方向，中断续跑），仅当会话为 `interrupted`：用户点击后经 `dispatchSession({ targetSessionId })` 向该会话投递一段固定要求（`session/prompt`，`mode: 'queue'`；会话不在内存时网关会把它恢复，P23 实测）。固定要求：「上次运行在中途断了。请先看看做到哪一步（工作区改动和最后的输出），再把没做完的做完，做完跑相关验证。」会话当前在其他进程里活跃时按钮禁用，`title` 为「这个会话在另一个 DSH 窗口里运行」。
+   - **0.2.2 修复行**（状态为 `error`，或有已升级的 failing 原因（状态可以已变成 done 或又在运行），或兜底路径的 `failing`（`failingOwned` 为假））：操作行就是 §4.2.4 的修复按钮组，规则完全相同：`知道了`（文字按钮，`acknowledgeState`）· 次要修复 · 主要修复（最右），主次随上下文和是否在跑对调，悬停 `在原会话修复` 看提示词预览；同一会话还有升级的其他种类、且可以 `开新会话接手` 时，它收进按钮行末的「⋯」。这一种详情**没有** `打开会话` 按钮（走行右侧「⋯」菜单里的「打开会话」，§4.3），也没有 `派发到此会话…`。已升级的 failing 详情最上面多一块「Slate 提醒」：「测试未通过 · 已提醒模型 N 次（时间、时间），没修好 → 交给你」。`新建会话修复` 的条件：协议为 `http:`、`https:`、`dsh-app:` 之一，且宿主有 `typertGateway`；有失败证据时带上它的 `evidenceId`。Slate 在管、还没升级的 failing 不是修复行，照下面的普通操作行；
+   - 其余状态的操作行：
+     - `打开会话`，始终显示；
+     - `派发到此会话…`，仅当会话为 `idle` 或 `done`：弹出行内输入框，用户写一句任务后投递；
+     - `续跑`（新方向，中断续跑），仅当会话为 `interrupted`：用户点击后经 `dispatchSession({ targetSessionId })` 向该会话投递一段固定要求（`session/prompt`，`mode: 'queue'`；会话不在内存时网关会把它恢复，P23 实测）。固定要求：「上次运行在中途断了。请先看看做到哪一步（工作区改动和最后的输出），再把没做完的做完，做完跑相关验证。」会话当前在其他进程里活跃时按钮禁用，`title` 为「这个会话在另一个 DSH 窗口里运行」。
 6. **Slate 提醒**（新方向）：该会话最近 5 条提醒记录，格式同提醒记录一节。
 
 ### 4.5 悬停冻结规则
@@ -1152,7 +1164,7 @@ Phase 2 起由项目卡显示（§4.2.1 第 2 条），规则同 §3.3：只读�
 - `pointerleave` 且失去焦点后 150ms 应用最新快照。
 - 行内输入期间（派发输入框、指定清单文件、问题作答获得焦点）同样冻结。
 - 「更新于」文本和刷新按钮不受冻结影响。
-- 点「知道了」（提醒记录和需要确认收件箱）后，比点击时更新的下一份快照立刻应用，鼠标仍在列表上也一样：这一行马上变成「✓ 你已确认 · 时间」并归到「已处理」下，标题计数和底栏同步。只放行这一份（3 秒内没来就作废，请求失败也作废），之后照旧按悬停冻结。
+- 点「知道了」（提醒记录和需要确认收件箱）后，比点击时更新的下一份快照立刻应用，鼠标仍在列表上也一样：这一行马上变成「✓ 你已确认 · 时间」并归到「已处理」下，标题计数和底栏同步（0.2.2 failing / 报错行的「知道了」（`acknowledgeState`）同样放行：芯片马上去掉，「需要确认」底部出现灰色「已处理」记录）。只放行这一份（3 秒内没来就作废，请求失败也作废），之后照旧按悬停冻结。
 - Dock 悬停卡有自己独立的冻结（§4.8），两者互不影响：侧栏冻结时，Dock 照常更新。
 
 ### 4.6 Strata 水位显示
@@ -1549,7 +1561,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `getReminderLog` | `{ projectId, before?, limit? }` | `{ entries[], more }` | 新方向。提醒记录分页（快照只带最近 50 条） |
 | `spawnTakeover` | `{ sessionId, causeId }` | `{ sessionId }` | 新方向（§2.11.5「开新会话接手」）。只接受本进程活跃会话、且该原因已升级或设置为 `spawn`；简报由 Host 生成，客户端不能传正文 |
 | `acknowledgeReminder` | `{ sessionId, causeId }` | `{ acknowledged, escalated }` | 0.2.1「知道了」（§2.11.2 第 7 条）。`sessionId` 须在索引里（不要求在本窗口打开），`causeId` 为 `c` + 16 位十六进制。原因还开着（待回应或已升级，含重启后只在记录里的升级）时关闭为 `acknowledged` 并返回 `acknowledged: true`；已回应、已失效的原因不改，返回 `false`。`escalated` 是处理后会话是否仍带升级标记 |
-| `dispatchFixInPlace` | `{ sessionId, causeId? }` | `{ sessionId, replied, escalated }` | 0.2.2「在原会话修复」（用户 2026-12-05，E6）。`causeId`（`c` + 16 位十六进制）须是这个会话已升级的 `failing` 原因（含重启后只在记录里的升级），否则 `slate/cause-not-found`；不传时只接受兜底路径：会话状态为 `error`，或 `failing` 且不是 Slate 在管。会话正在跑（本轮未结束，或 `running` / `approval` / `question`）返回 `slate/session-busy`；在其他进程里活跃返回 `slate/session-elsewhere`。提示词由 Host 生成（失败命令、exit、时间、第几次、输出末尾 ≤ 15 行 / 1200 字，经 §5.6 脱敏；升级时写明已提醒过几次），客户端不能传正文；按会话语言写，没有时用客户端 `locale`。经 `session/prompt`（`mode: 'queue'`，`requestId` 前缀 `slate-fixhere`）投给原会话。这是用户点击后的派发（§2.11.2 第 8 条），算用户回应：原因经 `closeByUser` 写 `replied`（`replied: true`），`escalated` 是处理后会话是否仍带升级标记 |
+| `acknowledgeState` | `{ sessionId }` | `{ acknowledged: true, state, escalated }` | 0.2.2 failing / 报错行的「知道了」（用户 2026-12-05，§4.2.4）。只传 id。`sessionId` 须在索引里，否则 `slate/session-not-found`（缺省或超长为 `slate/invalid-params`）；提醒引擎没加载时 `slate/unavailable`。会话的状态（不计已有的确认）为 `failing` 或 `error` 时记一条状态确认 `{ state, stateAt, at, projectId }`：`stateAt` 是被确认的那次状态的时刻，写进 `v3/state/remind/acks.json`（`{ version: 1, sessions: { [sessionId]: ack } }`，加锁原子写，最多 500 条、最多保留 7 天，重启后读回）。确认生效期间（会话还停在同一个状态、`stateAt` 不变）会话读作 `idle`：不在「需要确认」、不计数、Dock 不红，快照带 `ackedState` / `ackedAt`（§5.3）；会话下一轮开始（`turn/start`）或状态变了就失效并从 `acks.json` 删掉，所以下一轮的新失败照常出现，同一次失败从日志重放不会再冒。同一次点击把这个会话所有已升级的原因（含重启后只在记录里的升级）记为 `acknowledged`：`failing` 原因像回复一样关闭、会**重新武装**（它的 runner 再通过后，之后的新失败会开新一轮提醒），提醒记录这一条带 `rearm: true`，重启读回时照样重新武装；其他种类照旧永久关闭（同 `acknowledgeReminder`）。也接受状态已经变了、只剩已升级 failing 原因的会话（只关原因）。Slate 在管、还没升级的 failing（`failingOwned` 为真）返回 `slate/cause-not-found`；既没有可确认的状态也没有可关的原因也返回 `slate/cause-not-found`。返回的 `state` 是处理后的有效状态，`escalated` 是处理后会话是否仍带升级标记 |
+| `dispatchFixInPlace` | `{ sessionId, causeId?, locale?, preview? }` | 发送：`{ sessionId, replied, escalated }`；`preview: true`：`{ sessionId, prompt }` | 0.2.2「在原会话修复」/「在原会话处理」（用户 2026-12-05，E6）。`causeId`（`c` + 16 位十六进制，格式不对为 `slate/invalid-params`）须是这个会话**任意种类**的已升级原因（含重启后 7 天内只在记录里的升级），否则 `slate/cause-not-found`：`failing` 原因生成修复提示词，其他种类（`stale` / `gap` / `loop` / `regress` / `conflict` / `relay` / `recon`）生成「在原会话处理」提示词（说明这条提醒是什么、已经指出过几次，再给步骤；`gap` 带上这个会话最近跑过的验证命令；指向一条具体命令的种类要求补跑那条命令）。不传 `causeId` 时只接受：会话状态为 `error`，或 `failing` 且不是 Slate 在管（兜底路径）或已升级。宿主不能派发时 `slate/dispatch-unavailable`；没有工作区时 `slate/invalid-workspace`。**`preview: true`**：只生成并返回提示词（经 §5.6 脱敏），不发送、不检查会话是否在跑、不改任何原因，供悬停预览。发送时：会话正在跑（本轮未结束，或 `running` / `approval` / `question`）返回 `slate/session-busy`；在其他进程里活跃返回 `slate/session-elsewhere`。提示词由 Host 生成（失败命令、exit、时间、第几次、输出末尾 ≤ 15 行 / 1200 字，经 §5.6 脱敏；升级时写明已提醒过几次；报错写报错原文和时间），客户端不能传正文；按会话语言写，没有时用客户端 `locale`。**合并 gap / stale**：修的是 failing（带 failing `causeId`，或不带 `causeId`）时，这个会话已升级的 `gap` / `stale` 原因一起处理：failing 提示词第 3 步后加一句「这条命令覆盖了你改的 {文件}；前面提醒过 N 次没补跑测试，这次一起补上。」（文件取第一条 gap / stale 原因，最多列 3 个；没有文件时只说提醒过几次），发送后这些原因和 failing 原因一样记为 `replied`；带其他种类 `causeId` 时不合并。（现状：报错行不带 `causeId` 发送时，代码同样把这些 gap / stale 原因记为 `replied`，但报错提示词里不提它们。）经 `session/prompt`（`mode: 'queue'`，`requestId` 前缀 `slate-fixhere`）投给原会话。这是用户点击后的派发（§2.11.2 第 8 条），算用户回应：原因经 `closeByUser` 写 `replied`；`replied` 为真表示至少关了一个原因，`escalated` 是处理后会话是否仍带升级标记 |
 | `dispatchFix` | `{ sessionId, evidenceId? }` | `{ sessionId }` | 在同一工作区新建会话（优先传 `workspaceId`，没有再传 `cwd`，两者互斥），投递修复提示词 |
 | `dispatchSession` | `{ projectId, brief, targetSessionId?, checklistItem?, resume? }` | `{ sessionId, reused }` | 投递到新会话，或投递到同项目内未归档的 `idle` / `done` / `interrupted` 会话。`brief` ≤ 2000 字。新方向：`checklistItem: { file, index, textHash }` 用于「从清单派发」（标题设为条目文字，记录到 `lineage.json`）；`resume: true` 用于「中断续跑」（只接受 `interrupted` 会话，文本用固定要求，忽略 `brief`） |
 | `saveMilestone` | `{ sessionId }` | `{ emitted }` | Phase 2；对 `(sessionId, doneAt)` 幂等 |
@@ -1595,6 +1608,10 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
                  // 新方向
                  "escalated": false, "verified": true, "takenOverBy": null,
                  "failingOwned": false,   // 0.2.2：state 为 failing 且由 Slate 在管（拦截过、没升级），§2.7.1
+                 // 0.2.2：失败的那条验证（state 为 failing，或已升级且最新提醒是 failing）
+                 "failure": { "command": "npm test -- auth", "exitCode": 1, "at": "ISO", "nth": 2 },
+                 // 0.2.2：用户点过「知道了」的 failing / error（此时 state 为 idle）
+                 "ackedState": "failing", "ackedAt": "ISO",
                  "reminder": { "at": "ISO", "kind": "stale", "delivery": "delivered", "response": "ok",
                                "responseText": "已重跑，通过 ✓", "summary": "…" } }]   // 只带最新一条
 }
@@ -1603,6 +1620,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 - 新方向：`checklist.window` 是 §2.12.3 的中段窗口，快照只放窗口；「展开全部」时 Client 调 RPC `getChecklist` 取全量（≤ 2000 条）。`reminderLog` 只在 `当前项目` 视图使用，`全部` 视图不用。
 
 - `failingOwned`（0.2.2，只加字段，向后兼容）：只在 `state === 'failing'` 时可能为真。为真且 `escalated` 为假时，项目计数把它算进 `done` 而不是 `attention`，会话排序与 `done` 相同。提醒记录的 `responseCode` 新增 `model-replied`（§2.11.6）。
+- `failure`（0.2.2，只加字段）：会话 `state === 'failing'`，或带升级标记且最新一条提醒是 `failing`（状态可能已变）时，取最后一条算作验证的失败证据：`command` 是完整命令（收件箱等宽块最多折 3 行，§4.2.4），`exitCode` 为整数或 `null`，`at` 是失败时刻，`nth` 是这条命令（按 runner 签名）在本轮第几次失败（不知道时为 0；≥ 2 时界面写「本轮第 N 次」）。没有失败证据时不带这个字段。
+- `ackedState` / `ackedAt`（0.2.2，只加字段）：用户对这个会话的 `failing` / `error` 点了「知道了」（`acknowledgeState`，§5.2）、确认仍生效（会话停在同一次状态上）时，`state` 读作 `idle`，`ackedState` 是被确认的状态（`failing` 或 `error`），`ackedAt` 是点击时刻；`line2` 仍按被确认的状态写（「全部」视图灰行第二行用）。只在点击后不超过 `recentDoneHours` 时带；超时或会话开始下一轮后不再带，会话照普通 `idle` 处理。裁剪时带 `ackedAt` 的 `idle` 会话不先砍。
 - 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。
 - `ratio` 只在 Strata 存在、会话在本进程内存中、且到了该会话的显示门槛时出现（门槛见 §4.6：有 v2 `lines()` 时为交接线，否则 0.65）；`ratioAt` 是它的采样时刻。`ratioShowMin` / `ratioRedMin` 只在这次采样从 v2 `lines()` 拿到合法门槛时随 `ratio` 一起出现；没有时 Client 用固定 0.65 / 0.75。
 - 体积上限 64 KiB。超出时按以下顺序裁剪：先砍 `idle`，再砍各项目 `reminderLog` 到 20 条，再砍超过 30 条的 `done`，最后截断各项目会话列表；同时置 `truncated: true`。
