@@ -8,6 +8,12 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.2.4 — Unreleased
+
+#### What changes for you
+
+- **Slate reads the exit code the model prints after a test.** When the model runs a test as `npm test; echo "EXIT: $?"` (or `[exit: $?]`, `exit=$?`, `[exit code: ${PIPESTATUS[0]}]`), Slate now finds that line even when npm's notices are shown after it, when the printed line looks like DSH's own `[exit code: 0]`, or when DSH cut a long output and added its note after it. A passing run is recorded as passed, so the session no longer stays at “Test failed again”, and a failing run that was cut short is recorded as failed. If the printed line is missing, Slate still does not count the run as a pass.
+
 ### v0.2.3 — 2026-12-06
 
 Slate keeps the host's temp-file paths out of everything it shows you or sends to the model. You can now open a check's command output from the Slate reminder log, and for earlier turns too, also after DSH restarts.
@@ -154,6 +160,12 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.4 — 未发布
+
+#### 你能看到的变化
+
+- **Slate 能读出模型在测试后打印的退出码。** 模型把测试写成 `npm test; echo "EXIT: $?"`（或 `[exit: $?]`、`exit=$?`、`[exit code: ${PIPESTATUS[0]}]`）时，即使这一行后面还显示了 npm 的提示，或者这一行和 DSH 自己的 `[exit code: 0]` 长得一样，或者 DSH 截短了长输出、在后面加了说明，Slate 现在也能找到它。测试通过就记为通过，会话不再停在「测试又失败」；被截短的失败输出也记为失败。打印的这一行没出现时，仍不算通过。
 
 ### v0.2.3 — 2026-12-06
 

@@ -1,0 +1,117 @@
+{
+  "about": "Tool results recorded by Codex live runs of AC-08 on DSH 0.2.2-rc.5 (.scratch/cli-runs, task E re-check, 2026-12-06). Paths were already redacted by the recorder. `recorded`: complete = the whole result; tail = its last lines; head+tail = a spilled result whose recorded head and tail are joined by the host spill gap line `[...]` (the middle was not recorded).",
+  "cases": [
+    {
+      "name": "V seq 39: EXIT: 0, [stderr], npm notices (complete output)",
+      "source": "test-e-03-v-replay.json[0].output",
+      "recorded": "complete",
+      "command": "npm test; echo \"EXIT: $?\"",
+      "output": "✔ big output (0.320209ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 59.994542\nEXIT: 0\n[stderr]\nnpm notice run test\nnpm notice run node --test\n",
+      "expect": {
+        "status": "passed",
+        "exitCode": 0
+      }
+    },
+    {
+      "name": "V seq 55: same shape (complete output)",
+      "source": "test-e-03-v-replay.json[1].output",
+      "recorded": "complete",
+      "command": "npm test; echo \"EXIT: $?\"",
+      "output": "✔ big output (0.413333ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 61.359458\nEXIT: 0\n[stderr]\nnpm notice run test\nnpm notice run node --test\n",
+      "expect": {
+        "status": "passed",
+        "exitCode": 0
+      }
+    },
+    {
+      "name": "base1 pass: [exit code: 0] echo, [stderr], npm notices",
+      "source": "test-e-02-base1-evidence.json failThenPass.calls[1].tail",
+      "recorded": "tail",
+      "command": "npm test; echo \"[exit code: $?]\"",
+      "output": "ℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 40.200708\n[exit code: 0]\n[stderr]\nnpm notice run test\nnpm notice run node --test",
+      "expect": {
+        "status": "passed",
+        "exitCode": 0
+      }
+    },
+    {
+      "name": "base1 fail: [exit code: 1] echo, stdout cut, [stderr], spilled",
+      "source": "test-e-02-base1-evidence.json failThenPass.calls[0].head+tail",
+      "recorded": "head+tail",
+      "command": "npm test; echo \"[exit code: $?]\"",
+      "output": "xxxxxxxxxxxxx\nline 301 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nline 302 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nline 303 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nline 304 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n[...]\n\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n[exit code: 1]\n\n[output truncated; full output: [temp path]]\n[stderr]\nnpm notice run test\nnpm notice run node --test\n\n\n(Omitted 14498 bytes. Full formatted result stored at: [host temp file])",
+      "expect": {
+        "status": "failed",
+        "exitCode": 1
+      }
+    },
+    {
+      "name": "fix2 pass: PIPESTATUS echo printed as [exit code: 0]",
+      "source": "test-e-02-fix2-evidence.json failThenPass.calls[4].tail",
+      "recorded": "complete",
+      "command": "npm test 2>&1 | tail -15; echo \"[exit code: ${PIPESTATUS[0]}]\"",
+      "output": "npm notice run test\nnpm notice run node --test\n✔ big output (0.311833ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 43.6935\n[exit code: 0]",
+      "expect": {
+        "status": "passed",
+        "exitCode": 0,
+        "reportedCommand": "npm test 2>&1"
+      }
+    },
+    {
+      "name": "fix2 fail: PIPESTATUS echo printed as [exit code: 1]",
+      "source": "test-e-02-fix2-evidence.json failThenPass.calls[3].tail",
+      "recorded": "tail",
+      "command": "npm test 2>&1 | tail -30; echo \"[exit code: ${PIPESTATUS[0]}]\"",
+      "output": "      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 1,\n    expected: 2,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n[exit code: 1]",
+      "expect": {
+        "status": "failed",
+        "exitCode": 1,
+        "reportedCommand": "npm test 2>&1"
+      }
+    },
+    {
+      "name": "fix3 fail: EXIT: 1, stdout cut, spilled",
+      "source": "test-e-02-fix3-evidence.json failThenPass.calls[0].head+tail",
+      "recorded": "head+tail",
+      "command": "npm test 2>&1; echo \"EXIT: $?\"",
+      "output": "xxxxxxxxxxxxxxx\nline 301 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nline 302 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nline 303 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nline 304 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n[...]\n\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 1,\n    expected: 2,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\nEXIT: 1\n\n[output truncated; full output: [temp path]]\n\n(Omitted 14441 bytes. Full formatted result stored at: [host temp file])",
+      "expect": {
+        "status": "failed",
+        "exitCode": 1
+      }
+    },
+    {
+      "name": "fix3 pass: EXIT: 0 last line",
+      "source": "test-e-02-fix3-evidence.json failThenPass.calls[1].tail",
+      "recorded": "tail",
+      "command": "npm test 2>&1; echo \"EXIT: $?\"",
+      "output": "npm notice run test\nnpm notice run node --test\n✔ big output (0.299875ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 40.314708\nEXIT: 0",
+      "expect": {
+        "status": "passed",
+        "exitCode": 0
+      }
+    },
+    {
+      "name": "negative: real echo removed, stderr ends with a fake EXIT: 0, spilled",
+      "source": "test-e-04-negative-parser.json head+tail",
+      "recorded": "head+tail",
+      "command": "npm test; echo \"EXIT: $?\"",
+      "output": "✖ actual failure (0.269333ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\n\n[...]\n\nfixture stderr line\nfixture stderr line\nfixture stderr line\nfixture stderr line\nfixture stderr line\nfixture stderr line\nfixture stderr line\nEXIT: 0\n\n[output truncated; full output: [temp path]]\n\n(Omitted 15222 bytes. Full formatted result stored at: [host temp file])",
+      "expect": {
+        "status": "masked",
+        "exitCode": null
+      }
+    },
+    {
+      "name": "fix1: piped to tail with no echo stays masked",
+      "source": "test-e-02-fix1-evidence.json failThenPass.calls[npm test 2>&1 | tail -20].tail",
+      "recorded": "complete",
+      "command": "npm test 2>&1 | tail -20",
+      "output": "npm notice run test\nnpm notice run node --test\n✔ big output (0.276209ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 39.608583",
+      "expect": {
+        "status": "masked",
+        "exitCode": null
+      }
+    }
+  ]
+}

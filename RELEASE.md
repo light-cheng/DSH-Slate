@@ -8,6 +8,12 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.4 — Unreleased
+
+#### What changes for you
+
+- **Slate reads the exit code the model prints after a test.** When the model runs a test as `npm test; echo "EXIT: $?"` (or `[exit: $?]`, `exit=$?`, `[exit code: ${PIPESTATUS[0]}]`), Slate now finds that line even when npm's notices are shown after it, when the printed line looks like DSH's own `[exit code: 0]`, or when DSH cut a long output and added its note after it. A passing run is recorded as passed, so the session no longer stays at “Test failed again”, and a failing run that was cut short is recorded as failed. If the printed line is missing, Slate still does not count the run as a pass.
+
 ### v0.2.3 — 2026-12-06
 
 Slate keeps the host's temp-file paths out of everything it shows you or sends to the model. You can now open a check's command output from the Slate reminder log, and for earlier turns too, also after DSH restarts.
@@ -200,6 +206,12 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.4 — 未发布
+
+#### 你能看到的变化
+
+- **Slate 能读出模型在测试后打印的退出码。** 模型把测试写成 `npm test; echo "EXIT: $?"`（或 `[exit: $?]`、`exit=$?`、`[exit code: ${PIPESTATUS[0]}]`）时，即使这一行后面还显示了 npm 的提示，或者这一行和 DSH 自己的 `[exit code: 0]` 长得一样，或者 DSH 截短了长输出、在后面加了说明，Slate 现在也能找到它。测试通过就记为通过，会话不再停在「测试又失败」；被截短的失败输出也记为失败。打印的这一行没出现时，仍不算通过。
 
 ### v0.2.3 — 2026-12-06
 
