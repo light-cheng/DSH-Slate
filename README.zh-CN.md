@@ -188,7 +188,7 @@ Slate 跟踪本机的全部会话，按项目归并，告诉你哪些需要你�
 ```sh
 cd plugin
 npm pack
-dsh plugin --profile web add ./lightcheng-dsh-slate-0.2.2.tgz
+dsh plugin --profile web add ./lightcheng-dsh-slate-0.2.3.tgz
 ```
 
 用 `link:` 方式安装时，设置页读不到配置 schema（可选依赖 `@deepseek-ai/schemastery` 无法从链接目录解析），设置会回退为默认值。请用 tarball 或 npm 包。
