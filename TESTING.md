@@ -10,6 +10,12 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.4 候选：退出码回显（任务 E，2026-12-06，分支 claude/fix-ac08-exit-echo-c19870）
+
+| 命令 | 结果 |
+|---|---|
+| `node scripts/verify.mjs` | 522 项全过（i18n 423 键，41 个测试套件）。起因：AC-08 实测 `npm test; echo "EXIT: $?"` 通过，回显后跟 `npm notice run test`，Slate 判 `masked` 漏记通过（0.2.2 起就有）。`observer.test` 新增 2 项：回显后跟 npm 行时 `EXIT:` / `[exit:]` / `exit=` 判对通过与失败、`npm error` 守卫、截断时命令日志里的假回显不判通过；两项在改前代码上都失败。`replay-classifier` 用 `.scratch/failing-diag/replay/replay.json` 重放 25 条命令，新旧 0 差异（只改输出解析，不改命令分类） |
+
 ## 0.2.3（已发布 2026-12-06）：重启后历史轮次的「查看输出」（M13，2026-12-05，分支 claude/m13-history-output）
 
 起因：重启后冷读只重放最后一轮，更早一轮的证据 id 不在会话证据里，`getEvidenceOutput` 直接报 `evidence-not-found`。计划 `.scratch/cli-runs/m13-plan-snapshot.md` 第 8 节、AC-37。

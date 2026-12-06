@@ -391,6 +391,57 @@ test('0.2.2: `; echo …$?…` forms report the previous command\'s exit code', 
   assert.deepEqual(parseShellOutputStatus('[exit: 0]\n[exit code: 3]', false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 3 });
 });
 
+test('0.2.4: an echoed exit code is read when npm stderr lines follow it (AC-08)', () => {
+  const p = parseShellOutputStatus;
+  // Shape of the AC-08 live output: stdout, the echo, then npm's stderr notices.
+  const run = (body, code) => `\n> demo@1.0.0 test\n> node --test\n\n${body}\n${code}\nnpm notice run test\nnpm notice run node --test`;
+  for (const [cmd, echo] of [
+    ['npm test; echo "EXIT: $?"', (n) => `EXIT: ${n}`],
+    ['npm test; echo "[exit: $?]"', (n) => `[exit: ${n}]`],
+    ['npm test 2>&1; echo "[exit: $?]"', (n) => `[exit: ${n}]`],
+    ['npm test; echo exit=$?', (n) => `exit=${n}`],
+  ]) {
+    assert.deepEqual(p(run('ℹ pass 1\nℹ fail 0', echo(0)), false, cmd), { status: 'passed', exitCode: 0 }, cmd);
+    assert.deepEqual(p(`${run('ℹ pass 1\nℹ fail 0', echo(0))}\n[exit code: 0]`, false, cmd), { status: 'passed', exitCode: 0 }, `${cmd} + host marker`);
+    assert.deepEqual(p(`${run('✖ cart total\nℹ fail 1', echo(1))}\n[exit code: 0]`, false, cmd), { status: 'failed', exitCode: 1 }, `${cmd} failing`);
+  }
+  // Guard: a real failure with npm's error lines after the echo stays failed.
+  const npmFail = '✖ cart total\n[exit: 1]\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm ERR! Test failed.\n[exit code: 0]';
+  assert.deepEqual(p(npmFail, false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 1 });
+  // An echoed 0 followed by `npm error` lines is contradictory: not a pass.
+  assert.deepEqual(p('ok\n[exit: 0]\nnpm error code 1\n[exit code: 0]', false, 'npm test; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
+  // npm warnings and the npm 7+ / npm 6 update notices are skipped too.
+  const update7 = 'npm warn deprecated foo@1\nnpm notice\nnpm notice New major version of npm available! 10.8.2 -> 11.0.0\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v11.0.0\nnpm notice To update run: npm install -g npm@11.0.0\nnpm notice';
+  assert.deepEqual(p(`ok\nEXIT: 0\n${update7}\n[exit code: 0]`, false, 'npm test; echo "EXIT: $?"'), { status: 'passed', exitCode: 0 });
+  const update6 = '╭────────────────────────────────╮\n│                                │\n│ Update available 6.14.4 → 6.14.18 │\n│ Run npm i -g npm to update     │\n│                                │\n╰────────────────────────────────╯';
+  assert.deepEqual(p(`ok\nEXIT: 0\n${update6}`, false, 'npm test; echo "EXIT: $?"'), { status: 'passed', exitCode: 0 });
+  // Pipeline echoes get the same treatment; the M5 "last host marker" reading is unchanged.
+  assert.deepEqual(
+    p('ok\nEXIT_CODE=0\nnpm notice run test\n[exit code: 0]', false, 'npm test | tail -20; echo "EXIT_CODE=${PIPESTATUS[0]}"'),
+    { status: 'passed', exitCode: 0, reportedCommand: 'npm test' }
+  );
+});
+
+test('0.2.4: a look-alike echo in the command\'s own log never reads as a pass', () => {
+  const p = parseShellOutputStatus;
+  const cmd = 'npm test; echo "EXIT: $?"';
+  // Output cut short before the real echo: the log's own `EXIT: 0` is not the last line.
+  assert.deepEqual(p('step EXIT: 0\nEXIT: 0\n✖ cart total\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('EXIT: 0\nrunning suite 2…\nnpm notice run test\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
+  // A non-npm line after the echo (anything not npm's stderr) blocks the reading.
+  assert.deepEqual(p('EXIT: 0\nnpm noticed nothing\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('EXIT: 0\n│ some table │\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('EXIT: 0\nnpm notice run test', false, cmd), { status: 'passed', exitCode: 0 });
+  // Only npm lines left: no echo to read.
+  assert.deepEqual(p('npm notice run test\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
+  // `|| true` and a masking pipeline stay masked even with npm lines after the echo.
+  assert.deepEqual(p('EXIT: 0\nnpm notice run test', false, 'npm test || true; echo "EXIT: $?"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('[exit: 0]\nnpm notice run test', false, 'npm test | tail -5; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
+  // Echoes that reference anything other than `$?` / PIPESTATUS are not read.
+  assert.deepEqual(p('EXIT: 0 x\nnpm notice run test', false, 'npm test; echo "EXIT: $? $X"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p('EXIT: 0\nnpm notice run test', false, 'npm test; rc=$?; echo "EXIT: $rc"'), { status: 'masked', exitCode: null });
+});
+
 test('a trailing echo recovers the indexed Bash or Zsh pipeline exit code', () => {
   const cases = [
     ['npm test 2>&1 | tail -60; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=1\n[exit code: 0]', 1, 'npm test 2>&1'],

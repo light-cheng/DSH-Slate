@@ -647,7 +647,8 @@ export function trailingExitEcho(command) {
 }
 
 /**
- * Read a trailing echo's number from the final output line before the host marker.
+ * Read a trailing echo's number from the final output line before the host marker and
+ * any npm stderr lines (see `isNpmStderrTrailer`).
  * @param {string} text
  * @param {string} command
  * @returns {number | null}
@@ -662,10 +663,39 @@ function matchExitEcho(text, echo) {
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
   // Drop the host marker dsh-tool-bash appends after the command's own output.
   if (lines.length && /^\[exit code:\s*-?\d+\]$/.test(lines[lines.length - 1])) lines.pop();
+  // The host prints stderr after stdout, so npm's own stderr lines from the command
+  // before the echo (`npm notice run test`, update notices, warnings) can land below
+  // the echo's line. Skip only those; any other trailing line means the echo is not
+  // the end of the output and nothing is read.
+  let failureTrailer = false;
+  while (lines.length && isNpmStderrTrailer(lines[lines.length - 1])) {
+    if (NPM_ERROR_LINE.test(lines.pop())) failureTrailer = true;
+  }
   const last = lines[lines.length - 1];
   if (last === undefined) return null;
   const hit = echo.pattern.exec(last);
-  return hit ? Number(hit[1]) : null;
+  if (!hit) return null;
+  const code = Number(hit[1]);
+  // npm prints `npm error` only when it failed; with an echoed 0 the two disagree.
+  return failureTrailer && code === 0 ? null : code;
+}
+
+const NPM_ERROR_LINE = /^npm (?:error|ERR!)(?:\s|$)/;
+
+/**
+ * Lines npm itself writes to stderr: `npm notice …` / `npm warn …` (npm 7+, including
+ * the "New major version of npm available" notice and npm 11's `npm notice run test`),
+ * `npm error …` / `npm ERR! …`, and npm 6's boxed "Update available" notice.
+ * @param {string} line trimmed
+ */
+function isNpmStderrTrailer(line) {
+  if (/^npm (?:notice|warn|WARN)(?:\s|$)/.test(line) || NPM_ERROR_LINE.test(line)) return true;
+  // npm 6 update box: frame lines, and side-ruled lines that are blank or carry the notice.
+  if (/^[╭╰]─+[╮╯]$/.test(line)) return true;
+  const inner = /^│(.*)│$/.exec(line);
+  return Boolean(inner) && (
+    !inner[1].trim() || /Update available|npm i(?:nstall)? -g npm|Changelog:/.test(inner[1])
+  );
 }
 
 /**
