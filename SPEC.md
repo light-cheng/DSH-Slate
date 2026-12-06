@@ -704,6 +704,7 @@ ${DSH_HOME}/storages/dsh-slate/
   - `wake`（只在积极档尝试叫醒时写）：`woken` 已叫醒 / `budget-skipped` 这个会话的间隔未到或次数已满 / `global-cap` 全局每小时 6 次已满 / `idle-timeout` 等不到 idle、超时兜底 / `host-error` 宿主调用失败。没叫醒时 `route` 为 `queue`。
   - `wait`：非叫醒的投递等 idle 超时时写 `idle-timeout`。
   - `params`（0.2.1）：渲染这条提醒用的占位符（已脱敏），只供重启后重新提醒（§2.11.4「重启后恢复」）；不进快照。
+  - `evidenceId`（0.2.3，只加字段）：这次提醒所指那条验证的证据 id，供提醒记录的「查看输出」（§4.2.1）；只有指向命令的种类（failing、loop、regress、stale）才写，进快照。取法和约束见 §5.3。
 - 每个项目最多 200 条、7 天，超出裁剪。快照只带每个会话最新一条（会话行下挂）和每个项目最近 50 条（提醒记录一节）。
 - `summary` 只写事实，例如「改了 store.js，还在引用改动前的 12/12 PASS」。
 
@@ -1062,6 +1063,7 @@ Slate 提醒记录 (3)                   1 件要你看 · 1 件在等模型 ▾
      - 第三层 11px `label-tertiary`：没处理完的行先一行小字写怎么自动消失；最后一行左边 `会话标题 · 每次提醒的时间`（`时:分`，不是今天的在日期变化处加 `MM-DD`），右边「知道了」（`.sl-btn-sm`，只在要你看 / 在等模型、且记录有 `causeId` 时出现）和「▸ 展开」（文字按钮）。
    - **排序**（用户 2026-12-04）：要你看 → 在等模型 → 小标题「已处理 N」（11px / 500 tertiary）→ 已处理（含你已确认、你已在会话里回应、模型未回应）；各组内最新的在前。已处理的行压紧（上下内边距 6px），种类降到 500 / secondary，对象 tertiary，没有小字和「知道了」，不折叠、不用 `opacity`。最多取最近 50 条记录。
    - 「▸ 展开」：`bg-layer-2` 浅底块（圆角 6px，左右缩进 12px，内边距 10px），每次提醒之间 12px；标题行左「第 N 次 · 时:分」、右送达情况（11px tertiary）；摘要里文件只显示文件名、命令放进 `.sl-code`（浅底块里底色改 `bg-layer-1`）。用户已回应的，末尾隔一条 `border-l2` 细线写同样的灰色标签。
+     - 「查看输出」（0.2.3，用户 2026-12-06 方案 B）：这一次的记录带 `evidenceId`（§5.3）时，标题行右边送达情况之后加文字按钮「查看输出 / View output」（`.sl-text-btn`，在这一行里降到 11px，与同行一致；和送达情况一起放在 `.sl-rl-acts` 组里，`aria-expanded`）。要你看、在等模型、已处理都一样，只看有没有 `evidenceId`；旧记录和不指向命令的种类（gap、conflict、recon、relay）没有这个字段，不显示按钮。点开后在这一次的摘要下面展开详情里同一个输出面板（`SbOutput`：等宽、最高 240px 可滚动、复制、超长截断提示、「正在读取输出…」、「输出已不可用」），按钮变「收起 / Hide」（`sidebar.detail.collapse`）。读取调 `getEvidenceOutput({ sessionId: 这条提醒的会话, evidenceId })`，不预先探测、不缓存，每次点开重新读。整个提醒记录同时只开一个面板：开另一个会关掉前一个；这条提醒「▾ 收起」或整个提醒记录收起时面板一起关。
    - 点「知道了」调 `acknowledgeReminder`（§2.11.2 第 7 条）；这一行随快照移到「已处理」下，写「✓ 你已确认 · 时:分」。失败时行内显示错误。
    - 回来摘要显示期间，没处理完的（要你看 + 在等模型）合在一起只分**一次**段（用户 2026-12-04）：回来之后的新记录在最上面、不加标题；然后「你离开后（{时长}）」；然后「更早」（区间同 §2.13）。每段内先要你看、再在等模型，各自最新的在前；某段为空就不显示它的分段线。分段线是两侧细线中间灰字（11px）。之后照旧「已处理 N」+ 已处理的行，不分段。回来摘要不显示时不分段，排序同上一条。
 
@@ -1570,7 +1572,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `setChecklistHint` | `{ projectId, kind, action: 'shown' \| 'off' \| 'resetAll' }` | 同上 | 新方向。记录清单提示已显示 / 不再提示 / 恢复全部 |
 | `getChecklist` | `{ projectId }` | `{ file, section, items: [{ index, text, done, dispatched }], truncated }` | 新方向。「展开全部」时取全量（≤ 2000 条）；只读 |
 | `askChecklist` | `{ projectId, sessionId, kind: 'create' \| 'organize' }` | `{ delivery: 'prompted' \| 'queued' \| 'board' \| 'spawned', sessionId? }` | 新方向（§2.12.5）。`sessionId` 必须是侧栏所在、属于该项目的会话；文本是固定要求，客户端不能传正文 |
-| `getReminderLog` | `{ projectId, before?, limit? }` | `{ entries[], more }` | 新方向。提醒记录分页（快照只带最近 50 条） |
+| `getReminderLog` | `{ projectId, before?, limit? }` | `{ entries[], more }` | 新方向。提醒记录分页（快照只带最近 50 条）。`entries[]` 与快照 `reminderLog[]` 同形，0.2.3 起可带 `evidenceId`（只加字段，§5.3），提醒记录的「查看输出」用它和这条记录的 `sessionId` 调 `getEvidenceOutput` |
 | `spawnTakeover` | `{ sessionId, causeId }` | `{ sessionId }` | 新方向（§2.11.5「开新会话接手」）。只接受本进程活跃会话、且该原因已升级或设置为 `spawn`；简报由 Host 生成，客户端不能传正文 |
 | `acknowledgeReminder` | `{ sessionId, causeId }` | `{ acknowledged, escalated }` | 0.2.1「知道了」（§2.11.2 第 7 条）。`sessionId` 须在索引里（不要求在本窗口打开），`causeId` 为 `c` + 16 位十六进制。原因还开着（待回应或已升级，含重启后只在记录里的升级）时关闭为 `acknowledged` 并返回 `acknowledged: true`；已回应、已失效的原因不改，返回 `false`。`escalated` 是处理后会话是否仍带升级标记 |
 | `acknowledgeState` | `{ sessionId }` | `{ acknowledged: true, state, escalated }` | 0.2.2 failing / 报错行的「知道了」（用户 2026-12-05，§4.2.4）。只传 id。`sessionId` 须在索引里，否则 `slate/session-not-found`（缺省或超长为 `slate/invalid-params`）；提醒引擎没加载时 `slate/unavailable`。会话的状态（不计已有的确认）为 `failing` 或 `error` 时记一条状态确认 `{ state, stateAt, at, projectId }`：`stateAt` 是被确认的那次状态的时刻，写进 `v3/state/remind/acks.json`（`{ version: 1, sessions: { [sessionId]: ack } }`，加锁原子写，最多 500 条、最多保留 7 天，重启后读回）。确认生效期间（会话还停在同一个状态、`stateAt` 不变）会话读作 `idle`：不在「需要确认」、不计数、Dock 不红，快照带 `ackedState` / `ackedAt`（§5.3）；会话下一轮开始（`turn/start`）或状态变了就失效并从 `acks.json` 删掉，所以下一轮的新失败照常出现，同一次失败从日志重放不会再冒。同一次点击把这个会话所有已升级的原因（含重启后只在记录里的升级）记为 `acknowledged`：`failing` 原因像回复一样关闭、会**重新武装**（它的 runner 再通过后，之后的新失败会开新一轮提醒），提醒记录这一条带 `rearm: true`，重启读回时照样重新武装；其他种类照旧永久关闭（同 `acknowledgeReminder`）。也接受状态已经变了、只剩已升级 failing 原因的会话（只关原因）。Slate 在管、还没升级的 failing（`failingOwned` 为真）返回 `slate/cause-not-found`；既没有可确认的状态也没有可关的原因也返回 `slate/cause-not-found`。返回的 `state` 是处理后的有效状态，`escalated` 是处理后会话是否仍带升级标记 |
@@ -1611,7 +1613,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
                  //   status ∈ ok / nofile / nobox / nosection / off；hint 为待显示的提示种类或 null
                  "reminderLog": [{ "at": "ISO", "sessionId": "ses_…", "kind": "stale", "summary": "…",
                                    "attempt": 1, "delivery": "delivered", "response": "ok",
-                                   "responseText": "已重跑，通过 ✓" }] }],   // 最近 50 条
+                                   "responseText": "已重跑，通过 ✓",
+                                   "evidenceId": "e0123456789abcdef" }] }],   // 最近 50 条；evidenceId 0.2.3，可缺
   "sessions": [{ "id": "ses_…", "projectId": "p…", "title": "…", "branch": "feat/x",
                  "state": "approval", "stateAt": "ISO", "lastActivityAt": "ISO", "live": true,
                  "line2": { "kind": "approval", "text": "npm publish --access public" },
@@ -1636,6 +1639,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 - `ackedState` / `ackedAt`（0.2.2，只加字段）：用户对这个会话的 `failing` / `error` 点了「知道了」（`acknowledgeState`，§5.2）、确认仍生效（会话停在同一次状态上）时，`state` 读作 `idle`，`ackedState` 是被确认的状态（`failing` 或 `error`），`ackedAt` 是点击时刻；`line2` 仍按被确认的状态写（「全部」视图灰行第二行用）。只在点击后不超过 `recentDoneHours` 时带；超时或会话开始下一轮后不再带，会话照普通 `idle` 处理。裁剪时带 `ackedAt` 的 `idle` 会话不先砍。
 - 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。宿主 / 系统临时目录路径（含宿主截断提示里的结果文件路径）按 §5.6 替换成占位；`buildSnapshotBody` 在输出边界对会话的 `title`、`line2.text`、`failure.command` 再做一次同样的替换兜底（0.2.3）。
 - `ratio` 只在 Strata 存在、会话在本进程内存中、且到了该会话的显示门槛时出现（门槛见 §4.6：有 v2 `lines()` 时为交接线，否则 0.65）；`ratioAt` 是它的采样时刻。`ratioShowMin` / `ratioRedMin` 只在这次采样从 v2 `lines()` 拿到合法门槛时随 `ratio` 一起出现；没有时 Client 用固定 0.65 / 0.75。
+- `reminderLog[].evidenceId`（0.2.3，只加字段，向后兼容）：提醒发出时写进提醒记录的这一次，是这次提醒所指那条验证的证据 id（`e` + 16 位十六进制，与 §5.2 `getEvidenceOutput` 的 `evidenceId` 同一格式，不是路径）。`failing`、`loop`、`regress` 取触发提醒的那次失败；`stale` 取它还在依赖的那次通过；同一个 cause 下次再提醒（含门卡、到上限、重启后读回再提醒）取当时最新的那次。`gap`、`conflict`、`recon`、`relay` 不指向某条命令，不带。证据 id 由会话 id 和调用 id 算出，只取这条记录自己会话的证据（`regress` 不取另一个会话的通过），所以不会带进别的会话的 id；Host 写入和输出快照时都校验格式，不合格的丢掉。0.2.3 之前写的记录没有这个字段，不回填。Client 只在字段存在且记录的 `sessionId` 与该行会话一致时显示「查看输出」（§4.2.1），读输出走 `getEvidenceOutput`（§5.2，含重启后按 id 查日志）。每条约多 33 字节，50 条不到 2 KiB；64 KiB 上限与裁剪顺序不变。`getReminderLog` 的 `entries[]` 同样带。
 - 体积上限 64 KiB。超出时按以下顺序裁剪：先砍 `idle`，再砍各项目 `reminderLog` 到 20 条，再砍超过 30 条的 `done`，最后截断各项目会话列表；同时置 `truncated: true`。
 - 推送节流：同一 revision 不重复推送，250ms 内的多次变化合并为一次。另有 20s keepalive。
 
@@ -1765,7 +1769,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | AC-34 | 中断续跑与回来摘要 | 强杀运行中的会话后点「续跑」：会话恢复并开始一轮，提示词为固定要求；页面隐藏超过离开阈值再显示：回来摘要出现，数字与夹具一致（完成数、已验证数、未通过 / 报错红色、清单 a → b），只显示非零项，只算离开期间（回来之后才完成的会话不计入）；离开期间什么都没发生、或只有「等你处理」时不出现；提醒记录分「你离开后 / 更早」两段；快照的 `userActedAt` 晚于回来时刻时横幅自动收起，模型自己继续跑不收起；关掉摘要后不分段；`awaySummary = false` 时不出现（**已确认（用户 2026-12-01）**） | FR-28, FR-30 |
 | AC-36 | 测试未通过先拦、拦不住才升级（0.2.2，用户 2026-12-05） | A 级验证失败的会话在 `agent/turn-stopping` 收到一条「测试未通过」提醒；模型修好重跑通过时记录「已修复，通过 ✓」、本轮以 `done` 收尾、不进需介入；被拦后没重跑就收尾时记「模型已回复，没重跑」，状态 `failing`、`failingOwned` 为真，项目板放在近期完成带 ✕，Dock 不计红；下一轮同一 runner 又失败、拦到上限仍收尾时当轮升级（↑ 要你看）；`maxRepeats = 1` 时第一次拦后收尾就升级；B 级失败不建原因；提醒关闭、failing 关闭、会话不能投递、本轮没经过 `turn-stopping` 时直接进需介入（旧行为）；同一轮已送出 regress / loop 时不另建 failing，每步只一条；failing 与 gap 同时在时只送 failing；「知道了」后不再提醒也不升级，仍不进需介入；重启读回 `pending` / `model-replied` 的 failing 不冒进需介入；`dispatchFixInPlace` 对未升级原因返回 `slate/cause-not-found`、会话在跑返回 `slate/session-busy`，成功时经 `session/prompt` `mode: 'queue'` 投到原会话并记 `replied` | FR-23, FR-24 |
 | AC-35 | 该写交接了的 Strata 依赖 | 只装 v1 Strata：该写交接了在设置页、档说明和自定义里都不出现，也不触发；用模拟的 v2 `lines()`：比例到达交接线时按档触发 1 次；`lines()` 抛错或返回 `null` 时不触发且无异常；源码里没有读取 Strata 内部接口（X20） | FR-31 |
-| AC-37 | 重启后查看历史轮次输出（0.2.3，M13） | 隔离 DSH：会话第 1 轮跑一次失败测试（输出含伪造的 token）、第 2–3 轮跑别的命令；重启宿主后，第 1 轮证据不在 `getSessionDetail` 里，用它的 id 调 `getEvidenceOutput`：返回内容含测试名、token 被脱敏、不含绝对路径与宿主临时路径，伪造 id 返回 `evidence-not-found`。单元测试覆盖：≥ 50 帧夹具里第 1 轮、中间轮、最后一轮都能读到；调用与结果分在不同帧、行跨帧（含一行跨多帧）；超过 8 MiB 时 `output-unavailable` 且再查继续往前并找到；> 64 MiB 不解码；> 64 KiB 截断；伪造与跨会话 id 为 `evidence-not-found`；同一伪造 id 10 分钟内不重复解码；每 Client 每秒最多 2 次冷查找；`callId` 重复时取离文件尾最近的一次；每文件超过 2000 条调用仍正确。**扫描期间日志还在追加**：扫描中追加整帧（本次只依据快照、不报错；下次只补扫新帧，解码帧数可断言）、末尾追加半帧（不入索引，补齐后能找到）、文件被替换 / 截短 / 同大小改写末帧（按 `dev` / `ino` / `size` / `tailProbe` 判失效并整个重建，断言重建计数），全程不报错、不返回错的输出 | FR-32 |
+| AC-37 | 重启后查看历史轮次输出（0.2.3，M13） | 隔离 DSH：会话第 1 轮跑一次失败测试（输出含伪造的 token）、第 2–3 轮跑别的命令；重启宿主后，第 1 轮证据不在 `getSessionDetail` 里，用它的 id 调 `getEvidenceOutput`：返回内容含测试名、token 被脱敏、不含绝对路径与宿主临时路径，伪造 id 返回 `evidence-not-found`。0.2.3 提醒记录：重启宿主后，在 Slate 提醒记录里展开第 1 轮那条失败提醒，点那一次的「查看输出」能读到同样的输出（同样脱敏）；升级前留下的旧提醒没有这个按钮。单元测试覆盖：≥ 50 帧夹具里第 1 轮、中间轮、最后一轮都能读到；调用与结果分在不同帧、行跨帧（含一行跨多帧）；超过 8 MiB 时 `output-unavailable` 且再查继续往前并找到；> 64 MiB 不解码；> 64 KiB 截断；伪造与跨会话 id 为 `evidence-not-found`；同一伪造 id 10 分钟内不重复解码；每 Client 每秒最多 2 次冷查找；`callId` 重复时取离文件尾最近的一次；每文件超过 2000 条调用仍正确。**扫描期间日志还在追加**：扫描中追加整帧（本次只依据快照、不报错；下次只补扫新帧，解码帧数可断言）、末尾追加半帧（不入索引，补齐后能找到）、文件被替换 / 截短 / 同大小改写末帧（按 `dev` / `ino` / `size` / `tailProbe` 判失效并整个重建，断言重建计数），全程不报错、不返回错的输出 | FR-32 |
 
 ### 6.3 测试矩阵
 
@@ -1789,6 +1793,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `test/remind-engine.test.mjs`（新方向） | §2.11.1 八种提醒（测试未通过见 `remind-failing.test.mjs`）的触发与不触发、回应判定、代码 / 文档文件区分、反复重试与宿主重复提醒的边界、多个会话改同一文件的时间窗与来源限制、需介入状态下暂停 |
 | `test/remind-failing.test.mjs`（0.2.2） | AC-36 的引擎部分：拦截与修好、甲（`model-replied`）、当轮升级、`maxRepeats = 1`、B 级不建原因、关闭 / 种类关闭 / 不能投递 / 没有 turn-stopping 时直接进需介入、与 regress / loop / stale / gap 的去重和优先级、用户回复与知道了、重启读回、E8（gap 被拦后下一轮记模型未回应）、`dispatchFixInPlace`（升级原因与兜底路径的 failing / error） |
 | `test/failing-owned-model.test.mjs`（0.2.2） | `needsAttention` / `displayRank` 的 owned 参数；项目板分组（Slate 在管的 failing 在近期完成）；Dock 不计红、不驻留；`sbCanFix` / `sbFixTarget` / `sbFixHere`（在原会话修复只在升级或兜底的行上，会话在跑时置灰） |
+| `test/remind-evidence-id.test.mjs`（0.2.3） | 提醒记录 `evidenceId`（§5.3）：failing / loop / regress / stale 存本会话那次验证的 id，gap / conflict / recon 不存；快照带字段、只带本会话的 id；重启后读回；旧记录无字段；格式不对的不传出 |
 | `test/remind-causes.test.mjs`（新方向） | 原因去重、再提醒间隔、上限、升级与解除、优先级取舍（每步一条）、失效清理 |
 | `test/remind-deliver.test.mjs`（新方向） | 4 档与自定义的投递矩阵；prepend 顺序下看到 Strata `notice` 时顺延；`inject` / `followup` / 唤醒预算；绝不调用 `steer` 与 `send(…'next-turn'…)`；`agent/created` 补发；持久队列的读写与损坏恢复 |
 | `test/remind-text.test.mjs`（新方向） | 全部模板 × 中英 × 最长占位：≤ 120 token（`countTokens` 与回退估算两种）、固定声明、无绝对路径、脱敏、不含偏好句式（§3.6.1 M1） |

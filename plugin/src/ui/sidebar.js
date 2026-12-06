@@ -1220,6 +1220,8 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   // 知道了 in flight (cause ids) and the last failure, per problem.
   const [acking, setAcking] = sbUseState(() => new Set());
   const [ackError, setAckError] = sbUseState(null);
+  // 0.2.3: the one reminder whose output is shown (sbReminderOutputKey), '' = none; not stored.
+  const [openOutput, setOpenOutput] = sbUseState('');
   const on = sbRemindOn(ctx.settings);
   const log = sbReminderGroups(project);
   if (on && !log.groups.length) return null;
@@ -1244,13 +1246,17 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   };
   const isCollapsed = collapsed.remindLog === true;
   const right = on ? t('board.remindLog.sub', { e: log.forYou, u: log.waiting }) : '';
-  const toggleOpen = (key) =>
+  const toggleOpen = (key) => {
+    // Folding a problem closes its output panel too.
+    if (opened.has(key)) setOpenOutput((cur) => sbReminderOutputNext(cur, { closeGroup: key }));
     setOpened((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
+  };
+  const toggleOutput = (key) => setOpenOutput((cur) => sbReminderOutputNext(cur, { toggle: key }));
   // Split into "since you left" / "earlier" only while the come-back banner shows (§2.13).
   // Same window as the banner (user 2026-12-01): problems last reminded after coming back sit
   // on top without a heading, the absence gets "since you left", anything before it "earlier".
@@ -1268,7 +1274,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
           rows.push(h('div', { key: `div-${item.mode}`, className: 'sl-rl-div' }, item.mode === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
         } else {
           const g = item.g;
-          rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
+          rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, openOutput, toggleOutput, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
         }
       }
     }
@@ -1278,7 +1284,16 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     { className: 'sl-sec', 'data-section': 'remind-log' },
     h(
       'button',
-      { type: 'button', className: 'sl-sec-head is-toggle', 'aria-expanded': isCollapsed ? 'false' : 'true', onClick: () => toggleCollapsed('remindLog', !isCollapsed) },
+      {
+        type: 'button',
+        className: 'sl-sec-head is-toggle',
+        'aria-expanded': isCollapsed ? 'false' : 'true',
+        onClick: () => {
+          // Collapsing the reminder log closes its output panel.
+          if (!isCollapsed) setOpenOutput('');
+          toggleCollapsed('remindLog', !isCollapsed);
+        },
+      },
       h('span', null, t('board.remindLog', { n: on ? log.groups.length : 0 })),
       h('span', { className: 'sl-sec-right' }, right ? h('span', { className: 'sl-sec-sub' }, right) : null, h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, isCollapsed ? '▸' : '▾'))
     ),
@@ -1294,7 +1309,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
  * 3. how it goes away (open ones), then session · times with 知道了 / ▸ 展开 on the right.
  * Opened: each reminder in a light inset block, and the closing tag when the user answered.
  */
-function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, acknowledge, acking, error }) {
+function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, openOutput = '', toggleOutput = () => {}, acknowledge, acking, error }) {
   const s = sessionsById.get(g.sessionId) || null;
   const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: g.sessionId || '' });
   const done = sbReminderDone(g.status);
@@ -1339,11 +1354,29 @@ function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, acknowledg
           { className: 'sl-rl-each' },
           g.entries.map((e, i) => {
             const resp = sbReminderResponse(t, e, ctx.titleOf);
+            // 0.2.3 「查看输出」: the check this reminder was about, read from its own session.
+            const evId = sbReminderOutputId(e, g.sessionId);
+            const outKey = sbReminderOutputKey(g.key, i);
+            const outOpen = Boolean(evId) && openOutput === outKey;
+            const respEl = resp.text ? h('span', { className: 'sl-rl-one-resp' }, resp.text) : null;
             return h(
               'li',
               { key: `${e.at}-${i}`, className: 'sl-rl-one' },
-              h('span', { className: 'sl-rl-one-head' }, h('span', null, `${t('board.remindLog.nth', { n: i + 1 })} · ${sbFormatClock(e.at, ctx.rowNow)}`), resp.text ? h('span', { className: 'sl-rl-one-resp' }, resp.text) : null),
-              e.summary ? h('span', { className: 'sl-rl-one-sum' }, sbRenderParts(sbSummaryParts(e))) : null
+              h(
+                'span',
+                { className: 'sl-rl-one-head' },
+                h('span', null, `${t('board.remindLog.nth', { n: i + 1 })} · ${sbFormatClock(e.at, ctx.rowNow)}`),
+                evId
+                  ? h(
+                      'span',
+                      { className: 'sl-rl-acts' },
+                      respEl,
+                      h('button', { type: 'button', className: 'sl-text-btn', 'data-action': 'view-output', 'aria-expanded': outOpen ? 'true' : 'false', onClick: () => toggleOutput(outKey) }, outOpen ? t('sidebar.detail.collapse') : t('sidebar.detail.viewOutput'))
+                    )
+                  : respEl
+              ),
+              e.summary ? h('span', { className: 'sl-rl-one-sum' }, sbRenderParts(sbSummaryParts(e))) : null,
+              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, onClose: () => toggleOutput(outKey) }) : null
             );
           }),
           answered ? h('li', { key: 'end', className: 'sl-rl-one is-end' }, h(SbTag, { tone: 'handled', t, done: doneTag })) : null

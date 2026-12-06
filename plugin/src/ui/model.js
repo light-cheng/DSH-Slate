@@ -961,6 +961,35 @@ export function sbReminderGroups(project) {
 const SB_STATUS_ORDER = { handed: 0, waiting: 1, handled: 2, acked: 2 };
 
 /**
+ * 0.2.3 「查看输出」 in the reminder log (user 2026-12-06): the check one reminder is about —
+ * the entry's own `evidenceId`, only when it is the group's session (the output is read with
+ * that session id). '' for older entries and kinds without a command: no button.
+ */
+export function sbReminderOutputId(entry, sessionId) {
+  const id = entry && typeof entry.evidenceId === 'string' ? entry.evidenceId : '';
+  if (!/^e[0-9a-f]{16}$/.test(id)) return '';
+  if (!sessionId || entry.sessionId !== sessionId) return '';
+  return id;
+}
+
+/** Key of the i-th reminder of a group, for the one output panel the reminder log keeps open. */
+export function sbReminderOutputKey(groupKey, i) {
+  return `${groupKey}\u0001${i}`;
+}
+
+/**
+ * The open output panel after an action: `{ toggle: key }` opens it (closing any other: one
+ * at a time in the whole log) or closes it again; `{ closeGroup: groupKey }` (that problem was
+ * folded) closes a panel of that group. '' = none open.
+ */
+export function sbReminderOutputNext(current, action) {
+  const cur = typeof current === 'string' ? current : '';
+  if (action && typeof action.toggle === 'string') return cur === action.toggle ? '' : action.toggle;
+  if (action && typeof action.closeGroup === 'string') return cur.startsWith(`${action.closeGroup}\u0001`) ? '' : cur;
+  return cur;
+}
+
+/**
  * The reminder log's rows in display order (§4.2.1): `{ type: 'row', g }`, the come-back split
  * lines `{ type: 'div', mode: 'away' | 'earlier' }` and the `{ type: 'done' }` heading.
  * Without `away`: 要你看 → 在等模型 → 「已处理 N」 → done (the order of `log.groups`).

@@ -43,6 +43,9 @@ import {
   sbReminderDoneTag,
   sbSubjectParts,
   sbSummaryParts,
+  sbReminderOutputId,
+  sbReminderOutputKey,
+  sbReminderOutputNext,
   SB_REMIND_KINDS,
 } from '../src/ui/model.js';
 
@@ -161,6 +164,61 @@ test('reminder log, one row per problem: 3 reminders of the same cause fold into
   // Today: times only; another day: the date once, in front.
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 2, 18, 0).getTime()), '10:50 / 11:20 / 13:30');
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 3, 9, 0).getTime()), '12-02 10:50 / 11:20 / 13:30');
+});
+
+test('reminder log 「查看输出」 (0.2.3): a button only with its own session\'s evidenceId; waiting / handed / done alike; old entries none', () => {
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 2, m)).toISOString();
+  const ID1 = 'e0123456789abcdef';
+  const ID2 = 'efedcba9876543210';
+  const log = sbReminderGroups({
+    reminderLog: [
+      // handed to you, two reminders with ids
+      { at: at(1), sessionId: 's1', kind: 'failing', causeId: 'cF', attempt: 1, delivery: 'delivered', response: 'pending', evidenceId: ID1 },
+      { at: at(2), sessionId: 's1', kind: 'failing', causeId: 'cF', attempt: 2, delivery: 'delivered', response: 'escalated', responseCode: 'escalated', evidenceId: ID2 },
+      // waiting on the model
+      { at: at(3), sessionId: 's2', kind: 'stale', causeId: 'cS', attempt: 1, delivery: 'delivered', response: 'pending', evidenceId: ID1 },
+      // done
+      { at: at(4), sessionId: 's3', kind: 'loop', causeId: 'cL', attempt: 1, delivery: 'delivered', response: 'ok', responseCode: 'fixed', evidenceId: ID2 },
+      // written before 0.2.3: no field
+      { at: at(5), sessionId: 's4', kind: 'failing', causeId: 'cO', attempt: 1, delivery: 'delivered', response: 'ok', responseCode: 'fixed' },
+      // a kind without a command
+      { at: at(6), sessionId: 's5', kind: 'gap', causeId: 'cG', attempt: 1, delivery: 'delivered', response: 'pending' },
+    ],
+  });
+  const ids = Object.fromEntries(log.groups.map((g) => [g.status === 'handed' ? 'handed' : g.sessionId, g.entries.map((e) => sbReminderOutputId(e, g.sessionId))]));
+  assert.deepEqual(ids.handed, [ID1, ID2], 'handed to you: each reminder its own check');
+  assert.deepEqual(ids.s2, [ID1], 'waiting on the model: shown too');
+  assert.deepEqual(ids.s3, [ID2], 'done: shown');
+  assert.deepEqual(ids.s4, [''], 'old entry: no button');
+  assert.deepEqual(ids.s5, [''], 'gap: no button');
+  // Another session's entry, or a malformed id, never opens anything.
+  assert.equal(sbReminderOutputId({ sessionId: 's9', evidenceId: ID1 }, 's1'), '');
+  assert.equal(sbReminderOutputId({ sessionId: 's1', evidenceId: '../x' }, 's1'), '');
+  assert.equal(sbReminderOutputId({ sessionId: 's1', evidenceId: ID1 }, ''), '');
+  assert.equal(sbReminderOutputId(null, 's1'), '');
+  // The labels are the detail's own keys (Hide in English, as the detail).
+  assert.deepEqual([zh('sidebar.detail.viewOutput'), zh('sidebar.detail.collapse')], ['查看输出', '收起']);
+  assert.deepEqual([en('sidebar.detail.viewOutput'), en('sidebar.detail.collapse')], ['View output', 'Hide']);
+});
+
+test('reminder log 「查看输出」: one panel at a time in the whole log; folding its problem closes it', () => {
+  const g1 = 's1\u0000cF@x';
+  const g2 = 's2\u0000cS@y';
+  const k10 = sbReminderOutputKey(g1, 0);
+  const k11 = sbReminderOutputKey(g1, 1);
+  const k20 = sbReminderOutputKey(g2, 0);
+  assert.notEqual(k10, k11);
+  let open = '';
+  open = sbReminderOutputNext(open, { toggle: k10 });
+  assert.equal(open, k10);
+  open = sbReminderOutputNext(open, { toggle: k11 });
+  assert.equal(open, k11, 'opening the 2nd reminder closes the 1st');
+  open = sbReminderOutputNext(open, { toggle: k20 });
+  assert.equal(open, k20, 'another problem: still one panel');
+  assert.equal(sbReminderOutputNext(open, { closeGroup: g1 }), k20, 'folding another problem keeps it');
+  assert.equal(sbReminderOutputNext(open, { closeGroup: g2 }), '', 'folding its problem closes it');
+  assert.equal(sbReminderOutputNext(k20, { toggle: k20 }), '', 'Hide closes it');
+  assert.equal(sbReminderOutputNext(k10, {}), k10);
 });
 
 test('reminder log: "replied" (the user wrote to the session) is handled, grey; counts in neither footer number (0.2.1)', () => {
