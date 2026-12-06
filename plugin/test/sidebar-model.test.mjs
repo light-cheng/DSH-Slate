@@ -20,7 +20,10 @@ import {
   sbEvidenceText,
   sbFeedStamp,
   sbOutputAfterError,
+  sbOutputPayload,
   SB_OUTPUT_WAIT_MS,
+  SB_OUTPUT_RATE_DELAY_MS,
+  SB_OUTPUT_RATE_RETRIES,
   sbFormatTime,
   sbLine2,
   sbNormalizeDetail,
@@ -607,6 +610,7 @@ function driveOutput(answers, snapshots) {
   let snap = 0;
   let readAt = sbFeedStamp(snapshots[0]);
   let status = 'loading';
+  let rateRetries = 0;
   for (const step of answers) {
     const now = step.at;
     while (snap + 1 < snapshots.length && snapshots[snap + 1].at <= now) snap += 1;
@@ -616,8 +620,9 @@ function driveOutput(answers, snapshots) {
       shown.push(status);
       break;
     }
-    const next = sbOutputAfterError({ code: step.code }, { startedAt, now, readAt, latest });
+    const next = sbOutputAfterError({ code: step.code }, { startedAt, now, readAt, latest, rateRetries });
     shown.push(next);
+    if (next === 'later') rateRetries += 1;
     if (next === 'unavailable') {
       status = 'unavailable';
       break;
@@ -657,4 +662,35 @@ test('view output: evidence-not-found and other errors show 输出已不可用 a
   }
   assert.equal(sbOutputAfterError(new Error('network'), { startedAt: 0, now: 10 }), 'unavailable');
   assert.deepEqual(driveOutput([{ code: 'slate/evidence-not-found', at: 50 }], [{ revision: 1, at: 0 }]), { status: 'unavailable', shown: ['unavailable'] });
+});
+
+// 0.2.3 (Y2): the 2-a-second log lookup limit is per window, and a limited read is retried.
+test('view output: the read carries this window\'s clientId; a malformed one is left out', () => {
+  assert.deepEqual(sbOutputPayload('ses_a', 'e00000000000000a2', '6f1c2d3e-0000-4abc-8def-1234567890ab'), { sessionId: 'ses_a', evidenceId: 'e00000000000000a2', clientId: '6f1c2d3e-0000-4abc-8def-1234567890ab' });
+  assert.deepEqual(sbOutputPayload('ses_a', 'e00000000000000a2', 'c-lx1-ab12'), { sessionId: 'ses_a', evidenceId: 'e00000000000000a2', clientId: 'c-lx1-ab12' });
+  for (const bad of ['', undefined, '../x', 'a'.repeat(101), 42]) {
+    assert.deepEqual(sbOutputPayload('ses_a', 'e00000000000000a2', bad), { sessionId: 'ses_a', evidenceId: 'e00000000000000a2' }, String(bad));
+  }
+  // Two windows send two different ids, so the Host counts them apart (rpc.test: w1 / w3).
+  assert.notEqual(sbOutputPayload('s', 'e', 'win-a').clientId, sbOutputPayload('s', 'e', 'win-b').clientId);
+});
+
+test('view output: rate-limited keeps loading and reads again a second later', () => {
+  assert.equal(SB_OUTPUT_RATE_DELAY_MS, 1000);
+  assert.equal(SB_OUTPUT_RATE_RETRIES, 5);
+  const err = { code: 'slate/rate-limited' };
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 10, readAt: 'a', latest: 'a', rateRetries: 0 }), 'later');
+  const run = driveOutput([{ code: 'slate/rate-limited', at: 10 }, { code: 'slate/rate-limited', at: 1010 }, { content: 'out', at: 2010 }], [{ revision: 1, at: 0 }]);
+  assert.deepEqual(run, { status: 'ready', shown: ['later', 'later', 'ready'] });
+});
+
+test('view output: rate-limited past SB_OUTPUT_RATE_RETRIES (or 30 s) shows 输出已不可用', () => {
+  const err = { code: 'slate/rate-limited' };
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 10, rateRetries: SB_OUTPUT_RATE_RETRIES }), 'unavailable');
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: SB_OUTPUT_WAIT_MS, rateRetries: 0 }), 'unavailable');
+  const answers = Array.from({ length: SB_OUTPUT_RATE_RETRIES + 1 }, (_, i) => ({ code: 'slate/rate-limited', at: 10 + i * 1000 }));
+  const run = driveOutput(answers, [{ revision: 1, at: 0 }]);
+  assert.deepEqual(run, { status: 'unavailable', shown: [...Array(SB_OUTPUT_RATE_RETRIES).fill('later'), 'unavailable'] });
+  // output-unavailable (log unreadable, over the decode cap) is not retried.
+  assert.equal(sbOutputAfterError({ code: 'slate/output-unavailable' }, { startedAt: 0, now: 10 }), 'unavailable');
 });

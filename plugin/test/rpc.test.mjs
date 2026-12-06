@@ -433,8 +433,12 @@ test('M13 / AC-37: getEvidenceOutput reads an earlier turn\'s output from the lo
       clock += 1000;
       const codes = [];
       for (let i = 0; i < 3; i += 1) codes.push((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: `e${String(i).repeat(16)}`, clientId: 'w1' })).error.code);
-      assert.deepEqual(codes, ['slate/evidence-not-found', 'slate/evidence-not-found', 'slate/output-unavailable']);
+      assert.deepEqual(codes, ['slate/evidence-not-found', 'slate/evidence-not-found', 'slate/rate-limited'], 'over the limit is its own code, so the Client can retry it');
       assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: 'e3333333333333333', clientId: 'w2' })).error.code, 'slate/evidence-not-found', 'another client has its own budget');
+      // 0.2.3 (Y2): window A spent its budget; window B's first read of a real early turn
+      // still comes back, and A's next read in the same second is rate-limited, not unavailable.
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: turn1Id, clientId: 'w3' })).ok, true, 'window B reads while window A is limited');
+      assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: turn1Id, clientId: 'w1' })).error.code, 'slate/rate-limited');
       clock += 1000;
       assert.equal((await rpc('getEvidenceOutput', { sessionId: 'session-h', evidenceId: turn1Id, clientId: 'w1' })).ok, true, 'next second: allowed again');
 

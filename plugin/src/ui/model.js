@@ -520,6 +520,16 @@ export function sbEvidenceText(ev, now = Date.now()) {
 
 /** How long a 查看输出 panel keeps 正在读取输出… for a session Slate has not listed yet. */
 export const SB_OUTPUT_WAIT_MS = 30000;
+/** A `slate/rate-limited` read (2 log lookups a second per window) is tried again after 1 s, at most 5 times. */
+export const SB_OUTPUT_RATE_DELAY_MS = 1000;
+export const SB_OUTPUT_RATE_RETRIES = 5;
+
+/** `getEvidenceOutput` payload: this window's client id when it has the Host's shape, so each window gets its own lookup budget. */
+export function sbOutputPayload(sessionId, evidenceId, clientId) {
+  const payload = { sessionId, evidenceId };
+  if (typeof clientId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(clientId)) payload.clientId = clientId;
+  return payload;
+}
 
 /** A snapshot's stamp: the feed takes a new snapshot when its revision or reconcile time moves. */
 export function sbFeedStamp(snapshot) {
@@ -533,12 +543,16 @@ export function sbFeedStamp(snapshot) {
  * the index yet: the read answers `slate/session-not-found` until it has. The panel then
  * keeps loading (`wait`) and reads again on the next snapshot (`retry` at once when one
  * already came while the read was out: `latest` differs from `readAt`, both
- * `sbFeedStamp`s), for up to `waitMs` from the click. Any other error, or the wait over,
- * shows 输出已不可用 (`unavailable`).
+ * `sbFeedStamp`s), for up to `waitMs` from the click. Over the per-window lookup limit
+ * (`slate/rate-limited`) it reads again after `SB_OUTPUT_RATE_DELAY_MS` (`later`), at most
+ * `SB_OUTPUT_RATE_RETRIES` times (`rateRetries` = how many it has had). Any other error, or
+ * a limit spent, shows 输出已不可用 (`unavailable`).
  */
-export function sbOutputAfterError(err, { startedAt, now = Date.now(), readAt = '', latest = '', waitMs = SB_OUTPUT_WAIT_MS } = {}) {
-  if (err?.code !== 'slate/session-not-found') return 'unavailable';
+export function sbOutputAfterError(err, { startedAt, now = Date.now(), readAt = '', latest = '', waitMs = SB_OUTPUT_WAIT_MS, rateRetries = 0, maxRateRetries = SB_OUTPUT_RATE_RETRIES } = {}) {
+  const code = err?.code;
+  if (code !== 'slate/session-not-found' && code !== 'slate/rate-limited') return 'unavailable';
   if (!(now - startedAt < waitMs)) return 'unavailable';
+  if (code === 'slate/rate-limited') return rateRetries < maxRateRetries ? 'later' : 'unavailable';
   return latest !== readAt ? 'retry' : 'wait';
 }
 

@@ -1376,7 +1376,7 @@ function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, openOutput
                   : respEl
               ),
               e.summary ? h('span', { className: 'sl-rl-one-sum' }, sbRenderParts(sbSummaryParts(e))) : null,
-              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, feedStamp: ctx.feedStamp, onClose: () => toggleOutput(outKey) }) : null
+              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, feedStamp: ctx.feedStamp, clientId: ctx.clientId, onClose: () => toggleOutput(outKey) }) : null
             );
           }),
           answered ? h('li', { key: 'end', className: 'sl-rl-one is-end' }, h(SbTag, { tone: 'handled', t, done: doneTag })) : null
@@ -1405,7 +1405,7 @@ function SbDoneLine({ t, sessions, projects, ctx }) {
 
 /* ------------------------------------------------------------------ detail */
 
-function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }) {
+function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', clientId = '', onClose }) {
   const [state, setState] = sbUseState({ status: 'loading', content: '', truncated: false });
   const [copied, setCopied] = sbUseState(false);
   const [attempt, setAttempt] = sbUseState(0);
@@ -1416,9 +1416,12 @@ function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }
   stampRef.current = feedStamp;
   const startedRef = sbUseRef(Date.now());
   const waitingRef = sbUseRef(null); // stamp the last session-not-found was read at
+  // 0.2.3: over the per-window lookup limit (slate/rate-limited) read again a second later.
+  const rateRef = sbUseRef(0);
   sbUseEffect(() => {
     startedRef.current = Date.now();
     waitingRef.current = null;
+    rateRef.current = 0;
     const timer = setTimeout(() => {
       if (waitingRef.current === null) return;
       waitingRef.current = null;
@@ -1428,8 +1431,9 @@ function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }
   }, [sessionId, evidenceId]);
   sbUseEffect(() => {
     let alive = true;
+    let later = null;
     const readAt = stampRef.current;
-    callRpc('getEvidenceOutput', { sessionId, evidenceId })
+    callRpc('getEvidenceOutput', sbOutputPayload(sessionId, evidenceId, clientId))
       .then((res) => {
         if (!alive) return;
         waitingRef.current = null;
@@ -1437,8 +1441,13 @@ function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }
       })
       .catch((err) => {
         if (!alive) return;
-        const next = sbOutputAfterError(err, { startedAt: startedRef.current, now: Date.now(), readAt, latest: stampRef.current });
-        if (next === 'retry') {
+        const next = sbOutputAfterError(err, { startedAt: startedRef.current, now: Date.now(), readAt, latest: stampRef.current, rateRetries: rateRef.current });
+        if (next === 'later') {
+          rateRef.current += 1;
+          later = setTimeout(() => {
+            if (alive) setAttempt((n) => n + 1);
+          }, SB_OUTPUT_RATE_DELAY_MS);
+        } else if (next === 'retry') {
           waitingRef.current = null;
           setAttempt((n) => n + 1);
         } else if (next === 'wait') {
@@ -1450,8 +1459,9 @@ function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }
       });
     return () => {
       alive = false;
+      if (later !== null) clearTimeout(later);
     };
-  }, [callRpc, sessionId, evidenceId, attempt]);
+  }, [callRpc, sessionId, evidenceId, clientId, attempt]);
   sbUseEffect(() => {
     if (waitingRef.current === null || waitingRef.current === feedStamp) return;
     waitingRef.current = null;
@@ -1585,7 +1595,7 @@ function SbDetail({ t, session, project, ctx }) {
                     )
                   : null
               ),
-              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, feedStamp: ctx.feedStamp, onClose: () => setOpenOutput('') }) : null
+              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, feedStamp: ctx.feedStamp, clientId: ctx.clientId, onClose: () => setOpenOutput('') }) : null
             );
           })
         )
@@ -2226,6 +2236,8 @@ function SlateSidebar(props) {
     callRpc,
     // The live feed, not the (maybe frozen) shown snapshot: 查看输出 retries follow it.
     feedStamp: sbFeedStamp(feedState.snapshot),
+    // This window's id (SSE / presence): its own budget for log lookups (§5.2).
+    clientId: typeof feed?.clientId === 'string' ? feed.clientId : '',
     navigate,
     letNextThrough,
     expandedId,

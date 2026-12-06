@@ -337,7 +337,8 @@ export function createEngineEndpoints(engine) {
   // M13 (0.2.3, AC-37): an evidence id that is not in the session's current evidence (an
   // earlier turn, after a restart) is looked up in the session log by id. "Not in the log"
   // is remembered for 10 minutes per (session, id), and each client gets at most 2 log
-  // lookups a second, so a forged id cannot make the Host decode over and over.
+  // lookups a second, so a forged id cannot make the Host decode over and over. Over the
+  // limit answers `slate/rate-limited` (not output-unavailable), so the Client can retry it.
   const coldMisses = new Map();
   const coldLookups = new Map();
 
@@ -365,7 +366,7 @@ export function createEngineEndpoints(engine) {
     const missAt = coldMisses.get(missKey);
     if (missAt !== undefined && t - missAt < COLD_MISS_TTL_MS) throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
     if (missAt !== undefined) coldMisses.delete(missKey);
-    if (!coldLookupAllowed(clientId)) throw rpcError('slate/output-unavailable', 'Too many lookups; try again');
+    if (!coldLookupAllowed(clientId)) throw rpcError('slate/rate-limited', 'Too many lookups; try again');
     const found = await engine.coldlog.findEvidenceCall(rec.logPath, rec.id, evidenceId);
     if (found.found) return engine.redactBlock(resultText(found.event), OUTPUT_MAX_BYTES);
     if (found.unavailable) throw rpcError('slate/output-unavailable', 'Output is not available');

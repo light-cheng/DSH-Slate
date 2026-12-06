@@ -1435,7 +1435,11 @@ async function main() {
           rpc.calls.length = 0;
           await viewBtn(1).click();
           await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
-          assert.deepEqual(rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').map((c) => c.payload), [{ sessionId: 'ses_fail0', evidenceId: 'e00000000000000a2' }], 'reads its own session\'s check');
+          const outCalls = rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').map((c) => c.payload);
+          // 0.2.3 (Y2): the read carries this window's clientId, so each window has its own lookup budget.
+          assert.equal(outCalls.length, 1);
+          assert.match(String(outCalls[0].clientId), /^[A-Za-z0-9_-]{1,100}$/, `read carries this window's clientId: ${JSON.stringify(outCalls[0])}`);
+          assert.deepEqual({ ...outCalls[0], clientId: undefined }, { sessionId: 'ses_fail0', evidenceId: 'e00000000000000a2', clientId: undefined }, 'reads its own session\'s check');
           assert.equal(await viewBtn(1).textContent(), t('收起', 'Hide'));
           assert.equal(await viewBtn(1).getAttribute('aria-expanded'), 'true');
           const boxH = await ones.nth(1).locator('.sl-output-box').evaluate((el) => el.getBoundingClientRect().height);
@@ -1489,6 +1493,26 @@ async function main() {
           await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
           assert.equal(rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length, 2, 'one more read after the snapshot');
           assert.equal(await ones.nth(1).locator('.sl-output-bar.is-left').count(), 0, 'never showed 输出已不可用');
+          await viewBtn(1).click();
+          assert.equal(await logSec.locator('.sl-output').count(), 0);
+          // 0.2.3 (Y2): over the per-window lookup limit (slate/rate-limited) the panel keeps
+          // 正在读取输出… and reads again a second later; 输出已不可用 never shows.
+          rpc.mode.getEvidenceOutput = 'slate/rate-limited';
+          rpc.calls.length = 0;
+          await viewBtn(1).click();
+          const outReads = () => rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length;
+          for (let i = 0; i < 50 && outReads() < 1; i += 1) await page.waitForTimeout(20);
+          delete rpc.mode.getEvidenceOutput;
+          const seen = new Set();
+          for (let i = 0; i < 40; i += 1) {
+            const now = await ones.nth(1).evaluate((el) => (el.querySelector('.sl-output-box') ? 'box' : el.querySelector('.sl-output-bar.is-left') ? 'unavailable' : el.querySelector('.sl-detail-note')?.textContent || ''));
+            seen.add(now);
+            if (now === 'box') break;
+            await page.waitForTimeout(100);
+          }
+          assert.deepEqual([...seen], [t('正在读取输出…', 'Reading output…'), 'box'], `loading, then the output; never 输出已不可用: ${JSON.stringify([...seen])}`);
+          await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(outReads(), 2, 'one retry after the limit');
           await viewBtn(1).click();
           assert.equal(await logSec.locator('.sl-output').count(), 0);
         }
