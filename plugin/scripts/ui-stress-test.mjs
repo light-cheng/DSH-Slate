@@ -1473,6 +1473,24 @@ async function main() {
           delete rpc.delay.getEvidenceOutput;
           await viewBtn(2).click();
           assert.equal(await logSec.locator('.sl-output').count(), 0);
+          // 0.2.3 right after a restart: the session is not in Slate's index yet
+          // (slate/session-not-found). The panel keeps 正在读取输出…, never 输出已不可用, and
+          // reads again on the next snapshot once the reconcile has listed it.
+          rpc.mode.getEvidenceOutput = 'slate/session-not-found';
+          rpc.calls.length = 0;
+          await viewBtn(1).click();
+          await page.waitForTimeout(600);
+          assert.equal(await ones.nth(1).locator('.sl-detail-note').textContent(), t('正在读取输出…', 'Reading output…'), 'still loading while the session is unknown');
+          assert.equal(await ones.nth(1).locator('.sl-output-bar.is-left').count(), 0, 'no 输出已不可用 while waiting for the reconcile');
+          const readsBefore = rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length;
+          assert.equal(readsBefore, 1, 'no retry before a new snapshot');
+          delete rpc.mode.getEvidenceOutput;
+          await push({ ...structuredClone(rpc.snapshot), revision: ++revision });
+          await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length, 2, 'one more read after the snapshot');
+          assert.equal(await ones.nth(1).locator('.sl-output-bar.is-left').count(), 0, 'never showed 输出已不可用');
+          await viewBtn(1).click();
+          assert.equal(await logSec.locator('.sl-output').count(), 0);
         }
         await auditView(page, `${combo}-log-open`, { view: 'current', currentId });
         await logFailRow.locator('.sl-rl-more').click();

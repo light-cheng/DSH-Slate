@@ -518,6 +518,30 @@ export function sbEvidenceText(ev, now = Date.now()) {
   return parts.join(' · ');
 }
 
+/** How long a 查看输出 panel keeps 正在读取输出… for a session Slate has not listed yet. */
+export const SB_OUTPUT_WAIT_MS = 30000;
+
+/** A snapshot's stamp: the feed takes a new snapshot when its revision or reconcile time moves. */
+export function sbFeedStamp(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return '';
+  return `${snapshot.revision ?? ''}|${snapshot.reconciledAt ?? ''}`;
+}
+
+/**
+ * What a 查看输出 panel does after `getEvidenceOutput` failed (§4.2.1, 0.2.3). Right after
+ * a Host restart the reminder log can name a session the startup reconcile has not put in
+ * the index yet: the read answers `slate/session-not-found` until it has. The panel then
+ * keeps loading (`wait`) and reads again on the next snapshot (`retry` at once when one
+ * already came while the read was out: `latest` differs from `readAt`, both
+ * `sbFeedStamp`s), for up to `waitMs` from the click. Any other error, or the wait over,
+ * shows 输出已不可用 (`unavailable`).
+ */
+export function sbOutputAfterError(err, { startedAt, now = Date.now(), readAt = '', latest = '', waitMs = SB_OUTPUT_WAIT_MS } = {}) {
+  if (err?.code !== 'slate/session-not-found') return 'unavailable';
+  if (!(now - startedAt < waitMs)) return 'unavailable';
+  return latest !== readAt ? 'retry' : 'wait';
+}
+
 /** Session title, or `会话 <short id>` / `Session <short id>` when the Host sends ''. */
 export function sbSessionTitle(t, session) {
   const title = typeof session?.title === 'string' ? session.title.trim() : '';

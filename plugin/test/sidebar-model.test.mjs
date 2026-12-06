@@ -18,6 +18,9 @@ import {
   sbCompactCommand,
   sbCurrentView,
   sbEvidenceText,
+  sbFeedStamp,
+  sbOutputAfterError,
+  SB_OUTPUT_WAIT_MS,
   sbFormatTime,
   sbLine2,
   sbNormalizeDetail,
@@ -594,4 +597,64 @@ test('edit in this session: no Slate code sends or replaces the draft through in
     const src = await readFile(new URL(`../${f}`, import.meta.url), 'utf8');
     assert.equal(/inputActions\??\.(submit|setDraft|insertQuote|persistDraft|addAttachments)\b/.test(src), false, f);
   }
+});
+
+// 0.2.3 查看输出 right after a restart (§4.2.1): the session may not be in the index yet.
+// A tiny driver runs the panel's rule (sbOutputAfterError) the way SbOutput does.
+function driveOutput(answers, snapshots) {
+  const startedAt = 0;
+  const shown = [];
+  let snap = 0;
+  let readAt = sbFeedStamp(snapshots[0]);
+  let status = 'loading';
+  for (const step of answers) {
+    const now = step.at;
+    while (snap + 1 < snapshots.length && snapshots[snap + 1].at <= now) snap += 1;
+    const latest = sbFeedStamp(snapshots[snap]);
+    if (step.content !== undefined) {
+      status = 'ready';
+      shown.push(status);
+      break;
+    }
+    const next = sbOutputAfterError({ code: step.code }, { startedAt, now, readAt, latest });
+    shown.push(next);
+    if (next === 'unavailable') {
+      status = 'unavailable';
+      break;
+    }
+    readAt = latest;
+  }
+  return { status, shown };
+}
+
+test('view output: session-not-found keeps loading and reads again once the session is listed', () => {
+  const snapshots = [{ revision: 4, reconciledAt: 't0', at: 0 }, { revision: 5, reconciledAt: 't1', at: 9000 }];
+  const err = { code: 'slate/session-not-found' };
+  // First read (stamp 4|t0) fails, no new snapshot yet: keep loading.
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 200, readAt: '4|t0', latest: '4|t0' }), 'wait');
+  // A snapshot landed while the read was out: read again at once.
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 9100, readAt: '4|t0', latest: '5|t1' }), 'retry');
+  // A reconcile with the same revision still counts as a new snapshot.
+  assert.equal(sbFeedStamp({ revision: 4, reconciledAt: 't0' }) === sbFeedStamp({ revision: 4, reconciledAt: 't9' }), false);
+  assert.equal(sbFeedStamp(null), '');
+  // Whole run: not found, not found, then the read after the reconcile returns content.
+  const run = driveOutput([{ code: 'slate/session-not-found', at: 100 }, { code: 'slate/session-not-found', at: 9100 }, { content: 'out', at: 9200 }], snapshots);
+  assert.deepEqual(run, { status: 'ready', shown: ['wait', 'retry', 'ready'] });
+});
+
+test('view output: still not listed after SB_OUTPUT_WAIT_MS shows 输出已不可用', () => {
+  assert.equal(SB_OUTPUT_WAIT_MS, 30000);
+  const err = { code: 'slate/session-not-found' };
+  assert.equal(sbOutputAfterError(err, { startedAt: 1000, now: 1000 + SB_OUTPUT_WAIT_MS - 1, readAt: 'a', latest: 'a' }), 'wait');
+  assert.equal(sbOutputAfterError(err, { startedAt: 1000, now: 1000 + SB_OUTPUT_WAIT_MS, readAt: 'a', latest: 'b' }), 'unavailable');
+  const run = driveOutput([{ code: 'slate/session-not-found', at: 100 }, { code: 'slate/session-not-found', at: 20000 }, { code: 'slate/session-not-found', at: 31000 }], [{ revision: 1, at: 0 }, { revision: 2, at: 10000 }, { revision: 3, at: 30500 }]);
+  assert.deepEqual(run, { status: 'unavailable', shown: ['wait', 'retry', 'unavailable'] });
+});
+
+test('view output: evidence-not-found and other errors show 输出已不可用 at once', () => {
+  for (const code of ['slate/evidence-not-found', 'slate/internal', undefined]) {
+    assert.equal(sbOutputAfterError({ code }, { startedAt: 0, now: 10, readAt: 'a', latest: 'b' }), 'unavailable', String(code));
+  }
+  assert.equal(sbOutputAfterError(new Error('network'), { startedAt: 0, now: 10 }), 'unavailable');
+  assert.deepEqual(driveOutput([{ code: 'slate/evidence-not-found', at: 50 }], [{ revision: 1, at: 0 }]), { status: 'unavailable', shown: ['unavailable'] });
 });

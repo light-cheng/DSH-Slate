@@ -20,6 +20,7 @@
 | `E2E_ONLY=ac16 node scripts/e2e-020.mjs` | 待主控跑。AC-16 第 1 部分改为：第 1 轮失败测试，再跑 `node --version`、`git status --short` 两轮，重启后断言第 1 轮证据不在详情里、`getEvidenceOutput` 能读到、脱敏、无绝对 / 临时路径、伪造 id 被拒 |
 | `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` | 待主控跑。界面代码没改 |
 | `node scripts/verify.mjs`（任务 X：提醒记录「查看输出」，方案 B，2026-12-06） | 514 项全过（i18n 423 键，41 个测试套件）。新增 9 项：`remind-evidence-id.test` 7 项（failing 存本会话失败那次的证据 id；stale 存它依赖的那次通过、gap 不存；loop ① 存触发的那次失败、loop ② 存最后一次失败；regress 存本会话的失败、不取另一会话的通过；conflict、recon 不存；快照 `reminderLog` 带字段且只带本会话的 id，重启后从日志读回，0.2.3 前的旧记录没有字段；日志里格式不对的 id 不传出）；`sidebar-model.test` 2 项（有本会话 id 才有按钮，要你看 / 在等模型 / 已处理都显示，旧记录、gap、别的会话 id、格式不对的 id 都没有；同时只开一个面板，开另一次关掉前一次，收起这条提醒关掉它的面板）。`ui-stress` 加断言（待主控跑）：ses_fail0 展开后第 1 次（旧记录）无按钮、第 2、3 次有；文字「查看输出 / View output」、`sl-text-btn`、字号与同行都是 11px、在 `.sl-rl-acts` 里；全提醒记录只有这 2 个按钮；点开读本会话的 id、面板在这一次下面、≤ 240px、截断提示、按钮变「收起 / Hide」；开第 3 次关第 2 次；面板「收起」关闭；`evidence-not-found` 时「输出已不可用」无框；收起再展开这条提醒面板已关；读取中显示「正在读取输出…」；中英、浅深 4 组都跑 |
+| `node scripts/verify.mjs`（任务 Z：重启后过早点「查看输出」，2026-12-06） | 517 项全过（i18n 423 键，41 个测试套件）。新增 3 项 `sidebar-model.test`：`session-not-found` 时保持加载、新快照后重读成功；30 秒（`SB_OUTPUT_WAIT_MS`）仍未纳入显示「输出已不可用」；`evidence-not-found` 等其他错误立刻不可用。`ui-stress` 加断言（待主控跑）：RPC 桩先回 `slate/session-not-found`，600 ms 内面板是「正在读取输出…」、无「输出已不可用」、只读 1 次；推新快照后再读 1 次并显示输出框。SPEC §4.2.1 补启动时行为，新增 AC-38 |
 
 ## 0.2.3 候选：宿主临时路径脱敏（2026-12-05，分支 claude/redact-host-paths）
 

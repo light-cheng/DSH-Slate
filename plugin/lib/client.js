@@ -1649,6 +1649,30 @@ function sbEvidenceText(ev, now = Date.now()) {
   return parts.join(' · ');
 }
 
+/** How long a 查看输出 panel keeps 正在读取输出… for a session Slate has not listed yet. */
+const SB_OUTPUT_WAIT_MS = 30000;
+
+/** A snapshot's stamp: the feed takes a new snapshot when its revision or reconcile time moves. */
+function sbFeedStamp(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return '';
+  return `${snapshot.revision ?? ''}|${snapshot.reconciledAt ?? ''}`;
+}
+
+/**
+ * What a 查看输出 panel does after `getEvidenceOutput` failed (§4.2.1, 0.2.3). Right after
+ * a Host restart the reminder log can name a session the startup reconcile has not put in
+ * the index yet: the read answers `slate/session-not-found` until it has. The panel then
+ * keeps loading (`wait`) and reads again on the next snapshot (`retry` at once when one
+ * already came while the read was out: `latest` differs from `readAt`, both
+ * `sbFeedStamp`s), for up to `waitMs` from the click. Any other error, or the wait over,
+ * shows 输出已不可用 (`unavailable`).
+ */
+function sbOutputAfterError(err, { startedAt, now = Date.now(), readAt = '', latest = '', waitMs = SB_OUTPUT_WAIT_MS } = {}) {
+  if (err?.code !== 'slate/session-not-found') return 'unavailable';
+  if (!(now - startedAt < waitMs)) return 'unavailable';
+  return latest !== readAt ? 'retry' : 'wait';
+}
+
 /** Session title, or `会话 <short id>` / `Session <short id>` when the Host sends ''. */
 function sbSessionTitle(t, session) {
   const title = typeof session?.title === 'string' ? session.title.trim() : '';
@@ -4017,7 +4041,7 @@ function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, openOutput
                   : respEl
               ),
               e.summary ? h('span', { className: 'sl-rl-one-sum' }, sbRenderParts(sbSummaryParts(e))) : null,
-              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, onClose: () => toggleOutput(outKey) }) : null
+              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, feedStamp: ctx.feedStamp, onClose: () => toggleOutput(outKey) }) : null
             );
           }),
           answered ? h('li', { key: 'end', className: 'sl-rl-one is-end' }, h(SbTag, { tone: 'handled', t, done: doneTag })) : null
@@ -4046,23 +4070,58 @@ function SbDoneLine({ t, sessions, projects, ctx }) {
 
 /* ------------------------------------------------------------------ detail */
 
-function SbOutput({ t, sessionId, evidenceId, callRpc, onClose }) {
+function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }) {
   const [state, setState] = sbUseState({ status: 'loading', content: '', truncated: false });
   const [copied, setCopied] = sbUseState(false);
+  const [attempt, setAttempt] = sbUseState(0);
+  // 0.2.3: right after a restart the session may not be in Slate's index yet
+  // (slate/session-not-found). Keep 正在读取输出… and read again on each new snapshot,
+  // for up to SB_OUTPUT_WAIT_MS from the click (sbOutputAfterError).
+  const stampRef = sbUseRef(feedStamp);
+  stampRef.current = feedStamp;
+  const startedRef = sbUseRef(Date.now());
+  const waitingRef = sbUseRef(null); // stamp the last session-not-found was read at
+  sbUseEffect(() => {
+    startedRef.current = Date.now();
+    waitingRef.current = null;
+    const timer = setTimeout(() => {
+      if (waitingRef.current === null) return;
+      waitingRef.current = null;
+      setState({ status: 'unavailable', content: '', truncated: false });
+    }, SB_OUTPUT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [sessionId, evidenceId]);
   sbUseEffect(() => {
     let alive = true;
+    const readAt = stampRef.current;
     callRpc('getEvidenceOutput', { sessionId, evidenceId })
       .then((res) => {
         if (!alive) return;
+        waitingRef.current = null;
         setState({ status: 'ready', content: String(res?.content ?? ''), truncated: res?.truncated === true });
       })
-      .catch(() => {
-        if (alive) setState({ status: 'unavailable', content: '', truncated: false });
+      .catch((err) => {
+        if (!alive) return;
+        const next = sbOutputAfterError(err, { startedAt: startedRef.current, now: Date.now(), readAt, latest: stampRef.current });
+        if (next === 'retry') {
+          waitingRef.current = null;
+          setAttempt((n) => n + 1);
+        } else if (next === 'wait') {
+          waitingRef.current = readAt;
+        } else {
+          waitingRef.current = null;
+          setState({ status: 'unavailable', content: '', truncated: false });
+        }
       });
     return () => {
       alive = false;
     };
-  }, [callRpc, sessionId, evidenceId]);
+  }, [callRpc, sessionId, evidenceId, attempt]);
+  sbUseEffect(() => {
+    if (waitingRef.current === null || waitingRef.current === feedStamp) return;
+    waitingRef.current = null;
+    setAttempt((n) => n + 1);
+  }, [feedStamp]);
 
   const copy = async () => {
     try {
@@ -4191,7 +4250,7 @@ function SbDetail({ t, session, project, ctx }) {
                     )
                   : null
               ),
-              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, onClose: () => setOpenOutput('') }) : null
+              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, feedStamp: ctx.feedStamp, onClose: () => setOpenOutput('') }) : null
             );
           })
         )
@@ -4830,6 +4889,8 @@ function SlateSidebar(props) {
   const protocol = sbProtocol();
   const ctx = {
     callRpc,
+    // The live feed, not the (maybe frozen) shown snapshot: 查看输出 retries follow it.
+    feedStamp: sbFeedStamp(feedState.snapshot),
     navigate,
     letNextThrough,
     expandedId,

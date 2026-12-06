@@ -1376,7 +1376,7 @@ function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, openOutput
                   : respEl
               ),
               e.summary ? h('span', { className: 'sl-rl-one-sum' }, sbRenderParts(sbSummaryParts(e))) : null,
-              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, onClose: () => toggleOutput(outKey) }) : null
+              outOpen ? h(SbOutput, { t, sessionId: g.sessionId, evidenceId: evId, callRpc: ctx.callRpc, feedStamp: ctx.feedStamp, onClose: () => toggleOutput(outKey) }) : null
             );
           }),
           answered ? h('li', { key: 'end', className: 'sl-rl-one is-end' }, h(SbTag, { tone: 'handled', t, done: doneTag })) : null
@@ -1405,23 +1405,58 @@ function SbDoneLine({ t, sessions, projects, ctx }) {
 
 /* ------------------------------------------------------------------ detail */
 
-function SbOutput({ t, sessionId, evidenceId, callRpc, onClose }) {
+function SbOutput({ t, sessionId, evidenceId, callRpc, feedStamp = '', onClose }) {
   const [state, setState] = sbUseState({ status: 'loading', content: '', truncated: false });
   const [copied, setCopied] = sbUseState(false);
+  const [attempt, setAttempt] = sbUseState(0);
+  // 0.2.3: right after a restart the session may not be in Slate's index yet
+  // (slate/session-not-found). Keep 正在读取输出… and read again on each new snapshot,
+  // for up to SB_OUTPUT_WAIT_MS from the click (sbOutputAfterError).
+  const stampRef = sbUseRef(feedStamp);
+  stampRef.current = feedStamp;
+  const startedRef = sbUseRef(Date.now());
+  const waitingRef = sbUseRef(null); // stamp the last session-not-found was read at
+  sbUseEffect(() => {
+    startedRef.current = Date.now();
+    waitingRef.current = null;
+    const timer = setTimeout(() => {
+      if (waitingRef.current === null) return;
+      waitingRef.current = null;
+      setState({ status: 'unavailable', content: '', truncated: false });
+    }, SB_OUTPUT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [sessionId, evidenceId]);
   sbUseEffect(() => {
     let alive = true;
+    const readAt = stampRef.current;
     callRpc('getEvidenceOutput', { sessionId, evidenceId })
       .then((res) => {
         if (!alive) return;
+        waitingRef.current = null;
         setState({ status: 'ready', content: String(res?.content ?? ''), truncated: res?.truncated === true });
       })
-      .catch(() => {
-        if (alive) setState({ status: 'unavailable', content: '', truncated: false });
+      .catch((err) => {
+        if (!alive) return;
+        const next = sbOutputAfterError(err, { startedAt: startedRef.current, now: Date.now(), readAt, latest: stampRef.current });
+        if (next === 'retry') {
+          waitingRef.current = null;
+          setAttempt((n) => n + 1);
+        } else if (next === 'wait') {
+          waitingRef.current = readAt;
+        } else {
+          waitingRef.current = null;
+          setState({ status: 'unavailable', content: '', truncated: false });
+        }
       });
     return () => {
       alive = false;
     };
-  }, [callRpc, sessionId, evidenceId]);
+  }, [callRpc, sessionId, evidenceId, attempt]);
+  sbUseEffect(() => {
+    if (waitingRef.current === null || waitingRef.current === feedStamp) return;
+    waitingRef.current = null;
+    setAttempt((n) => n + 1);
+  }, [feedStamp]);
 
   const copy = async () => {
     try {
@@ -1550,7 +1585,7 @@ function SbDetail({ t, session, project, ctx }) {
                     )
                   : null
               ),
-              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, onClose: () => setOpenOutput('') }) : null
+              isOpen ? h(SbOutput, { t, sessionId: session.id, evidenceId: ev.id, callRpc, feedStamp: ctx.feedStamp, onClose: () => setOpenOutput('') }) : null
             );
           })
         )
@@ -2189,6 +2224,8 @@ function SlateSidebar(props) {
   const protocol = sbProtocol();
   const ctx = {
     callRpc,
+    // The live feed, not the (maybe frozen) shown snapshot: 查看输出 retries follow it.
+    feedStamp: sbFeedStamp(feedState.snapshot),
     navigate,
     letNextThrough,
     expandedId,
