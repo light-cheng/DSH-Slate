@@ -1,7 +1,15 @@
 # DSH-Slate · 实施交接
 
-更新时间：2026-12-05
-当前阶段：**线上最新发布版本是 `0.2.1`（2026-12-04，PR #21、#22）。0.2.2 的修复（复合命令与临时检查脚本不再误报「测试未通过」）已合入 main（PR #23），还没发版。** `plugin/package.json` 仍是 `0.2.1`；0.2.2 的版本号、tag 和 Release 另做。0.2.2 的发布说明草稿在 [RELEASE.md](RELEASE.md)。
+更新时间：2026-12-06
+当前阶段：**线上最新发布版本是 `0.2.3`（2026-12-06，PR #27、#28）。** `plugin/package.json` 是 `0.2.3`，npm 的 `latest` 是 `0.2.3`，tag `v0.2.3` 指向 main `1f8f34f`，GitHub Release v0.2.3 是 Latest。main 上没有未发版的功能改动。发布说明见 [RELEASE.md](RELEASE.md)。下一版（规则自学习）的计划在本地分支 `claude/next-plan`，还没合并。
+
+## 分支与 PR 规矩
+
+- 一切改动都走 PR 合入 `main`，不在本地快进合并，也不直接推 `main`。
+- 一个系列一个 PR：小改动攒成一个 PR，大改动单独一个 PR；改版本号和发布说明的发版 PR 也单独开。
+- 合并用 merge commit，合并前锁定 PR 的 head；CI（ubuntu、macos、windows 三平台）全绿才合并。
+- 本地 `npm run verify` 只在本机平台上跑，Windows 上的问题要看 CI。
+- 版本号、tag、GitHub Release 和 npm 发布都要等用户明确下令。
 
 ## 从这里开始
 
@@ -14,7 +22,11 @@ node scripts/dock-ui-test.mjs
 npm pack --dry-run
 ```
 
-需要模型的实机脚本（临时 `DSH_HOME` / `HOME`，不碰 `~/.dsh`；都要 `PLAYWRIGHT_ENTRY`）：
+- `npm run verify`（`scripts/verify.mjs`）：构建、静态门禁（含提醒引擎门禁 `scripts/remind-gates.mjs`、README 截图语言门禁 `scripts/readme-shots-lang.mjs`、文档与 i18n 检查）和全部单测。0.2.3 发版时 520 项全过。
+- `npm run test:ui-stress`（`scripts/ui-stress-test.mjs`）：侧栏 UI 压测，0.2.3 时 72/72。首次运行前要先配好 `workspace-controller.documentsDirectory`，否则不挂载。
+- `node scripts/dock-ui-test.mjs`：Dock 与设置页，0.2.3 时 32/32；旧版 0.1.x 记录的夹具在 `scripts/legacy-fixture.mjs`。
+
+需要模型的实机脚本（临时 `DSH_HOME` / `HOME`，不碰 `~/.dsh`；都要 `PLAYWRIGHT_ENTRY`；共用 `scripts/live-harness.mjs`，模型经本地录制代理走 Magpie 网关，默认 `workbuddy/deepseek-v4.1-flash`，可用 `E2E_MODEL` 换）。实机测试交给 Codex 跑，用隔离 profile：
 
 | 脚本 | 覆盖 |
 |---|---|
@@ -23,14 +35,18 @@ npm pack --dry-run
 | `scripts/e2e-remind-cases.mjs` | AC-25 真实会话（stale、gap、loop 与反例、conflict、regress、recon）、AC-26 升级、AC-27 分档 |
 | `scripts/e2e-remind-hot.mjs` | 设置热生效后提醒行为跟着变（M10） |
 | `scripts/e2e-inbox.mjs` | AC-33 就地审批与回答、AC-34 续跑与回来摘要 |
+| `scripts/e2e-inject-first.mjs` | AC-36：测试未通过时当轮提醒模型（0.2.2），在仓库根目录运行 |
+| `scripts/e2e-failing-intent.mjs` | TESTING.md 里 0.2.2 命令识别修复的第三层实测（需要带 `zlib.zstdDecompressSync` 的 Node） |
 | `scripts/trio-020.mjs` | T1–T5、T8–T10（需要旁边的 `../DSH-Strata`、`../DSH-Mem0` 检出） |
 | `scripts/trio-remind.mjs` | T11–T13（T13 用 `scripts/e2e-strata-v2-mock/` 模拟 Strata v2 `lines()`） |
 
 README 截图：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`，`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`，再 `python3 scripts/compose-readme-shots.py <dir>`（需要 Pillow），把 `<dir>/[0-9][0-9]-*.png` 拷到 `assets/screenshots/`。数据全部来自夹具。中英文各一套，文件名带 `-zh-` / `-en-`，每个 README 只用自己语言的图（`npm run verify` 检查）。
 
+改检查分类规则（`src/observer.js`、`src/evidence.js`）时，可用 `node scripts/replay-classifier.mjs --old <旧 src> --new <新 src> --out <dir> <数据路径>…` 把录下来的命令过一遍新旧两版，列出判定不同的地方（只读）。
+
 先读 [SPEC.md](SPEC.md)（唯一权威规格）、[AGENTS.md](AGENTS.md)（边界与隔离规则）、[TESTING.md](TESTING.md)（本轮结果与历史基线）。
 
-## 0.2.0 是什么
+## Slate 是什么（0.2.x）
 
 Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示词；没有问题时 0 Token，有问题时只往出问题的会话末尾追加一条 ≤ 120 token 的短提醒（4 档强度，可关闭）。界面是右侧栏「项目」Tab（项目板 P4：回来摘要、项目卡与进度清单、需要确认、运行中、Slate 提醒记录、近期完成）、Composer Dock（家族三色与动效 D）和设置页（插件 → Slate）。详见 [README.md](README.md)。
 
@@ -41,15 +57,16 @@ Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示�
 | Host 入口 | `index.js`（`createSlateEngine`，只在 `connection` 内挂载；热生效监听挂在插件自己的 ctx 上） |
 | 采集引擎（M2） | `src/tracker.js` 实时轨，`src/reconcile.js` 对账轨与 presence，`src/discovery.js` 多源枚举 / projcache / 日志定位，`src/coldlog.js` 多帧 zstd，`src/identity.js` + `src/vendor/project-scope.js` 项目身份，`src/state-machine.js`，`src/snapshot.js`，`src/redact.js`，`src/interop.js`（Strata / Mem0） |
 | 通信 | `src/rpc.js`（RPC + SSE，§5.2 端点 + M5 的 `resolveProject`） |
-| 证据 | `src/observer.js`（shell 配对）、`src/evidence.js`（退出码协议、掩盖识别、测试计数） |
+| 证据 | `src/observer.js`（shell 配对）、`src/evidence.js`（退出码协议、掩盖识别、测试计数）、`src/shell-command.js`（复合命令与引号拆分，0.2.2） |
+| 脱敏（0.2.3） | `src/redact.js`：宿主临时文件路径显示成 `[host temp file]`，其他临时路径（含 `file://` 链接）显示成 `[temp path]`；会话缓存不存绝对路径 |
 | 存储与迁移（M1） | `src/store.js`（v3）、`src/legacy.js`（0.1.x 迁移与只读导出）、`src/export.js` |
 | 派发 | `src/dispatch.js`（唯一允许 `session/prompt` 的文件） |
 | 提醒引擎（M8） | `src/remind/engine.js` 判定与记录，`causes.js` 去重 / 升级，`deliver.js` 唯一挂钩子并调 `inject` / `followup`，`text.js` 文案，`store.js` 待发队列 / 记录 / lineage；`src/files.js` 逐会话文件改动；`src/settings.js` 档预设 |
 | 清单（M9） | `src/checklist.js`（只读查找与解析）、`src/checklist-rpc.js` |
 | 收件箱与回来摘要（M11） | `src/inbox.js`（Client，按宿主版本固定）、`src/away.js`、`src/host-version.js` |
-| Client | `src/client.js`（壳、模块级快照 feed、Tab 注册），`src/ui/model.js` + `src/ui/sidebar.js`（侧栏，M3），`src/dock-model.js` + `src/dock.js` + `src/dock.css`（Dock，M4），`src/settings-page.js` + `src/settings.js` + `lib/config.js`（设置） |
+| Client | `src/client.js`（壳、模块级快照 feed、Tab 注册），`src/ui/model.js` + `src/ui/sidebar.js`（侧栏，M3），`src/dock-model.js` + `src/dock.js` + `src/dock.css`（Dock，M4），`src/settings-page.js` + `src/settings.js` + `src/settings-remind.js` + `lib/config.js`（设置），`src/i18n/`（中英文案），`src/family.js`（三边共用的「联动」状态，整份拷贝，改动要与 Strata、Mem0 同步） |
 | 构建与门禁 | `scripts/build.mjs`、`scripts/verify.mjs`（X1–X8、X10/X11 静态、图标、单条 EventSource） |
-| 实机脚本 | `scripts/ui-stress-test.mjs`、`scripts/dock-ui-test.mjs`、`scripts/e2e-020.mjs`、`scripts/trio-020.mjs`、`scripts/live-harness.mjs`、`scripts/e2e-helper/`（测试专用插件，不发布） |
+| 实机脚本 | `scripts/ui-stress-test.mjs`、`scripts/dock-ui-test.mjs`、`scripts/e2e-*.mjs`、`scripts/trio-*.mjs`、`scripts/live-harness.mjs`、`scripts/e2e-helper/`（测试专用插件，不发布） |
 
 ## 已核实的宿主事实（DSH 0.2.2-rc.5，本轮补充）
 
@@ -80,27 +97,44 @@ Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示�
 
 仍待：AC-19 Desktop 部分由主控另行实测。
 
-## 下一步
+## 发版流程（0.2.3 实际走法）
 
-1. 发 0.2.2：另开 PR 把 `plugin/package.json` 改成 `0.2.2`，RELEASE.md 里 `v0.2.2 — 未发布 / Unreleased` 换成发版日期。
-2. 用户用 tarball 在自己的 Profile 亲测（不要用 `link:`）：
+1. 功能 PR 合入 main 后，用户下令才开发版 PR：`plugin/package.json` 的 `version`、[RELEASE.md](RELEASE.md) 与 `plugin/RELEASE.md` 新一节（照上一版格式，英文在前、中文在后）、README 与 MARKETPLACE 里的版本说明。跑 `npm run verify` 和 `npm pack --dry-run`。
+2. 发版 PR 的 CI 全绿、用户下令后，用 merge commit 合并。
+3. 建 GitHub Release `vX.Y.Z`（指向合并后的 main，与 `version` 一致）：
+   ```sh
+   gh release create vX.Y.Z --target main --title "<标题>" --notes-file <正文文件>
+   ```
+   正文用 RELEASE.md 里那一节（英文在前，`---` 后接中文，不带版本标题）。0.2.2 的标题照 Mem0 写成 `v0.2.2 — 中文要点 / English points`，0.2.3 的标题只写了 `v0.2.3`。
+4. Release 触发 `.github/workflows/release.yml`：核对 tag 与 `version`，在 `plugin/` 里跑 `npm run verify`，经 npm OIDC 发布到 `latest`（pre-release 发到 `next`）。之后 `npm view @lightcheng/dsh-slate dist-tags` 核对；registry 可能要几分钟才显示新版本。
+5. 用户亲测用 tarball（不要用 `link:`）：
    ```sh
    cd plugin && npm pack
-   dsh plugin --profile desktop add ./lightcheng-dsh-slate-0.2.2.tgz @deepseek-ai/schemastery
+   dsh plugin --profile desktop add ./lightcheng-dsh-slate-X.Y.Z.tgz @deepseek-ai/schemastery
    ```
-3. 用户明确下令后才发布：Release 标题照 Mem0 写成 `v0.2.2 — 中文要点 / English points`，正文用 RELEASE.md 里 v0.2.2 那一节（英文在前，`---` 后接中文，不带版本标题）。
-   ```sh
-   git push origin main
-   gh release create v0.2.2 --target main --title "<标题>" --notes-file <正文文件>
-   ```
-   Release 触发 `.github/workflows/release.yml`，经 npm OIDC 发布 `@lightcheng/dsh-slate@0.2.2`。市场条目（awesome-dsh-plugin PR #21162）按 MARKETPLACE.md 维护。
-4. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。
-5. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。
-6. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
+6. 市场条目（awesome-dsh-plugin）按 [MARKETPLACE.md](MARKETPLACE.md) 维护。更新条目的 PR #21162 还没合并（2026-12-06 查），上游 main 上仍是 0.1.x 的描述。
+
+## 已知问题
+
+- **AC-08**：会话里其实已经通过的检查，Slate 仍可能记成失败，因为退出码只看输出的最后一行。要单独修，等用户定。
+- AC-16（截断）实机只到 PARTIAL，以单测为准（bash 工具结果在宿主侧被限制在约 49 KB，64 KiB 截断实机触发不到）。
+- AC-22：全量跑时触发判定的单次最大耗时偶尔超过 SPEC 的 0.5 ms（0.548 / 0.842 ms），单独复测都在 0.4 ms 以下；测试只断言 p50。
+- `HOME` 放在 `/private/tmp` 下时，`test/redact.test.mjs` 有两项会挂（`HOME` 被当成临时路径），属测试环境问题。
+- SPEC 的 AC 编号：0.2.3 加了 AC-38、AC-39，`claude/next-plan` 里的新 AC 合并前要从 AC-40 起重排。
+
+## 之后
+
+1. 下一版：规则自学习（M13–M18），计划在 `claude/next-plan`。
+2. AC-08 退出码解析，单独修。
+3. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。（2026-12-05 时的状态，本次没有复核）
+4. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。（2026-12-05 时的状态，本次没有复核）
+5. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
 
 ## 历史版本
 
-- `v0.2.1`（线上 `latest`，2026-12-04）：「知道了」、三层提醒记录、种类改名、重启后恢复提醒（PR #21、#22）。
+- `v0.2.3`（线上 `latest`，2026-12-06）：隐去宿主临时路径；提醒记录里可「查看输出」，早几轮和 DSH 重启后也能看（PR #27、#28）。
+- `v0.2.2`（2026-12-05）：测试未通过先当轮提醒模型，仍未解决才转给你；「在原会话修复」；命令识别修复（PR #23–#26）。
+- `v0.2.1`（2026-12-04）：「知道了」、三层提醒记录、种类改名、重启后恢复提醒（PR #21、#22）。
 - `v0.2.0`（2026-12-04）：整体重写为宿主侧监控与短提醒（PR #1–#20）。
 - `v0.1.2`：`ops_bash` 证据核验、Windows 命令匹配。
 - `v0.1.1`：失效会话跳转守卫、任务删除、Windows 修复。

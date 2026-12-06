@@ -27,13 +27,13 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
    npm pack --dry-run
    ```
 4. **Push & publish GitHub Release**:
-   - Update `plugin/package.json` `version`, `RELEASE.md`, and `plugin/RELEASE.md`, then push `main` to `origin`.
+   - Update `plugin/package.json` `version`, `RELEASE.md`, and `plugin/RELEASE.md`, and merge them into `main` through a release PR (no direct pushes to `main`).
    - Publish a GitHub Release tagged `vX.Y.Z` matching `plugin/package.json`'s `version`.
    - `.github/workflows/release.yml` verifies `TAG#v == version`, runs `npm run verify` inside `plugin/`, and executes `npm publish --access public --tag latest` with automatic provenance via OIDC (`v0.1.0`–`v0.2.3` already published).
 
 ## awesome-dsh-plugin Submission
 
-Submitted via [awesome-dsh-plugin/awesome-dsh-plugin#21162](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162) (`data/plugins/light-cheng__DSH-Slate--plugin.yml`). The entry describes 0.2.3:
+The entry `data/plugins/light-cheng__DSH-Slate--plugin.yml` was added in [awesome-dsh-plugin/awesome-dsh-plugin#17699](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699) (0.1.x). The update [awesome-dsh-plugin/awesome-dsh-plugin#21162](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162) is still open (checked 2026-12-06), so the entry merged upstream still carries the 0.1.x description and the name `light-cheng/DSH-Slate#plugin`. The PR was last updated for 0.2.2 (2026-12-05); 0.2.3 changes nothing the description mentions, so the text below also fits 0.2.3. This is the entry as proposed in #21162:
 
 ```yaml
 url: https://github.com/light-cheng/DSH-Slate/tree/main/plugin
@@ -47,5 +47,5 @@ icon: https://raw.githubusercontent.com/light-cheng/DSH-Slate/main/plugin/icon.p
 
 Notes verified against `dshmarket` and `awesome-dsh-plugin`:
 - Using `/tree/main/plugin` in `url` sets `subpath = "plugin"` (filename slug `light-cheng__DSH-Slate--plugin.yml`) so `dshmarket` resolves `plugin/package.json`, `plugin/screenshots.json`, and `repository.directory = "plugin"`.
-- `screenshots.json` is kept in sync at both repository root (`plugin/assets/screenshots/...`) and `plugin/screenshots.json` (`assets/screenshots/...`) with 6 PNGs (`<= MAX_SCREENSHOTS = 6`), all from the English UI: the board in light and dark, the reminder log, the come-back summary, the status-bar icon states and the reminder level bar. The 0.2.2 set was captured with test fixtures. The README shows 9 screenshots per language (the English README only `-en-` shots, the Chinese README only `-zh-` shots, same scenes in the same order); `npm run verify` checks this.
+- `screenshots.json` is kept in sync at both repository root (`plugin/assets/screenshots/...`) and `plugin/screenshots.json` (`assets/screenshots/...`) with 6 PNGs (`<= MAX_SCREENSHOTS = 6`), all from the English UI: the board in light and dark, the reminder log, the come-back summary, the status-bar icon states and the reminder level bar. The set was captured on 0.2.2 with test fixtures; 0.2.3 only adds **View output** inside an expanded reminder's **Details**, which the shots show collapsed, so they still match 0.2.3. The README shows 9 screenshots per language (the English README only `-en-` shots, the Chinese README only `-zh-` shots, same scenes in the same order); `npm run verify` checks this.
 - Because npm publishing ships `@lightcheng/dsh-slate`, users can install directly via `dsh plugin --profile desktop add @lightcheng/dsh-slate` or from DSH Plugin Marketplace.
