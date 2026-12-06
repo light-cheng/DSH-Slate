@@ -345,6 +345,13 @@ Slate 自己派发的会话不加机器前缀，按普通会话显示。
 - **增量**：帧索引按 `(path, size, mtimeMs)` 缓存。文件变大时从上次的末尾偏移继续走，日志是只追加的。
 - **尾部解码**：从最后一帧向前逐帧解压，直到满足以下任一条件：拿到最后一个 `turn/start` 之后的全部事件；解压量达到 8 MiB；已到文件头。
 - **上限**：压缩体大于 64 MiB 的日志不解码，只用标题和元数据；解码结果放入 LRU（6 条，合计不超过 48 MiB）。
+- **按需历史查找（0.2.3，M13，AC-37）**：只用于 `getEvidenceOutput`（§5.2）。冷读只重放最后一轮，重启后更早几轮的证据不在会话证据里；这时按证据 id 在日志里找对应的 shell 调用（`coldlog.findEvidenceCall`）：
+  - 证据 id 是 `'e' + sha256(sessionId + '\0' + callId)[:16]`，反推不出 `callId`，所以从尾向前逐帧解码，对每个 `SHELL_TOOL_NAMES` 的 `tool/call` 算 id 比对；找到后从该调用所在帧往后找配对的 `tool/result`。
+  - 单次请求解码 ≤ 8 MiB（扫描与配对合计），复用帧解码 LRU；压缩体 > 64 MiB 不解码。8 MiB 内没找到返回 `slate/output-unavailable`；已扫过的帧记在索引里不再扫，所以再点一次会从上次停下的地方继续往前。
+  - **调用索引**：按文件在内存里记「证据 id → `{ callId, 帧序号 }`」（每文件 ≤ 2000 条、最多 200 个文件，不落盘），同时记 `{ dev, ino, size, lastFrameEnd, tailProbe }`：`lastFrameEnd` 是最后一个完整帧的结束偏移，`tailProbe` 是它前 64 字节的哈希。超过 2000 条时较早的条目让位，没命中时把让位过的帧再扫一遍，结果不变。
+  - **日志还在追加时**：每次查找先 `fstat` 一次，本次只读当时的 `[0, size)`，查找期间追加的字节留给下一次。下次查找时：`dev` / `ino` 变了（文件被替换）、`size` 变小（被截短）、或 `lastFrameEnd` 处的 `tailProbe` 对不上（前面的内容被改写）→ 整个索引和这个文件的解码缓存作废重建；只是变大且 `tailProbe` 对得上 → 纯追加，保留已有条目，只补扫新帧。末尾只写了一半的帧不入索引、不当错误，写完后下次再读。
+  - 不依赖帧按行对齐：帧首、帧尾不完整的行与相邻帧拼起来再解析，一行可以跨多帧。同一会话里 `callId` 重复时，取离文件尾最近的那次调用及其之后的结果。
+  - 伪造或其他会话的 id 永远对不上（哈希里带 sessionId），扫到文件头仍没有就是 `slate/evidence-not-found`。
 - **可用性**：P8 已确认 DSH `0.2.2-rc.5` 的宿主 Node（Electron-as-node `v24.21.0`）有 `zlib.zstdDecompressSync`，`coldHistory = true`。以下降级保留，以防未来版本缺失：没有 `zlib.zstdDecompressSync` 时，冷会话只显示标题与时间，状态记 `idle`，快照里 `capabilities.coldHistory = false`。界面不提示，按降级处理。
 - 解码出的 JSONL 逐行解析，坏行跳过。同一套 `extractShellPairs`、todo 和审批提取逻辑与实时轨共用（纯函数）。
 
@@ -697,6 +704,7 @@ ${DSH_HOME}/storages/dsh-slate/
   - `wake`（只在积极档尝试叫醒时写）：`woken` 已叫醒 / `budget-skipped` 这个会话的间隔未到或次数已满 / `global-cap` 全局每小时 6 次已满 / `idle-timeout` 等不到 idle、超时兜底 / `host-error` 宿主调用失败。没叫醒时 `route` 为 `queue`。
   - `wait`：非叫醒的投递等 idle 超时时写 `idle-timeout`。
   - `params`（0.2.1）：渲染这条提醒用的占位符（已脱敏），只供重启后重新提醒（§2.11.4「重启后恢复」）；不进快照。
+  - `evidenceId`（0.2.3，只加字段）：这次提醒所指那条验证的证据 id，供提醒记录的「查看输出」（§4.2.1）；只有指向命令的种类（failing、loop、regress、stale）才写，进快照。取法和约束见 §5.3。
 - 每个项目最多 200 条、7 天，超出裁剪。快照只带每个会话最新一条（会话行下挂）和每个项目最近 50 条（提醒记录一节）。
 - `summary` 只写事实，例如「改了 store.js，还在引用改动前的 12/12 PASS」。
 
@@ -1055,6 +1063,7 @@ Slate 提醒记录 (3)                   1 件要你看 · 1 件在等模型 ▾
      - 第三层 11px `label-tertiary`：没处理完的行先一行小字写怎么自动消失；最后一行左边 `会话标题 · 每次提醒的时间`（`时:分`，不是今天的在日期变化处加 `MM-DD`），右边「知道了」（`.sl-btn-sm`，只在要你看 / 在等模型、且记录有 `causeId` 时出现）和「▸ 展开」（文字按钮）。
    - **排序**（用户 2026-12-04）：要你看 → 在等模型 → 小标题「已处理 N」（11px / 500 tertiary）→ 已处理（含你已确认、你已在会话里回应、模型未回应）；各组内最新的在前。已处理的行压紧（上下内边距 6px），种类降到 500 / secondary，对象 tertiary，没有小字和「知道了」，不折叠、不用 `opacity`。最多取最近 50 条记录。
    - 「▸ 展开」：`bg-layer-2` 浅底块（圆角 6px，左右缩进 12px，内边距 10px），每次提醒之间 12px；标题行左「第 N 次 · 时:分」、右送达情况（11px tertiary）；摘要里文件只显示文件名、命令放进 `.sl-code`（浅底块里底色改 `bg-layer-1`）。用户已回应的，末尾隔一条 `border-l2` 细线写同样的灰色标签。
+     - 「查看输出」（0.2.3，用户 2026-12-06 方案 B）：这一次的记录带 `evidenceId`（§5.3）时，标题行右边送达情况之后加文字按钮「查看输出 / View output」（`.sl-text-btn`，在这一行里降到 11px，与同行一致；和送达情况一起放在 `.sl-rl-acts` 组里，`aria-expanded`）。要你看、在等模型、已处理都一样，只看有没有 `evidenceId`；旧记录和不指向命令的种类（gap、conflict、recon、relay）没有这个字段，不显示按钮。点开后在这一次的摘要下面展开详情里同一个输出面板（`SbOutput`：等宽、最高 240px 可滚动、复制、超长截断提示、「正在读取输出…」、「输出已不可用」），按钮变「收起 / Hide」（`sidebar.detail.collapse`）。读取调 `getEvidenceOutput({ sessionId: 这条提醒的会话, evidenceId })`，不预先探测、不缓存，每次点开重新读。整个提醒记录同时只开一个面板：开另一个会关掉前一个；这条提醒「▾ 收起」或整个提醒记录收起时面板一起关。**重启后过早点开**（0.2.3 修正）：宿主刚重启、启动对账还没把这条提醒的会话纳入 Slate 索引时，`getEvidenceOutput` 返回 `slate/session-not-found`；面板保持「正在读取输出…」，每来一份新快照（`revision` 或 `reconciledAt` 变了，按实时 feed，不受悬停冻结影响）重读一次，读到就显示；从点开起 30 秒（`SB_OUTPUT_WAIT_MS`）还没读到才显示「输出已不可用」。其他错误（如 `evidence-not-found`）照旧立刻显示「输出已不可用」。只改客户端，服务端 `requireSession`（§5.1）不放宽；详情页的输出面板同一套逻辑。**每个窗口单独限额**（0.2.3 修正）：读取带本窗口的 `clientId`（与 SSE、`presence` 同一个），每个窗口各自每秒 2 次冷日志查找，别的窗口读得多不影响这个窗口；被限流（`slate/rate-limited`）时面板保持「正在读取输出…」，1 秒后（`SB_OUTPUT_RATE_DELAY_MS`）重读，最多 5 次（`SB_OUTPUT_RATE_RETRIES`），也受上面 30 秒总上限，超过才显示「输出已不可用」。`output-unavailable`、`evidence-not-found` 等其他错误不重试。
    - 点「知道了」调 `acknowledgeReminder`（§2.11.2 第 7 条）；这一行随快照移到「已处理」下，写「✓ 你已确认 · 时:分」。失败时行内显示错误。
    - 回来摘要显示期间，没处理完的（要你看 + 在等模型）合在一起只分**一次**段（用户 2026-12-04）：回来之后的新记录在最上面、不加标题；然后「你离开后（{时长}）」；然后「更早」（区间同 §2.13）。每段内先要你看、再在等模型，各自最新的在前；某段为空就不显示它的分段线。分段线是两侧细线中间灰字（11px）。之后照旧「已处理 N」+ 已处理的行，不分段。回来摘要不显示时不分段，排序同上一条。
 
@@ -1553,7 +1562,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 |---|---|---|---|
 | `getSnapshot` | `{}` | Snapshot | 轮询兜底 |
 | `getSessionDetail` | `{ sessionId }` | `{ evidence[], changes?, todo?, folds[], lastReply? }` | 展开详情 |
-| `getEvidenceOutput` | `{ sessionId, evidenceId }` | `{ content, bytes, truncated }` | 先查内存环形缓冲，再从冷日志定位 `callId` 对应的 `tool/result`。≤ 64 KiB，脱敏；日志超出 §2.5.4 上限时返回 `slate/output-unavailable`。宿主单条 bash 结果上限约 49 KB，64 KiB 是防御性上限 |
+| `getEvidenceOutput` | `{ sessionId, evidenceId, clientId? }` | `{ content, bytes, truncated }` | 先查内存环形缓冲，再查会话证据（从冷日志定位 `callId` 对应的 `tool/result`），最后按证据 id 在冷日志里往前找（0.2.3，§2.5.4「按需历史查找」）。≤ 64 KiB，脱敏（§5.6，含宿主临时文件路径）。错误码：日志里确实没有这个 id → `slate/evidence-not-found`；超出 §2.5.4 上限、日志不可读 → `slate/output-unavailable`；查找过于频繁 → `slate/rate-limited`（0.2.3 修正，单列一个码，客户端只重试它；旧客户端把未知码当不可用，行为同前）。防反复解码：同一 `(sessionId, evidenceId)` 的「没找到」缓存 10 分钟；每个 Client（按 `clientId`，没带的共用一份）每秒最多 2 次冷日志查找；Slate 界面总是带本窗口的 `clientId`。宿主单条 bash 结果上限约 49 KB，64 KiB 是防御性上限。只有这个端点会按 id 查日志，`dispatchFix` 等其他端点仍只认会话证据 |
 | `resolveProject` | `{ sessionId }` | `{ projectId, name, kind }` | 受控例外（§5.1）：只解析本进程的活跃会话，供挂在空白草稿上的侧栏定位 `当前项目` |
 | `refresh` | `{ clientId }` | `{ accepted }` | 每个 Client 3 秒内最多一次 |
 | `presence` | `{ clientId, visible }` | `{}` | 驱动定时对账的暂停与恢复 |
@@ -1563,7 +1572,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `setChecklistHint` | `{ projectId, kind, action: 'shown' \| 'off' \| 'resetAll' }` | 同上 | 新方向。记录清单提示已显示 / 不再提示 / 恢复全部 |
 | `getChecklist` | `{ projectId }` | `{ file, section, items: [{ index, text, done, dispatched }], truncated }` | 新方向。「展开全部」时取全量（≤ 2000 条）；只读 |
 | `askChecklist` | `{ projectId, sessionId, kind: 'create' \| 'organize' }` | `{ delivery: 'prompted' \| 'queued' \| 'board' \| 'spawned', sessionId? }` | 新方向（§2.12.5）。`sessionId` 必须是侧栏所在、属于该项目的会话；文本是固定要求，客户端不能传正文 |
-| `getReminderLog` | `{ projectId, before?, limit? }` | `{ entries[], more }` | 新方向。提醒记录分页（快照只带最近 50 条） |
+| `getReminderLog` | `{ projectId, before?, limit? }` | `{ entries[], more }` | 新方向。提醒记录分页（快照只带最近 50 条）。`entries[]` 与快照 `reminderLog[]` 同形，0.2.3 起可带 `evidenceId`（只加字段，§5.3），提醒记录的「查看输出」用它和这条记录的 `sessionId` 调 `getEvidenceOutput` |
 | `spawnTakeover` | `{ sessionId, causeId }` | `{ sessionId }` | 新方向（§2.11.5「开新会话接手」）。只接受本进程活跃会话、且该原因已升级或设置为 `spawn`；简报由 Host 生成，客户端不能传正文 |
 | `acknowledgeReminder` | `{ sessionId, causeId }` | `{ acknowledged, escalated }` | 0.2.1「知道了」（§2.11.2 第 7 条）。`sessionId` 须在索引里（不要求在本窗口打开），`causeId` 为 `c` + 16 位十六进制。原因还开着（待回应或已升级，含重启后只在记录里的升级）时关闭为 `acknowledged` 并返回 `acknowledged: true`；已回应、已失效的原因不改，返回 `false`。`escalated` 是处理后会话是否仍带升级标记 |
 | `acknowledgeState` | `{ sessionId }` | `{ acknowledged: true, state, escalated }` | 0.2.2 failing / 报错行的「知道了」（用户 2026-12-05，§4.2.4）。只传 id。`sessionId` 须在索引里，否则 `slate/session-not-found`（缺省或超长为 `slate/invalid-params`）；提醒引擎没加载时 `slate/unavailable`。会话的状态（不计已有的确认）为 `failing` 或 `error` 时记一条状态确认 `{ state, stateAt, at, projectId }`：`stateAt` 是被确认的那次状态的时刻，写进 `v3/state/remind/acks.json`（`{ version: 1, sessions: { [sessionId]: ack } }`，加锁原子写，最多 500 条、最多保留 7 天，重启后读回）。确认生效期间（会话还停在同一个状态、`stateAt` 不变）会话读作 `idle`：不在「需要确认」、不计数、Dock 不红，快照带 `ackedState` / `ackedAt`（§5.3）；会话下一轮开始（`turn/start`）或状态变了就失效并从 `acks.json` 删掉，所以下一轮的新失败照常出现，同一次失败从日志重放不会再冒。同一次点击把这个会话所有已升级的原因（含重启后只在记录里的升级）记为 `acknowledged`：`failing` 原因像回复一样关闭、会**重新武装**（它的 runner 再通过后，之后的新失败会开新一轮提醒），提醒记录这一条带 `rearm: true`，重启读回时照样重新武装；其他种类照旧永久关闭（同 `acknowledgeReminder`）。也接受状态已经变了、只剩已升级 failing 原因的会话（只关原因）。Slate 在管、还没升级的 failing（`failingOwned` 为真）返回 `slate/cause-not-found`；既没有可确认的状态也没有可关的原因也返回 `slate/cause-not-found`。返回的 `state` 是处理后的有效状态，`escalated` 是处理后会话是否仍带升级标记 |
@@ -1604,7 +1613,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
                  //   status ∈ ok / nofile / nobox / nosection / off；hint 为待显示的提示种类或 null
                  "reminderLog": [{ "at": "ISO", "sessionId": "ses_…", "kind": "stale", "summary": "…",
                                    "attempt": 1, "delivery": "delivered", "response": "ok",
-                                   "responseText": "已重跑，通过 ✓" }] }],   // 最近 50 条
+                                   "responseText": "已重跑，通过 ✓",
+                                   "evidenceId": "e0123456789abcdef" }] }],   // 最近 50 条；evidenceId 0.2.3，可缺
   "sessions": [{ "id": "ses_…", "projectId": "p…", "title": "…", "branch": "feat/x",
                  "state": "approval", "stateAt": "ISO", "lastActivityAt": "ISO", "live": true,
                  "line2": { "kind": "approval", "text": "npm publish --access public" },
@@ -1627,8 +1637,9 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 - `failingOwned`（0.2.2，只加字段，向后兼容）：只在 `state === 'failing'` 时可能为真。为真且 `escalated` 为假时，项目计数把它算进 `done` 而不是 `attention`，会话排序与 `done` 相同。提醒记录的 `responseCode` 新增 `model-replied`（§2.11.6）。
 - `failure`（0.2.2，只加字段）：会话 `state === 'failing'`，或带升级标记且最新一条提醒是 `failing`（状态可能已变）时，取最后一条算作验证的失败证据：`command` 是完整命令（收件箱等宽块最多折 3 行，§4.2.4），`exitCode` 为整数或 `null`，`at` 是失败时刻，`nth` 是这条命令（按 runner 签名）在本轮第几次失败（不知道时为 0；≥ 2 时界面写「本轮第 N 次」）。没有失败证据时不带这个字段。
 - `ackedState` / `ackedAt`（0.2.2，只加字段）：用户对这个会话的 `failing` / `error` 点了「知道了」（`acknowledgeState`，§5.2）、确认仍生效（会话停在同一次状态上）时，`state` 读作 `idle`，`ackedState` 是被确认的状态（`failing` 或 `error`），`ackedAt` 是点击时刻；`line2` 仍按被确认的状态写（「全部」视图灰行第二行用）。只在点击后不超过 `recentDoneHours` 时带；超时或会话开始下一轮后不再带，会话照普通 `idle` 处理。裁剪时带 `ackedAt` 的 `idle` 会话不先砍。
-- 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。
+- 快照里不含任何绝对路径。`cwd` 只留在 Host 内存中。宿主 / 系统临时目录路径（含宿主截断提示里的结果文件路径）按 §5.6 替换成占位；`buildSnapshotBody` 在输出边界对会话的 `title`、`line2.text`、`failure.command` 再做一次同样的替换兜底（0.2.3）。
 - `ratio` 只在 Strata 存在、会话在本进程内存中、且到了该会话的显示门槛时出现（门槛见 §4.6：有 v2 `lines()` 时为交接线，否则 0.65）；`ratioAt` 是它的采样时刻。`ratioShowMin` / `ratioRedMin` 只在这次采样从 v2 `lines()` 拿到合法门槛时随 `ratio` 一起出现；没有时 Client 用固定 0.65 / 0.75。
+- `reminderLog[].evidenceId`（0.2.3，只加字段，向后兼容）：提醒发出时写进提醒记录的这一次，是这次提醒所指那条验证的证据 id（`e` + 16 位十六进制，与 §5.2 `getEvidenceOutput` 的 `evidenceId` 同一格式，不是路径）。`failing`、`loop`、`regress` 取触发提醒的那次失败；`stale` 取它还在依赖的那次通过；同一个 cause 下次再提醒（含门卡、到上限、重启后读回再提醒）取当时最新的那次。`gap`、`conflict`、`recon`、`relay` 不指向某条命令，不带。证据 id 由会话 id 和调用 id 算出，只取这条记录自己会话的证据（`regress` 不取另一个会话的通过），所以不会带进别的会话的 id；Host 写入和输出快照时都校验格式，不合格的丢掉。0.2.3 之前写的记录没有这个字段，不回填。Client 只在字段存在且记录的 `sessionId` 与该行会话一致时显示「查看输出」（§4.2.1），读输出走 `getEvidenceOutput`（§5.2，含重启后按 id 查日志）。每条约多 33 字节，50 条不到 2 KiB；64 KiB 上限与裁剪顺序不变。`getReminderLog` 的 `entries[]` 同样带。
 - 体积上限 64 KiB。超出时按以下顺序裁剪：先砍 `idle`，再砍各项目 `reminderLog` 到 20 条，再砍超过 30 条的 `done`，最后截断各项目会话列表；同时置 `truncated: true`。
 - 推送节流：同一 revision 不重复推送，250ms 内的多次变化合并为一次。另有 20s keepalive。
 
@@ -1672,6 +1683,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
   - 快照与 SSE 不含绝对路径；
   - 详情中的改动路径相对于项目根目录；
   - 必须显示路径时，home 目录用 `~` 代替（vendor 的 `displayPath`）。
+  - 宿主 / 系统临时目录路径不保留（0.2.3，`stripHostTempPaths`，`redactLine` / `redactBlock` 与修复提示词都经过）。宿主截断大工具结果时末行写的 `(Omitted N bytes. Full formatted result stored at: <路径>)` 保留省略字节数，路径换成 `[host temp file]`；其他临时路径（`/var/folders/…`、`/private/var/folders/…`、`/tmp/…`、`/private/tmp/…`、`/var/tmp/…`、`C:\Users\<名>\AppData\Local\Temp\…`、`C:\Windows\Temp\…`、字面 `%TEMP%\…` / `%TMP%\…` / `$env:TEMP\…` / `$TMPDIR/…`、UNC `\\server\share\…`），及指向这些目录的 `file://` URI（`file:///tmp/…`、`file:///private/var/folders/…`、`file:///C:/Users/<名>/AppData/Local/Temp/…` 等，用户名可含 `%20`；整个 URI 连同 `file://` 一起替换，`:12:3` 行号保留；`http://` 等其他 URL 不动），换成 `[temp path]`。只换路径本身，同行其他文字和后续行（退出码等）保留；两个占位中英文界面都不翻译。证据摘要在截短之前先做这一步（`summarizeOutput`）。派生缓存 `cache/sessions.json` 的 `cacheVersion` 升到 2，旧摘要丢弃后从日志重建。原始路径不保留；发给模型的文字（在原会话修复 / 处理、自动提醒、新建会话修复、接手会话）里命令含 `[temp path]` 或 `[host temp file]` 时，在该命令后加一句说明（`hiddenTempPathNote`）：原会话里请模型用它实际跑过的原命令，新会话里说明临时路径多半已失效、请在项目里找对应测试命令或新建临时目录；120 token 的自动提醒用短句。不含占位时文字逐字不变。`cache/sessions.json` 不存 `cwd` 和其他绝对路径，重启后从会话列表、projcache、日志 header 重新取（顺序：实时会话、`session/list` 的 `cwd`、宿主 `readHeader`、注册表工作区、projcache、冷日志 header）；命令、输出摘要等文字里出现的会话自身目录（家目录和临时目录以外的）写入缓存时换成 `.`，内存里保留原文。
 - Strata 的 `summary`、Mem0 的摘要原文都不落盘；项目背景只存在于内存和快照中。
 - 新方向：提醒正文、提醒记录摘要、接手简报、清单条目文字都经过脱敏；提醒正文与简报只用项目相对路径。提醒记录不存模型的回复原文，只存「回应」判定结果。
 - 测试遵循隔离规则：临时 `DSH_HOME` 和 Profile；不碰 `~/.dsh` 下的 `desktop` / `web`；Mem0 使用测试 user id，不写、不删真实记忆；Magpie 凭据只通过临时进程环境传入。
@@ -1715,6 +1727,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | FR-29 | **待办收件箱**（新方向）：§4.2.4 的就地审批与回答，经 Client `uiSession`，按宿主版本固定，不可用时退回跳转 |
 | FR-30 | **回来摘要**（新方向）：§2.13 的离开判定、汇总（只算离开期间，没事不显示）、关闭（✕ 与用户一开始操作就自动收起，Host 提供 `userActedAt`）与提醒记录分段（**已确认（用户 2026-12-01）**） |
 | FR-31 | **该写交接了的 Strata 依赖**（新方向）：只用 `strataBudget` v2 `lines()`（§3.2.1）；没有 v2 时整项隐藏、不可开启；不读 Strata 内部接口 |
+| FR-32 | **重启后历史轮次的输出**（0.2.3）：`getEvidenceOutput` 在会话证据里找不到 id 时，按证据 id 在冷日志里往前找（§2.5.4「按需历史查找」），不持久化新数据；上限、脱敏、跨会话拒绝与 FR-14 相同；界面不变 |
 
 ### 6.2 验收标准（AC）
 
@@ -1735,7 +1748,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | AC-13 | 水位 | 没有 v2 `lines()`（或它抛错、返回坏形状）时，其他会话 ratio 为 0.60 / 0.68 / 0.80：分别不显示、显示 `68%`（warning）、显示 `80%`（error）；用模拟的 v2 `lines()`（如 `autoFoldPct` 0.5、`autoFoldForcePct` 0.6）时，门槛改为 0.45 / 0.6（§4.6）；当前会话那一行不显示；`title` / `aria-label` 为「上下文已用 {n}%（{时间}读取）」/ `Context {n}% (read {time})`；卸载 Strata 后无任何占位 | FR-11, FR-18 |
 | AC-14 | 导航 | 点击会话行、需介入行、Dock 悬停卡条目，都能打开目标会话且侧栏保持在「项目」Tab；已归档会话就地提示，不跳到空主界面 | FR-12 |
 | AC-15 | 派发与修复 | 点击 `failing` 会话的「新建会话修复」：真实创建新会话，提示词带失败命令与摘要（已脱敏），不含 `project_progress`；向一个空闲或已完成的会话派发后，它进入 `running`（P4 看板上只有已完成的会话可见，§7.2 第 11 条；主控对齐 §7.2 第 11 条（2026-11-30）） | FR-13 |
-| AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注（宿主单条 bash 结果上限约 49 KB，实机触发不到，由单元测试覆盖）；跨会话的 `evidenceId` 和伪造 id 都被拒绝 | FR-14 |
+| AC-16 | 输出查看 | 内存命中与冷日志读取都能显示输出并复制；超过 64 KiB 时截断并标注（宿主单条 bash 结果上限约 49 KB，实机触发不到，由单元测试覆盖）；跨会话的 `evidenceId` 和伪造 id 都被拒绝。0.2.3：重启宿主后，**更早一轮**（不是最后一轮）的证据也能读到输出，见 AC-37 | FR-14, FR-32 |
 | AC-17 | Dock | 短句表全部用例（含「要你看」）符合 §4.8.1；字数单元测试全过；`dockDetails` 默认关闭，平时只显示短句；新增审批时驻留 8 秒，悬停时暂停，结束后该提示出现在悬停卡「最近」列表（最新在前、≤5 条、被替换的提示仍保留、重载后清空、旧事件不写入）；打开 `dockDetails` 后底部栏一直显示完整句；设置页说明与 Strata 逐字一致；连续 2 次取不到快照时显示 `状态不可用`。配色与动效见 AC-30、AC-31 | FR-15 |
 | AC-18 | 设置页 | 字段与默认值符合 §4.9.2（含提醒模型、项目板两张新卡，卡片顺序正确）；页首与操作行符合 §4.9.1；点「保存」后 ≤ 1 秒生效（定时器间隔与提醒档可断言），不重启；与默认值或档预设相同的字段发 `unset`；没有 hero、内部键名和宽度项；4 档设置条符合 §4.9.4（当前档实心圆 + 中心小空心点 + 浅光晕，「默认」在「克制」下方，方向键可切换，减少动效时直接跳转）；设置 `DSH_SLATE_REMINDERS=off` 后强度条只读并显示覆盖说明 | FR-16 |
 | AC-19 | 通信 | `/dsh/` 子路径下 RPC 与 SSE 的 404 次数为 0；未认证请求返回 401；Desktop `dsh-app://app/` 下 SSE 和派发按钮可用；SSE 稳定 10 秒期间额外轮询为 0 次；一个窗口只有 1 条 SSE | FR-17 |
@@ -1756,6 +1769,9 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | AC-34 | 中断续跑与回来摘要 | 强杀运行中的会话后点「续跑」：会话恢复并开始一轮，提示词为固定要求；页面隐藏超过离开阈值再显示：回来摘要出现，数字与夹具一致（完成数、已验证数、未通过 / 报错红色、清单 a → b），只显示非零项，只算离开期间（回来之后才完成的会话不计入）；离开期间什么都没发生、或只有「等你处理」时不出现；提醒记录分「你离开后 / 更早」两段；快照的 `userActedAt` 晚于回来时刻时横幅自动收起，模型自己继续跑不收起；关掉摘要后不分段；`awaySummary = false` 时不出现（**已确认（用户 2026-12-01）**） | FR-28, FR-30 |
 | AC-36 | 测试未通过先拦、拦不住才升级（0.2.2，用户 2026-12-05） | A 级验证失败的会话在 `agent/turn-stopping` 收到一条「测试未通过」提醒；模型修好重跑通过时记录「已修复，通过 ✓」、本轮以 `done` 收尾、不进需介入；被拦后没重跑就收尾时记「模型已回复，没重跑」，状态 `failing`、`failingOwned` 为真，项目板放在近期完成带 ✕，Dock 不计红；下一轮同一 runner 又失败、拦到上限仍收尾时当轮升级（↑ 要你看）；`maxRepeats = 1` 时第一次拦后收尾就升级；B 级失败不建原因；提醒关闭、failing 关闭、会话不能投递、本轮没经过 `turn-stopping` 时直接进需介入（旧行为）；同一轮已送出 regress / loop 时不另建 failing，每步只一条；failing 与 gap 同时在时只送 failing；「知道了」后不再提醒也不升级，仍不进需介入；重启读回 `pending` / `model-replied` 的 failing 不冒进需介入；`dispatchFixInPlace` 对未升级原因返回 `slate/cause-not-found`、会话在跑返回 `slate/session-busy`，成功时经 `session/prompt` `mode: 'queue'` 投到原会话并记 `replied` | FR-23, FR-24 |
 | AC-35 | 该写交接了的 Strata 依赖 | 只装 v1 Strata：该写交接了在设置页、档说明和自定义里都不出现，也不触发；用模拟的 v2 `lines()`：比例到达交接线时按档触发 1 次；`lines()` 抛错或返回 `null` 时不触发且无异常；源码里没有读取 Strata 内部接口（X20） | FR-31 |
+| AC-37 | 重启后查看历史轮次输出（0.2.3，M13） | 隔离 DSH：会话第 1 轮跑一次失败测试（输出含伪造的 token）、第 2–3 轮跑别的命令；重启宿主后，第 1 轮证据不在 `getSessionDetail` 里，用它的 id 调 `getEvidenceOutput`：返回内容含测试名、token 被脱敏、不含绝对路径与宿主临时路径，伪造 id 返回 `evidence-not-found`。0.2.3 提醒记录：重启宿主后，在 Slate 提醒记录里展开第 1 轮那条失败提醒，点那一次的「查看输出」能读到同样的输出（同样脱敏）；升级前留下的旧提醒没有这个按钮。单元测试覆盖：≥ 50 帧夹具里第 1 轮、中间轮、最后一轮都能读到；调用与结果分在不同帧、行跨帧（含一行跨多帧）；超过 8 MiB 时 `output-unavailable` 且再查继续往前并找到；> 64 MiB 不解码；> 64 KiB 截断；伪造与跨会话 id 为 `evidence-not-found`；同一伪造 id 10 分钟内不重复解码；每 Client 每秒最多 2 次冷查找；`callId` 重复时取离文件尾最近的一次；每文件超过 2000 条调用仍正确。**扫描期间日志还在追加**：扫描中追加整帧（本次只依据快照、不报错；下次只补扫新帧，解码帧数可断言）、末尾追加半帧（不入索引，补齐后能找到）、文件被替换 / 截短 / 同大小改写末帧（按 `dev` / `ino` / `size` / `tailProbe` 判失效并整个重建，断言重建计数），全程不报错、不返回错的输出 | FR-32 |
+| AC-38 | 重启后过早点「查看输出」（0.2.3 修正） | 重启宿主后，目标会话还没进 Slate 快照时在提醒记录点「查看输出」：面板保持「正在读取输出…」，不出现「输出已不可用」；对账把会话纳入快照后自动读到并显示，不用收起重开。30 秒仍未纳入才显示「输出已不可用」；`evidence-not-found` 立刻显示。单元测试：`sidebar-model.test`「view output: …」3 项；`ui-stress`：RPC 桩先回 `slate/session-not-found`、推新快照后回内容，面板先「正在读取输出…」再显示内容 | FR-32 |
+| AC-39 | 多窗口查看输出不互相限流（0.2.3 修正） | 窗口 A 一秒内读两次早期证据后，窗口 B 第一次点「查看输出」能读到；`getEvidenceOutput` 带各自窗口的 `clientId`，每秒 2 次的上限按窗口算、不放宽；被限流时返回 `slate/rate-limited`，面板保持「正在读取输出…」并在 1 秒后重读，最多 5 次，超过才「输出已不可用」；伪造 id 仍立刻 `evidence-not-found`。单元测试：`rpc.test` 限流码与两个窗口互不影响；`sidebar-model.test` 带 clientId、限流后重试成功、超上限不可用；`ui-stress`：读取带 clientId，RPC 桩先回 `slate/rate-limited` 再回内容，面板全程不出现「输出已不可用」 | FR-14, FR-32 |
 
 ### 6.3 测试矩阵
 
@@ -1764,14 +1780,14 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | 文件 | 覆盖 |
 |---|---|
 | `test/zero-token.test.mjs` | 用模拟 ctx 加载插件：`tools.register`、`systemPrompt.section` 和 `system-prompt/assemble` 的调用次数都为 0；无 `connection` 时什么都不挂载。新方向：没有触发时 pre-step / post-execute 监听器原样返回 `next()` 的结果（深比较相等）、`inject` / `followup` 调用 0 次；只有触发时才追加且只追加 1 条；强度「关闭」时 0 条 |
-| `test/coldlog.test.mjs` | 帧索引、可跳过帧、增量追加、尾部损坏、魔数巧合、8 MiB 上限、zstd 不可用时的降级 |
+| `test/coldlog.test.mjs` | 帧索引、可跳过帧、增量追加、尾部损坏、魔数巧合、8 MiB 上限、zstd 不可用时的降级；0.2.3 `findEvidenceCall`（AC-37 单元部分：各轮证据、跨帧行、上限与续查、`callId` 重复、扫描中追加 / 半帧 / 替换 / 截短 / 改写、2000 条上限） |
 | `test/state-machine.test.mjs` | §2.7.2 每一行的迁移（含 `turn/end` 各 `reason.kind`、`question` 的进入与解除、pending 列表兜底），以及 §2.7.3 的 8 条防误报规则 |
 | `test/failing-intent.test.mjs`（0.2.2） | §2.7.3 第 2 条验证分级与 PowerShell / cmd 探测、第 8 条 runner 抽取与 Windows 路径引号、§2.11.2 重启时旧键作废，AC-08 的 0.2.2 用例；含守卫用例（真 `npm test` 连失败仍报 loop + `failing`） |
 | `test/identity.test.mjs` | origin、common-dir、cwd、home、默认工作区、alias 归并、显示名规范化；vendor sha256 |
 | `test/observer.test.mjs` | 保留原有噪声过滤与掩盖用例，新增 `counts` 识别；0.2.2：`cmd; echo "[exit: $?]"` / `exit=$?` / `EXIT: $?` 这类显式回显 `$?` 的写法，输出最后一行正是回显的数字时按它判通过 / 失败，不再算被掩盖（§2.7.3） |
 | `test/legacy.test.mjs` | v1 和 v2 读取、目标优先级、迁移后旧文件不变（导出已随「旧版记录」卡片删除，§2.9.4） |
 | `test/store.test.mjs` | 锁、原子写、并发 ≥ 50 次、revision 冲突 |
-| `test/rpc.test.mjs` | 端点表、参数校验、旧端点返回 `unknown-endpoint`、越权 id 被拒 |
+| `test/rpc.test.mjs` | 端点表、参数校验、旧端点返回 `unknown-endpoint`、越权 id 被拒；0.2.3 重启后读更早一轮的输出（脱敏、无临时路径、64 KiB 截断、负缓存、每 Client 限流、`dispatchFix` 仍只认会话证据） |
 | `test/dock.test.mjs` | 短句表、字数、驻留与暂停、「最近」列表（上限、顺序、替换保留、旧事件过滤）、`dockDetails` 两种模式、闪动条件、不可用态 |
 | `test/interop.test.mjs` | `strataBudget` 缺失、版本不符或抛错；`fold-landed` 坏载荷；`mem0Context` 各种返回值 |
 | `test/redact.test.mjs` | §5.6 全部模式 |
@@ -1779,6 +1795,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `test/remind-engine.test.mjs`（新方向） | §2.11.1 八种提醒（测试未通过见 `remind-failing.test.mjs`）的触发与不触发、回应判定、代码 / 文档文件区分、反复重试与宿主重复提醒的边界、多个会话改同一文件的时间窗与来源限制、需介入状态下暂停 |
 | `test/remind-failing.test.mjs`（0.2.2） | AC-36 的引擎部分：拦截与修好、甲（`model-replied`）、当轮升级、`maxRepeats = 1`、B 级不建原因、关闭 / 种类关闭 / 不能投递 / 没有 turn-stopping 时直接进需介入、与 regress / loop / stale / gap 的去重和优先级、用户回复与知道了、重启读回、E8（gap 被拦后下一轮记模型未回应）、`dispatchFixInPlace`（升级原因与兜底路径的 failing / error） |
 | `test/failing-owned-model.test.mjs`（0.2.2） | `needsAttention` / `displayRank` 的 owned 参数；项目板分组（Slate 在管的 failing 在近期完成）；Dock 不计红、不驻留；`sbCanFix` / `sbFixTarget` / `sbFixHere`（在原会话修复只在升级或兜底的行上，会话在跑时置灰） |
+| `test/remind-evidence-id.test.mjs`（0.2.3） | 提醒记录 `evidenceId`（§5.3）：failing / loop / regress / stale 存本会话那次验证的 id，gap / conflict / recon 不存；快照带字段、只带本会话的 id；重启后读回；旧记录无字段；格式不对的不传出 |
 | `test/remind-causes.test.mjs`（新方向） | 原因去重、再提醒间隔、上限、升级与解除、优先级取舍（每步一条）、失效清理 |
 | `test/remind-deliver.test.mjs`（新方向） | 4 档与自定义的投递矩阵；prepend 顺序下看到 Strata `notice` 时顺延；`inject` / `followup` / 唤醒预算；绝不调用 `steer` 与 `send(…'next-turn'…)`；`agent/created` 补发；持久队列的读写与损坏恢复 |
 | `test/remind-text.test.mjs`（新方向） | 全部模板 × 中英 × 最长占位：≤ 120 token（`countTokens` 与回退估算两种）、固定声明、无绝对路径、脱敏、不含偏好句式（§3.6.1 M1） |
@@ -1847,6 +1864,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | M10 | Dock 动效 D、配色与设置页 | §4.8.1「要你看」短句与完整句；§4.8.2 家族三色；§4.8.3 动效 D；§4.9 新卡片、4 档设置条（§4.9.4）、自定义、其他会话出问题时、项目板卡；X17 | main（M5）；联调依赖 M8 | AC-17、AC-18、AC-30、AC-31 |
 | M11 | 收件箱与回来摘要 | §4.2.4 就地审批与回答（`src/inbox.js` 适配层，按宿主版本固定）；§2.13 回来摘要与提醒记录分段；§4.4「续跑」；需要确认里的「开新会话接手」按钮 | M9 | AC-33、AC-34 |
 | M12 | 集成验收 | 联调 M8–M11；完整 `e2e-020`（含新方向用例）；T1–T5、T8–T13（T13 无 Strata v2 时用模拟件）；文档、截图与 `TESTING.md`；`HANDOFF.md` 更新 | M8、M9、M10、M11 | AC-01 至 AC-35（Phase 1 范围）全绿，由主控评审；之后交用户亲测 |
+| M13 | 重启后历史轮次的「查看输出」（0.2.3） | `coldlog.findEvidenceCall`、`getEvidenceOutput` 冷查找分支（§2.5.4、§5.2）；单元测试；`e2e-020` AC-16 第 1 部分改为第 1 轮失败测试 + 第 2–3 轮别的命令后重启 | 0.2.2 | AC-37；AC-16 |
 | （Strata 仓库） | `strataBudget` v2 `lines()` | 由 Strata 主控评审与实现（§3.2.1），只增不改 v1；不单独出 0.5.3，和别的改动一起发 | Strata 主控已定（2026-12-03，§3.6.1 S1） | Strata 自己的测试；Slate T13 用真实 v2 重跑。未就绪时 0.2.0 照常发布，该写交接了隐藏 |
 
 发版门禁：M12（以及选做的 M6）完成后交用户亲测；用户明确下令前，不推 main、不打 tag、不建 Release、不 publish。版本号与 tag 另开单独的 PR。

@@ -18,6 +18,12 @@ import {
   sbCompactCommand,
   sbCurrentView,
   sbEvidenceText,
+  sbFeedStamp,
+  sbOutputAfterError,
+  sbOutputPayload,
+  SB_OUTPUT_WAIT_MS,
+  SB_OUTPUT_RATE_DELAY_MS,
+  SB_OUTPUT_RATE_RETRIES,
   sbFormatTime,
   sbLine2,
   sbNormalizeDetail,
@@ -43,6 +49,9 @@ import {
   sbReminderDoneTag,
   sbSubjectParts,
   sbSummaryParts,
+  sbReminderOutputId,
+  sbReminderOutputKey,
+  sbReminderOutputNext,
   SB_REMIND_KINDS,
 } from '../src/ui/model.js';
 
@@ -161,6 +170,61 @@ test('reminder log, one row per problem: 3 reminders of the same cause fold into
   // Today: times only; another day: the date once, in front.
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 2, 18, 0).getTime()), '10:50 / 11:20 / 13:30');
   assert.equal(sbReminderTimes(g.entries, new Date(2026, 11, 3, 9, 0).getTime()), '12-02 10:50 / 11:20 / 13:30');
+});
+
+test('reminder log 「查看输出」 (0.2.3): a button only with its own session\'s evidenceId; waiting / handed / done alike; old entries none', () => {
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 2, m)).toISOString();
+  const ID1 = 'e0123456789abcdef';
+  const ID2 = 'efedcba9876543210';
+  const log = sbReminderGroups({
+    reminderLog: [
+      // handed to you, two reminders with ids
+      { at: at(1), sessionId: 's1', kind: 'failing', causeId: 'cF', attempt: 1, delivery: 'delivered', response: 'pending', evidenceId: ID1 },
+      { at: at(2), sessionId: 's1', kind: 'failing', causeId: 'cF', attempt: 2, delivery: 'delivered', response: 'escalated', responseCode: 'escalated', evidenceId: ID2 },
+      // waiting on the model
+      { at: at(3), sessionId: 's2', kind: 'stale', causeId: 'cS', attempt: 1, delivery: 'delivered', response: 'pending', evidenceId: ID1 },
+      // done
+      { at: at(4), sessionId: 's3', kind: 'loop', causeId: 'cL', attempt: 1, delivery: 'delivered', response: 'ok', responseCode: 'fixed', evidenceId: ID2 },
+      // written before 0.2.3: no field
+      { at: at(5), sessionId: 's4', kind: 'failing', causeId: 'cO', attempt: 1, delivery: 'delivered', response: 'ok', responseCode: 'fixed' },
+      // a kind without a command
+      { at: at(6), sessionId: 's5', kind: 'gap', causeId: 'cG', attempt: 1, delivery: 'delivered', response: 'pending' },
+    ],
+  });
+  const ids = Object.fromEntries(log.groups.map((g) => [g.status === 'handed' ? 'handed' : g.sessionId, g.entries.map((e) => sbReminderOutputId(e, g.sessionId))]));
+  assert.deepEqual(ids.handed, [ID1, ID2], 'handed to you: each reminder its own check');
+  assert.deepEqual(ids.s2, [ID1], 'waiting on the model: shown too');
+  assert.deepEqual(ids.s3, [ID2], 'done: shown');
+  assert.deepEqual(ids.s4, [''], 'old entry: no button');
+  assert.deepEqual(ids.s5, [''], 'gap: no button');
+  // Another session's entry, or a malformed id, never opens anything.
+  assert.equal(sbReminderOutputId({ sessionId: 's9', evidenceId: ID1 }, 's1'), '');
+  assert.equal(sbReminderOutputId({ sessionId: 's1', evidenceId: '../x' }, 's1'), '');
+  assert.equal(sbReminderOutputId({ sessionId: 's1', evidenceId: ID1 }, ''), '');
+  assert.equal(sbReminderOutputId(null, 's1'), '');
+  // The labels are the detail's own keys (Hide in English, as the detail).
+  assert.deepEqual([zh('sidebar.detail.viewOutput'), zh('sidebar.detail.collapse')], ['查看输出', '收起']);
+  assert.deepEqual([en('sidebar.detail.viewOutput'), en('sidebar.detail.collapse')], ['View output', 'Hide']);
+});
+
+test('reminder log 「查看输出」: one panel at a time in the whole log; folding its problem closes it', () => {
+  const g1 = 's1\u0000cF@x';
+  const g2 = 's2\u0000cS@y';
+  const k10 = sbReminderOutputKey(g1, 0);
+  const k11 = sbReminderOutputKey(g1, 1);
+  const k20 = sbReminderOutputKey(g2, 0);
+  assert.notEqual(k10, k11);
+  let open = '';
+  open = sbReminderOutputNext(open, { toggle: k10 });
+  assert.equal(open, k10);
+  open = sbReminderOutputNext(open, { toggle: k11 });
+  assert.equal(open, k11, 'opening the 2nd reminder closes the 1st');
+  open = sbReminderOutputNext(open, { toggle: k20 });
+  assert.equal(open, k20, 'another problem: still one panel');
+  assert.equal(sbReminderOutputNext(open, { closeGroup: g1 }), k20, 'folding another problem keeps it');
+  assert.equal(sbReminderOutputNext(open, { closeGroup: g2 }), '', 'folding its problem closes it');
+  assert.equal(sbReminderOutputNext(k20, { toggle: k20 }), '', 'Hide closes it');
+  assert.equal(sbReminderOutputNext(k10, {}), k10);
 });
 
 test('reminder log: "replied" (the user wrote to the session) is handled, grey; counts in neither footer number (0.2.1)', () => {
@@ -536,4 +600,97 @@ test('edit in this session: no Slate code sends or replaces the draft through in
     const src = await readFile(new URL(`../${f}`, import.meta.url), 'utf8');
     assert.equal(/inputActions\??\.(submit|setDraft|insertQuote|persistDraft|addAttachments)\b/.test(src), false, f);
   }
+});
+
+// 0.2.3 查看输出 right after a restart (§4.2.1): the session may not be in the index yet.
+// A tiny driver runs the panel's rule (sbOutputAfterError) the way SbOutput does.
+function driveOutput(answers, snapshots) {
+  const startedAt = 0;
+  const shown = [];
+  let snap = 0;
+  let readAt = sbFeedStamp(snapshots[0]);
+  let status = 'loading';
+  let rateRetries = 0;
+  for (const step of answers) {
+    const now = step.at;
+    while (snap + 1 < snapshots.length && snapshots[snap + 1].at <= now) snap += 1;
+    const latest = sbFeedStamp(snapshots[snap]);
+    if (step.content !== undefined) {
+      status = 'ready';
+      shown.push(status);
+      break;
+    }
+    const next = sbOutputAfterError({ code: step.code }, { startedAt, now, readAt, latest, rateRetries });
+    shown.push(next);
+    if (next === 'later') rateRetries += 1;
+    if (next === 'unavailable') {
+      status = 'unavailable';
+      break;
+    }
+    readAt = latest;
+  }
+  return { status, shown };
+}
+
+test('view output: session-not-found keeps loading and reads again once the session is listed', () => {
+  const snapshots = [{ revision: 4, reconciledAt: 't0', at: 0 }, { revision: 5, reconciledAt: 't1', at: 9000 }];
+  const err = { code: 'slate/session-not-found' };
+  // First read (stamp 4|t0) fails, no new snapshot yet: keep loading.
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 200, readAt: '4|t0', latest: '4|t0' }), 'wait');
+  // A snapshot landed while the read was out: read again at once.
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 9100, readAt: '4|t0', latest: '5|t1' }), 'retry');
+  // A reconcile with the same revision still counts as a new snapshot.
+  assert.equal(sbFeedStamp({ revision: 4, reconciledAt: 't0' }) === sbFeedStamp({ revision: 4, reconciledAt: 't9' }), false);
+  assert.equal(sbFeedStamp(null), '');
+  // Whole run: not found, not found, then the read after the reconcile returns content.
+  const run = driveOutput([{ code: 'slate/session-not-found', at: 100 }, { code: 'slate/session-not-found', at: 9100 }, { content: 'out', at: 9200 }], snapshots);
+  assert.deepEqual(run, { status: 'ready', shown: ['wait', 'retry', 'ready'] });
+});
+
+test('view output: still not listed after SB_OUTPUT_WAIT_MS shows 输出已不可用', () => {
+  assert.equal(SB_OUTPUT_WAIT_MS, 30000);
+  const err = { code: 'slate/session-not-found' };
+  assert.equal(sbOutputAfterError(err, { startedAt: 1000, now: 1000 + SB_OUTPUT_WAIT_MS - 1, readAt: 'a', latest: 'a' }), 'wait');
+  assert.equal(sbOutputAfterError(err, { startedAt: 1000, now: 1000 + SB_OUTPUT_WAIT_MS, readAt: 'a', latest: 'b' }), 'unavailable');
+  const run = driveOutput([{ code: 'slate/session-not-found', at: 100 }, { code: 'slate/session-not-found', at: 20000 }, { code: 'slate/session-not-found', at: 31000 }], [{ revision: 1, at: 0 }, { revision: 2, at: 10000 }, { revision: 3, at: 30500 }]);
+  assert.deepEqual(run, { status: 'unavailable', shown: ['wait', 'retry', 'unavailable'] });
+});
+
+test('view output: evidence-not-found and other errors show 输出已不可用 at once', () => {
+  for (const code of ['slate/evidence-not-found', 'slate/internal', undefined]) {
+    assert.equal(sbOutputAfterError({ code }, { startedAt: 0, now: 10, readAt: 'a', latest: 'b' }), 'unavailable', String(code));
+  }
+  assert.equal(sbOutputAfterError(new Error('network'), { startedAt: 0, now: 10 }), 'unavailable');
+  assert.deepEqual(driveOutput([{ code: 'slate/evidence-not-found', at: 50 }], [{ revision: 1, at: 0 }]), { status: 'unavailable', shown: ['unavailable'] });
+});
+
+// 0.2.3 (Y2): the 2-a-second log lookup limit is per window, and a limited read is retried.
+test('view output: the read carries this window\'s clientId; a malformed one is left out', () => {
+  assert.deepEqual(sbOutputPayload('ses_a', 'e00000000000000a2', '6f1c2d3e-0000-4abc-8def-1234567890ab'), { sessionId: 'ses_a', evidenceId: 'e00000000000000a2', clientId: '6f1c2d3e-0000-4abc-8def-1234567890ab' });
+  assert.deepEqual(sbOutputPayload('ses_a', 'e00000000000000a2', 'c-lx1-ab12'), { sessionId: 'ses_a', evidenceId: 'e00000000000000a2', clientId: 'c-lx1-ab12' });
+  for (const bad of ['', undefined, '../x', 'a'.repeat(101), 42]) {
+    assert.deepEqual(sbOutputPayload('ses_a', 'e00000000000000a2', bad), { sessionId: 'ses_a', evidenceId: 'e00000000000000a2' }, String(bad));
+  }
+  // Two windows send two different ids, so the Host counts them apart (rpc.test: w1 / w3).
+  assert.notEqual(sbOutputPayload('s', 'e', 'win-a').clientId, sbOutputPayload('s', 'e', 'win-b').clientId);
+});
+
+test('view output: rate-limited keeps loading and reads again a second later', () => {
+  assert.equal(SB_OUTPUT_RATE_DELAY_MS, 1000);
+  assert.equal(SB_OUTPUT_RATE_RETRIES, 5);
+  const err = { code: 'slate/rate-limited' };
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 10, readAt: 'a', latest: 'a', rateRetries: 0 }), 'later');
+  const run = driveOutput([{ code: 'slate/rate-limited', at: 10 }, { code: 'slate/rate-limited', at: 1010 }, { content: 'out', at: 2010 }], [{ revision: 1, at: 0 }]);
+  assert.deepEqual(run, { status: 'ready', shown: ['later', 'later', 'ready'] });
+});
+
+test('view output: rate-limited past SB_OUTPUT_RATE_RETRIES (or 30 s) shows 输出已不可用', () => {
+  const err = { code: 'slate/rate-limited' };
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: 10, rateRetries: SB_OUTPUT_RATE_RETRIES }), 'unavailable');
+  assert.equal(sbOutputAfterError(err, { startedAt: 0, now: SB_OUTPUT_WAIT_MS, rateRetries: 0 }), 'unavailable');
+  const answers = Array.from({ length: SB_OUTPUT_RATE_RETRIES + 1 }, (_, i) => ({ code: 'slate/rate-limited', at: 10 + i * 1000 }));
+  const run = driveOutput(answers, [{ revision: 1, at: 0 }]);
+  assert.deepEqual(run, { status: 'unavailable', shown: [...Array(SB_OUTPUT_RATE_RETRIES).fill('later'), 'unavailable'] });
+  // output-unavailable (log unreadable, over the decode cap) is not retried.
+  assert.equal(sbOutputAfterError({ code: 'slate/output-unavailable' }, { startedAt: 0, now: 10 }), 'unavailable');
 });

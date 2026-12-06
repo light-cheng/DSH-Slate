@@ -10,6 +10,32 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 0.2.3 候选：重启后历史轮次的「查看输出」（M13，2026-12-05，分支 claude/m13-history-output）
+
+起因：重启后冷读只重放最后一轮，更早一轮的证据 id 不在会话证据里，`getEvidenceOutput` 直接报 `evidence-not-found`。计划 `.scratch/cli-runs/m13-plan-snapshot.md` 第 8 节、AC-37。
+
+| 命令 | 结果 |
+|---|---|
+| `node scripts/verify.mjs` | 492 项全过（i18n 423 键，39 个测试套件）。新增 9 项：`coldlog.test` 8 项（≥ 50 帧、按 160 字节切帧的夹具里第 1 轮 / 中间轮 / 最后一轮都能读到，调用与结果分在不同帧、行跨帧；伪造 / 跨会话 id / 没有日志 → 没找到；解码上限内找不到 → `unavailable`、再查从上次停下处继续、不重复扫帧；> 64 MiB 不解码；`callId` 重复取离文件尾最近的一次（一次写入、先建索引后追加两种）；扫描中追加 3 帧：本次按快照回答，下次只补扫这 3 帧（索引帧数、解码帧数各 +3，重建 0）；末尾半帧不入索引、补齐后找到；最后一行还没写完且长过一帧；替换（新 inode）/ 截短 / 同大小改写末帧各重建 1 次且结果正确；2100 条调用超过每文件 2000 条上限仍全部找得到）；`rpc.test` 1 项（重启后读第 1 轮输出：含测试名、token 脱敏、无 `/var/folders` 与绝对路径、宿主截断提示保留字节数；> 64 KiB 截断；伪造与跨会话 id 为 `evidence-not-found`，10 分钟内同一伪造 id 不再解码、过期后再查；每 Client 每秒 2 次冷查找、不同 Client 分开计；`dispatchFix` 仍只认会话证据）。其他测试套件没有改断言 |
+| `E2E_ONLY=ac16 node scripts/e2e-020.mjs` | 待主控跑。AC-16 第 1 部分改为：第 1 轮失败测试，再跑 `node --version`、`git status --short` 两轮，重启后断言第 1 轮证据不在详情里、`getEvidenceOutput` 能读到、脱敏、无绝对 / 临时路径、伪造 id 被拒 |
+| `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` | 待主控跑。界面代码没改 |
+| `node scripts/verify.mjs`（任务 X：提醒记录「查看输出」，方案 B，2026-12-06） | 514 项全过（i18n 423 键，41 个测试套件）。新增 9 项：`remind-evidence-id.test` 7 项（failing 存本会话失败那次的证据 id；stale 存它依赖的那次通过、gap 不存；loop ① 存触发的那次失败、loop ② 存最后一次失败；regress 存本会话的失败、不取另一会话的通过；conflict、recon 不存；快照 `reminderLog` 带字段且只带本会话的 id，重启后从日志读回，0.2.3 前的旧记录没有字段；日志里格式不对的 id 不传出）；`sidebar-model.test` 2 项（有本会话 id 才有按钮，要你看 / 在等模型 / 已处理都显示，旧记录、gap、别的会话 id、格式不对的 id 都没有；同时只开一个面板，开另一次关掉前一次，收起这条提醒关掉它的面板）。`ui-stress` 加断言（待主控跑）：ses_fail0 展开后第 1 次（旧记录）无按钮、第 2、3 次有；文字「查看输出 / View output」、`sl-text-btn`、字号与同行都是 11px、在 `.sl-rl-acts` 里；全提醒记录只有这 2 个按钮；点开读本会话的 id、面板在这一次下面、≤ 240px、截断提示、按钮变「收起 / Hide」；开第 3 次关第 2 次；面板「收起」关闭；`evidence-not-found` 时「输出已不可用」无框；收起再展开这条提醒面板已关；读取中显示「正在读取输出…」；中英、浅深 4 组都跑 |
+| `node scripts/verify.mjs`（任务 Z：重启后过早点「查看输出」，2026-12-06） | 517 项全过（i18n 423 键，41 个测试套件）。新增 3 项 `sidebar-model.test`：`session-not-found` 时保持加载、新快照后重读成功；30 秒（`SB_OUTPUT_WAIT_MS`）仍未纳入显示「输出已不可用」；`evidence-not-found` 等其他错误立刻不可用。`ui-stress` 加断言（待主控跑）：RPC 桩先回 `slate/session-not-found`，600 ms 内面板是「正在读取输出…」、无「输出已不可用」、只读 1 次；推新快照后再读 1 次并显示输出框。SPEC §4.2.1 补启动时行为，新增 AC-38 |
+| `node scripts/verify.mjs`（任务 Z2：跨窗口冷读限额，2026-12-06） | 520 项全过（i18n 423 键，41 个测试套件）。服务端限流改回 `slate/rate-limited`（每秒 2 次不变）；`rpc.test` 改断言并加：窗口 A 用完限额时窗口 B 首读成功、A 再读得 `rate-limited`。`sidebar-model.test` 新增 3 项：读取带本窗口 clientId（不合格式不带）；限流后 1 秒重读成功；超 5 次或 30 秒显示「输出已不可用」、`output-unavailable` 不重试。`ui-stress`（待主控跑）：方案 B 读取的 payload 带合格 clientId；RPC 桩先回 `slate/rate-limited` 再回内容，面板只出现「正在读取输出…」和输出框。SPEC §4.2.1、§5.2 `getEvidenceOutput` 错误码、新增 AC-39 |
+
+## 0.2.3 候选：宿主临时路径脱敏（2026-12-05，分支 claude/redact-host-paths）
+
+起因：探针 Q（Codex 报告 `.scratch/cli-runs/probe-q-codex-last.md`）发现宿主截断大工具结果时末行的 `(Omitted N bytes. Full formatted result stored at: /var/folders/…)` 进了证据摘要、`cache/sessions.json`、会话详情、查看输出和两种修复提示词；同样文字在宿主错误里时进快照 `line2`。
+
+| 命令 | 结果 |
+|---|---|
+| `node scripts/verify.mjs` | 483 项全过（i18n 423 键，39 个测试套件）。新增 10 项：`redact.test` 3 项（宿主截断提示 9 种路径形式保留字节数、相邻行与 `[exit code: 1]`；`/var/folders`、`/private/var/folders`、`/tmp`、`/private/tmp`、`/var/tmp`、Windows 用户 / 系统临时目录、`~\AppData\Local\Temp`、`%TEMP%` / `%TMP%` / `$env:TEMP` / `$TMPDIR`、UNC 只换路径；相对路径、URL、项目路径、`/etc`、home 转 `~` 不变）；`state-machine.test` 2 项（长输出末行带提示，实时 / 冷回放摘要都只有占位；`turn/end` 错误同样）；`rpc.test` 4 项（详情、环形缓冲、短输出、冷读；v1 缓存丢弃并从日志重建、同内容 v2 缓存会被原样采信作对照；新建修复、摘要回退、原会话修复预览与发送）；`snapshot-hub.test` 1 项（错误 `line2`、未清理旧记录的标题 / `line2`、`failure.command` 在快照边界兜底）。其他测试套件没有改断言 |
+| `node scripts/verify.mjs`（任务 U：命令含占位时说明） | 490 项全过（i18n 423 键，39 个测试套件）。新增 7 项：`ack-fix.test` 4 项（`buildFixInPlacePrompt` 中英在「命令：」后一行说明一次、`[host temp file]` 照写；`buildHandleHerePrompt` 的 stale 命令 / loop runner / gap 之前跑过的命令在第 1 步下一行说明一次；`buildFixSessionPrompt` 新建会话版说明一次；在原会话处理的预览含说明且等于发送内容；去掉说明、占位换回普通路径后与不含占位的输出逐字相同，不含占位时没有说明）；`remind-text.test` 1 项（带 `{cmd}` / `{runner}` 的提醒中英在正文末加短说明一次、其他种类不加，长占位仍 ≤ 120 token）；`remind-deliver.test` 1 项（接手会话的交接说明带新建会话版说明一次，`npm test` 不带）；`rpc.test` 1 项（新建修复、原会话修复中英预览各一次，预览等于发送，`npm test` 不带）。其他测试套件没有改断言 |
+| `node scripts/verify.mjs`（任务 W：`file://` URI 里的临时路径） | 505 项全过（i18n 423 键，40 个测试套件）。起因：Codex 跑 `E2E_ONLY=ac16 node scripts/e2e-020.mjs`，node:test 输出里的 `file:///private/var/folders/…/test/a.test.mjs:…` 没被隐去。新增 `redact.test` 1 项（`file:///tmp`、`file:///private/tmp`、`file:///var/folders`、`file:///private/var/folders`（括号内）、`file:///var/tmp`、`file://localhost/tmp`、`file:///C:/Users/<名>/AppData/Local/Temp`（小写盘符、`%20` 用户名）、`file:///D:/Windows/Temp`、引号内：整个 URI 换成 `[temp path]`，行号 `:3:1` 保留）；「不受影响」一项去掉 `file:///tmp/…`，补 `https://h/var/folders/x`、`file:///etc/hosts`、`file:///tmpfoo/x`、`file:///C:/Temp2/x`、`file:///C:/Users/me/proj/a.js`；`rpc.test` 环形缓冲与 M13 冷读两项输出各加一行 `file:///private/var/folders/…/a.test.mjs:3:1`，断言整行变成 `([temp path]:3:1)` 且不含 `file://` |
+| `npm run test:ui-stress` / `node scripts/dock-ui-test.mjs` / `e2e-*` | 待主控跑。界面代码没改 |
+| `node scripts/verify.mjs`（分支 claude/cache-no-cwd：会话缓存去掉 `cwd`） | 488 项全过（i18n 423 键，40 个测试套件）。新增 `sessions-cache-cwd.test` 5 项：缓存原文不含 `cwd` 字段、测试目录、HOME、`/Users/`、`/home/`、`/var/folders`、`/private/`、`/tmp/`、盘符路径（会话自身目录写成 `.`，内存保留原文）；五种 cwd 来源（会话列表、宿主 header、projcache、冷日志 header、注册表）重启前后项目与分支相同、首轮都在；只有 projcache cwd 的会话重启后首轮不消失；只有冷日志 header 的会话首轮就显示；重启前后新建会话修复与原会话修复用同一工作区。只去掉 `cwd` 字段而不改 `resolveCwd` 时这 5 项全失败 |
+| `node scripts/verify.mjs`（任务 W2：Windows CI 上 `sessions-cache-cwd` 失败，只改测试） | 520 项全过（i18n 423 键，41 个测试套件）。原因：夹具用 `path.join` 拼 POSIX cwd（`/home/someone/work/app`）下的文件，windows-latest 上变成 `\home\someone\…`，真实工具不会这样输出这种 cwd；`reconcile.js` 的 `dirPattern` / `stripDirs` 只按字符串匹配，不调用平台相关的 path API，各平台行为相同。改成按 cwd 自身的分隔符拼路径（`posix` / `win32.join`）；`session-win`（`D:\work\app`）新增 2 条断言：反斜杠形式写成 `.\test\a.test.js`、小写盘符加正斜杠 `d:/work/app/…` 写成 `./test/…`。「缓存里没有绝对路径」的检查没有放宽。Windows 由 CI windows-latest 验证 |
+
 ## 0.2.2 候选：命令识别修复，少报 failing 和反复重试（用户 2026-12-05，分支 claude/failing-diag）
 
 起因：用户截图（5.png / 7.png）里，模型在迁移目录时跑 `cd "C:/…/Detector" && python check_backup.py …`，脚本故意失败，会话被标 `failing`、还收到「反复重试：`cd` 已经失败 2 次」。诊断方案 `.scratch/failing-diag/plan.md`，用户 D1 / D2 / D4 都按推荐，D3（failing / error 加知道了）这次不做。

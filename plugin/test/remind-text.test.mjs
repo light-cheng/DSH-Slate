@@ -57,6 +57,30 @@ test('absolute paths in placeholders never reach the text; secrets are redacted'
   assert.equal(hasAbsolutePath('see src/a.js'), false);
 });
 
+test('hidden temp path (§5.6, 0.2.3): a reminder naming such a command adds the short note once, still ≤ 120 tokens; others unchanged', () => {
+  const NOTE = { zh: '命令里的临时路径已隐去，请用你实际跑过的原命令。', en: 'Its temp path is hidden; use the command you actually ran.' };
+  const base = { time: Date.now(), files: ['src/a.js'], file: 'PROGRESS.md', other: 'Docs', n: 3, code: 1 };
+  for (const lang of ['zh', 'en']) {
+    for (const kind of REMIND_KINDS) {
+      const named = TEMPLATES[lang][kind].includes('{cmd}') || TEMPLATES[lang][kind].includes('{runner}');
+      // The whole temp path becomes the placeholder; a command already stored with it stays as is.
+      for (const [cmd, plainCmd] of [['node /tmp/dsh-x/check.test.mjs', 'node X'], ['node [temp path]/check.test.mjs', 'node X/check.test.mjs']]) {
+        const text = renderReminder(kind, { ...base, cmd, runner: cmd }, lang);
+        assert.equal(text.split(NOTE[lang]).length - 1, named ? 1 : 0, `${lang}/${kind}: ${text}`);
+        assert.equal(text.includes('/tmp/'), false, text);
+        if (named) assert.ok(text.endsWith(NOTE[lang]), `${lang}/${kind}: the note ends the body`);
+        const plain = renderReminder(kind, { ...base, cmd: plainCmd, runner: plainCmd }, lang);
+        assert.equal(text.replace(lang === 'zh' ? NOTE.zh : ` ${NOTE.en}`, '').replace('[temp path]', 'X'), plain);
+      }
+      for (const [label, count] of [['fallback', fallbackTokens], ['strict', strict]]) {
+        const text = renderReminder(kind, { ...longest, cmd: `node /tmp/${'d/'.repeat(80)}t.mjs ${longest.cmd}`, runner: `node /tmp/x/t.mjs ${longest.runner}` }, lang, count);
+        assert.ok(count(text) <= REMINDER_MAX_TOKENS, `${lang}/${kind}/${label}: ${count(text)} tokens`);
+        assert.equal(text.split('\n')[0], DECLARATION[lang]);
+      }
+    }
+  }
+});
+
 test('M1: no preference-like wording, no orders to delete / revert / push, no internal terms (user-facing kind names only)', () => {
   const all = [...Object.values(TEMPLATES.zh), ...Object.values(TEMPLATES.en), ...Object.values(RESPONSE_TEXTS.zh), ...Object.values(RESPONSE_TEXTS.en)];
   for (const t of all) {

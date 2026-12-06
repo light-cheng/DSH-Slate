@@ -15,6 +15,7 @@ import { countsAsCheck, runnerSigOf } from './observer.js';
 import { snapshotSettings } from './settings.js';
 import { RATIO_SHOW_MIN, RATIO_RED_MIN } from './interop.js';
 import { UNASSIGNED_ID } from './identity.js';
+import { stripHostTempPaths } from './redact.js';
 
 export const SNAPSHOT_MAX_BYTES = 64 * 1024;
 export const PUSH_COALESCE_MS = 250;
@@ -78,6 +79,17 @@ export function ratioThresholds(sample) {
     return { showMin: Math.round(sample.showMin * 100) / 100, redMin: Math.round(sample.redMin * 100) / 100, fromLines: true };
   }
   return { showMin: RATIO_SHOW_MIN, redMin: RATIO_RED_MIN, fromLines: false };
+}
+
+/**
+ * Output-boundary backstop (§5.3 / §5.6): the free text of a session entry (title, second
+ * line, failed command) never carries a host temp path, even from a record built before
+ * the sources were cleaned. The sources already go through `redactLine`.
+ */
+function scrubEntryText(entry) {
+  if (entry.title) entry.title = stripHostTempPaths(entry.title);
+  if (entry.line2?.text) entry.line2 = { ...entry.line2, text: stripHostTempPaths(entry.line2.text) };
+  if (entry.failure?.command) entry.failure.command = stripHostTempPaths(entry.failure.command);
 }
 
 /**
@@ -167,6 +179,7 @@ export function buildSnapshotBody(input) {
         entry.ratioRedMin = th.redMin;
       }
     }
+    scrubEntryText(entry);
     sessions.push(entry);
     const c = counts.get(rec.projectId) || { attention: 0, running: 0, done: 0 };
     if (needsAttention(state, entry.escalated, entry.failingOwned)) c.attention += 1;

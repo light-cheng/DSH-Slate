@@ -52,7 +52,10 @@ export const BRANCH_TTL_MS = 60 * 1000;
 export const BRANCH_WINDOW_MS = 24 * 3600 * 1000;
 export const PRESENCE_TTL_MS = 150 * 1000;
 export const BACKLOG_DELAY_MS = 1000;
-export const SESSIONS_CACHE_VERSION = 1;
+// 2: 0.2.3 drops host temp paths from evidence summaries (SPEC §5.6) and keeps `cwd` (and
+// any other absolute path) out of the cache; a v1 cache may still hold them, so it is
+// discarded and rebuilt from the logs.
+export const SESSIONS_CACHE_VERSION = 2;
 export const CACHE_WRITE_INTERVAL_MS = 60 * 1000;
 export const MIGRATE_CONCURRENCY = 8;
 export const QUIET_YIELD_EVERY = 16;
@@ -61,12 +64,53 @@ const STATE_FIELDS = [
   'state', 'stateAt', 'lastEventAt', 'seq', 'turn', 'turnOpen', 'approval', 'question', 'error', 'doneAt',
   'retryCount', 'evidence', 'turnChecks', 'todo', 'progress', 'progressAt', 'progressSource', 'eventTitle', 'toolCalls',
 ];
+// No `cwd` (SPEC §5.3: it stays in Host memory): after a restart it comes back from
+// `session/list`, the host header, the registry, the projcache or the log header (resolveCwd).
 const CACHE_FIELDS = [
   'state', 'stateAt', 'lastEventAt', 'seq', 'turn', 'turnOpen', 'error', 'doneAt', 'evidence', 'todo', 'progress',
-  'progressSource', 'eventTitle', 'firstUserText', 'cwd', 'fp', 'logFp', 'logMtime', 'projcacheTitle',
+  'progressSource', 'eventTitle', 'firstUserText', 'fp', 'logFp', 'logMtime', 'projcacheTitle',
 ];
+const CWD_MISSES_MAX = 2000;
 
 const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A pattern for one absolute directory (the session's cwd or workspace) as it appears in free
+ * text, either slash, followed by a separator, a delimiter, a sentence's closing mark or the
+ * end (`/srv/app2` and `/srv/app.bak` are other directories). Null for a relative
+ * path or a bare root (`/`, `C:\`), which cannot be told apart from other text.
+ * @param {unknown} dir
+ */
+function dirPattern(dir) {
+  const raw = typeof dir === 'string' ? dir.trim() : '';
+  const drive = /^[A-Za-z]:[\\/]/.test(raw);
+  if (!drive && !raw.startsWith('/')) return null;
+  const segs = raw.split(/[\\/]+/).filter(Boolean);
+  if (segs.length < (drive ? 2 : 1)) return null;
+  const lead = drive ? '' : '/';
+  const body = segs.map(escapeRegExp).join('[\\\\/]+');
+  return new RegExp(String.raw`(?<![\w.~\\/-])${lead}${body}(?=$|[\\/\s"'\x60:;,!?)\]}>|&]|[.。，；：！？](?:$|\s))`, drive ? 'gi' : 'g');
+}
+
+/**
+ * A copy of `value` with the given directories replaced by `.` in every string. Home and
+ * temp paths were already replaced when the text was kept (redactLine / redactBlock).
+ */
+function stripDirs(value, patterns) {
+  if (typeof value === 'string') {
+    let s = value;
+    for (const p of patterns) s = s.replace(p, '.');
+    return s;
+  }
+  if (Array.isArray(value)) return value.map((v) => stripDirs(v, patterns));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = stripDirs(v, patterns);
+    return out;
+  }
+  return value;
+}
 
 function hideBranch(branch) {
   const b = typeof branch === 'string' ? branch.trim() : '';
@@ -198,6 +242,7 @@ export function createReconciler(deps) {
       for (const [id, saved] of Object.entries(cache?.sessions || {})) {
         if (index.has(id) || !saved || typeof saved !== 'object') continue;
         const rec = index.ensure(id);
+        // A `cwd` written by an older build is ignored (CACHE_FIELDS has none).
         for (const f of CACHE_FIELDS) if (f in saved) rec[f] = saved[f];
         rec.evidence = Array.isArray(rec.evidence) ? rec.evidence : [];
         rec.source = 'log';
@@ -216,7 +261,14 @@ export function createReconciler(deps) {
       if (rec.live || rec.hidden || !rec.fp) continue;
       const out = {};
       for (const f of CACHE_FIELDS) out[f] = rec[f];
-      sessions[rec.id] = out;
+      // The session's own directory, where a command or its output named it outside home and
+      // temp (`cd /srv/app && npm test`), is written as `.`; memory keeps the full text.
+      const patterns = [rec.cwd, rec.workspacePath]
+        .filter((d, i, all) => d && all.indexOf(d) === i)
+        .sort((a, b) => b.length - a.length)
+        .map(dirPattern)
+        .filter(Boolean);
+      sessions[rec.id] = patterns.length ? stripDirs(out, patterns) : out;
     }
     if (Object.keys(sessions).length === 0) return;
     try {
@@ -271,7 +323,8 @@ export function createReconciler(deps) {
 
     let pc = null;
     if (pcFp && pcFp !== rec.pcFp) {
-      pc = await readProjcache(dshHome, rec.id);
+      // resolveCwd may have read this very file in the same cycle.
+      pc = rec.pcPrefetch?.fp === pcFp ? rec.pcPrefetch : await readProjcache(dshHome, rec.id);
       rec.pcFp = pcFp;
       if (pc) {
         if (pc.title) rec.projcacheTitle = redactLine(pc.title, 120);
@@ -322,6 +375,18 @@ export function createReconciler(deps) {
     return { decoded };
   }
 
+  /** id → `${projcache fp}|${log fp}` of a session where neither file named a cwd. */
+  const cwdMisses = new Map();
+
+  /**
+   * The session's working directory. It lives in Host memory only (SPEC §5.3): the sessions
+   * cache has none, so after a restart it is found again here, in this order: live session,
+   * `session/list` `cwd`, the value found earlier in this process, the host's persisted
+   * header, the registry workspace, the projcache identity, the cold log header. The last
+   * two are read once per session and process (and again only when a file changes); the
+   * log is located here when refreshCold has not done it yet (the same `locate` call it
+   * makes right after, so no extra index rebuild and no decode budget).
+   */
   async function resolveCwd(rec, summary, reg) {
     const live = getLiveSession(ctx, rec.id);
     if (live) {
@@ -336,11 +401,28 @@ export function createReconciler(deps) {
     } catch {
       // fall through
     }
-    if (rec.logPath && coldlog.available) {
+    if (reg?.workspacePath) return reg.workspacePath;
+
+    const pcFp = pcNames && !pcNames.has(`${rec.id}.json`) ? '' : await fileFingerprint(projcachePath(dshHome, rec.id));
+    if (!rec.logPath) rec.logPath = await locator.locate(rec.id);
+    const logFp = coldlog.available ? await fileFingerprint(rec.logPath) : '';
+    const key = `${pcFp}|${logFp}`;
+    if (cwdMisses.get(rec.id) === key) return '';
+    if (pcFp) {
+      const pc = await readProjcache(dshHome, rec.id);
+      if (pc) {
+        rec.pcPrefetch = pc;
+        if (pc.cwd) return pc.cwd;
+      }
+    }
+    if (logFp) {
       const header = await coldlog.readHeader(rec.logPath).catch(() => null);
       if (typeof header?.cwd === 'string' && header.cwd) return header.cwd;
     }
-    return reg?.workspacePath || '';
+    cwdMisses.delete(rec.id);
+    cwdMisses.set(rec.id, key);
+    while (cwdMisses.size > CWD_MISSES_MAX) cwdMisses.delete(cwdMisses.keys().next().value);
+    return '';
   }
 
   async function refreshBranches(recs) {
@@ -513,6 +595,7 @@ export function createReconciler(deps) {
         const cold = await refreshCold(rec, summary, budget);
         if (cold?.skipped) quietRun = prevQuiet + 1;
       }
+      rec.pcPrefetch = null;
       if (!rec.live) finalizeCold(rec, { live: false, now: t, runningElsewhere: rec.runningElsewhere });
       if (rec.live && liveSession) {
         const sample = samplePressure(ctx, liveSession, t);

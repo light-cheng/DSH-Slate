@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { countsAsCheck, isPrefixRunnerKey, runnerSigOf, shellCommandOf } from '../observer.js';
 import { setEscalated, stateAckHolds } from '../state-machine.js';
-import { redactLine } from '../redact.js';
+import { hiddenTempPathNote, redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
 import { byPriority, causeIdOf, createCauseBook } from './causes.js';
 import { wakeGapMs } from '../settings.js';
@@ -53,6 +53,11 @@ const RUNNER_KINDS = new Set(['failing', 'stale', 'loop', 'regress']);
  * turn takes the place of a `failing` reminder at the gate (user 2026-12-05, E5).
  */
 const FAILING_DUP_KINDS = new Set(['regress', 'loop']);
+
+/** An evidence id of the session's own check (`state-machine.js` evidenceId), else ''. */
+function evidenceIdOf(v) {
+  return typeof v === 'string' && /^e[0-9a-f]{16}$/.test(v) ? v : '';
+}
 
 /** Template placeholders kept on a log entry so a restarted host can remind again (redacted, one line each). */
 function storedParams(params) {
@@ -116,7 +121,7 @@ export function factsOf(rec) {
 function runnerOf(rm, sig) {
   let r = rm.runners.get(sig);
   if (!r) {
-    r = { sig, lastPassAt: 0, lastPassCmd: '', lastResultAt: 0, lastStatus: '', lastCmd: '', turnFails: [], failTurnStreak: 0, lastCallStep: -1, turnLast: '' };
+    r = { sig, lastPassAt: 0, lastPassCmd: '', lastPassId: '', lastFailId: '', lastResultAt: 0, lastStatus: '', lastCmd: '', turnFails: [], failTurnStreak: 0, lastCallStep: -1, turnLast: '' };
     rm.runners.set(sig, r);
     if (rm.runners.size > 40) rm.runners.delete(rm.runners.keys().next().value);
   }
@@ -337,7 +342,7 @@ export function createReminderEngine(deps) {
           key: e.causeKey,
           attempts: e.attempt,
           lastEntryId: e.id,
-          data: { restored: true, remindAt: e.at, remindStep: 0, lang: e.lang, params: e.params && typeof e.params === 'object' ? e.params : null, modelReplied: replied },
+          data: { restored: true, remindAt: e.at, remindStep: 0, lang: e.lang, params: e.params && typeof e.params === 'object' ? e.params : null, modelReplied: replied, evidenceId: evidenceIdOf(e.evidenceId) },
         });
         // The session's `failing` read back from its log stays Slate's (not "needs you") until
         // its next turn, as it was before the restart.
@@ -632,6 +637,9 @@ export function createReminderEngine(deps) {
       // Not in the snapshot (publicEntry): lets a restarted host remind again (restoreOpenCauses).
       params: storedParams(params),
     };
+    // The check it is about, for View output (§5.2); only kinds tied to a command have one.
+    const evId = evidenceIdOf(cause.data.evidenceId);
+    if (evId) entry.evidenceId = evId;
     cause.lastEntryId = id;
     writeLog(entry);
     stats.reminded += 1;
@@ -919,7 +927,8 @@ export function createReminderEngine(deps) {
     if (PAUSED_STATES.has(rec.state)) return false;
     const cause = book.ensure(rec.id, kind, key);
     // Judged on live facts again: no longer a cause only known from the log.
-    cause.data = { ...cause.data, ...opts.data, params, restored: false };
+    // The check this reminder is about (View output in the reminder log); '' for kinds without one.
+    cause.data = { ...cause.data, ...opts.data, params, restored: false, evidenceId: evidenceIdOf(opts.evidenceId) };
     return judgeCause(rec, cause, params, opts);
   }
 
@@ -1144,8 +1153,10 @@ export function createReminderEngine(deps) {
     if (ev.status === 'passed') {
       r.lastPassAt = ev.at;
       r.lastPassCmd = ev.command;
+      r.lastPassId = evidenceIdOf(ev.id);
       rm.turnPassed = true;
     } else {
+      r.lastFailId = evidenceIdOf(ev.id);
       r.turnFails.push(ev.command);
       if (r.turnFails.length > 20) r.turnFails.shift();
     }
@@ -1165,13 +1176,13 @@ export function createReminderEngine(deps) {
     const rem = remind();
     // loop ①: N failures of the same runner in this turn, arguments not all identical.
     if (r.turnFails.length >= rem.loopThreshold && new Set(r.turnFails.map((c) => c.trim())).size > 1) {
-      holds(rec, 'loop', sig, { runner: sig, n: r.turnFails.length }, { collect });
+      holds(rec, 'loop', sig, { runner: sig, n: r.turnFails.length }, { collect, evidenceId: ev.id });
     }
     // regress: passed in another session of the project in the last 24 h, and this session
     // changed code after that pass.
     const other = lastPassElsewhere(rec, sig, ev.at);
     if (other && rm.lastCodeEditAt > other.at) {
-      holds(rec, 'regress', sig, { runner: sig, other: titleOf(other.rec), time: other.at }, { collect });
+      holds(rec, 'regress', sig, { runner: sig, other: titleOf(other.rec), time: other.at }, { collect, evidenceId: ev.id });
     }
   }
 
@@ -1224,7 +1235,7 @@ export function createReminderEngine(deps) {
       else if (r.turnLast === 'passed') r.failTurnStreak = 0;
       if (normalEnd && r.failTurnStreak >= remind().loopThreshold) {
         if (remind().types.failing && failingCauseOf(rec, r.sig)) continue;
-        holds(rec, 'loop', r.sig, { runner: r.sig, n: r.failTurnStreak }, { collect });
+        holds(rec, 'loop', r.sig, { runner: r.sig, n: r.failTurnStreak }, { collect, evidenceId: r.lastFailId });
       }
     }
     if (normalEnd) {
@@ -1305,16 +1316,17 @@ export function createReminderEngine(deps) {
     const r = remind();
     if (!r.enabled || !r.types.failing) return;
     for (const run of failingRunners(rec)) {
+      const ev = lastFailOf(rec, run.sig);
       const dup = dupOfFailing(rec, run.sig);
       if (dup) {
         if (gateSkip && gateSkip.has(dup.id)) continue;
         if (!r.types[dup.kind] || !deliverable(rec) || PAUSED_STATES.has(rec.state)) continue;
+        dup.data.evidenceId = evidenceIdOf(ev?.id) || run.lastFailId || dup.data.evidenceId || '';
         judgeCause(rec, dup, dup.data.params || { runner: run.sig }, { collect, via });
         continue;
       }
-      const ev = lastFailOf(rec, run.sig);
       const code = Number.isInteger(ev?.exitCode) ? ev.exitCode : null;
-      holds(rec, 'failing', run.sig, { runner: run.sig, cmd: ev?.command || run.lastCmd, code, time: ev?.at || run.lastResultAt }, { collect, via, data: { modelReplied: false } });
+      holds(rec, 'failing', run.sig, { runner: run.sig, cmd: ev?.command || run.lastCmd, code, time: ev?.at || run.lastResultAt }, { collect, via, data: { modelReplied: false }, evidenceId: ev?.id || run.lastFailId });
     }
   }
 
@@ -1331,6 +1343,7 @@ export function createReminderEngine(deps) {
       const c = book.get(id);
       if (!c || c.state !== 'active' || (c.kind !== 'failing' && !FAILING_DUP_KINDS.has(c.kind)) || !r.types[c.kind]) continue;
       if (rm.runners.get(c.key)?.turnLast !== 'failed') continue;
+      c.data.evidenceId = evidenceIdOf(lastFailOf(rec, c.key)?.id) || rm.runners.get(c.key)?.lastFailId || c.data.evidenceId || '';
       judgeCause(rec, c, c.data.params || { runner: c.key }, { collect });
     }
   }
@@ -1409,7 +1422,7 @@ export function createReminderEngine(deps) {
       if (!r.lastPassAt || r.lastStatus !== 'passed') continue;
       if (!(editAt > r.lastPassAt && r.lastResultAt < editAt)) continue;
       const files = [...new Set(rm.files.filter((t) => t.code && t.at > r.lastPassAt).map((t) => t.path))].reverse();
-      holds(rec, 'stale', r.sig, { cmd: r.lastPassCmd, time: r.lastPassAt, files }, { collect });
+      holds(rec, 'stale', r.sig, { cmd: r.lastPassCmd, time: r.lastPassAt, files }, { collect, evidenceId: r.lastPassId });
     }
   }
 
@@ -1789,6 +1802,9 @@ export function createReminderEngine(deps) {
     if (e.responseCode) out.responseCode = e.responseCode;
     if (e.respondedAt > 0) out.respondedAt = new Date(e.respondedAt).toISOString();
     if (e.spawnedSessionId) out.spawnedSessionId = e.spawnedSessionId;
+    // The session's own check this reminder is about (0.2.3): the reminder log's View output.
+    const evId = evidenceIdOf(e.evidenceId);
+    if (evId) out.evidenceId = evId;
     // Delivery route and, for a wake that was tried, its outcome (user 2026-12-03).
     if (e.route) out.route = e.route;
     if (e.wake) out.wake = e.wake;
@@ -1848,6 +1864,8 @@ export function createReminderEngine(deps) {
     const p = c.data.params || {};
     const files = [...new Set([...(p.files || []), ...(p.file ? [p.file] : [])])].slice(0, 5);
     const cmd = p.cmd || p.runner || '';
+    // §5.6 (0.2.3): the new session has no original command; say its temp path is hidden.
+    const pathNote = hiddenTempPathNote(cmd, { lang, fresh: true });
     const lines = lang === 'zh'
       ? [
         `接手会话「${title}」。`,
@@ -1855,6 +1873,7 @@ export function createReminderEngine(deps) {
         '## 现场',
         `- 问题：${KIND_NAMES.zh[c.kind]}${entry?.summary ? `，${entry.summary}` : ''}`,
         ...(cmd ? [`- 相关命令：\`${cmd}\``] : []),
+        ...(pathNote ? [`- ${pathNote}`] : []),
         ...(files.length ? [`- 相关文件：${files.join('、')}`] : []),
         ...(rec.progress ? [`- 原会话最后的进展：${rec.progress}`] : []),
         '',
@@ -1866,6 +1885,7 @@ export function createReminderEngine(deps) {
         '## Where it stands',
         `- Problem: ${KIND_NAMES.en[c.kind]}${entry?.summary ? `, ${entry.summary}` : ''}`,
         ...(cmd ? [`- Command: \`${cmd}\``] : []),
+        ...(pathNote ? [`- ${pathNote}`] : []),
         ...(files.length ? [`- Files: ${files.join(', ')}`] : []),
         ...(rec.progress ? [`- Last progress in that session: ${rec.progress}`] : []),
         '',

@@ -287,7 +287,10 @@ function buildStressSnapshot({ currentId, now = Date.now(), revision = 1, strata
     // ses_fail0 was reminded 3 times about the same cause before it was handed over: one row (user 2026-12-03).
     const failLast = log.find((e) => e.sessionId === 'ses_fail0');
     failLast.attempt = 3;
-    for (const [k, ago] of [[1, 9 * 60_000], [2, 8 * 60_000]]) log.push({ ...failLast, at: iso(ago), attempt: k, delivery: 'delivered', response: 'pending', responseCode: undefined, responseText: '' });
+    // 0.2.3 「查看输出」: reminders 2 and 3 carry the evidence id of their check; reminder 1 was
+    // written before 0.2.3 (no field, no button).
+    failLast.evidenceId = 'e00000000000000a3';
+    for (const [k, ago] of [[1, 9 * 60_000], [2, 8 * 60_000]]) log.push({ ...failLast, at: iso(ago), attempt: k, delivery: 'delivered', response: 'pending', responseCode: undefined, responseText: '', ...(k === 2 ? { evidenceId: 'e00000000000000a2' } : { evidenceId: undefined }) });
     projects[0].reminderLog = log.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 50);
   } else {
     add(mk(currentId, p0, 'idle', 20_000, { title: 'Only idle sessions here' }));
@@ -1410,6 +1413,109 @@ async function main() {
         assert.equal(await logFailRow.locator('.sl-rl-one').count(), 3);
         assert.deepEqual(await logFailRow.locator('.sl-rl-one-head > span:first-child').allTextContents().then((xs) => xs.map((x) => x.replace(/ · .*$/, ''))), t(['第 1 次', '第 2 次', '第 3 次'], ['Reminder 1', 'Reminder 2', 'Reminder 3']));
         assert.equal(await logFailRow.locator('.sl-rl-one-sum').first().textContent(), 'npm test -- auth 一直失败，两次提醒没有回应');
+        // 0.2.3 「查看输出」 (user 2026-12-06): on the 「第 N 次」 line of each reminder with an
+        // evidence id (2 and 3, still handed to you), none on reminder 1 (written before 0.2.3).
+        {
+          const ones = logFailRow.locator('.sl-rl-one:not(.is-end)');
+          const viewBtn = (i) => ones.nth(i).locator('.sl-rl-one-head [data-action="view-output"]');
+          assert.deepEqual(await Promise.all([0, 1, 2].map((i) => viewBtn(i).count())), [0, 1, 1], 'button only where the entry has an evidenceId');
+          assert.equal(await viewBtn(1).textContent(), t('查看输出', 'View output'));
+          assert.equal(await viewBtn(1).getAttribute('class'), 'sl-text-btn');
+          assert.equal(await viewBtn(1).getAttribute('aria-expanded'), 'false');
+          // Same 11px as the rest of the line, inside the right-hand group after the response text.
+          const sizes = await ones.nth(1).locator('.sl-rl-one-head').evaluate((el) => ({
+            btn: getComputedStyle(el.querySelector('[data-action="view-output"]')).fontSize,
+            line: getComputedStyle(el.querySelector(':scope > span:first-child')).fontSize,
+            inActs: Boolean(el.querySelector('.sl-rl-acts > [data-action="view-output"]')),
+          }));
+          assert.deepEqual(sizes, { btn: '11px', line: '11px', inActs: true }, `button font size matches the line: ${JSON.stringify(sizes)}`);
+          // Rows with no evidence ids (every other problem in this fixture) show no button.
+          assert.equal(await logSec.locator('[data-action="view-output"]').count(), 2, 'only ses_fail0 has ids, and only it is open');
+          // Open reminder 2: the detail's output panel under it, the button reads 收起 / Hide.
+          rpc.calls.length = 0;
+          await viewBtn(1).click();
+          await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          const outCalls = rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').map((c) => c.payload);
+          // 0.2.3 (Y2): the read carries this window's clientId, so each window has its own lookup budget.
+          assert.equal(outCalls.length, 1);
+          assert.match(String(outCalls[0].clientId), /^[A-Za-z0-9_-]{1,100}$/, `read carries this window's clientId: ${JSON.stringify(outCalls[0])}`);
+          assert.deepEqual({ ...outCalls[0], clientId: undefined }, { sessionId: 'ses_fail0', evidenceId: 'e00000000000000a2', clientId: undefined }, 'reads its own session\'s check');
+          assert.equal(await viewBtn(1).textContent(), t('收起', 'Hide'));
+          assert.equal(await viewBtn(1).getAttribute('aria-expanded'), 'true');
+          const boxH = await ones.nth(1).locator('.sl-output-box').evaluate((el) => el.getBoundingClientRect().height);
+          assert.ok(boxH <= 240.5, `output box ≤ 240px, got ${boxH}`);
+          assert.equal(await ones.nth(1).locator('.sl-output-trunc').count(), 1, 'truncated output is labelled, as in the detail');
+          await auditView(page, `${combo}-log-output`, { view: 'current', currentId });
+          if (shotsDir) await logFailRow.screenshot({ path: join(shotsDir, `v023-${combo}-log-output.png`) });
+          // One panel in the whole log: opening reminder 3 closes reminder 2's.
+          await viewBtn(2).click();
+          await ones.nth(2).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await logSec.locator('.sl-output').count(), 1, 'one output panel at a time');
+          assert.equal(await viewBtn(1).textContent(), t('查看输出', 'View output'));
+          // The panel's own 收起 closes it.
+          await ones.nth(2).locator('.sl-output-bar .sl-text-btn').last().click();
+          assert.equal(await logSec.locator('.sl-output').count(), 0);
+          assert.equal(await viewBtn(2).textContent(), t('查看输出', 'View output'));
+          // Output no longer available: the detail's note and 收起, no box.
+          rpc.mode.getEvidenceOutput = 'slate/evidence-not-found';
+          await viewBtn(1).click();
+          await ones.nth(1).locator('.sl-output-bar.is-left').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(await ones.nth(1).locator('.sl-output-bar.is-left .sl-detail-note').textContent(), t('输出已不可用', 'Output is no longer available'));
+          assert.equal(await ones.nth(1).locator('.sl-output-box').count(), 0);
+          delete rpc.mode.getEvidenceOutput;
+          // Folding the problem closes the panel; opening it again shows none.
+          await logFailRow.locator('.sl-rl-more').click();
+          await logFailRow.locator('.sl-rl-more').click();
+          assert.equal(await logSec.locator('.sl-output, .sl-output-bar').count(), 0, 'folding the problem closed the panel');
+          assert.equal(await viewBtn(1).textContent(), t('查看输出', 'View output'));
+          // Loading: the detail's grey line while the read is on its way.
+          rpc.delay.getEvidenceOutput = 800;
+          await viewBtn(2).click();
+          assert.equal(await ones.nth(2).locator('.sl-detail-note').textContent(), t('正在读取输出…', 'Reading output…'));
+          assert.equal(await viewBtn(2).textContent(), t('收起', 'Hide'));
+          await ones.nth(2).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          delete rpc.delay.getEvidenceOutput;
+          await viewBtn(2).click();
+          assert.equal(await logSec.locator('.sl-output').count(), 0);
+          // 0.2.3 right after a restart: the session is not in Slate's index yet
+          // (slate/session-not-found). The panel keeps 正在读取输出…, never 输出已不可用, and
+          // reads again on the next snapshot once the reconcile has listed it.
+          rpc.mode.getEvidenceOutput = 'slate/session-not-found';
+          rpc.calls.length = 0;
+          await viewBtn(1).click();
+          await page.waitForTimeout(600);
+          assert.equal(await ones.nth(1).locator('.sl-detail-note').textContent(), t('正在读取输出…', 'Reading output…'), 'still loading while the session is unknown');
+          assert.equal(await ones.nth(1).locator('.sl-output-bar.is-left').count(), 0, 'no 输出已不可用 while waiting for the reconcile');
+          const readsBefore = rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length;
+          assert.equal(readsBefore, 1, 'no retry before a new snapshot');
+          delete rpc.mode.getEvidenceOutput;
+          await push({ ...structuredClone(rpc.snapshot), revision: ++revision });
+          await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length, 2, 'one more read after the snapshot');
+          assert.equal(await ones.nth(1).locator('.sl-output-bar.is-left').count(), 0, 'never showed 输出已不可用');
+          await viewBtn(1).click();
+          assert.equal(await logSec.locator('.sl-output').count(), 0);
+          // 0.2.3 (Y2): over the per-window lookup limit (slate/rate-limited) the panel keeps
+          // 正在读取输出… and reads again a second later; 输出已不可用 never shows.
+          rpc.mode.getEvidenceOutput = 'slate/rate-limited';
+          rpc.calls.length = 0;
+          await viewBtn(1).click();
+          const outReads = () => rpc.calls.filter((c) => c.endpoint === 'getEvidenceOutput').length;
+          for (let i = 0; i < 50 && outReads() < 1; i += 1) await page.waitForTimeout(20);
+          delete rpc.mode.getEvidenceOutput;
+          const seen = new Set();
+          for (let i = 0; i < 40; i += 1) {
+            const now = await ones.nth(1).evaluate((el) => (el.querySelector('.sl-output-box') ? 'box' : el.querySelector('.sl-output-bar.is-left') ? 'unavailable' : el.querySelector('.sl-detail-note')?.textContent || ''));
+            seen.add(now);
+            if (now === 'box') break;
+            await page.waitForTimeout(100);
+          }
+          assert.deepEqual([...seen], [t('正在读取输出…', 'Reading output…'), 'box'], `loading, then the output; never 输出已不可用: ${JSON.stringify([...seen])}`);
+          await ones.nth(1).locator('.sl-output-box').waitFor({ state: 'visible', timeout: 5000 });
+          assert.equal(outReads(), 2, 'one retry after the limit');
+          await viewBtn(1).click();
+          assert.equal(await logSec.locator('.sl-output').count(), 0);
+        }
         await auditView(page, `${combo}-log-open`, { view: 'current', currentId });
         await logFailRow.locator('.sl-rl-more').click();
         assert.equal(await logFailRow.locator('.sl-rl-one').count(), 0);

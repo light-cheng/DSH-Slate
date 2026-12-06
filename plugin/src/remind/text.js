@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { redactLine } from '../redact.js';
+import { hiddenTempPathNote, redactLine } from '../redact.js';
 
 export const REMINDER_MAX_TOKENS = 120;
 export const DECLARATION = Object.freeze({
@@ -220,6 +220,10 @@ export function renderReminder(kind, params = {}, lang = 'en', count = fallbackT
   const template = (params.afterCheck === true && AFTER_CHECK_TEMPLATES[L][kind]) || TEMPLATES[L][kind];
   if (!template) throw new Error(`unknown reminder kind: ${kind}`);
   const head = DECLARATION[L];
+  // §5.6 (0.2.3): the command shown may carry a hidden temp path; the short note keeps the 120-token budget.
+  const shown = template.includes('{runner}') ? (params.runner || params.cmd) : (template.includes('{cmd}') ? params.cmd : '');
+  const note = hiddenTempPathNote(redactLine(String(shown ?? ''), 400), { lang: L, short: true });
+  const tail = note ? (L === 'zh' ? note : ` ${note}`) : '';
   let text = '';
   for (const step of SHRINK_STEPS) {
     const body = fill(template, {
@@ -232,7 +236,7 @@ export function renderReminder(kind, params = {}, lang = 'en', count = fallbackT
       n: Number.isFinite(params.n) ? params.n : '',
       code: exitCodeText(params.code),
       turn: TURN_WORDS[L][params.turn === 'this' ? 'this' : 'last'],
-    });
+    }) + tail;
     text = `${head}\n${body}`;
     if (count(text) <= REMINDER_MAX_TOKENS) return text;
   }
