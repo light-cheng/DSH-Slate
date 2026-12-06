@@ -8,16 +8,34 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
-### v0.2.3 — Unreleased
+### v0.2.3 — 2026-12-06
+
+Slate keeps the host's temp-file paths out of everything it shows you or sends to the model. You can now open a check's command output from the Slate reminder log, and for earlier turns too, also after DSH restarts.
+
+#### Upgrading from 0.2.2
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **Saved check summaries are rebuilt once.** Summaries saved by earlier versions may still hold temp paths, so Slate rebuilds them from the session logs once after the upgrade.
 
 #### What changes for you
 
-- **Host temp-file paths no longer show up in Slate.** When DSH cuts a long tool result, it adds a last line naming a temp file (`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`). Slate now keeps the byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests (new session and in place, including the hover preview) and the board’s second line. Other temp-directory paths (`/tmp/…`, `/var/folders/…`, `%TEMP%\…`, `C:\Users\…\AppData\Local\Temp\…` and the like) show as `[temp path]`; when a command sent to the model carries one, the prompt says the path is hidden, so the model uses the command it actually ran instead of copying the placeholder. Saved check summaries from earlier versions are rebuilt from the session logs once after the upgrade. Slate's session cache no longer stores working directories or other absolute paths; they are looked up again after a restart.
-- **See the command output of each reminder in the Slate reminder log, also after DSH restarts.** Expand a reminder under **Slate reminders** (**Details**): each **Reminder N** line now has **View output**, which shows the output of the command that reminder was about, redacted the same way as elsewhere. It still works after DSH restarts: Slate finds that command in the session log when you open it. Reminders left from before the upgrade have no button, and neither do reminders that are not about a command (such as **No tests run**). In a very long session the first click may say the output is no longer available; clicking again searches further back.
+**Temp paths are hidden**
+
+- **Host temp-file paths no longer show up in Slate.** When DSH cuts a long tool result, it adds a last line naming a temp file (`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`). Slate now keeps the byte count and shows `[host temp file]` instead of the path, in check summaries, “View output”, both fix requests (new session and in place, including the hover preview) and the board’s second line.
+- **Other temp paths show as `[temp path]`.** This covers `/tmp/…`, `/var/folders/…`, `%TEMP%\…`, `C:\Users\…\AppData\Local\Temp\…` and the like, and also `file://` links into a temp directory, such as the locations test runners print; the whole link is replaced and its `:line:col` is kept.
+- **The prompt says when a path is hidden.** When a command Slate sends to the model (in a reminder or a fix request) carries `[temp path]`, the prompt says the path was hidden, so the model uses the command it actually ran instead of copying the placeholder. Prompts without a placeholder are unchanged.
+- **The session cache no longer stores absolute paths.** Slate’s session cache no longer keeps working directories or other absolute paths; after a restart Slate looks them up again, and sessions keep their project from the first refresh.
+
+**View output**
+
+- **View output works for earlier turns, also after DSH restarts.** When a check is no longer in Slate’s memory, such as one from an earlier turn or from before a restart, “View output” finds that command in the session log. The output is redacted the same way as elsewhere and shows the first 64 KiB.
+- **View output in the Slate reminder log.** Expand a reminder under **Slate reminders** (**Details**): each **Reminder N** line now has **View output**, which shows the output of the command that reminder was about. Reminders left from before the upgrade have no button, and neither do reminders that are not about a command (such as **No tests run**). In a very long session the first click may say “Output is no longer available”; clicking again searches further back.
+- **Right after a restart, View output waits instead of failing.** If you open it before Slate has found the session again, the panel keeps showing “Reading output…” and reads again as Slate catches up. It says “Output is no longer available” only after 30 seconds.
+- **Each window has its own lookup limit.** Looking up output in session logs is limited per DSH window, so one busy window does not block another. When the limit is hit, the panel keeps showing “Reading output…” and tries again by itself.
 
 #### Included PRs
 
-#TBD
+#27 hide host temp paths, View output from the reminder log and after restarts · #TBD release 0.2.3
 
 ### v0.2.2 — 2026-12-05
 
@@ -183,16 +201,34 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
 
-### v0.2.3 — 未发布
+### v0.2.3 — 2026-12-06
+
+Slate 显示给你和发给模型的内容里，不再出现宿主的临时文件路径。现在可以在 Slate 提醒记录里查看某次验证的命令输出，早几轮的也能看，DSH 重启后也一样。
+
+#### 从 0.2.2 升级
+
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **已保存的验证摘要会重建一次。** 旧版本保存的摘要里可能还有临时路径，升级后 Slate 会从会话日志重建一次。
 
 #### 有什么变化
 
-- **Slate 不再显示宿主的临时文件路径。** DSH 截断较长的工具结果时，会在最后一行写上临时文件路径（`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`）。现在 Slate 保留省略的字节数，把路径换成 `[host temp file]`，验证记录摘要、「查看输出」、两种修复（新建会话修复、在原会话修复，含悬停预览）和看板第二行都是如此。其他临时目录路径（`/tmp/…`、`/var/folders/…`、`%TEMP%\…`、`C:\Users\…\AppData\Local\Temp\…` 等）显示为 `[temp path]`；发给模型的命令里有占位时，提示词会说明路径已隐去，模型改用它实际跑过的命令，不照抄占位。旧版本保存的验证摘要会在升级后从会话日志重建一次。Slate 的会话缓存也不再保存工作目录和其他绝对路径，重启后重新查找。
-- **Slate 提醒记录里能看每一次提醒的命令输出，DSH 重启后也能看。** 在 Slate 提醒记录里展开一条提醒，每一次提醒那行（「第 N 次」）有「查看输出」，能看到那次提醒所指命令的输出，照样脱敏。DSH 重启后也能看：打开时 Slate 到会话日志里找那条命令。升级前留下的旧提醒没有这个按钮，不指向某条命令的提醒（比如「没跑测试」）也没有。很长的会话第一次点可能显示「输出已不可用」，再点一次会继续往前找。
+**临时路径已隐去**
+
+- **Slate 不再显示宿主的临时文件路径。** DSH 截断较长的工具结果时，会在最后一行写上临时文件路径（`(Omitted N bytes. Full formatted result stored at: /var/folders/…)`）。现在 Slate 保留省略的字节数，把路径换成 `[host temp file]`，验证记录摘要、「查看输出」、两种修复（新建会话修复、在原会话修复，含悬停预览）和看板第二行都是如此。
+- **其他临时路径显示为 `[temp path]`。** 包括 `/tmp/…`、`/var/folders/…`、`%TEMP%\…`、`C:\Users\…\AppData\Local\Temp\…` 等，也包括指向临时目录的 `file://` 链接（比如测试工具打印的出错位置）：整条链接被替换，保留末尾的 `:行:列`。
+- **路径隐去时，提示词会说明。** Slate 发给模型的命令（提醒或修复请求里）带有 `[temp path]` 时，提示词会说明路径已隐去，模型改用它实际跑过的命令，不照抄占位。没有占位的提示词不变。
+- **会话缓存不再保存绝对路径。** Slate 的会话缓存不再保存工作目录和其他绝对路径；重启后 Slate 重新查找，会话从第一次刷新起就归到原来的项目。
+
+**查看输出**
+
+- **早几轮的输出也能看，DSH 重启后也一样。** 某次验证已不在 Slate 的内存里（比如早几轮的，或重启前的），「查看输出」会到会话日志里找那条命令。输出照样脱敏，最多显示前 64 KiB。
+- **Slate 提醒记录里也能查看输出。** 在 Slate 提醒记录里展开一条提醒，每一次提醒那行（「第 N 次」）有「查看输出」，能看到那次提醒所指命令的输出。升级前留下的旧提醒没有这个按钮，不指向某条命令的提醒（比如「没跑测试」）也没有。很长的会话第一次点可能显示「输出已不可用」，再点一次会继续往前找。
+- **重启后点得太早，会等着而不是报错。** Slate 还没重新找到这个会话时就点开，面板会一直显示「正在读取输出…」，等 Slate 跟上后再读。超过 30 秒还读不到，才显示「输出已不可用」。
+- **每个窗口单独限额。** 到会话日志里查输出按 DSH 窗口分别限额，一个窗口查得多不会挡住别的窗口。被限流时，面板保持「正在读取输出…」，自动重试。
 
 #### 包含的 PR
 
-#TBD
+#27 隐去宿主临时路径、在提醒记录里和重启后查看输出 · #TBD release 0.2.3
 
 ### v0.2.2 — 2026-12-05
 
