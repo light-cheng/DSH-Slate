@@ -10,7 +10,7 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
-## 0.2.3 候选：重启后历史轮次的「查看输出」（M13，2026-12-05，分支 claude/m13-history-output）
+## 0.2.3（已发布 2026-12-06）：重启后历史轮次的「查看输出」（M13，2026-12-05，分支 claude/m13-history-output）
 
 起因：重启后冷读只重放最后一轮，更早一轮的证据 id 不在会话证据里，`getEvidenceOutput` 直接报 `evidence-not-found`。计划 `.scratch/cli-runs/m13-plan-snapshot.md` 第 8 节、AC-37。
 
@@ -23,7 +23,7 @@
 | `node scripts/verify.mjs`（任务 Z：重启后过早点「查看输出」，2026-12-06） | 517 项全过（i18n 423 键，41 个测试套件）。新增 3 项 `sidebar-model.test`：`session-not-found` 时保持加载、新快照后重读成功；30 秒（`SB_OUTPUT_WAIT_MS`）仍未纳入显示「输出已不可用」；`evidence-not-found` 等其他错误立刻不可用。`ui-stress` 加断言（待主控跑）：RPC 桩先回 `slate/session-not-found`，600 ms 内面板是「正在读取输出…」、无「输出已不可用」、只读 1 次；推新快照后再读 1 次并显示输出框。SPEC §4.2.1 补启动时行为，新增 AC-38 |
 | `node scripts/verify.mjs`（任务 Z2：跨窗口冷读限额，2026-12-06） | 520 项全过（i18n 423 键，41 个测试套件）。服务端限流改回 `slate/rate-limited`（每秒 2 次不变）；`rpc.test` 改断言并加：窗口 A 用完限额时窗口 B 首读成功、A 再读得 `rate-limited`。`sidebar-model.test` 新增 3 项：读取带本窗口 clientId（不合格式不带）；限流后 1 秒重读成功；超 5 次或 30 秒显示「输出已不可用」、`output-unavailable` 不重试。`ui-stress`（待主控跑）：方案 B 读取的 payload 带合格 clientId；RPC 桩先回 `slate/rate-limited` 再回内容，面板只出现「正在读取输出…」和输出框。SPEC §4.2.1、§5.2 `getEvidenceOutput` 错误码、新增 AC-39 |
 
-## 0.2.3 候选：宿主临时路径脱敏（2026-12-05，分支 claude/redact-host-paths）
+## 0.2.3（已发布 2026-12-06）：宿主临时路径脱敏（2026-12-05，分支 claude/redact-host-paths）
 
 起因：探针 Q（Codex 报告 `.scratch/cli-runs/probe-q-codex-last.md`）发现宿主截断大工具结果时末行的 `(Omitted N bytes. Full formatted result stored at: /var/folders/…)` 进了证据摘要、`cache/sessions.json`、会话详情、查看输出和两种修复提示词；同样文字在宿主错误里时进快照 `line2`。
 
@@ -36,7 +36,7 @@
 | `node scripts/verify.mjs`（分支 claude/cache-no-cwd：会话缓存去掉 `cwd`） | 488 项全过（i18n 423 键，40 个测试套件）。新增 `sessions-cache-cwd.test` 5 项：缓存原文不含 `cwd` 字段、测试目录、HOME、`/Users/`、`/home/`、`/var/folders`、`/private/`、`/tmp/`、盘符路径（会话自身目录写成 `.`，内存保留原文）；五种 cwd 来源（会话列表、宿主 header、projcache、冷日志 header、注册表）重启前后项目与分支相同、首轮都在；只有 projcache cwd 的会话重启后首轮不消失；只有冷日志 header 的会话首轮就显示；重启前后新建会话修复与原会话修复用同一工作区。只去掉 `cwd` 字段而不改 `resolveCwd` 时这 5 项全失败 |
 | `node scripts/verify.mjs`（任务 W2：Windows CI 上 `sessions-cache-cwd` 失败，只改测试） | 520 项全过（i18n 423 键，41 个测试套件）。原因：夹具用 `path.join` 拼 POSIX cwd（`/home/someone/work/app`）下的文件，windows-latest 上变成 `\home\someone\…`，真实工具不会这样输出这种 cwd；`reconcile.js` 的 `dirPattern` / `stripDirs` 只按字符串匹配，不调用平台相关的 path API，各平台行为相同。改成按 cwd 自身的分隔符拼路径（`posix` / `win32.join`）；`session-win`（`D:\work\app`）新增 2 条断言：反斜杠形式写成 `.\test\a.test.js`、小写盘符加正斜杠 `d:/work/app/…` 写成 `./test/…`。「缓存里没有绝对路径」的检查没有放宽。Windows 由 CI windows-latest 验证 |
 
-## 0.2.2 候选：命令识别修复，少报 failing 和反复重试（用户 2026-12-05，分支 claude/failing-diag）
+## 0.2.2（已发布 2026-12-05）：命令识别修复，少报 failing 和反复重试（用户 2026-12-05，分支 claude/failing-diag）
 
 起因：用户截图（5.png / 7.png）里，模型在迁移目录时跑 `cd "C:/…/Detector" && python check_backup.py …`，脚本故意失败，会话被标 `failing`、还收到「反复重试：`cd` 已经失败 2 次」。诊断方案 `.scratch/failing-diag/plan.md`，用户 D1 / D2 / D4 都按推荐，D3（failing / error 加知道了）这次不做。
 
