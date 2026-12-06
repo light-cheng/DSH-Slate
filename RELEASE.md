@@ -8,11 +8,33 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
-### v0.2.4 — Unreleased
+### v0.2.4 — 2026-12-06
+
+A fix for tests that passed but stayed marked as failing. This release has only this fix, from PR #30.
+
+#### Upgrading from 0.2.3
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. Nothing else to do. Slate keeps your sessions, reminders and settings as they are.
+
+#### What was wrong
+
+Models often run a test as `npm test; echo "EXIT: $?"`, so the exit code is printed as the last line. Slate only looked for that line at the very end of the output. When something came after it, such as npm's update notice, the separator DSH adds before error output, or the note DSH adds when it cuts a long output, Slate did not find the line, could not tell whether the test passed, and kept the session at “Test failed again” even after the test passed.
 
 #### What changes for you
 
-- **Slate reads the exit code the model prints after a test.** When the model runs a test as `npm test; echo "EXIT: $?"` (or `[exit: $?]`, `exit=$?`, `[exit code: ${PIPESTATUS[0]}]`), Slate now finds that line even when npm's notices are shown after it, when the printed line looks like DSH's own `[exit code: 0]`, or when DSH cut a long output and added its note after it. A passing run is recorded as passed, so the session no longer stays at “Test failed again”, and a failing run that was cut short is recorded as failed. If the printed line is missing, Slate still does not count the run as a pass.
+- **A passing test now counts as passed.** Slate finds the printed exit code (`EXIT: $?`, `[exit: $?]`, `exit=$?`, `[exit code: ${PIPESTATUS[0]}]` and the like) even when npm notices, the error-output separator or a cut-output note follow it, or when the printed line looks like DSH's own `[exit code: 0]`. The session leaves “Test failed again” as soon as the test passes.
+- **A failing test that was cut short still counts as failed.**
+- **Nothing is counted as a pass by guess.** If the printed line is missing, Slate still does not count the run as a pass.
+
+#### How it was checked
+
+- `npm run verify` in `plugin/`: 522 of 522 checks pass, including new cases for each of the outputs above.
+- A real run in DSH (driven by Codex, in a separate test profile): a session whose test printed its exit code before npm notices moved from failing to passed, as expected.
+
+#### Included PRs
+
+#30 read an echoed exit code even when npm notices follow it · #31 release 0.2.4
 
 ### v0.2.3 — 2026-12-06
 
@@ -207,11 +229,33 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
 
-### v0.2.4 — 未发布
+### v0.2.4 — 2026-12-06
+
+修复「测试其实已经通过，会话却一直显示失败」的问题。这一版只有这一处修复，来自 PR #30。
+
+#### 从 0.2.3 升级
+
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. 不用做别的。会话、提醒和设置都保持原样。
+
+#### 之前的问题
+
+模型常把测试写成 `npm test; echo "EXIT: $?"`，让退出码打印在最后一行。Slate 以前只在输出的最末尾找这一行。只要它后面还有别的内容，比如 npm 的更新提示、DSH 在错误输出前加的分隔行，或者 DSH 截短长输出时加的说明，Slate 就找不到它，判断不了测试是否通过，于是测试明明过了，会话还一直停在「测试又失败」。
 
 #### 你能看到的变化
 
-- **Slate 能读出模型在测试后打印的退出码。** 模型把测试写成 `npm test; echo "EXIT: $?"`（或 `[exit: $?]`、`exit=$?`、`[exit code: ${PIPESTATUS[0]}]`）时，即使这一行后面还显示了 npm 的提示，或者这一行和 DSH 自己的 `[exit code: 0]` 长得一样，或者 DSH 截短了长输出、在后面加了说明，Slate 现在也能找到它。测试通过就记为通过，会话不再停在「测试又失败」；被截短的失败输出也记为失败。打印的这一行没出现时，仍不算通过。
+- **测试通过就算通过。** 即使后面跟着 npm 提示、错误输出分隔行或截短说明，或者这一行和 DSH 自己的 `[exit code: 0]` 长得一样，Slate 也能找到打印的退出码（`EXIT: $?`、`[exit: $?]`、`exit=$?`、`[exit code: ${PIPESTATUS[0]}]` 等）。测试一通过，会话就离开「测试又失败」。
+- **被截短的失败输出仍算失败。**
+- **不会靠猜算通过。** 打印的这一行没出现时，仍不算通过。
+
+#### 怎么验证的
+
+- 在 `plugin/` 里跑 `npm run verify`：522 项全部通过，上面每种输出都加了用例。
+- 在 DSH 里实机复验（由 Codex 操作，用单独的测试 profile）：测试的退出码后面跟着 npm 提示的会话，如预期从失败变为通过。
+
+#### 包含的 PR
+
+#30 读出后面跟着 npm 提示的回显退出码 · #31 release 0.2.4
 
 ### v0.2.3 — 2026-12-06
 
