@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   createPassiveObserver,
   isInterestingShellCommand,
@@ -354,13 +355,17 @@ test('createShellPairer: M0 result shapes, LRU 200, session cleanup, evidence ve
 
 test('M5: the host marker is the last [exit code: N]; an echoed look-alike cannot fake a failure', () => {
   const masked = 'npm test 2>&1; echo "[exit code: $?]"';
-  // The command prints its own marker first; dsh-tool-bash appends the real one last.
   // 0.2.2: an explicit `; echo …$?…` whose printed number is the output's last line reports
   // the test's own exit code, so it is read (not masked) — both ways.
-  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]\n[exit code: 0]', false, masked), { status: 'failed', exitCode: 1 });
-  assert.deepEqual(parseShellOutputStatus('✔ cart total\n[exit code: 0]\n[exit code: 0]', false, masked), { status: 'passed', exitCode: 0 });
-  // A look-alike that is not the echo's line (printed mid-output) does not count.
-  assert.deepEqual(parseShellOutputStatus('[exit code: 1]\n✔ cart total\n[exit code: 0]', false, masked), { status: 'masked', exitCode: null });
+  // 0.2.4: dsh-tool-bash appends `[exit code: N]` only when N is not 0 (render.ts), so a last
+  // `[exit code: 0]` is the echo's own line, never the host's (AC-08 real output, fix2).
+  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]', false, masked), { status: 'failed', exitCode: 1 });
+  assert.deepEqual(parseShellOutputStatus('✔ cart total\n[exit code: 0]', false, masked), { status: 'passed', exitCode: 0 });
+  // The command's own look-alike printed mid-output does not count; the echo's last line does.
+  assert.deepEqual(parseShellOutputStatus('[exit code: 1]\n✔ cart total\n[exit code: 0]', false, masked), { status: 'passed', exitCode: 0 });
+  assert.deepEqual(parseShellOutputStatus('[exit code: 0]\n✔ cart total', false, masked), { status: 'masked', exitCode: null });
+  // A non-zero host marker after the echo: the echo above it is read.
+  assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]\n[exit code: 2]', false, masked), { status: 'failed', exitCode: 2 });
   // Plain commands are unchanged.
   assert.deepEqual(parseShellOutputStatus('✖ cart total\n[exit code: 1]', false, 'npm test'), { status: 'failed', exitCode: 1 });
   assert.deepEqual(parseShellOutputStatus('✔ ok\n[exit code: 0]', false, 'npm test'), { status: 'passed', exitCode: 0 });
@@ -391,55 +396,47 @@ test('0.2.2: `; echo …$?…` forms report the previous command\'s exit code', 
   assert.deepEqual(parseShellOutputStatus('[exit: 0]\n[exit code: 3]', false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 3 });
 });
 
-test('0.2.4: an echoed exit code is read when npm stderr lines follow it (AC-08)', () => {
-  const p = parseShellOutputStatus;
-  // Shape of the AC-08 live output: stdout, the echo, then npm's stderr notices.
-  const run = (body, code) => `\n> demo@1.0.0 test\n> node --test\n\n${body}\n${code}\nnpm notice run test\nnpm notice run node --test`;
-  for (const [cmd, echo] of [
-    ['npm test; echo "EXIT: $?"', (n) => `EXIT: ${n}`],
-    ['npm test; echo "[exit: $?]"', (n) => `[exit: ${n}]`],
-    ['npm test 2>&1; echo "[exit: $?]"', (n) => `[exit: ${n}]`],
-    ['npm test; echo exit=$?', (n) => `exit=${n}`],
-  ]) {
-    assert.deepEqual(p(run('ℹ pass 1\nℹ fail 0', echo(0)), false, cmd), { status: 'passed', exitCode: 0 }, cmd);
-    assert.deepEqual(p(`${run('ℹ pass 1\nℹ fail 0', echo(0))}\n[exit code: 0]`, false, cmd), { status: 'passed', exitCode: 0 }, `${cmd} + host marker`);
-    assert.deepEqual(p(`${run('✖ cart total\nℹ fail 1', echo(1))}\n[exit code: 0]`, false, cmd), { status: 'failed', exitCode: 1 }, `${cmd} failing`);
+const AC08 = JSON.parse(readFileSync(new URL('./fixtures/exit-echo-ac08.json', import.meta.url), 'utf8')).cases;
+
+test('0.2.4: echoed exit codes in real AC-08 tool results ([stderr] section, PIPESTATUS look-alike, cut output)', () => {
+  assert.ok(AC08.length >= 10);
+  for (const c of AC08) {
+    assert.deepEqual(parseShellOutputStatus(c.output, false, c.command), c.expect, `${c.name} (${c.source})`);
   }
-  // Guard: a real failure with npm's error lines after the echo stays failed.
-  const npmFail = '✖ cart total\n[exit: 1]\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm ERR! Test failed.\n[exit code: 0]';
-  assert.deepEqual(p(npmFail, false, 'npm test; echo "[exit: $?]"'), { status: 'failed', exitCode: 1 });
-  // An echoed 0 followed by `npm error` lines is contradictory: not a pass.
-  assert.deepEqual(p('ok\n[exit: 0]\nnpm error code 1\n[exit code: 0]', false, 'npm test; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
-  // npm warnings and the npm 7+ / npm 6 update notices are skipped too.
-  const update7 = 'npm warn deprecated foo@1\nnpm notice\nnpm notice New major version of npm available! 10.8.2 -> 11.0.0\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v11.0.0\nnpm notice To update run: npm install -g npm@11.0.0\nnpm notice';
-  assert.deepEqual(p(`ok\nEXIT: 0\n${update7}\n[exit code: 0]`, false, 'npm test; echo "EXIT: $?"'), { status: 'passed', exitCode: 0 });
-  const update6 = '╭────────────────────────────────╮\n│                                │\n│ Update available 6.14.4 → 6.14.18 │\n│ Run npm i -g npm to update     │\n│                                │\n╰────────────────────────────────╯';
-  assert.deepEqual(p(`ok\nEXIT: 0\n${update6}`, false, 'npm test; echo "EXIT: $?"'), { status: 'passed', exitCode: 0 });
-  // Pipeline echoes get the same treatment; the M5 "last host marker" reading is unchanged.
-  assert.deepEqual(
-    p('ok\nEXIT_CODE=0\nnpm notice run test\n[exit code: 0]', false, 'npm test | tail -20; echo "EXIT_CODE=${PIPESTATUS[0]}"'),
-    { status: 'passed', exitCode: 0, reportedCommand: 'npm test' }
-  );
 });
 
-test('0.2.4: a look-alike echo in the command\'s own log never reads as a pass', () => {
+test('0.2.4: the echo is read only at the end of the stdout section', () => {
   const p = parseShellOutputStatus;
-  const cmd = 'npm test; echo "EXIT: $?"';
-  // Output cut short before the real echo: the log's own `EXIT: 0` is not the last line.
-  assert.deepEqual(p('step EXIT: 0\nEXIT: 0\n✖ cart total\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
-  assert.deepEqual(p('EXIT: 0\nrunning suite 2…\nnpm notice run test\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
-  // A non-npm line after the echo (anything not npm's stderr) blocks the reading.
-  assert.deepEqual(p('EXIT: 0\nnpm noticed nothing\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
-  assert.deepEqual(p('EXIT: 0\n│ some table │\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
-  assert.deepEqual(p('EXIT: 0\nnpm notice run test', false, cmd), { status: 'passed', exitCode: 0 });
-  // Only npm lines left: no echo to read.
-  assert.deepEqual(p('npm notice run test\n[exit code: 0]', false, cmd), { status: 'masked', exitCode: null });
-  // `|| true` and a masking pipeline stay masked even with npm lines after the echo.
-  assert.deepEqual(p('EXIT: 0\nnpm notice run test', false, 'npm test || true; echo "EXIT: $?"'), { status: 'masked', exitCode: null });
-  assert.deepEqual(p('[exit: 0]\nnpm notice run test', false, 'npm test | tail -5; echo "[exit: $?]"'), { status: 'masked', exitCode: null });
-  // Echoes that reference anything other than `$?` / PIPESTATUS are not read.
-  assert.deepEqual(p('EXIT: 0 x\nnpm notice run test', false, 'npm test; echo "EXIT: $? $X"'), { status: 'masked', exitCode: null });
-  assert.deepEqual(p('EXIT: 0\nnpm notice run test', false, 'npm test; rc=$?; echo "EXIT: $rc"'), { status: 'masked', exitCode: null });
+  const v = AC08.find((c) => c.recorded === 'complete' && c.command === 'npm test; echo "EXIT: $?"');
+  const failing = v.output.replace('ℹ pass 1\nℹ fail 0', 'ℹ pass 0\nℹ fail 1').replace('EXIT: 0', 'EXIT: 1');
+  assert.deepEqual(p(failing, false, v.command), { status: 'failed', exitCode: 1 });
+  // npm's own failure lines in the stderr section contradict an echoed 0.
+  assert.deepEqual(p(`${v.output}npm error Lifecycle script \`test\` failed\n`, false, v.command), { status: 'masked', exitCode: null });
+  // Guard: a real npm test failure, echo 1, npm error lines → failed.
+  assert.deepEqual(p(`${failing}npm error code 1\n`, false, v.command), { status: 'failed', exitCode: 1 });
+  // A look-alike in the stderr section is never the echo: the stdout section must end with it.
+  const fakeInStderr = v.output.replace('EXIT: 0\n[stderr]\n', '[stderr]\nEXIT: 0\n').replace(/\n$/, '\nEXIT: 0\n');
+  assert.deepEqual(p(fakeInStderr, false, v.command), { status: 'masked', exitCode: null });
+  // A second `[stderr]` line makes the split unclear: nothing is read.
+  assert.deepEqual(p(v.output.replace('ℹ tests 1', '[stderr]\nℹ tests 1'), false, v.command), { status: 'masked', exitCode: null });
+  // Unredacted host notices (raw paths) are dropped the same way as redacted ones.
+  const fix3 = AC08.find((c) => c.name.startsWith('fix3 fail'));
+  const raw = fix3.output
+    .replace('[output truncated; full output: [temp path]]', '[output truncated; full output: /var/folders/ab/T/dsh-shell-1/stdout.log]')
+    .replace('stored at: [host temp file])', 'stored at: /var/folders/ab/T/dsh-spill/bash.txt. Read it with the read tool.)');
+  assert.deepEqual(p(raw, false, fix3.command), { status: 'failed', exitCode: 1 });
+  // A spilled result whose gap may have taken the `[stderr]` line: an echoed 0 is not read,
+  // a non-zero one is; with the separator kept, the stdout end is read as usual.
+  const spilledPass = fix3.output.replace('EXIT: 1', 'EXIT: 0');
+  assert.deepEqual(p(spilledPass, false, fix3.command), { status: 'masked', exitCode: null });
+  const neg = AC08.find((c) => c.name.startsWith('negative'));
+  const withSeparator = neg.output.replace('ℹ fail 1', 'ℹ fail 1\n[stderr]');
+  assert.deepEqual(p(withSeparator, false, neg.command), { status: 'masked', exitCode: null });
+  assert.deepEqual(p(withSeparator.replace('ℹ fail 1\n[stderr]', 'ℹ fail 1\nEXIT: 1\n[stderr]'), false, neg.command), { status: 'failed', exitCode: 1 });
+  // `|| true`, a masking pipeline and other expansions stay masked with the real shape.
+  assert.deepEqual(p(v.output, false, 'npm test || true; echo "EXIT: $?"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p(v.output, false, 'npm test | tail -5; echo "EXIT: $?"'), { status: 'masked', exitCode: null });
+  assert.deepEqual(p(v.output, false, 'npm test; rc=$?; echo "EXIT: $rc"'), { status: 'masked', exitCode: null });
 });
 
 test('a trailing echo recovers the indexed Bash or Zsh pipeline exit code', () => {
@@ -448,7 +445,11 @@ test('a trailing echo recovers the indexed Bash or Zsh pipeline exit code', () =
     ['npm test 2>&1 | tail -60; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=0\n[exit code: 0]', 0, 'npm test 2>&1'],
     ['npm test 2>&1 | tail -60; echo "EXIT_CODE=${PIPESTATUS[0]}"', 'EXIT_CODE=1', 1, 'npm test 2>&1'],
     ['npm test | tail; echo EXIT_CODE=${PIPESTATUS[0]}', 'earlier [exit code: 2]\nEXIT_CODE=0', 0, 'npm test'],
-    ['npm test | tail; echo "[exit code: ${PIPESTATUS[0]}]"', '[exit code: 1]\n[exit code: 0]', 1, 'npm test'],
+    // 0.2.4: the host prints no `[exit code: 0]` (dsh-tool-bash render.ts), so in this shape the
+    // last line is the echo (AC-08 fix2); 0.2.2 read it as a host marker and used the line above.
+    ['npm test | tail; echo "[exit code: ${PIPESTATUS[0]}]"', '[exit code: 1]', 1, 'npm test'],
+    ['npm test | tail; echo "[exit code: ${PIPESTATUS[0]}]"', '[exit code: 0]', 0, 'npm test'],
+    ['npm test | tail; echo "[exit code: ${PIPESTATUS[0]}]"', '[exit code: 1]\n[exit code: 0]', 0, 'npm test'],
     ['npm test | tail; echo EXIT_CODE=${PIPESTATUS[1]}', 'EXIT_CODE=0', 0, 'tail'],
     ['npm test |& tail\necho EXIT_CODE=$pipestatus[1]', 'EXIT_CODE=1', 1, 'npm test'],
     ['npm test | tail | cat; echo "EXIT_CODE=${pipestatus[2]}"', 'EXIT_CODE=0', 0, 'tail'],

@@ -647,8 +647,7 @@ export function trailingExitEcho(command) {
 }
 
 /**
- * Read a trailing echo's number from the final output line before the host marker and
- * any npm stderr lines (see `isNpmStderrTrailer`).
+ * Read a trailing echo's number from the end of the command's stdout (see `matchExitEcho`).
  * @param {string} text
  * @param {string} command
  * @returns {number | null}
@@ -657,45 +656,84 @@ export function echoedExitCode(text, command) {
   return matchExitEcho(text, trailingExitEcho(command));
 }
 
+// Host formats (DSH 0.2.2-rc.5). `dsh-tool-bash` `src/render.ts` `renderResult`: stdout,
+// then — only when stderr is not empty — a `[stderr]` line and stderr; each stream that
+// overflowed keeps its TAIL and ends with `[output truncated; full output: <path>]`
+// (`streamText`); then `[exit code: N]` only when N is not 0 (and no signal). Around that,
+// `dsh-spill-policy` keeps a head and a tail of an over-long result joined by a `[...]`
+// line and ends it with `(Omitted N bytes. Full formatted result stored at: <path>. …)`
+// (`src/index.ts` `GAP`, `src/notice.ts` `formatSpillNotice`). Slate's redaction may
+// already have turned the paths into `[temp path]` / `[host temp file]`.
+const SPILL_NOTICE = /^\((?:Omitted [\d,]+ bytes\.|More bytes were omitted\.)?(?: Omitted \d+ images\.)?\s*Full formatted result stored at:.*\)$/;
+const STREAM_TRUNCATED = /^\[output truncated; full output: .*\]$/;
+const SPILL_GAP = '[...]';
+const STDERR_SEPARATOR = '[stderr]';
+const NPM_ERROR_LINE = /^npm (?:error|ERR!)(?:\s|$)/;
+
+/**
+ * The echo writes to stdout, and the host prints stdout before its `[stderr]` section, so
+ * the echo is the last line of the stdout section. Read only that line:
+ * 1. drop the spill notice, then a non-zero `[exit code: N]` (the host never prints 0, so
+ *    an `[exit code: 0]` line is the command's own echo);
+ * 2. cut at the host's `[stderr]` line (more than one such line: unclear, nothing read);
+ * 3. drop stdout's own truncation notice; the line left must match the echo.
+ * When the spill cut the middle (`[...]`) and no `[stderr]` line is left, the cut may have
+ * taken the separator and the tail may be stderr: only a non-zero code is read then. An
+ * echoed 0 with `npm error` / `npm ERR!` in the stderr section is not read either.
+ * @param {string} text
+ * @param {{ pattern: RegExp, rest: string, reportedCommand?: string } | null} echo
+ * @returns {number | null}
+ */
 function matchExitEcho(text, echo) {
   // For `$?`, the whole preceding command must preserve its exit code.
   if (!echo || (!echo.reportedCommand && hasMaskedExitCode(echo.rest))) return null;
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
-  // Drop the host marker dsh-tool-bash appends after the command's own output.
-  if (lines.length && /^\[exit code:\s*-?\d+\]$/.test(lines[lines.length - 1])) lines.pop();
-  // The host prints stderr after stdout, so npm's own stderr lines from the command
-  // before the echo (`npm notice run test`, update notices, warnings) can land below
-  // the echo's line. Skip only those; any other trailing line means the echo is not
-  // the end of the output and nothing is read.
-  let failureTrailer = false;
-  while (lines.length && isNpmStderrTrailer(lines[lines.length - 1])) {
-    if (NPM_ERROR_LINE.test(lines.pop())) failureTrailer = true;
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim());
+  const dropBlank = (list) => {
+    while (list.length && !list[list.length - 1]) list.pop();
+  };
+  dropBlank(lines);
+  if (lines.length && SPILL_NOTICE.test(lines[lines.length - 1])) {
+    lines.pop();
+    dropBlank(lines);
   }
-  const last = lines[lines.length - 1];
+  const last = lines[lines.length - 1] || '';
+  const marker = /^\[exit code:\s*(-?\d+)\]$/.exec(last);
+  // The host prints no `[exit code: 0]`, so a last `[exit code: 0]` that matches the echo
+  // is the echo's own line. Any other marker is read as the host's when the line above it
+  // is the echo (a `[exit code: 0]` that is not the echo: an older host format); failing
+  // that, the marker line itself may be what the echo printed.
+  if (marker && !(Number(marker[1]) === 0 && echo.pattern.test(last))) {
+    const code = readStdoutEcho(lines.slice(0, -1), echo);
+    if (code !== null) return code;
+  }
+  return readStdoutEcho(lines, echo);
+}
+
+function readStdoutEcho(lines, echo) {
+  const separators = lines.reduce((n, l) => n + (l === STDERR_SEPARATOR ? 1 : 0), 0);
+  if (separators > 1) return null;
+  const at = lines.indexOf(STDERR_SEPARATOR);
+  const stdout = at < 0 ? lines.slice() : lines.slice(0, at);
+  const stderr = at < 0 ? [] : lines.slice(at + 1);
+  const dropBlank = () => {
+    while (stdout.length && !stdout[stdout.length - 1]) stdout.pop();
+  };
+  dropBlank();
+  if (stdout.length && STREAM_TRUNCATED.test(stdout[stdout.length - 1])) {
+    stdout.pop();
+    dropBlank();
+  }
+  const last = stdout[stdout.length - 1];
   if (last === undefined) return null;
   const hit = echo.pattern.exec(last);
   if (!hit) return null;
   const code = Number(hit[1]);
-  // npm prints `npm error` only when it failed; with an echoed 0 the two disagree.
-  return failureTrailer && code === 0 ? null : code;
-}
-
-const NPM_ERROR_LINE = /^npm (?:error|ERR!)(?:\s|$)/;
-
-/**
- * Lines npm itself writes to stderr: `npm notice …` / `npm warn …` (npm 7+, including
- * the "New major version of npm available" notice and npm 11's `npm notice run test`),
- * `npm error …` / `npm ERR! …`, and npm 6's boxed "Update available" notice.
- * @param {string} line trimmed
- */
-function isNpmStderrTrailer(line) {
-  if (/^npm (?:notice|warn|WARN)(?:\s|$)/.test(line) || NPM_ERROR_LINE.test(line)) return true;
-  // npm 6 update box: frame lines, and side-ruled lines that are blank or carry the notice.
-  if (/^[╭╰]─+[╮╯]$/.test(line)) return true;
-  const inner = /^│(.*)│$/.exec(line);
-  return Boolean(inner) && (
-    !inner[1].trim() || /Update available|npm i(?:nstall)? -g npm|Changelog:/.test(inner[1])
-  );
+  if (code === 0) {
+    if (at < 0 && lines.includes(SPILL_GAP)) return null;
+    // npm prints `npm error` only when it failed; with an echoed 0 the two disagree.
+    if (stderr.some((l) => NPM_ERROR_LINE.test(l))) return null;
+  }
+  return code;
 }
 
 /**
@@ -734,10 +772,14 @@ export function parseShellOutputStatus(text, isError, command = '') {
     };
   }
   const echo = trailingExitEcho(command);
+  const lastMarker = /(?:^|\n)[ \t]*(\[exit code:\s*-?\d+\])$/.exec(text.trimEnd());
+  // A pipeline echo shaped like the host marker (`echo "[exit code: ${PIPESTATUS[0]}]"`)
+  // prints that last line itself: read it as the echo, with its reported command (0.2.4).
+  const echoIsMarker = Boolean(
+    echo?.reportedCommand && lastMarker && echo.pattern.test(lastMarker[1]) && matchExitEcho(text, echo) !== null
+  );
   // With a pipeline echo, a marker earlier in unwrapped output belongs to the command's log.
-  if (parsedExitCode !== null && parsedExitCode !== 0 && (
-    !echo?.reportedCommand || /(?:^|\n)[ \t]*\[exit code:\s*-?\d+\]$/.test(text.trimEnd())
-  )) {
+  if (parsedExitCode !== null && parsedExitCode !== 0 && !echoIsMarker && (!echo?.reportedCommand || lastMarker)) {
     return { status: 'failed', exitCode: parsedExitCode };
   }
   if (echo?.reportedCommand || hasMaskedExitCode(command)) {

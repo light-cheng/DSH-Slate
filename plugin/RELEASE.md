@@ -12,7 +12,7 @@ Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@ligh
 
 #### What changes for you
 
-- **A passing test run is no longer missed when npm prints notices after it.** When the model runs a test as `npm test; echo "EXIT: $?"` (or `[exit: $?]`, `exit=$?`), npm's own `npm notice` / `npm warn` lines, and its update notice, can appear below the echoed exit code. Slate now reads the echoed code anyway, so the session no longer stays at “Test failed again” after the tests pass. If the echo is missing (for example the output was cut), Slate still does not count it as a pass.
+- **Slate reads the exit code the model prints after a test.** When the model runs a test as `npm test; echo "EXIT: $?"` (or `[exit: $?]`, `exit=$?`, `[exit code: ${PIPESTATUS[0]}]`), Slate now finds that line even when npm's notices are shown after it, when the printed line looks like DSH's own `[exit code: 0]`, or when DSH cut a long output and added its note after it. A passing run is recorded as passed, so the session no longer stays at “Test failed again”, and a failing run that was cut short is recorded as failed. If the printed line is missing, Slate still does not count the run as a pass.
 
 ### v0.2.3 — 2026-12-06
 
@@ -165,7 +165,7 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 #### 你能看到的变化
 
-- **npm 在测试后面打印提示时，不再漏记通过。** 模型把测试写成 `npm test; echo "EXIT: $?"`（或 `[exit: $?]`、`exit=$?`）时，回显的退出码下面可能还跟着 npm 自己的 `npm notice` / `npm warn` 行和升级提示。现在 Slate 照样读出回显的退出码，测试通过后会话不再停在「测试又失败」。回显没出现时（例如输出被截断），仍不算通过。
+- **Slate 能读出模型在测试后打印的退出码。** 模型把测试写成 `npm test; echo "EXIT: $?"`（或 `[exit: $?]`、`exit=$?`、`[exit code: ${PIPESTATUS[0]}]`）时，即使这一行后面还显示了 npm 的提示，或者这一行和 DSH 自己的 `[exit code: 0]` 长得一样，或者 DSH 截短了长输出、在后面加了说明，Slate 现在也能找到它。测试通过就记为通过，会话不再停在「测试又失败」；被截短的失败输出也记为失败。打印的这一行没出现时，仍不算通过。
 
 ### v0.2.3 — 2026-12-06
 
