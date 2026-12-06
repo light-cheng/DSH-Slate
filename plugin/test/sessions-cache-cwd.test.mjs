@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, posix, relative, win32 } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { ev, fakeHost, writeProjcache, writeSessionLog } from './helpers/session-log.mjs';
@@ -35,12 +35,19 @@ function fakeGit(repoRoot) {
   };
 }
 
+/**
+ * A file under `dir`, joined with `dir`'s own separator rather than the platform's: on
+ * Windows `path.join('/home/x', …)` gives `\\home\\x\\…`, which no real tool prints for a
+ * POSIX cwd (CI 0.2.3, windows-latest).
+ */
+const fileIn = (dir, ...parts) => (/^[A-Za-z]:|\\/.test(dir) ? win32 : posix).join(dir, ...parts);
+
 /** A finished turn whose check names the directory in its command and output. */
 const checkedTurn = (dir) => [
   ev.user(`please test ${dir}`, 'user', T),
   ev.turnStart(1, T),
   ev.bash('c1', `cd ${dir} && npm test`, T),
-  ev.result('c1', `ok ${join(dir, 'test', 'a.test.js')}:3:1\n# pass 1\n# fail 0\n[exit code: 0]`, { time: T }),
+  ev.result('c1', `ok ${fileIn(dir, 'test', 'a.test.js')}:3:1\n# pass 1\n# fail 0\n[exit code: 0]`, { time: T }),
   ev.assistant(`Tests pass in ${dir}.`, T),
   ev.turnEnd({ kind: 'completed' }, T + 1000),
 ];
@@ -96,7 +103,7 @@ test('sessions cache: no cwd and no absolute path in the file (test dir, home, /
     const win = 'D:\\work\\app';
     const inHome = join(homedir(), 'slate-cwd-fixture', 'app');
     await writeSessionLog(home, srv, 'session-srv', checkedTurn(srv));
-    await writeSessionLog(home, win, 'session-win', [ev.turnStart(1, T), ev.bash('c1', `cd ${win} && npm test`, T), ev.result('c1', `not ok ${win}\\test\\a.test.js\n[exit code: 1]`, { time: T }), ev.turnEnd({ kind: 'completed' }, T)]);
+    await writeSessionLog(home, win, 'session-win', [ev.turnStart(1, T), ev.bash('c1', `cd ${win} && npm test`, T), ev.result('c1', `not ok ${win}\\test\\a.test.js\nsee d:/work/app/test/b.test.js\n[exit code: 1]`, { time: T }), ev.turnEnd({ kind: 'completed' }, T)]);
     await writeSessionLog(home, inHome, 'session-home', checkedTurn(inHome));
     const opts = hostOpts();
     for (const [id, cwd] of [['session-srv', srv], ['session-win', win], ['session-home', inHome]]) opts.list.push({ sessionId: id, updatedAt: T, cwd, projections: { values: { title: `title in ${cwd}` } } });
@@ -121,6 +128,10 @@ test('sessions cache: no cwd and no absolute path in the file (test dir, home, /
     assert.equal(srvEv.command, 'cd . && npm test');
     assert.match(srvEv.summary, /ok \.\/test\/a\.test\.js:3:1/);
     assert.equal(cache.sessions['session-win'].evidence[0].command, 'cd . && npm test');
+    // A drive cwd becomes `.` in either slash and any drive-letter case, on every platform.
+    const winEv = cache.sessions['session-win'].evidence[0];
+    assert.match(winEv.summary, /not ok \.\\test\\a\.test\.js/);
+    assert.match(winEv.summary, /see \.\/test\/b\.test\.js/);
     assert.equal(engine.index.get('session-srv').evidence[0].command, `cd ${srv} && npm test`);
     assert.equal(engine.index.get('session-srv').cwd, srv);
     engine.dispose();
