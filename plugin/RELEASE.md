@@ -29,7 +29,7 @@ Slate keeps the host's temp-file paths out of everything it shows you or sends t
 
 #### Included PRs
 
-#27 hide host temp paths, View output from the reminder log and after restarts · #TBD release 0.2.3
+#27 hide host temp paths, View output from the reminder log and after restarts · #28 release 0.2.3
 
 ### v0.2.2 — 2026-12-05
 
@@ -176,7 +176,7 @@ Slate 显示给你和发给模型的内容里，不再出现宿主的临时文�
 
 #### 包含的 PR
 
-#27 隐去宿主临时路径、在提醒记录里和重启后查看输出 · #TBD release 0.2.3
+#27 隐去宿主临时路径、在提醒记录里和重启后查看输出 · #28 release 0.2.3
 
 ### v0.2.2 — 2026-12-05
 
