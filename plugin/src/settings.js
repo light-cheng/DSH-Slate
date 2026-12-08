@@ -27,6 +27,10 @@ export const REMIND_WAKE_FIRST_RANGE = Object.freeze([5, 720]);
 export const REMIND_WAKE_STEP_RANGE = Object.freeze([0, 720]);
 export const REMIND_WAKE_HOURS_RANGE = Object.freeze([1, 24]);
 export const REMIND_WAKE_MAX_RANGE = Object.freeze([1, 50]);
+export const LEARN_FREQUENCIES = Object.freeze(['daily', '3days', 'weekly', 'manual']);
+export const LEARN_RUN_INPUT_CAP_RANGE = Object.freeze([1000, 1000000]);
+export const LEARN_RUN_OUTPUT_CAP_RANGE = Object.freeze([500, 100000]);
+export const LEARN_MONTHLY_CAP_RANGE = Object.freeze([50000, 50000000]);
 /** Minimum gap (ms) after the k-th wake (k ≥ 1). */
 export function wakeGapMs(wake, k) {
   const capMin = Math.max(wake.maxHours * 60, wake.first);
@@ -68,6 +72,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   remindWakeStepMinutes: 30,
   remindWakeMaxHours: 6,
   remindWakeMax: 5,
+  learnEnabled: false,
+  learnFrequency: 'daily',
+  learnOnSessionEnd: false,
+  learnDisableApplied: false,
+  learnRunInputCap: 60000,
+  learnRunOutputCap: 4000,
+  learnMonthlyCap: 2000000,
 });
 
 /**
@@ -110,6 +121,13 @@ export function resolveSettings(raw) {
     remindWakeStepMinutes: pickRange('remindWakeStepMinutes', REMIND_WAKE_STEP_RANGE),
     remindWakeMaxHours: pickRange('remindWakeMaxHours', REMIND_WAKE_HOURS_RANGE),
     remindWakeMax: pickRange('remindWakeMax', REMIND_WAKE_MAX_RANGE),
+    learnEnabled: pickBool('learnEnabled'),
+    learnFrequency: pickChoice('learnFrequency', LEARN_FREQUENCIES),
+    learnOnSessionEnd: pickBool('learnOnSessionEnd'),
+    learnDisableApplied: pickBool('learnDisableApplied'),
+    learnRunInputCap: pickRange('learnRunInputCap', LEARN_RUN_INPUT_CAP_RANGE),
+    learnRunOutputCap: pickRange('learnRunOutputCap', LEARN_RUN_OUTPUT_CAP_RANGE),
+    learnMonthlyCap: pickRange('learnMonthlyCap', LEARN_MONTHLY_CAP_RANGE),
     // Custom reminder keys exist only once the user customises (§4.9.3): absent = follow the level.
     ...pickCustomRemind(input),
   };
@@ -192,8 +210,27 @@ export function snapshotSettings(settings, opts = {}) {
     remind,
     otherSessionAction: OTHER_SESSION_ACTIONS.includes(s.otherSessionAction) ? s.otherSessionAction : DEFAULT_SETTINGS.otherSessionAction,
     awaySummary: s.awaySummary !== false,
+    learn: {
+      enabled: s.learnEnabled === true,
+      frequency: LEARN_FREQUENCIES.includes(s.learnFrequency) ? s.learnFrequency : DEFAULT_SETTINGS.learnFrequency,
+      onSessionEnd: s.learnOnSessionEnd === true,
+      disableApplied: s.learnDisableApplied === true,
+      runInputCap: inRange(s.learnRunInputCap, LEARN_RUN_INPUT_CAP_RANGE) ? s.learnRunInputCap : DEFAULT_SETTINGS.learnRunInputCap,
+      runOutputCap: inRange(s.learnRunOutputCap, LEARN_RUN_OUTPUT_CAP_RANGE) ? s.learnRunOutputCap : DEFAULT_SETTINGS.learnRunOutputCap,
+      monthlyCap: inRange(s.learnMonthlyCap, LEARN_MONTHLY_CAP_RANGE) ? s.learnMonthlyCap : DEFAULT_SETTINGS.learnMonthlyCap,
+    },
   };
 }
+
+export const LEARN_SETTINGS_KEYS = Object.freeze([
+  'learnEnabled',
+  'learnFrequency',
+  'learnOnSessionEnd',
+  'learnDisableApplied',
+  'learnRunInputCap',
+  'learnRunOutputCap',
+  'learnMonthlyCap',
+]);
 
 /**
  * Keys the current settings page edits, in page order (SPEC §4.9.2). The reminder and

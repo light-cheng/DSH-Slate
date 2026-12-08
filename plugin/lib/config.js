@@ -6,7 +6,8 @@
 
 import z from '@deepseek-ai/schemastery';
 import {
-  DEFAULT_SETTINGS, OTHER_SESSION_ACTIONS, RECENT_DONE_HOURS_CHOICES, REFRESH_SECONDS_CHOICES,
+  DEFAULT_SETTINGS, LEARN_FREQUENCIES, LEARN_MONTHLY_CAP_RANGE, LEARN_RUN_INPUT_CAP_RANGE, LEARN_RUN_OUTPUT_CAP_RANGE,
+  OTHER_SESSION_ACTIONS, RECENT_DONE_HOURS_CHOICES, REFRESH_SECONDS_CHOICES,
   REMIND_KINDS, REMIND_LEVELS, REMIND_LOOP_THRESHOLD_CHOICES, REMIND_MAX_REPEATS_CHOICES,
   REMIND_WAKE_FIRST_RANGE, REMIND_WAKE_HOURS_RANGE, REMIND_WAKE_MAX_RANGE, REMIND_WAKE_STEP_RANGE,
 } from '../src/settings.js';
@@ -33,6 +34,13 @@ export const Config = z.object({
   remindTypes: remindTypes.description('Custom: turn single reminder kinds on or off (unset = follow the level)'),
   remindLoopThreshold: optionalChoice(REMIND_LOOP_THRESHOLD_CHOICES).description('Custom: failures before "retrying over and over" (unset = follow the level)'),
   remindMaxRepeats: optionalChoice(REMIND_MAX_REPEATS_CHOICES).description('Custom: hand a problem to you after reminding it this many times (unset = follow the level)'),
+  learnEnabled: z.boolean().default(DEFAULT_SETTINGS.learnEnabled).description('Optional out-of-session rule learning (off by default)'),
+  learnFrequency: choice(LEARN_FREQUENCIES, DEFAULT_SETTINGS.learnFrequency).description('Rule learning frequency: daily | 3days | weekly | manual'),
+  learnOnSessionEnd: z.boolean().default(DEFAULT_SETTINGS.learnOnSessionEnd).description('Also trigger learning check after a session finishes'),
+  learnDisableApplied: z.boolean().default(DEFAULT_SETTINGS.learnDisableApplied).description('Temporarily disable learned rules without deleting them'),
+  learnRunInputCap: z.natural().min(LEARN_RUN_INPUT_CAP_RANGE[0]).max(LEARN_RUN_INPUT_CAP_RANGE[1]).default(DEFAULT_SETTINGS.learnRunInputCap).description('Maximum input tokens per learning run'),
+  learnRunOutputCap: z.natural().min(LEARN_RUN_OUTPUT_CAP_RANGE[0]).max(LEARN_RUN_OUTPUT_CAP_RANGE[1]).default(DEFAULT_SETTINGS.learnRunOutputCap).description('Maximum output tokens per learning run'),
+  learnMonthlyCap: z.natural().min(LEARN_MONTHLY_CAP_RANGE[0]).max(LEARN_MONTHLY_CAP_RANGE[1]).default(DEFAULT_SETTINGS.learnMonthlyCap).description('Maximum total tokens per month for rule learning'),
 }).i18n({
   zh: {
     refreshSeconds: '刷新频率：10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动（0）。立即生效。',
@@ -51,6 +59,13 @@ export const Config = z.object({
     remindTypes: '自定义：逐项开关 7 种提醒（不设置时跟随所选档）。',
     remindLoopThreshold: '自定义：反复重试，同一处失败几次算（不设置时跟随所选档）。',
     remindMaxRepeats: '自定义：同一问题提醒几次后，转给你（不设置时跟随所选档）。',
+    learnEnabled: '规则学习：默认关闭；开启后在会话外分析误报与反馈，整理项目级规则。',
+    learnFrequency: '学习频率：每天 / 每 3 天 / 每周 / 仅手动。',
+    learnOnSessionEnd: '会话结束后检查学习：关闭时仅按频率空闲整理。',
+    learnDisableApplied: '先不用学到的规则：临时停用所有学到的规则，不删除历史。',
+    learnRunInputCap: '单次整理输入 token 上限。',
+    learnRunOutputCap: '单次整理输出 token 上限。',
+    learnMonthlyCap: '每月规则学习 token 总上限。',
   },
   en: {
     refreshSeconds: 'Refresh: 10 s / 30 s / 60 s / 5 min / manual (0). Applies immediately.',
@@ -69,5 +84,12 @@ export const Config = z.object({
     remindTypes: 'Custom: turn each of the 7 reminder kinds on or off (unset follows the level).',
     remindLoopThreshold: 'Custom: failures before "retrying over and over" (unset follows the level).',
     remindMaxRepeats: 'Custom: hand a problem to you after reminding it this many times (unset follows the level).',
+    learnEnabled: 'Rule learning: off by default; when enabled, reviews false alarms out-of-session to refine project rules.',
+    learnFrequency: 'Learning frequency: daily / every 3 days / weekly / manual only.',
+    learnOnSessionEnd: 'Check learning when a session finishes.',
+    learnDisableApplied: 'Pause learned rules without deleting them.',
+    learnRunInputCap: 'Max input tokens per learning run.',
+    learnRunOutputCap: 'Max output tokens per learning run.',
+    learnMonthlyCap: 'Max total tokens per month for rule learning.',
   },
 }).volatile();

@@ -22,6 +22,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 export const MAX_FILE_TOUCHES = 200;
 export const FILE_TOOL_NAMES = Object.freeze(new Set(['write', 'edit']));
 const DOC_EXT = /\.(?:md|mdx|txt|rst|adoc)$/i;
+export const NON_CODE_EXT = /\.(?:pdf|png|jpg|jpeg|gif|webp|bmp|tiff|tif|ico|svg|pptx|ppt|docx|doc|xlsx|xls|csv|tsv|zip|tar|gz|tgz|bz2|xz|7z|rar|mp4|mov|avi|mkv|mp3|wav|flac|ogg|ttf|otf|woff|woff2|eot|bin|exe|dll|so|dylib|dmg|pkg|wasm|parquet|feather|arrow)$/i;
 
 function parseArgs(raw) {
   if (raw && typeof raw === 'object') return raw;
@@ -59,14 +60,32 @@ export function toProjectRelative(raw, { cwd = '', root = '' } = {}) {
   return cleanRel(rel.split(sep).join('/'));
 }
 
-/** `doc` (prose files), `code` (everything else) or null (ignored / unusable). */
-export function classifyPath(rel, isIgnored) {
+/**
+ * `doc` (prose & non-code output artifacts), `code` (everything else) or null (ignored / unusable).
+ * An optional `ruleClassify(rel)` callback can return `'code' | 'doc' | 'ignore'` to override builtins.
+ * @param {string} rel
+ * @param {(rel: string) => boolean} [isIgnored]
+ * @param {(rel: string) => ('code' | 'doc' | 'ignore' | null | undefined)} [ruleClassify]
+ * @returns {'code' | 'doc' | null}
+ */
+export function classifyPath(rel, isIgnored, ruleClassify) {
   const p = cleanRel(rel);
-  if (!p || p.startsWith('../')) return null;
+  if (!p || p === '..' || p.startsWith('../')) return null;
   const parts = p.split('/');
   if (parts.includes('node_modules') || parts.includes('.git')) return null;
   if (typeof isIgnored === 'function' && isIgnored(p)) return null;
-  if (DOC_EXT.test(p) || parts[0] === 'docs') return 'doc';
+  if (typeof ruleClassify === 'function') {
+    let ruled;
+    try {
+      ruled = ruleClassify(p);
+    } catch {
+      ruled = null;
+    }
+    if (ruled === 'ignore') return null;
+    if (ruled === 'doc') return 'doc';
+    if (ruled === 'code') return 'code';
+  }
+  if (DOC_EXT.test(p) || NON_CODE_EXT.test(p) || parts[0] === 'docs') return 'doc';
   return 'code';
 }
 

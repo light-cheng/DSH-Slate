@@ -847,6 +847,28 @@ function runsWrittenScript(segment, written) {
 }
 
 /**
+ * Check tier of a shell command with optional declarative rule override (FR-35).
+ * Asks `ruleQuery?.classifyCommand(command, null)` first; falls back to built-in `shellCheckTier`.
+ * @param {string} command
+ * @param {{ classifyCommand?: (cmd: string, builtin?: Function | null) => ({ tier?: string, probe?: boolean } | null) } | null} [ruleQuery]
+ * @returns {'A'|'B'|''}
+ */
+export function shellCheckTierWithRules(command, ruleQuery) {
+  if (ruleQuery && typeof ruleQuery.classifyCommand === 'function') {
+    try {
+      const ruled = ruleQuery.classifyCommand(command, null);
+      if (ruled && typeof ruled === 'object') {
+        if (ruled.probe === true) return '';
+        if (ruled.tier === 'A' || ruled.tier === 'B' || ruled.tier === '') return ruled.tier;
+      }
+    } catch {
+      // Fall back to built-in logic if rule query throws.
+    }
+  }
+  return shellCheckTier(command);
+}
+
+/**
  * Determine whether a passing shell command represents a meaningful test, build,
  * typecheck, lint, or verification run rather than ordinary workspace inspection.
  *
@@ -1303,14 +1325,28 @@ export function isAbortedToolResult(text, isError) {
  * Returns null when it does not, else `{ interesting, tier? }` (only interesting commands may
  * produce `failing`; `tier` is 'A' or 'B', and a B-tier failure comes back not interesting). Masked and still-running results and aborted calls never count;
  * pure inspection commands (`ls`, `cat`, …) never count when they fail.
+ * Optional `extra.ruleQuery` lets project/global declarative rules override command classification (FR-35).
  * @param {string} command
  * @param {{ status: string }} parsed
- * @param {{ aborted?: boolean }} [extra]
+ * @param {{ aborted?: boolean, ruleQuery?: { classifyCommand?: Function } | null }} [extra]
  */
 export function classifyExecution(command, parsed, extra = {}) {
   if (extra.aborted) return null;
   if (!parsed || parsed.status === 'running' || parsed.status === 'masked') return null;
-  const tier = shellCheckTier(command);
+  const ruleQuery = extra.ruleQuery || null;
+  let ruled = null;
+  if (ruleQuery && typeof ruleQuery.classifyCommand === 'function') {
+    try {
+      const hit = ruleQuery.classifyCommand(command, null);
+      if (hit && typeof hit === 'object') ruled = hit;
+    } catch {
+      ruled = null;
+    }
+  }
+  if (ruled?.probe === true) return null;
+  const tier = ruled && (ruled.tier === 'A' || ruled.tier === 'B' || ruled.tier === '')
+    ? ruled.tier
+    : shellCheckTier(command);
   if (parsed.status === 'passed') return tier ? { interesting: true, tier } : null;
   if (parsed.status === 'failed') {
     if (tier === 'A') return { interesting: true, tier };
@@ -1351,6 +1387,7 @@ export function resultCallIdOf(data) {
  */
 export function createShellPairer(options = {}) {
   const max = options.max ?? MAX_PENDING_CALLS;
+  const rulesFor = typeof options.rulesFor === 'function' ? options.rulesFor : null;
   const pending = new Map();
 
   function onCall(sessionId, data) {
@@ -1377,7 +1414,10 @@ export function createShellPairer(options = {}) {
     const outputText = rawText || (data?.error ? formatErrorFallback(data.error) : '');
     const parsed = parseShellOutputStatus(outputText, isError, call.command);
     const command = parsed.reportedCommand ?? call.command;
-    const verdict = classifyExecution(command, parsed, { aborted: isAbortedToolResult(outputText, isError) });
+    const verdict = classifyExecution(command, parsed, {
+      aborted: isAbortedToolResult(outputText, isError),
+      ruleQuery: rulesFor ? rulesFor(sessionId) : null,
+    });
     return {
       callId,
       toolName: call.toolName,

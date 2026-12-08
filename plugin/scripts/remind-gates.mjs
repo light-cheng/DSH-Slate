@@ -13,6 +13,10 @@
 import { join } from 'node:path';
 
 export const DELIVER_FILE = join('src', 'remind', 'deliver.js');
+export const LLM_FILE = join('src', 'learn', 'llm.js');
+export const LEARN_RUNNER_FILE = join('src', 'learn', 'runner.js');
+export const RULES_STORE_FILE = join('src', 'rules', 'store.js');
+export const LEARN_STORE_FILE = join('src', 'learn', 'store.js');
 
 const X2_ANYWHERE = [
   [/tools\.register/, 'tools.register'],
@@ -37,6 +41,21 @@ const X20 = [
   [/strataLayer/, 'strataLayer'],
   [/foldLines/, 'foldLines'],
 ];
+const X22_STREAM = [
+  [/\bctx\.llm\b/, 'ctx.llm'],
+  [/\.stream\s*\(/, '.stream('],
+];
+const X22_GET_LLM = /\bget\??\.?\(\s*['"`]llm['"`]\s*\)/;
+const X23_WRITE = /\b(?:writeFile|appendFile|writeAtomicJson|writeFileSync|appendFileSync|createWriteStream|rename|renameSync|unlink|unlinkSync|rmSync|mkdir|mkdirSync|open)\s*\(|\brm\s*\(/;
+const X23_RULES_PATH = /v3[\\/]+rules|['"`]v3['"`]\s*,\s*['"`]rules['"`]/;
+const X23_LEARN_PATH = /v3[\\/]+learn|['"`]v3['"`]\s*,\s*['"`]learn['"`]/;
+const X24_REGEXP = /\bnew\s+RegExp\b/;
+
+function stripComments(text) {
+  return String(text || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+}
 
 /**
  * @param {[string, string][]} files `[relativePath, text]` pairs (index.js, src/, lib/, locale/)
@@ -46,11 +65,49 @@ export function checkRemindGates(files) {
   const out = [];
   for (const [rel, text] of files) {
     if (!/\.m?js$/.test(rel)) continue;
-    const isDeliver = rel === DELIVER_FILE || rel.replace(/\\/g, '/') === 'src/remind/deliver.js';
+    const norm = rel.replace(/\\/g, '/');
+    const isDeliver = rel === DELIVER_FILE || norm === 'src/remind/deliver.js';
+    const isLlm = rel === LLM_FILE || norm === 'src/learn/llm.js';
+    const isLearnRunner = rel === LEARN_RUNNER_FILE || norm === 'src/learn/runner.js';
+    const isRulesStore = rel === RULES_STORE_FILE || norm === 'src/rules/store.js';
+    const isLearnStore = rel === LEARN_STORE_FILE || norm === 'src/learn/store.js';
+
     for (const [re, label] of X2_ANYWHERE) if (re.test(text)) out.push(`X2 ${rel}: ${label}`);
     if (!isDeliver) for (const [re, label] of X2_OUTSIDE_DELIVER) if (re.test(text)) out.push(`X2 ${rel}: ${label} outside ${DELIVER_FILE}`);
     for (const [re, label] of X18) if (re.test(text)) out.push(`X18 ${rel}: ${label}`);
     for (const [re, label] of X20) if (re.test(text)) out.push(`X20 ${rel}: ${label}`);
+
+    const code = stripComments(text);
+    // X22: out-of-session LLM calls only in src/learn/llm.js, with purpose and without sessionId.
+    if (!isLlm) {
+      for (const [re, label] of X22_STREAM) {
+        if (re.test(code)) out.push(`X22 ${rel}: ${label} outside ${LLM_FILE}`);
+      }
+      if (!isLearnRunner && X22_GET_LLM.test(code)) {
+        out.push(`X22 ${rel}: get('llm') outside ${LLM_FILE}`);
+      }
+    } else {
+      if (!/\bpurpose\s*:/.test(code)) {
+        out.push(`X22 ${rel}: missing purpose in LLM call`);
+      }
+      const withoutStrip = code.replace(/\{\s*sessionId\s*:\s*_[A-Za-z0-9_]*\s*,/g, '{');
+      if (/\bsessionId\s*:/.test(withoutStrip) || /const\s+options\s*=\s*\{[\s\S]*?\bsessionId\b[\s\S]*?\}/.test(withoutStrip)) {
+        out.push(`X22 ${rel}: sessionId must not be passed in LLM options`);
+      }
+    }
+
+    // X23: v3/rules and v3/learn writes only in their dedicated stores.
+    if (!isRulesStore && X23_RULES_PATH.test(code) && X23_WRITE.test(code)) {
+      out.push(`X23 ${rel}: v3/rules write outside ${RULES_STORE_FILE}`);
+    }
+    if (!isLearnStore && X23_LEARN_PATH.test(code) && X23_WRITE.test(code)) {
+      out.push(`X23 ${rel}: v3/learn write outside ${LEARN_STORE_FILE}`);
+    }
+
+    // X24: zero dynamic regex in src/rules/.
+    if (norm.startsWith('src/rules/') && X24_REGEXP.test(code)) {
+      out.push(`X24 ${rel}: new RegExp forbidden in src/rules/`);
+    }
   }
   return out;
 }

@@ -22,6 +22,14 @@ function extractPlaceholders(template) {
 
 // SPEC §4.12 X4 (dictionary part) and §4.11 term rules
 const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
+const X4_TOKEN_ALLOWED_KEYS = new Set([
+  'settings.refreshHint',
+  'settings.wake.warn',
+  'settings.learn.caps',
+  'settings.learn.lastRun',
+  'settings.learn.monthUsed',
+  'settings.learn.hint',
+]);
 const TOOL_NAMES = /project_progress_(?:report|get)/;
 
 test('zh and en dictionaries have 100% key and placeholder parity, natural copy and no banned words', () => {
@@ -36,10 +44,7 @@ test('zh and en dictionaries have 100% key and placeholder parity, natural copy 
       assert.equal(typeof dict[key], 'string');
       assert.ok(dict[key].trim().length > 0, `${lang}['${key}'] must be non-empty`);
       for (const re of X4_BANNED) {
-        // SPEC §4.9.2: the settings page refresh note is the one place allowed to mention Token (M4).
-        if (key === 'settings.refreshHint' && String(re) === '/Token/i') continue;
-        // User 2026-12-03: the Active-level waking warning names tokens in the user's own words.
-        if (key === 'settings.wake.warn' && String(re) === '/Token/i') continue;
+        if (X4_TOKEN_ALLOWED_KEYS.has(key) && String(re) === '/Token/i') continue;
         assert.equal(re.test(dict[key]), false, `X4: ${lang}['${key}'] matches ${re}`);
       }
       assert.equal(TOOL_NAMES.test(dict[key]), false);

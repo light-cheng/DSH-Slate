@@ -3,12 +3,17 @@ import { effectiveRemind, resolveSettings } from './src/settings.js';
 import { createSlateStore } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
 import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
-import { interopCapabilities, readRelay, strataLines } from './src/interop.js';
+import { interopCapabilities, mem0RecallCapabilities, readRelay, strataLines } from './src/interop.js';
 import { hostVersion } from './src/host-version.js';
 import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
 import { redactBlock, redactSecrets, stripHostTempPaths } from './src/redact.js';
 import { buildSnapshotBody, createSnapshotHub, titleOf } from './src/snapshot.js';
 import { createRootResolver } from './src/files.js';
+import { detectProjectMode, effectiveProjectMode } from './src/project-mode.js';
+import { createRulesStore } from './src/rules/store.js';
+import { createRuleCompiler } from './src/rules/compiler.js';
+import { createLearnStore } from './src/learn/store.js';
+import { createLearnRunner } from './src/learn/runner.js';
 import { createReminderEngine } from './src/remind/engine.js';
 import { createDeliverer, mountReminderHooks } from './src/remind/deliver.js';
 import { buildNotice } from './src/remind/text.js';
@@ -104,6 +109,79 @@ export function createSlateEngine(ctx, options) {
     return [...new Set([...mains, ...trees])].slice(0, CHECKLIST_ROOTS_MAX);
   }
 
+  // ---- 0.2.x: project mode, declarative rules layer, and optional rule learning ----
+  const rulesStore = options.rulesStore || createRulesStore({ dshHome: options.dshHome, now });
+  const ruleCompiler = options.ruleCompiler || createRuleCompiler({
+    store: rulesStore,
+    disableLearned: () => Boolean(getSettings()?.learnDisableApplied),
+  });
+  const learnStore = options.learnStore || createLearnStore({ dshHome: options.dshHome, now });
+  /** projectId -> 'code' | 'general' (0-token local manifest detection). */
+  const detectedModes = new Map();
+  /** projectId -> 'auto' | 'code' | 'general' (persisted user override). */
+  const manualModes = new Map();
+
+  function projectRootsOf(projectId, grouped = null) {
+    const roots = checklistRoots(projectId, grouped);
+    if (roots.length > 0) return roots;
+    const cwds = [...((grouped || cwdsByProject([...index.values()])).get(projectId) || [])];
+    if (mountedCwds.has(projectId)) cwds.unshift(mountedCwds.get(projectId));
+    return [...new Set(cwds.filter(Boolean))].slice(0, CHECKLIST_ROOTS_MAX);
+  }
+
+  function detectedModeOf(projectId) {
+    if (!projectId || projectId === UNASSIGNED_ID) return 'general';
+    return detectedModes.has(projectId) ? detectedModes.get(projectId) : 'code';
+  }
+
+  function manualModeOf(projectId) {
+    if (!projectId || projectId === UNASSIGNED_ID) return 'auto';
+    const m = manualModes.has(projectId) ? manualModes.get(projectId) : projects.get(projectId)?.mode;
+    return m === 'code' || m === 'general' ? m : 'auto';
+  }
+
+  function effectiveModeOf(projectId) {
+    if (!projectId || projectId === UNASSIGNED_ID) return 'general';
+    const ruleMode = ruleCompiler.queryFor(projectId)?.projectMode?.() || null;
+    return effectiveProjectMode(manualModeOf(projectId), detectedModeOf(projectId), ruleMode);
+  }
+
+  async function refreshProjectModeAndRules(projectId, grouped = null) {
+    if (!projectId || projectId === UNASSIGNED_ID || !/^p[0-9a-f]{16}$/.test(projectId)) return;
+    const roots = projectRootsOf(projectId, grouped);
+    if (roots.length > 0) {
+      try {
+        detectedModes.set(projectId, await detectProjectMode(roots));
+      } catch {
+        // Keep previous detected mode.
+      }
+    }
+    const mode = manualModeOf(projectId);
+    const meta = projects.get(projectId);
+    if (meta && meta.mode !== mode) meta.mode = mode;
+    try {
+      await ruleCompiler.compile(projectId, roots);
+    } catch {
+      // Rule compilation degrades cleanly to empty/builtin query.
+    }
+  }
+
+  async function recompileRules(projectId) {
+    if (projectId && /^p[0-9a-f]{16}$/.test(projectId)) {
+      await ruleCompiler.compile(projectId, projectRootsOf(projectId));
+      return;
+    }
+    const pids = new Set([...projects.keys()]);
+    for (const rec of index.values()) {
+      if (rec.projectId && /^p[0-9a-f]{16}$/.test(rec.projectId)) pids.add(rec.projectId);
+    }
+    for (const pid of pids) {
+      if (/^p[0-9a-f]{16}$/.test(pid)) {
+        await ruleCompiler.compile(pid, projectRootsOf(pid));
+      }
+    }
+  }
+
   async function refreshChecklist(projectId, grouped = null) {
     if (!projectId || projectId === UNASSIGNED_ID) return false;
     const roots = checklistRoots(projectId, grouped);
@@ -193,12 +271,32 @@ export function createSlateEngine(ctx, options) {
     titleOf,
     // M9: the project's recognised checklist file (project-relative), for 清单对账.
     checklistFileOf: (pid) => checklistFileOf(pid),
+    projectModeOf: (pid) => effectiveModeOf(pid),
+    rulesFor: (pid) => ruleCompiler.queryFor(pid),
     relay: { read: (session) => readRelay(ctx, session) },
     dispatch,
     dispatchCtx: ctx,
     isArchived: (sid) => archivedSessionIds(ctx).has(sid),
     now,
     defer: options.defer,
+    onChange: () => hub?.markDirty(),
+  });
+
+  const learnRunner = createLearnRunner({
+    ctx,
+    learnStore,
+    rulesStore,
+    ruleCompiler,
+    index,
+    projects,
+    reminders,
+    coldlog,
+    getSettings,
+    projectRootsOf,
+    projectModeOf: effectiveModeOf,
+    detectedModeOf,
+    llmServices: options.llmServices,
+    now,
     onChange: () => hub?.markDirty(),
   });
 
@@ -226,19 +324,34 @@ export function createSlateEngine(ctx, options) {
       identity.resolveCwd(rec.cwd).then((id) => {
         rec.projectId = id ? id.projectId : UNASSIGNED_ID;
         if (id && id.projectId !== UNASSIGNED_ID && !projects.has(id.projectId)) {
-          projects.set(id.projectId, { name: id.name, kind: id.kind, goal: null, revision: 0 });
+          projects.set(id.projectId, { name: id.name, kind: id.kind, mode: 'auto', goal: null, revision: 0 });
+        }
+        if (id && id.projectId !== UNASSIGNED_ID) {
+          refreshProjectModeAndRules(id.projectId).then(() => hub?.markDirty(), () => {});
         }
         hub.markDirty();
       }, () => {});
     },
   });
 
+  // Transparent wrapper so reconciler's fingerprint-cached `readProject` populates
+  // `manualModes` with zero extra disk reads.
+  const reconcileStore = {
+    ...store,
+    async readProject(pid) {
+      const state = await store.readProject(pid);
+      const mode = state?.mode === 'code' || state?.mode === 'general' ? state.mode : 'auto';
+      manualModes.set(pid, mode);
+      return state;
+    },
+  };
+
   const reconciler = createReconciler({
     ctx,
     index,
     coldlog,
     identity,
-    store,
+    store: reconcileStore,
     projects,
     dshHome: options.dshHome,
     now,
@@ -256,7 +369,14 @@ export function createSlateEngine(ctx, options) {
       const pids = new Set(grouped.keys());
       pids.delete(UNASSIGNED_ID);
       for (const pid of liveMountedProjects()) if (pid !== UNASSIGNED_ID) pids.add(pid);
-      for (const pid of pids) await refreshChecklist(pid, grouped);
+      for (const pid of pids) {
+        await refreshChecklist(pid, grouped);
+        await refreshProjectModeAndRules(pid, grouped);
+      }
+      await learnRunner.refreshCache();
+      if (getSettings()?.learnEnabled === true) {
+        learnRunner.maybeRunIdle().catch(() => {});
+      }
     },
   });
 
@@ -270,17 +390,39 @@ export function createSlateEngine(ctx, options) {
     build: () => {
       const settings = getSettings();
       const gateway = get('typertGateway');
+      const interop = interopCapabilities(ctx);
+      const recallCaps = mem0RecallCapabilities(ctx);
+      const mem0ExcludesSlate = recallCaps.available
+        ? recallCaps.excludesSlate
+        : (interop.family?.mem0?.state && interop.family.mem0.state !== 'absent' ? false : null);
       return buildSnapshotBody({
         records: index.values(),
         projects,
         settings,
         capabilities: {
-          ...interopCapabilities(ctx),
+          ...interop,
+          learnLlm: learnRunner.hasLlm(),
+          mem0ExcludesSlate,
           coldHistory: coldlog.available,
           dispatch: typeof gateway?.invoke === 'function',
           remind: hooksMounted,
           // M11: pins the in-place approval adapter (src/inbox.js) to verified host versions.
           hostVersion: options.hostVersion !== undefined ? options.hostVersion : hostVersion(),
+        },
+        learnSummary: learnRunner.getSummary(),
+        projectMetaFor: (pid) => {
+          const q = ruleCompiler.queryFor(pid);
+          const mode = manualModeOf(pid);
+          const detectedMode = detectedModeOf(pid);
+          const effectiveMode = effectiveProjectMode(mode, detectedMode, q?.projectMode?.() || null);
+          return {
+            mode,
+            detectedMode,
+            effectiveMode,
+            rulesCount: Array.isArray(q?.rules) ? q.rules.length : 0,
+            suggestionsCount: learnRunner.suggestionsCountFor(pid),
+            rulesFileError: Boolean(q?.fileError),
+          };
         },
         reminders,
         remind: getRemind(),
@@ -319,6 +461,48 @@ export function createSlateEngine(ctx, options) {
     // 0.2.2 「知道了」 on a state (`acknowledgeState`) checks the state as it is before the ack.
     rawState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
     reminders,
+    rulesStore,
+    ruleCompiler,
+    learnStore,
+    learnRunner,
+    recompileRules,
+    detectedModeOf,
+    async setProjectMode(projectId, mode, meta = {}) {
+      const saved = await store.setProjectMode(projectId, mode, { name: meta.name, kind: meta.kind });
+      manualModes.set(projectId, saved.mode);
+      const prev = projects.get(projectId) || meta || {};
+      projects.set(projectId, { ...prev, mode: saved.mode, revision: saved.revision });
+      if (!detectedModes.has(projectId)) {
+        const roots = projectRootsOf(projectId);
+        if (roots.length > 0) {
+          detectedModes.set(projectId, await detectProjectMode(roots));
+        }
+      }
+      hub.markDirty();
+      hub.flushNow?.();
+      return {
+        projectId,
+        mode: saved.mode,
+        detectedMode: detectedModeOf(projectId),
+        effectiveMode: effectiveModeOf(projectId),
+      };
+    },
+    async onProjectModeRuleApplied(projectId) {
+      if (manualModeOf(projectId) !== 'auto') {
+        const meta = projects.get(projectId) || {};
+        const saved = await store.setProjectMode(projectId, 'auto', { name: meta.name, kind: meta.kind });
+        manualModes.set(projectId, 'auto');
+        projects.set(projectId, { ...meta, mode: 'auto', revision: saved.revision });
+      }
+    },
+    async onProjectResolved(projectId, cwd) {
+      if (cwd && projectId && projectId !== UNASSIGNED_ID) {
+        mountedCwds.delete(projectId);
+        mountedCwds.set(projectId, cwd);
+        while (mountedCwds.size > MOUNTED_PROJECTS_MAX) mountedCwds.delete(mountedCwds.keys().next().value);
+      }
+      await refreshProjectModeAndRules(projectId);
+    },
   });
   const endpoints = {
     ...baseEndpoints,
@@ -387,6 +571,13 @@ export function createSlateEngine(ctx, options) {
     refreshChecklist,
     checklistFileOf,
     remindStore,
+    rulesStore,
+    ruleCompiler,
+    learnStore,
+    learnRunner,
+    refreshProjectModeAndRules,
+    effectiveModeOf,
+    detectedModeOf,
     /** An open SSE stream counts as a visible window until it closes or reports hidden. */
     onSseOpen(clientId) {
       const id = clientId || `sse-${(sseSeq += 1)}`;
@@ -399,6 +590,7 @@ export function createSlateEngine(ctx, options) {
     start() {
       scheduler.start();
       reminders.load().catch(() => {});
+      learnRunner.refreshCache().catch(() => {});
     },
     dispose() {
       for (const timer of checklistTimers.values()) clearTimeout(timer);

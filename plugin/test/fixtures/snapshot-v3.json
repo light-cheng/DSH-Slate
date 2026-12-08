@@ -30,13 +30,24 @@
       "maxRepeats": 2
     },
     "otherSessionAction": "send",
-    "awaySummary": true
+    "awaySummary": true,
+    "learn": {
+      "enabled": false,
+      "frequency": "daily",
+      "onSessionEnd": false,
+      "disableApplied": false,
+      "runInputCap": 60000,
+      "runOutputCap": 4000,
+      "monthlyCap": 2000000
+    }
   },
   "capabilities": {
     "strata": true,
     "strataLines": false,
     "mem0Context": false,
     "mem0Milestone": false,
+    "learnLlm": false,
+    "mem0ExcludesSlate": null,
     "family": {
       "strata": { "state": "linked", "detail": "v1" },
       "mem0": { "state": "installed", "detail": "old" }
@@ -46,6 +57,7 @@
     "remind": true,
     "hostVersion": "0.2.2-rc.5"
   },
+  "learnSummary": null,
   "projects": [
     {
       "projectId": "p3f9a1c0d2e4b6a8c",
@@ -53,6 +65,12 @@
       "kind": "git",
       "revision": 3,
       "background": null,
+      "mode": "auto",
+      "detectedMode": "code",
+      "effectiveMode": "code",
+      "rulesCount": 0,
+      "suggestionsCount": 0,
+      "rulesFileError": false,
       "counts": {
         "attention": 4,
         "running": 0,
@@ -172,6 +190,12 @@
       "kind": "root",
       "revision": 1,
       "background": null,
+      "mode": "auto",
+      "detectedMode": "general",
+      "effectiveMode": "general",
+      "rulesCount": 0,
+      "suggestionsCount": 0,
+      "rulesFileError": false,
       "counts": {
         "attention": 2,
         "running": 0,
@@ -212,6 +236,12 @@
       "kind": "unassigned",
       "revision": 0,
       "background": null,
+      "mode": "auto",
+      "detectedMode": "general",
+      "effectiveMode": "general",
+      "rulesCount": 0,
+      "suggestionsCount": 0,
+      "rulesFileError": false,
       "counts": {
         "attention": 0,
         "running": 1,

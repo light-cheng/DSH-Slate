@@ -16,6 +16,9 @@ import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
 import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
 import { runnerSigOf } from './observer.js';
+import { PROJECT_MODES } from './project-mode.js';
+import { quickRulesForReminder } from './rules/compiler.js';
+import { learnedRuleId, userRuleId, validateRule } from './rules/schema.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -42,7 +45,8 @@ export function createEmptySnapshot(options = {}) {
     eventAt: null,
     userActedAt: null,
     settings: snapshotSettings({ ...DEFAULT_SETTINGS, ...(options.settings || {}) }),
-    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, remind: false, hostVersion: null },
+    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, learnLlm: false, mem0ExcludesSlate: null, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, remind: false, hostVersion: null },
+    learnSummary: null,
     projects: [],
     sessions: [],
   };
@@ -454,12 +458,15 @@ export function createEngineEndpoints(engine) {
         } catch {
           state = null;
         }
-        engine.projects.set(projectId, { name: id.name || state?.name || '', kind: id.kind || state?.kind || 'cwd', goal: state?.goal || null, checklist: state?.checklist || null, hintsOff: state?.hintsOff || [], hintsShown: state?.hintsShown || [], revision: state?.revision ?? 0 });
+        engine.projects.set(projectId, { name: id.name || state?.name || '', kind: id.kind || state?.kind || 'cwd', mode: state?.mode || 'auto', goal: state?.goal || null, checklist: state?.checklist || null, hintsOff: state?.hintsOff || [], hintsShown: state?.hintsShown || [], revision: state?.revision ?? 0 });
       }
       if (engine.mountedProjects) {
         engine.mountedProjects.delete(projectId);
         engine.mountedProjects.set(projectId, now());
         while (engine.mountedProjects.size > MOUNTED_PROJECTS_MAX) engine.mountedProjects.delete(engine.mountedProjects.keys().next().value);
+      }
+      if (typeof engine.onProjectResolved === 'function') {
+        await engine.onProjectResolved(projectId, cwd).catch(() => {});
       }
       engine.hub.markDirty();
       engine.hub.flushNow?.();
@@ -738,6 +745,354 @@ export function createEngineEndpoints(engine) {
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return result;
+    },
+
+    // ---- 0.2.x endpoints (SPEC §3.2): project mode, feedback, rules, suggestions, learning ----
+
+    async setProjectMode(payload) {
+      const meta = requireProject(payload.projectId);
+      const mode = payload.mode;
+      if (typeof mode !== 'string' || !PROJECT_MODES.includes(mode)) {
+        throw rpcError('slate/invalid-params', 'mode must be auto, code, or general');
+      }
+      if (typeof engine.setProjectMode === 'function') {
+        return engine.setProjectMode(payload.projectId, mode, meta);
+      }
+      const saved = await engine.store.setProjectMode(payload.projectId, mode, { name: meta.name, kind: meta.kind });
+      engine.projects.set(payload.projectId, { ...meta, mode: saved.mode, revision: saved.revision });
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      const detectedMode = engine.detectedModeOf?.(payload.projectId) || 'code';
+      const effectiveMode = mode === 'auto' ? detectedMode : mode;
+      return { projectId: payload.projectId, mode: saved.mode, detectedMode, effectiveMode };
+    },
+
+    async reportWrongReminder(payload) {
+      const rec = requireSession(payload.sessionId);
+      if (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId)) {
+        throw rpcError('slate/invalid-params', 'causeId is invalid');
+      }
+      const projectId = typeof payload.projectId === 'string' && payload.projectId ? payload.projectId : rec.projectId;
+      if (projectId !== rec.projectId) {
+        throw rpcError('slate/session-workspace-mismatch', 'Session does not belong to this project');
+      }
+      const ALLOWED_REASONS = new Set(['not-code', 'is-check', 'expected-fail', 'not-same', 'wrong-mode', 'other']);
+      const reason = typeof payload.reason === 'string' && ALLOWED_REASONS.has(payload.reason) ? payload.reason : 'other';
+      const rawNote = typeof payload.note === 'string' ? payload.note.trim() : '';
+      const note = rawNote ? Array.from(engine.redact ? engine.redact(rawNote) : rawNote).slice(0, 200).join('') : '';
+
+      const rawLog = typeof engine.reminders?.rawProjectLog === 'function'
+        ? engine.reminders.rawProjectLog(projectId, 200)
+        : [];
+      let entry = null;
+      for (let i = rawLog.length - 1; i >= 0; i -= 1) {
+        if (rawLog[i].causeId === payload.causeId && rawLog[i].sessionId === rec.id) {
+          entry = rawLog[i];
+          break;
+        }
+      }
+
+      const ack = engine.reminders ? engine.reminders.acknowledge(rec, payload.causeId) : { acknowledged: false };
+      let feedbackId = '';
+      if (engine.learnStore) {
+        const saved = await engine.learnStore.appendFeedback({
+          projectId,
+          sessionId: rec.id,
+          causeId: payload.causeId,
+          kind: entry?.kind || '',
+          causeKey: entry?.causeKey || '',
+          reason,
+          note,
+          at: now(),
+        });
+        feedbackId = saved.id;
+      }
+
+      const lang = payload.locale === 'en' ? 'en' : (engine.reminders?.sessionLang?.(rec) || 'zh');
+      const quickRules = entry ? quickRulesForReminder(entry, lang) : [];
+
+      let appliedRule;
+      if (payload.quickRule && typeof payload.quickRule === 'object' && engine.rulesStore) {
+        const draft = payload.quickRule.rule && typeof payload.quickRule.rule === 'object'
+          ? payload.quickRule.rule
+          : payload.quickRule;
+        const candidateRule = {
+          ...draft,
+          enabled: draft.enabled !== false,
+          source: { ...(draft.source || {}), kind: 'user' },
+        };
+        if (!candidateRule.id) candidateRule.id = userRuleId(candidateRule);
+        const checked = validateRule(candidateRule, { scope: 'project' });
+        if (!checked.ok) throw rpcError('slate/invalid-rule', checked.error);
+        const written = await engine.rulesStore.writeRule('project', projectId, checked.rule, { by: 'user' });
+        if (checked.rule.type === 'projectMode' && typeof engine.onProjectModeRuleApplied === 'function') {
+          await engine.onProjectModeRuleApplied(projectId);
+        }
+        await engine.recompileRules?.(projectId);
+        await engine.learnRunner?.refreshCache?.();
+        appliedRule = written.rule;
+      }
+
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return {
+        closed: Boolean(ack.acknowledged),
+        feedbackId,
+        ...(appliedRule ? { appliedRule } : {}),
+        quickRules,
+      };
+    },
+
+    getQuickRules(payload) {
+      if (payload.projectId !== undefined && payload.projectId !== 'unassigned') {
+        requireProject(payload.projectId);
+      }
+      if (typeof payload.kind !== 'string' || !payload.kind.trim()) {
+        throw rpcError('slate/invalid-params', 'kind is required');
+      }
+      const lang = payload.locale === 'en' ? 'en' : 'zh';
+      const quickRules = quickRulesForReminder(
+        {
+          kind: payload.kind,
+          causeKey: typeof payload.causeKey === 'string' ? payload.causeKey : '',
+          params: payload.params && typeof payload.params === 'object' ? payload.params : {},
+        },
+        lang
+      );
+      return { quickRules };
+    },
+
+    async applyQuickRule(payload) {
+      requireProject(payload.projectId);
+      if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
+      const rawRule = payload.rule && typeof payload.rule === 'object'
+        ? (payload.rule.rule && typeof payload.rule.rule === 'object' ? payload.rule.rule : payload.rule)
+        : null;
+      if (!rawRule) throw rpcError('slate/invalid-params', 'rule is required');
+      const candidateRule = {
+        ...rawRule,
+        enabled: rawRule.enabled !== false,
+        source: { ...(rawRule.source || {}), kind: 'user' },
+      };
+      if (!candidateRule.id) candidateRule.id = userRuleId(candidateRule);
+      const checked = validateRule(candidateRule, { scope: 'project' });
+      if (!checked.ok) throw rpcError('slate/invalid-rule', checked.error);
+      const saved = await engine.rulesStore.writeRule('project', payload.projectId, checked.rule, { by: 'user' });
+      if (checked.rule.type === 'projectMode' && typeof engine.onProjectModeRuleApplied === 'function') {
+        await engine.onProjectModeRuleApplied(payload.projectId);
+      }
+      await engine.recompileRules?.(payload.projectId);
+      await engine.learnRunner?.refreshCache?.();
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { rule: saved.rule, version: saved.version, rulesVersion: saved.version };
+    },
+
+    async getRules(payload) {
+      if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
+      const hasPid = typeof payload.projectId === 'string' && payload.projectId.trim().length > 0;
+      if (hasPid) {
+        const pid = payload.projectId.trim();
+        requireProject(pid);
+        const [projectDoc, globalDoc, candidates, history, allBugs] = await Promise.all([
+          engine.rulesStore.readProject(pid),
+          engine.rulesStore.readGlobal(),
+          engine.learnStore ? engine.learnStore.readCandidates(pid) : [],
+          engine.rulesStore.readHistory({ projectId: pid, limit: 100 }),
+          engine.learnStore ? engine.learnStore.readBugs(50) : [],
+        ]);
+        const query = engine.ruleCompiler?.queryFor?.(pid) || null;
+        const rules = [
+          ...(projectDoc.rules || []).map((r) => ({ ...r, scope: 'project', projectId: pid })),
+          ...(globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null })),
+        ];
+        const suggestions = candidates.filter((c) => c.status === 'suggestion');
+        const watching = candidates.filter((c) => c.status === 'watching');
+        const bugs = allBugs.filter((b) => !b.projectId || b.projectId === pid);
+        const version = projectDoc.version || 0;
+        return {
+          projectId: pid,
+          version,
+          rulesVersion: version,
+          fileError: Boolean(query?.fileError || projectDoc.fileError || globalDoc.fileError),
+          rules,
+          suggestions,
+          watching,
+          history,
+          bugs,
+        };
+      }
+
+      const [globalDoc, candidates, history, bugs] = await Promise.all([
+        engine.rulesStore.readGlobal(),
+        engine.learnStore ? engine.learnStore.readCandidates() : [],
+        engine.rulesStore.readHistory({ limit: 100 }),
+        engine.learnStore ? engine.learnStore.readBugs(50) : [],
+      ]);
+      const rules = (globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null }));
+      let fileError = Boolean(globalDoc.fileError);
+      const pids = new Set([...engine.projects.keys()]);
+      for (const rec of engine.index.values()) {
+        if (!rec.hidden && rec.projectId && /^p[0-9a-f]{16}$/.test(rec.projectId)) pids.add(rec.projectId);
+      }
+      for (const pid of pids) {
+        if (!/^p[0-9a-f]{16}$/.test(pid)) continue;
+        const pDoc = await engine.rulesStore.readProject(pid);
+        if (pDoc.fileError) fileError = true;
+        for (const r of pDoc.rules || []) rules.push({ ...r, scope: 'project', projectId: pid });
+      }
+      const suggestions = candidates.filter((c) => c.status === 'suggestion');
+      const watching = candidates.filter((c) => c.status === 'watching');
+      const version = globalDoc.version || 0;
+      return {
+        projectId: null,
+        version,
+        rulesVersion: version,
+        fileError,
+        rules,
+        suggestions,
+        watching,
+        history,
+        bugs,
+      };
+    },
+
+    async revokeRule(payload) {
+      if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
+      const scope = payload.scope === 'global' ? 'global' : (payload.scope === 'project' ? 'project' : '');
+      if (!scope) throw rpcError('slate/invalid-params', 'scope must be project or global');
+      if (scope === 'project') requireProject(payload.projectId);
+      const ruleId = typeof payload.ruleId === 'string' ? payload.ruleId.trim() : '';
+      if (!ruleId) throw rpcError('slate/invalid-params', 'ruleId is required');
+      const res = await engine.rulesStore.disableRule(scope, scope === 'project' ? payload.projectId : null, ruleId, { by: 'user' });
+      await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
+      await engine.learnRunner?.refreshCache?.();
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { ok: true, version: res.version, rulesVersion: res.version };
+    },
+
+    async restoreRule(payload) {
+      if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
+      const scope = payload.scope === 'global' ? 'global' : (payload.scope === 'project' ? 'project' : '');
+      if (!scope) throw rpcError('slate/invalid-params', 'scope must be project or global');
+      if (scope === 'project') requireProject(payload.projectId);
+      const ruleId = typeof payload.ruleId === 'string' ? payload.ruleId.trim() : '';
+      if (!ruleId) throw rpcError('slate/invalid-params', 'ruleId is required');
+      const res = await engine.rulesStore.enableRule(scope, scope === 'project' ? payload.projectId : null, ruleId, { by: 'user' });
+      await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
+      await engine.learnRunner?.refreshCache?.();
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { ok: true, version: res.version, rulesVersion: res.version };
+    },
+
+    async revertRules(payload) {
+      if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
+      const scope = payload.scope === 'global' ? 'global' : (payload.scope === 'project' ? 'project' : '');
+      if (!scope) throw rpcError('slate/invalid-params', 'scope must be project or global');
+      if (scope === 'project') requireProject(payload.projectId);
+      const targetVersion = payload.targetVersion;
+      if (!Number.isInteger(targetVersion) || targetVersion < 0) {
+        throw rpcError('slate/invalid-params', 'targetVersion must be a non-negative integer');
+      }
+      const res = await engine.rulesStore.revertTo(scope, scope === 'project' ? payload.projectId : null, targetVersion, { by: 'user' });
+      await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
+      await engine.learnRunner?.refreshCache?.();
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { ok: true, version: res.version, rulesVersion: res.version };
+    },
+
+    async acceptSuggestion(payload) {
+      requireProject(payload.projectId);
+      if (!engine.learnStore || !engine.rulesStore) throw rpcError('slate/unavailable', 'Learning store is not available');
+      const candidateId = typeof payload.candidateId === 'string' ? payload.candidateId.trim() : '';
+      if (!candidateId) throw rpcError('slate/invalid-params', 'candidateId is required');
+      const list = await engine.learnStore.readCandidates(payload.projectId);
+      const idx = list.findIndex((c) => c.id === candidateId && (c.status === 'suggestion' || c.status === 'watching'));
+      if (idx < 0) throw rpcError('slate/candidate-not-found', 'Suggestion not found');
+      const cand = list[idx];
+      const scope = cand.scope === 'global' ? 'global' : 'project';
+      const baseRule = cand.rule && typeof cand.rule === 'object'
+        ? { ...cand.rule, enabled: true }
+        : {
+            enabled: true,
+            type: cand.type,
+            match: cand.match,
+            effect: cand.effect,
+            ...(cand.reason ? { note: cand.reason } : {}),
+          };
+      if (!baseRule.id) baseRule.id = learnedRuleId(baseRule);
+      baseRule.source = { ...(baseRule.source || {}), kind: 'user', by: 'user' };
+      const checked = validateRule(baseRule, { scope });
+      if (!checked.ok) throw rpcError('slate/invalid-rule', checked.error);
+
+      const saved = await engine.rulesStore.writeRule(scope, scope === 'project' ? payload.projectId : null, checked.rule, { by: 'user' });
+      if (checked.rule.type === 'projectMode' && scope === 'project' && typeof engine.onProjectModeRuleApplied === 'function') {
+        await engine.onProjectModeRuleApplied(payload.projectId);
+      }
+      const nextList = list.slice();
+      nextList[idx] = { ...cand, status: 'accepted', updatedAt: now() };
+      await engine.learnStore.saveCandidates(payload.projectId, nextList);
+      await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
+      await engine.learnRunner?.refreshCache?.();
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { rule: saved.rule, version: saved.version, rulesVersion: saved.version };
+    },
+
+    async dismissSuggestion(payload) {
+      requireProject(payload.projectId);
+      if (!engine.learnStore) throw rpcError('slate/unavailable', 'Learning store is not available');
+      const candidateId = typeof payload.candidateId === 'string' ? payload.candidateId.trim() : '';
+      if (!candidateId) throw rpcError('slate/invalid-params', 'candidateId is required');
+      const list = await engine.learnStore.readCandidates(payload.projectId);
+      const idx = list.findIndex((c) => c.id === candidateId);
+      if (idx < 0) throw rpcError('slate/candidate-not-found', 'Suggestion not found');
+      const nextList = list.slice();
+      nextList[idx] = { ...list[idx], status: 'dismissed', updatedAt: now() };
+      await engine.learnStore.saveCandidates(payload.projectId, nextList);
+      await engine.learnRunner?.refreshCache?.();
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { ok: true };
+    },
+
+    async learnNow(payload) {
+      if (!engine.learnRunner) throw rpcError('slate/unavailable', 'Rule learning is not available');
+      let pid;
+      if (typeof payload.projectId === 'string' && payload.projectId.trim()) {
+        pid = payload.projectId.trim();
+        requireProject(pid);
+      }
+      const res = await engine.learnRunner.runNow({ projectId: pid, trigger: 'manual', force: true });
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return {
+        runId: res.runId,
+        status: res.status,
+        applied: Number(res.applied) || 0,
+        suggestions: Number(res.suggestions) || 0,
+        watching: Number(res.watching) || 0,
+        inputTokens: Number(res.inputTokens) || 0,
+        outputTokens: Number(res.outputTokens) || 0,
+        ...(res.error ? { error: res.error } : {}),
+      };
+    },
+
+    async getLearnState() {
+      if (!engine.learnRunner || !engine.learnStore) throw rpcError('slate/unavailable', 'Rule learning is not available');
+      await engine.learnRunner.refreshCache();
+      const [runs, bugs] = await Promise.all([
+        engine.learnStore.readRuns(50),
+        engine.learnStore.readBugs(50),
+      ]);
+      return {
+        summary: engine.learnRunner.getSummary(),
+        runs,
+        bugs,
+      };
     },
   };
 }

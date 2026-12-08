@@ -28,6 +28,7 @@ export const GOAL_CRITERION_MAX = 120;
 const PROJECT_ID_RE = /^p[0-9a-f]{16}$/;
 const LEGACY_KEY_RE = /^[0-9a-f]{24}$/;
 const PROJECT_KINDS = new Set(['git', 'root', 'cwd']);
+const PROJECT_MODE_SET = new Set(['auto', 'code', 'general']);
 
 export function createStoreError(code, message, details) {
   const error = new Error(message);
@@ -429,6 +430,7 @@ export function normalizeProjectState(raw, projectId) {
     projectId,
     name: typeof raw.name === 'string' ? raw.name : '',
     kind: PROJECT_KINDS.has(raw.kind) ? raw.kind : 'cwd',
+    mode: PROJECT_MODE_SET.has(raw.mode) ? raw.mode : 'auto',
     aliases: Array.isArray(raw.aliases) ? raw.aliases.filter(isProjectId) : [],
     goal,
     ...normalizeChecklistFields(raw),
@@ -450,6 +452,7 @@ export function createEmptyProjectState(projectId, meta = {}) {
     projectId,
     name: typeof meta.name === 'string' ? meta.name : '',
     kind: PROJECT_KINDS.has(meta.kind) ? meta.kind : 'cwd',
+    mode: PROJECT_MODE_SET.has(meta.mode) ? meta.mode : 'auto',
     aliases: Array.isArray(meta.aliases) ? meta.aliases.filter(isProjectId) : [],
     goal: null,
     checklist: null,
@@ -718,6 +721,24 @@ export function createSlateStore(options = {}) {
     return project;
   }
 
+  /**
+   * Persist per-project work mode (`'auto' | 'code' | 'general'`, FR-33 / AC-40).
+   * @param {string} projectId
+   * @param {'auto' | 'code' | 'general'} mode
+   * @param {{ expectedRevision?: number, name?: string, kind?: string }} [opts]
+   */
+  async function setProjectMode(projectId, mode, opts = {}) {
+    if (!PROJECT_MODE_SET.has(mode)) {
+      throw createStoreError('slate/invalid-params', `Invalid project mode: ${String(mode)}`);
+    }
+    const { project } = await mutateProject(projectId, (current) => ({
+      ...(current || createEmptyProjectState(projectId, opts)),
+      ...(current ? {} : { name: opts.name || '', kind: PROJECT_KINDS.has(opts.kind) ? opts.kind : 'cwd' }),
+      mode,
+    }), { expectedRevision: opts.expectedRevision });
+    return project;
+  }
+
   /** Every project id that has a v3 state file. */
   async function listProjectIds() {
     let entries;
@@ -827,6 +848,7 @@ export function createSlateStore(options = {}) {
     setChecklistSource,
     clearChecklistSource,
     setChecklistHint,
+    setProjectMode,
     listProjectIds,
     readKnownProjects,
     mutateKnownProjects,

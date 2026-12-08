@@ -8,6 +8,50 @@ English is the default; the Chinese version follows below.
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.5 — 2026-12-08
+
+Slate now adapts to general-task workspaces (reports, hardware testing, data analysis) as well as software repositories, adds a declarative rules layer with one-click **This is wrong** quick rules, and introduces optional out-of-session **Rule learning** (off by default, 0 tokens when off) with optional DSH-Mem0 `mem0Recall` v1 linkage.
+
+#### Upgrading from 0.2.4
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **Existing projects auto-detect their mode.** Projects without a software build manifest default to **General task** mode (turning off code-check reminders while keeping general collaboration reminders). You can switch any project between **General task**, **Code project**, and **Auto** on its project card at any time; a manual choice always takes precedence.
+3. **Rule learning is off by default.** Unless you turn it on in **Plugins → Slate**, Slate makes zero model calls and keeps your existing zero-token baseline unchanged.
+
+#### What changes for you
+
+**General-task mode and fewer false alarms**
+
+- **Project mode (`Auto` / `General task` / `Code project`).** Slate splits its eight reminders into four general collaboration reminders (*Same file, several sessions*, *Retrying over and over*, *Time to write a hand-off*, *Time to tick the checklist*) and four code-check reminders (*Tests not passing*, *No tests run*, *Not retested after changes*, *Tests failing again*). Workspaces without a software manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `CMakeLists.txt`, `Makefile`, etc.) are automatically detected as **General task** and turn off the four code-check reminders. Switch or reset a project's mode right on its project card.
+- **Non-code outputs no longer look like code edits.** Reports, charts, office documents, images, media, archives, fonts, and binaries (`.pdf`, `.png`, `.pptx`, `.docx`, `.xlsx`, `.csv`, `.zip`, etc.) are now classified as non-code by default so generating deliverables does not trigger *No tests run* or *Not retested after changes*.
+- **Language-scoped checkers and quieter turns.** Built-in single-language checkers (`py_compile`, `pytest`, `ruff`, `mypy`, `tsc`, `cargo`, `go`, etc.) only cover files in their own language and config scope, and ad-hoc name-guessed scripts no longer trigger *Not retested after changes*.
+- **At most one pre-end hold per turn, with accurate turn-diff timing.** Even when multiple checks go stale in the same turn, Slate holds the turn open at most once so the model is never forced into repeated wrap-up loops. Files generated before a passing check or deleted during cleanup are no longer stamped as post-check code edits.
+
+**Declarative rules and "This is wrong" quick rules**
+
+- **Report a bad reminder and fix it in one click.** Every row in the Slate reminders log now offers **This is wrong**. Picking a reason (such as *Not a code change*, *This command is a check*, *Failure was expected*, or *Not a code-testing project*) closes that problem like **Got it**, records your feedback locally, and offers 1–3 deterministic quick rules (for example switching the project to General task, ignoring an extension or folder, or treating a command as not a check). Clicking a quick rule writes a project user rule and applies it immediately with 0 tokens.
+- **Layered, safe, reversible rules.** Supports six rule types (`pathClass`, `verifyCommand`, `probeCommand`, `runnerCoverage`, `fileDependency`, `projectMode`) merged in six layers (`builtin` → `global.learned` → `global.user` → `project.learned` → optional read-only `<project>/.dsh/slate-rules.json` → `project.user`). Slate stores rules only under `$DSH_HOME/storages/dsh-slate/v3/rules/` and never writes into your project folder. Regular expressions and unsafe globs are disallowed; corrupted or oversized rule files fall back to the last good version with an inline note. Manage active rules with **Undo** / **Restore** on the project card or settings page.
+
+**Opt-in rule learning (off by default)**
+
+- **Zero model calls when off.** A new **Rule learning** card in **Plugins → Slate** starts turned **off**. When off, Slate makes no model calls of its own.
+- **Out-of-session analysis with strict privacy and token caps.** When enabled, Slate analyzes past reminders and your feedback outside your active sessions using DSH's default model (tagged `dsh-slate/rule-learning`, with no `sessionId` and no tools), leaving in-session requests and prompt caches untouched. Payloads exclude `request/context` and `system/message`, redact absolute paths and secrets before truncation, and respect configurable per-run input/output and monthly token caps. Run on schedule (*Daily*, *Every 3 days*, *Weekly*, *Manual only*) or click **Run now**.
+- **Two-track rollout with safe replay.** Replay verification distinguishes hard positives (reruns that caught a real failure or fixed one) from neutral reruns so recurring false alarms can be eliminated without regressing real catches. Safe local project rules can auto-apply; higher-impact or single-sample rules appear under **Suggested rules** for one-click **Apply** or **Dismiss**. Includes a **Pause learned rules for now** switch, a 30-day cooldown after **Undo**, and copyable developer bug summaries.
+
+**Optional DSH-Mem0 `mem0Recall` v1 linkage**
+
+- **Standalone or enhanced with DSH-Mem0.** Rule learning works fully on local session logs and feedback without DSH-Mem0. When a compatible DSH-Mem0 exposing `mem0Recall` v1 is installed, Slate can read redacted project memories during learning while strictly filtering out any `slate` / `slate-learning` origin entries and never feeding learning calls back into Mem0 (0 self-feedback loop). Memory-only clues stay suggestions and are never auto-applied.
+
+#### How it was checked
+
+- `npm run verify` in `plugin/`: 574 of 574 tests pass across 46 test suites, 499 bilingual i18n keys aligned, and all static anti-regression gates pass.
+- Playwright browser UI verification: `npm run test:ui-stress` (72/72 across en/zh × light/dark) and `node scripts/dock-ui-test.mjs` (32/32) pass with 0 browser errors.
+- Isolated live E2E (`scripts/e2e-02x-general-learning.mjs`) on a temporary `DSH_HOME` with a live model and DSH-Mem0 `mem0Recall` v1: 5/5 scenarios pass (general-task workspace with 0 code-check reminders, code workspace non-code artifacts + **This is wrong** quick rules + undo/restore, live out-of-session rule learning with 0 path/secret leaks, Mem0 `mem0Recall` v1 filtering with 0 self-loop writes, and light/dark UI captures), with real DSH profiles untouched.
+
+#### Included PRs
+
+#32 release 0.2.5: general-task mode, declarative rules & opt-in rule learning
+
 ### v0.2.4 — 2026-12-06
 
 A fix for tests that passed but stayed marked as failing. This release has only this fix, from PR #30.
@@ -228,6 +272,50 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.5 — 2026-12-08
+
+Slate 现在同时适配通用任务工作区（报告、硬件测试、数据分析等）与软件代码仓库，新增声明式规则层与一键「这条不对」快捷规则，并加入默认关闭（关闭时 0 Token）的可选「规则学习」与可选 DSH-Mem0 `mem0Recall` v1 联动。
+
+#### 从 0.2.4 升级
+
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **已有项目会自动识别工作模式。** 没有软件工程清单文件的工作区默认归为「通用任务」模式（自动关闭代码检查类提醒，保留通用协作提醒）。你可以在项目卡上随时把任意项目切换为「通用任务」「代码开发」或「自动」，手动选择永远优先。
+3. **规则学习默认关闭。** 在 **插件 → Slate** 手动开启之前，Slate 自己不会调用任何模型，保持原有的 0 Token 基线不变。
+
+#### 你能看到的变化
+
+**通用任务模式与减少误报**
+
+- **项目工作模式（自动 / 通用任务 / 代码开发）。** 八种提醒拆分为通用协作组（多个会话改同一文件、反复重试、该写交接了、该勾清单了）和代码验证组（测试未通过、没跑测试、改后没重测、测试又失败）。不含常见软件工程清单文件（`package.json`、`pyproject.toml`、`Cargo.toml`、`go.mod`、`CMakeLists.txt`、`Makefile` 等）的工作区会自动识别为「通用任务」，关闭四类代码验证提醒；项目卡支持一键切换或恢复自动识别。
+- **非代码产出默认不再当成代码改动。** 报告、图表、办公文档、图片、音视频、压缩包、字体与二进制产物（`.pdf`、`.png`、`.pptx`、`.docx`、`.xlsx`、`.csv`、`.zip` 等）默认归为非代码文件，生成交付物不再误触「没跑测试」或「改后没重测」。
+- **内置单语言检查器范围与更克制的单轮拦截。** Python（`py_compile`、`pytest`、`ruff`、`mypy` 等）、TypeScript（`tsc`）、Rust（`cargo`）、Go（`go`）等内置检查器只覆盖对应语言与配置文件；按文件名猜测的临时脚本不再触发「改后没重测」。
+- **单轮最多拦截一次，修正改动时间戳漂移。** 即使同一轮有多个检查同时过期，收尾前最多拦一次，不再逼模型反复复读收尾；本轮验证前生成的产物和纯删除清理操作不再被误标为验证后的代码改动。
+
+**声明式规则层与「这条不对」快捷规则**
+
+- **一键反馈并当场加规则。** 提醒记录每条记录新增 **这条不对**。选择理由（如「改的不是代码」「这个命令就是验证」「这次失败在预期之内」「本项目不是代码测试项目」）并可选补充说明后，会像「知道了」一样关闭当前问题、本地记入反馈日志，同时给出 1–3 条确定性快捷规则（例如切为通用任务、忽略某后缀或目录、不再把某命令视为验证）。点击快捷规则当场写入项目用户规则并立即生效（0 Token）。
+- **六层合并、安全可撤销的规则系统。** 支持 6 类规则（`pathClass`、`verifyCommand`、`probeCommand`、`runnerCoverage`、`fileDependency`、`projectMode`），按 `builtin → 全局学到 → 全局手动 → 项目学到 → 仓库只读 .dsh/slate-rules.json → 项目手动` 合并。Slate 只读写 `$DSH_HOME/storages/dsh-slate/v3/rules/`，绝不写入项目目录；禁止正则表达式与不安全通配符；规则文件损坏或超限时自动回退上一可用版本并在界面提示。可在项目卡与设置页随时 **撤销** / **恢复**。
+
+**可选规则学习（默认关闭）**
+
+- **关闭时 0 模型调用。** 设置页 **插件 → Slate** 新增 **规则学习** 卡片，默认关闭；关闭时不调用任何模型。
+- **会话外整理，严格脱敏与预算封顶。** 开启后，Slate 在会话外使用 DSH 默认模型整理历史提醒与你的反馈（标记 `dsh-slate/rule-learning`、不带 `sessionId`、不挂载工具），不改动任何会话内请求或前缀缓存；输入排除 `request/context` 与 `system/message`，先脱敏绝对路径与密钥再截断，并受单次输入/输出与月度 token 上限约束。支持按「每天 / 每 3 天 / 每周 / 仅手动」运行，或点 **现在整理** 立即执行。
+- **回放安全门禁与双轨落地。** 回放判定区分硬正例（重跑确实抓到失败或修好失败）与中性重跑，避免误报锁死无法消除。通过安全门禁的项目级局部规则可自动写入，高影响或单样本候选归入 **待采纳建议** 供一键 **采纳** / **忽略**；提供 **先不用学到的规则** 暂停开关、撤销后 30 天冷静期，以及可复制的开发者问题单摘要。
+
+**可选与 DSH-Mem0 `mem0Recall` v1 联动**
+
+- **可独立运行，也可与 DSH-Mem0 联动。** 不装 DSH-Mem0 时规则学习同样完整可用。安装了提供 `mem0Recall` v1 的 DSH-Mem0 时，整理阶段可只读召回脱敏后的项目记忆作为辅助背景，同时严格过滤 `slate` / `slate-learning` 来源条目、且学习请求不回流写入 Mem0（0 自我循环）；仅凭记忆得到的线索只进入待采纳建议，不自动写入。
+
+#### 怎么验证的
+
+- 在 `plugin/` 里跑 `npm run verify`：574 项测试（46 个测试套件）全部通过，499 条中英双语词条对齐，全部静态反回归门禁通过。
+- Playwright 浏览器界面验收：`npm run test:ui-stress`（72/72，中英 × 浅深色 4 组）与 `node scripts/dock-ui-test.mjs`（32/32）全过，0 浏览器报错。
+- 隔离实机 E2E（`scripts/e2e-02x-general-learning.mjs`），在临时 `DSH_HOME` 下接入真实模型与 DSH-Mem0 `mem0Recall` v1：5/5 场景全过（通用任务工作区 0 代码误报、代码仓非代码产出与「这条不对」快捷规则及撤销/恢复、真实会话外规则学习 0 路径/密钥泄露、Mem0 `mem0Recall` v1 召回过滤与 0 自我循环、浅深色截图复核），真实 DSH profile 逐字节未动。
+
+#### 包含的 PR
+
+#32 发版 0.2.5：通用任务模式、声明式规则层与可选规则自学习
 
 ### v0.2.4 — 2026-12-06
 
