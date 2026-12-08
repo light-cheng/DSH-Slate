@@ -132,7 +132,14 @@ for (const [rel, text] of gateSources) {
 // M4: add the one settings-page note key that may say "Token" to X4_TOKEN_ALLOWED_KEYS.
 // M4: the refresh note on the settings page is the plugin's only mention of tokens (SPEC §4.9.2).
 // 2026-12-03: the user's own Active-level warning names tokens (settings.wake.warn).
-const X4_TOKEN_ALLOWED_KEYS = new Set(['settings.refreshHint', 'settings.wake.warn']);
+const X4_TOKEN_ALLOWED_KEYS = new Set([
+  'settings.refreshHint',
+  'settings.wake.warn',
+  'settings.learn.caps',
+  'settings.learn.lastRun',
+  'settings.learn.monthUsed',
+  'settings.learn.hint',
+]);
 const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
 const x4Entries = [
   ...Object.entries(zh).map(([k, v]) => [`zh:${k}`, k, v]),
@@ -378,18 +385,28 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
       }
     }
   }
-  // X19: Slate never writes project files. fs write calls only in src/store.js (and M8's
-  // src/remind/store.js), which only write under ${DSH_HOME}/storages/dsh-slate/.
+  // X19 / X23: Slate never writes project files. fs write calls only in src/store.js,
+  // src/remind/store.js, src/rules/store.js, and src/learn/store.js, which only write
+  // under ${DSH_HOME}/storages/dsh-slate/.
   const X19_WRITE = /\b(?:writeFile|appendFile|writeFileSync|appendFileSync|createWriteStream|rename|renameSync|unlink|unlinkSync|rmSync|mkdir|mkdirSync|copyFile|truncate|symlink|chmod|utimes)\s*\(|\brm\(\s*[a-zA-Z]|open\([^)]*['"](?:w|a|r\+|wx|ax|w\+|a\+)['"]/;
-  const X19_ALLOWED = new Set([join('src', 'store.js'), join('src', 'remind', 'store.js')]);
+  const X19_ALLOWED = new Set([
+    join('src', 'store.js'),
+    join('src', 'remind', 'store.js'),
+    join('src', 'rules', 'store.js'),
+    join('src', 'learn', 'store.js'),
+  ]);
   for (const [rel, text] of gateSources) {
     if (!/\.m?js$/.test(rel) || rel.startsWith('lib') || rel.startsWith('locale')) continue;
     if (rel === 'index.js' || rel.startsWith('src')) {
-      if (!X19_ALLOWED.has(rel) && X19_WRITE.test(text)) m9Failures.push(`X19 ${rel}: file write outside src/store.js`);
+      if (!X19_ALLOWED.has(rel) && X19_WRITE.test(text)) m9Failures.push(`X19 ${rel}: file write outside allowed stores`);
     }
   }
   const storeText = gateSources.find(([rel]) => rel === join('src', 'store.js'))?.[1] || '';
   if (!/join\(base, 'storages', 'dsh-slate'\)/.test(storeText)) m9Failures.push('X19 src/store.js: storage root must stay under storages/dsh-slate');
+  const rulesStoreText = gateSources.find(([rel]) => rel === join('src', 'rules', 'store.js'))?.[1] || '';
+  if (rulesStoreText && !/resolveStorageRoot/.test(rulesStoreText)) m9Failures.push('X23 src/rules/store.js: must root under resolveStorageRoot');
+  const learnStoreText = gateSources.find(([rel]) => rel === join('src', 'learn', 'store.js'))?.[1] || '';
+  if (learnStoreText && !/resolveStorageRoot/.test(learnStoreText)) m9Failures.push('X23 src/learn/store.js: must root under resolveStorageRoot');
   assert.deepEqual(m9Failures, [], `M9 gates (X7 whitelist / X19) failed:\n${m9Failures.join('\n')}`);
 }
 

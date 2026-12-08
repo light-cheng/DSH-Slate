@@ -523,14 +523,199 @@ function SbBackgroundLine({ t, background }) {
   );
 }
 
+function SbProjectRulesDrawer({ t, project, ctx }) {
+  const [open, setOpen] = sbUseState(false);
+  const [state, setState] = sbUseState({ status: 'idle', rules: [], suggestions: [], fileError: false });
+  const [busyId, setBusyId] = sbUseState('');
+  const [error, setError] = sbUseState('');
+  const rulesCount = Number.isFinite(project?.rulesCount) ? project.rulesCount : 0;
+  const suggestionsCount = Number.isFinite(project?.suggestionsCount) ? project.suggestionsCount : 0;
+  const fileError = Boolean(project?.rulesFileError || state.fileError);
+
+  const load = sbUseCallback(() => {
+    if (!project?.projectId) return undefined;
+    let alive = true;
+    setState((prev) => ({ ...prev, status: prev.rules.length || prev.suggestions.length ? 'ready' : 'loading' }));
+    setError('');
+    ctx.api
+      .getRules({ projectId: project.projectId })
+      .then((res) => {
+        if (!alive) return;
+        const rules = Array.isArray(res?.rules) ? res.rules : [];
+        const suggestions = (Array.isArray(res?.suggestions) ? res.suggestions : []).filter((s) => !s.status || s.status === 'suggestion');
+        setState({ status: 'ready', rules, suggestions, fileError: Boolean(res?.fileError) });
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setState((prev) => ({ ...prev, status: 'failed' }));
+        setError(sbErrorMessage(t, err));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [project?.projectId, ctx.api, t]);
+
+  sbUseEffect(() => {
+    if (!open) return undefined;
+    return load();
+  }, [open, load, rulesCount, suggestionsCount]);
+
+  if (!project?.projectId || (rulesCount <= 0 && suggestionsCount <= 0 && !fileError)) return null;
+
+  const act = async (id, fn) => {
+    if (busyId) return;
+    setBusyId(id);
+    setError('');
+    ctx.letNextThrough?.();
+    try {
+      await fn();
+      load();
+    } catch (err) {
+      ctx.letNextThrough?.(false);
+      setError(sbErrorMessage(t, err));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const sourceLabel = (rule) => {
+    const kind = rule?.source?.kind;
+    if (kind === 'learned') return t('project.rules.source.learned');
+    if (kind === 'repo') return t('project.rules.source.repo');
+    return t('project.rules.source.user');
+  };
+
+  return h(
+    'div',
+    { className: 'sl-rules-wrap', 'data-section': 'project-rules' },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'sl-rules-bar',
+        'data-action': 'toggle-rules',
+        'aria-expanded': open ? 'true' : 'false',
+        onClick: () => setOpen((v) => !v),
+      },
+      h('span', { className: 'sl-rules-label' }, t('project.rules.btn', { n: rulesCount })),
+      suggestionsCount > 0 ? h('span', { className: 'sl-rules-badge' }, t('project.rules.suggestions', { n: suggestionsCount })) : null,
+      h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, open ? '▾' : '▸')
+    ),
+    fileError ? h('div', { className: 'sl-rules-warn', role: 'status' }, t('project.rules.fileError')) : null,
+    open
+      ? h(
+          'div',
+          { className: 'sl-rules-drawer', 'data-rules-drawer': 'true' },
+          state.status === 'loading' ? h('div', { className: 'sl-detail-note' }, t('sidebar.detail.loading')) : null,
+          state.status === 'ready' && !state.suggestions.length && !state.rules.length
+            ? h('div', { className: 'sl-detail-note' }, t('project.rules.empty'))
+            : null,
+          state.suggestions.length
+            ? h(
+                'div',
+                { className: 'sl-rules-sec' },
+                h('div', { className: 'sl-rules-sec-title' }, t('project.rules.suggestionsTitle')),
+                state.suggestions.map((cand) => {
+                  const cid = cand.id || cand.candidateId || '';
+                  const text = sbRuleSummaryText(cand.rule || cand, t);
+                  return h(
+                    'div',
+                    { key: cid || text, className: 'sl-rules-row', 'data-suggestion-id': cid },
+                    h('span', { className: 'sl-rules-text', title: text }, text),
+                    h(
+                      'span',
+                      { className: 'sl-rules-acts' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'sl-btn-sm is-primary',
+                          'data-action': 'adopt-suggestion',
+                          disabled: Boolean(busyId),
+                          onClick: () => void act(cid, () => ctx.api.acceptSuggestion({ projectId: project.projectId, candidateId: cid })),
+                        },
+                        t('project.rules.adopt')
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'sl-text-btn',
+                          'data-action': 'dismiss-suggestion',
+                          disabled: Boolean(busyId),
+                          onClick: () => void act(cid, () => ctx.api.dismissSuggestion({ projectId: project.projectId, candidateId: cid })),
+                        },
+                        t('project.rules.dismiss')
+                      )
+                    )
+                  );
+                })
+              )
+            : null,
+          state.rules.length
+            ? h(
+                'div',
+                { className: 'sl-rules-sec' },
+                h('div', { className: 'sl-rules-sec-title' }, t('project.rules.activeTitle')),
+                state.rules.map((rule) => {
+                  const rid = rule.id || '';
+                  const disabled = rule.enabled === false;
+                  const readOnly = rule.source?.kind === 'repo';
+                  const text = sbRuleSummaryText(rule, t);
+                  return h(
+                    'div',
+                    { key: rid || text, className: `sl-rules-row${disabled ? ' is-disabled' : ''}`, 'data-rule-id': rid },
+                    h('span', { className: 'sl-rules-text', title: text }, text),
+                    h(
+                      'span',
+                      { className: 'sl-rules-acts' },
+                      h('span', { className: 'sl-rules-tag' }, disabled ? t('project.rules.disabled') : sourceLabel(rule)),
+                      !readOnly && rid
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'sl-text-btn',
+                              'data-action': disabled ? 'restore-rule' : 'revoke-rule',
+                              disabled: Boolean(busyId),
+                              onClick: () =>
+                                void act(rid, () =>
+                                  disabled
+                                    ? ctx.api.restoreRule({ scope: 'project', projectId: project.projectId, ruleId: rid })
+                                    : ctx.api.revokeRule({ scope: 'project', projectId: project.projectId, ruleId: rid })
+                                ),
+                            },
+                            disabled ? t('project.rules.restore') : t('project.rules.undo')
+                          )
+                        : null
+                    )
+                  );
+                })
+              )
+            : null,
+          error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+        )
+      : null
+  );
+}
+
 function SbProjectCard({ t, view, ctx, onWrite }) {
   const [note, setNoteState] = sbUseState('');
+  const [modeOpen, setModeOpen] = sbUseState(false);
+  const [modeBusy, setModeBusy] = sbUseState(false);
+  const [modeError, setModeError] = sbUseState('');
+  const [localMode, setLocalMode] = sbUseState(null);
   sbUseEffect(() => {
     if (!note) return undefined;
     const id = setTimeout(() => setNoteState(''), 6000);
     return () => clearTimeout(id);
   }, [note]);
   const project = view.project || { projectId: view.projectId, name: '', kind: '' };
+  sbUseEffect(() => {
+    setLocalMode(null);
+    setModeOpen(false);
+    setModeError('');
+  }, [project.projectId]);
   const name = view.unassigned ? t('sidebar.project.unassigned') : project.name || '';
   const branch = sbBranch(view.mine && view.mine.branch ? view.mine : project);
   const count = Number.isFinite(project.sessionCount) ? project.sessionCount : 0;
@@ -538,6 +723,31 @@ function SbProjectCard({ t, view, ctx, onWrite }) {
   const mode = sbChecklistMode(project, view.unassigned);
   const ck = project.checklist;
   const background = sbBackground(project, { settings: ctx.settings, capabilities: ctx.capabilities });
+  const mergedProject = localMode ? { ...project, ...localMode } : project;
+  const modeInfo = sbProjectModeInfo(mergedProject);
+  const showMode = !view.unassigned && Boolean(project.projectId);
+  const modeText = modeInfo.isGeneral ? t('project.mode.general') : t('project.mode.code');
+  const modeTitle = modeInfo.isAuto ? t('project.mode.autoTag', { mode: modeText }) : modeText;
+  const pickMode = async (nextMode) => {
+    if (modeBusy || !project.projectId) return;
+    setModeBusy(true);
+    setModeError('');
+    ctx.letNextThrough?.();
+    try {
+      const res = await ctx.api.setProjectMode({ projectId: project.projectId, mode: nextMode });
+      setLocalMode({
+        mode: res?.mode || nextMode,
+        detectedMode: res?.detectedMode || modeInfo.detectedMode,
+        effectiveMode: res?.effectiveMode || (nextMode === 'auto' ? modeInfo.detectedMode : nextMode),
+      });
+      setModeOpen(false);
+    } catch (err) {
+      ctx.letNextThrough?.(false);
+      setModeError(sbErrorMessage(t, err));
+    } finally {
+      setModeBusy(false);
+    }
+  };
   return h(
     'section',
     { className: 'sl-pcard', 'data-section': 'project', 'aria-label': name || t('sidebar.view.current') },
@@ -553,11 +763,59 @@ function SbProjectCard({ t, view, ctx, onWrite }) {
             branch && countText ? h('span', { className: 'sl-pc-sep', 'aria-hidden': 'true' }, ' · ') : null,
             countText ? h('span', { className: 'sl-pc-count' }, countText) : null
           )
+        : null,
+      showMode
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'sl-mode-btn',
+              'data-action': 'project-mode',
+              'data-mode': modeInfo.effectiveMode,
+              'data-auto': modeInfo.isAuto ? 'true' : 'false',
+              'aria-expanded': modeOpen ? 'true' : 'false',
+              title: modeTitle,
+              onClick: () => setModeOpen((v) => !v),
+            },
+            modeText
+          )
         : null
     ),
+    showMode && modeOpen
+      ? h(
+          'div',
+          { className: 'sl-mode-picker', role: 'group', 'aria-label': t('project.mode.label'), 'data-mode-picker': 'true' },
+          h(
+            'div',
+            { className: 'sl-mode-opts' },
+            [
+              ['auto', t('project.mode.auto')],
+              ['general', t('project.mode.general')],
+              ['code', t('project.mode.code')],
+            ].map(([val, label]) =>
+              h(
+                'button',
+                {
+                  key: val,
+                  type: 'button',
+                  className: 'sl-mode-opt',
+                  'data-mode-choice': val,
+                  'aria-pressed': modeInfo.mode === val ? 'true' : 'false',
+                  disabled: modeBusy,
+                  onClick: () => void pickMode(val),
+                },
+                label
+              )
+            )
+          ),
+          modeInfo.isGeneral ? h('div', { className: 'sl-mode-hint' }, t('project.mode.generalHint')) : null,
+          modeError ? h('div', { className: 'sl-inline-error', role: 'alert' }, modeError) : null
+        )
+      : null,
     mode === 'list' ? h(SbChecklist, { key: `${project.projectId}|${ck.file}|${ck.section || ''}`, t, project, ck, ctx, onWrite }) : null,
     mode && mode !== 'list' ? h(SbChecklistHint, { key: `${project.projectId}|${mode}`, t, project, ck, mode, ctx, onWrite, setNote: setNoteState }) : null,
     note ? h('div', { className: 'sl-ck-note sl-ck-asknote', role: 'status' }, note) : null,
+    !view.unassigned ? h(SbProjectRulesDrawer, { key: `rules-${project.projectId}`, t, project, ctx }) : null,
     background ? h(SbBackgroundLine, { t, background }) : null
   );
 }
@@ -1214,6 +1472,189 @@ function SbTag({ tone, t, done = null }) {
   return h('span', { className: 'sl-tag', 'data-tone': 'handled', 'data-done': done?.kind || 'handled' }, h('span', { className: 'sl-tag-ic', 'aria-hidden': 'true' }, done?.icon || '✓'), done?.text || t('remind.tag.handled'));
 }
 
+function SbWrongReminderBox({ t, projectId, g, ctx, onClose }) {
+  const [reason, setReason] = sbUseState('not-code');
+  const [note, setNote] = sbUseState('');
+  const [quickRules, setQuickRules] = sbUseState([]);
+  const [busy, setBusy] = sbUseState(false);
+  const [submitted, setSubmitted] = sbUseState(false);
+  const [appliedId, setAppliedId] = sbUseState('');
+  const [status, setStatus] = sbUseState('');
+  const [error, setError] = sbUseState('');
+
+  sbUseEffect(() => {
+    if (!projectId || !g?.latest) return undefined;
+    let alive = true;
+    ctx.api
+      .getQuickRules({
+        projectId,
+        kind: g.kind,
+        causeKey: g.latest.causeKey || '',
+        params: sbWrongQuickParams(g.latest),
+      })
+      .then((res) => {
+        if (!alive) return;
+        if (Array.isArray(res?.quickRules)) setQuickRules(res.quickRules);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [projectId, g?.key, ctx.api]);
+
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    ctx.letNextThrough?.();
+    try {
+      const res = await ctx.api.reportWrongReminder({
+        projectId,
+        sessionId: g.sessionId,
+        causeId: g.latest.causeId,
+        reason,
+        note: note.trim().slice(0, 200),
+      });
+      if (Array.isArray(res?.quickRules) && res.quickRules.length) setQuickRules(res.quickRules);
+      setSubmitted(true);
+      setStatus(t('remind.wrong.recorded'));
+    } catch (err) {
+      ctx.letNextThrough?.(false);
+      setError(sbErrorMessage(t, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyQuick = async (qr) => {
+    if (busy || !qr?.rule) return;
+    setBusy(true);
+    setError('');
+    ctx.letNextThrough?.();
+    try {
+      if (!submitted) {
+        await ctx.api.reportWrongReminder({
+          projectId,
+          sessionId: g.sessionId,
+          causeId: g.latest.causeId,
+          reason,
+          note: note.trim().slice(0, 200),
+          quickRule: qr.rule,
+        });
+        setSubmitted(true);
+      } else {
+        await ctx.api.applyQuickRule({ projectId, rule: qr.rule });
+      }
+      setAppliedId(qr.id || qr.label || 'done');
+      setStatus(t('remind.wrong.applied'));
+    } catch (err) {
+      ctx.letNextThrough?.(false);
+      setError(sbErrorMessage(t, err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return h(
+    'div',
+    { className: 'sl-wrong-box', 'data-wrong-for': g.latest.causeId },
+    h('div', { className: 'sl-wrong-head' }, t('remind.wrong.title')),
+    h(
+      'div',
+      { className: 'sl-wrong-chips', role: 'group', 'aria-label': t('remind.wrong.title') },
+      SB_WRONG_REASONS.map((r) =>
+        h(
+          'button',
+          {
+            key: r,
+            type: 'button',
+            className: 'sl-wrong-chip',
+            'data-reason': r,
+            'aria-pressed': reason === r ? 'true' : 'false',
+            disabled: busy,
+            onClick: () => setReason(r),
+          },
+          t(sbWrongReasonKey(r))
+        )
+      )
+    ),
+    h('input', {
+      className: 'sl-input sl-wrong-note',
+      type: 'text',
+      value: note,
+      maxLength: 200,
+      disabled: busy,
+      placeholder: t('remind.wrong.notePlaceholder'),
+      'aria-label': t('remind.wrong.notePlaceholder'),
+      onChange: (e) => setNote(e.target.value),
+      onKeyDown: (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        } else if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+          e.preventDefault();
+          void submit();
+        }
+      },
+    }),
+    quickRules.length
+      ? h(
+          'div',
+          { className: 'sl-quick-rules' },
+          h('div', { className: 'sl-quick-title' }, t('remind.wrong.quickTitle')),
+          h(
+            'div',
+            { className: 'sl-quick-list' },
+            quickRules.map((qr) => {
+              const id = qr.id || qr.label;
+              const isApplied = appliedId === id;
+              return h(
+                'button',
+                {
+                  key: id,
+                  type: 'button',
+                  className: 'sl-quick-btn',
+                  'data-action': 'apply-quick-rule',
+                  'data-applied': isApplied ? 'true' : undefined,
+                  disabled: busy || isApplied,
+                  onClick: () => void applyQuick(qr),
+                },
+                qr.label || sbRuleSummaryText(qr.rule, t)
+              );
+            })
+          )
+        )
+      : null,
+    h(
+      'div',
+      { className: 'sl-wrong-actions' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'sl-btn-sm is-primary',
+          'data-action': 'wrong-submit',
+          disabled: busy || submitted,
+          onClick: () => void submit(),
+        },
+        busy ? t('sidebar.action.working') : t('remind.wrong.submit')
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'sl-btn-sm',
+          disabled: busy,
+          onClick: onClose,
+        },
+        t('remind.wrong.cancel')
+      ),
+      status ? h('span', { className: 'sl-wrong-status', role: 'status' }, status) : null
+    ),
+    error ? h('div', { className: 'sl-inline-error', role: 'alert' }, error) : null
+  );
+}
+
 function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollapsed, away: awayProp }) {
   // Which problems are opened to show each reminder (user 2026-12-03); not stored.
   const [opened, setOpened] = sbUseState(() => new Set());
@@ -1222,6 +1663,8 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   const [ackError, setAckError] = sbUseState(null);
   // 0.2.3: the one reminder whose output is shown (sbReminderOutputKey), '' = none; not stored.
   const [openOutput, setOpenOutput] = sbUseState('');
+  // 0.2.x: the one reminder whose "This is wrong" feedback panel is open, '' = none.
+  const [wrongOpenKey, setWrongOpenKey] = sbUseState('');
   const on = sbRemindOn(ctx.settings);
   const log = sbReminderGroups(project);
   if (on && !log.groups.length) return null;
@@ -1257,6 +1700,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     });
   };
   const toggleOutput = (key) => setOpenOutput((cur) => sbReminderOutputNext(cur, { toggle: key }));
+  const toggleWrong = (key) => setWrongOpenKey((cur) => (cur === key ? '' : key));
   // Split into "since you left" / "earlier" only while the come-back banner shows (§2.13).
   // Same window as the banner (user 2026-12-01): problems last reminded after coming back sit
   // on top without a heading, the absence gets "since you left", anything before it "earlier".
@@ -1274,7 +1718,24 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
           rows.push(h('div', { key: `div-${item.mode}`, className: 'sl-rl-div' }, item.mode === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
         } else {
           const g = item.g;
-          rows.push(sbReminderRow({ t, g, ctx, sessionsById, isOpen: opened.has(g.key), toggleOpen, openOutput, toggleOutput, acknowledge, acking: acking.has(g.latest.causeId), error: ackError && ackError.key === g.key ? ackError.text : '' }));
+          rows.push(
+            sbReminderRow({
+              t,
+              projectId: project?.projectId || '',
+              g,
+              ctx,
+              sessionsById,
+              isOpen: opened.has(g.key),
+              toggleOpen,
+              openOutput,
+              toggleOutput,
+              wrongOpen: wrongOpenKey === g.key,
+              toggleWrong,
+              acknowledge,
+              acking: acking.has(g.latest.causeId),
+              error: ackError && ackError.key === g.key ? ackError.text : '',
+            })
+          );
         }
       }
     }
@@ -1289,8 +1750,11 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
         className: 'sl-sec-head is-toggle',
         'aria-expanded': isCollapsed ? 'false' : 'true',
         onClick: () => {
-          // Collapsing the reminder log closes its output panel.
-          if (!isCollapsed) setOpenOutput('');
+          // Collapsing the reminder log closes its output and feedback panels.
+          if (!isCollapsed) {
+            setOpenOutput('');
+            setWrongOpenKey('');
+          }
           toggleCollapsed('remindLog', !isCollapsed);
         },
       },
@@ -1306,16 +1770,17 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
  * 1. kind + subject (file names, full path on hover);
  * 2. status tag + one sentence (waiting: what the model is asked to do, the command on its own
  *    line; for you: bold "what happened →" + what to do; done: the grey tag only);
- * 3. how it goes away (open ones), then session · times with 知道了 / ▸ 展开 on the right.
+ * 3. how it goes away (open ones), then session · times with 知道了 / 这条不对 / ▸ 展开 on the right.
  * Opened: each reminder in a light inset block, and the closing tag when the user answered.
  */
-function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, openOutput = '', toggleOutput = () => {}, acknowledge, acking, error }) {
+function sbReminderRow({ t, projectId = '', g, ctx, sessionsById, isOpen, toggleOpen, openOutput = '', toggleOutput = () => {}, wrongOpen = false, toggleWrong = () => {}, acknowledge, acking, error }) {
   const s = sessionsById.get(g.sessionId) || null;
   const title = s ? sbSessionTitle(t, s) : sbSessionTitle(t, { id: g.sessionId || '' });
   const done = sbReminderDone(g.status);
   const doneTag = done ? sbReminderDoneTag(t, g.latest, ctx.rowNow) : null;
   const w = done ? null : sbReminderWording(t, { ...g.latest, attempt: g.count }, { status: g.status });
   const canAck = !done && sbCanAcknowledge(g.latest);
+  const canWrong = sbCanReportWrong(g.latest);
   let status;
   if (g.status === 'handed') {
     status = h('span', { className: 'sl-rl-st' }, h(SbTag, { tone: 'handed', t }), w ? h('span', { className: 'sl-rl-lead' }, sbRenderParts(w.lead)) : null, w ? ' ' : null, w ? sbRenderParts(w.ask) : null);
@@ -1344,10 +1809,24 @@ function sbReminderRow({ t, g, ctx, sessionsById, isOpen, toggleOpen, openOutput
         'span',
         { className: 'sl-rl-acts' },
         canAck ? h('button', { type: 'button', className: 'sl-btn-sm', 'data-action': 'ack', disabled: acking, onClick: () => void acknowledge(g) }, t('board.remindLog.ack')) : null,
+        canWrong
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'sl-rl-wrong',
+                'data-action': 'report-wrong',
+                'aria-expanded': wrongOpen ? 'true' : 'false',
+                onClick: () => toggleWrong(g.key),
+              },
+              t('remind.wrong')
+            )
+          : null,
         h('button', { type: 'button', className: 'sl-rl-more', 'aria-expanded': isOpen ? 'true' : 'false', onClick: () => toggleOpen(g.key) }, isOpen ? `▾ ${t('board.remindLog.collapse')}` : `▸ ${t('board.remindLog.expand')}`)
       )
     ),
     error ? h('div', { className: 'sl-inline-error sl-rl-err', role: 'alert' }, error) : null,
+    wrongOpen && canWrong ? h(SbWrongReminderBox, { key: `wrong-${g.key}`, t, projectId, g, ctx, onClose: () => toggleWrong(g.key) }) : null,
     isOpen
       ? h(
           'ol',
@@ -2009,7 +2488,8 @@ function SbAllView({ t, snapshot, ctx, collapsed, toggleCollapsed }) {
  * hovered or focused (§4.5) and catches up 150 ms after both end.
  */
 function SlateSidebar(props) {
-  const { t, locale, feed, feedState, callRpc, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker, inputActions } = props;
+  const { t, locale, feed, feedState, callRpc, api: apiProp, openSession, sessionId, useSessions, useWorkspaces, uiSessionHolder, away: awayTracker, inputActions } = props;
+  const api = sbUseMemo(() => apiProp || createSlateApi(callRpc), [apiProp, callRpc]);
   const currentSessionId = typeof sessionId === 'string' ? sessionId : '';
 
   const hostById = typeof useSessions === 'function' ? useSessions((s) => s?.byId) : null;
@@ -2234,6 +2714,7 @@ function SlateSidebar(props) {
   const protocol = sbProtocol();
   const ctx = {
     callRpc,
+    api,
     // The live feed, not the (maybe frozen) shown snapshot: 查看输出 retries follow it.
     feedStamp: sbFeedStamp(feedState.snapshot),
     // This window's id (SSE / presence): its own budget for log lookups (§5.2).

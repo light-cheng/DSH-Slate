@@ -15,7 +15,8 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 
 ## Tokens: zero when nothing is wrong, one short reminder when something is
 
-- **Nothing wrong, nothing added.** No tools, no system-prompt section, nothing in the runtime context, and Slate never calls a model. Watching costs 0 tokens.
+- **Nothing wrong, nothing added.** No tools, no system-prompt section, nothing in the runtime context, and with **Rule learning** off (default) Slate never calls a model. Watching costs 0 tokens.
+- **Optional rule learning (off by default):** enable it in **Plugins → Slate** to analyze past reminders and feedback outside sessions using DSH's default model (redacted, token-capped, never altering in-session requests).
 - **Something wrong, one short reminder** appended to the end of that session: at most about 120 tokens, starting with `[Slate auto-reminder, not from the user]`, facts plus one optional suggestion. The cached prompt prefix stays intact, and there is at most one plugin reminder per step.
 - **Bounded:** the same problem is reminded at most 2 times (3 on Active); after that it is handed to you: the session shows under *Needs you* on the board, marked `↑`.
 - **Hands off:** Slate never edits files, runs tools, approves anything or ticks your checklist. Anything that starts a turn happens only when you click it.
@@ -35,7 +36,7 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 
 ## What you see
 
-- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items and **Edit in this session** on any item (fills the current session's message box, never sends). The board also lists running sessions, the Slate reminders log and **Recently done**, where failing checks Slate is still handling have a ✕.
+- **This project:** a come-back summary after you have been away 30 minutes or more; the project card with the **General task** / **Code project** / **Auto** mode switcher (non-code workspaces auto-detect as General task and turn off code-check reminders), project rules/suggestions drawer, and the progress checklist (read-only, checkboxes only, from the file you chose or `MAINTENANCE.md` / `PROGRESS.md` / `SPEC.md` in the root or `docs/`), with **New session** on open items and **Edit in this session** on any item (fills the current session's message box, never sends). The board also lists running sessions, the Slate reminders log (with **This is wrong** instant 0-token quick rules) and **Recently done**, where failing checks Slate is still handling have a ✕.
 - **Needs you:** open a tag to see what you can do. DSH `0.2.2-rc.5` supports approving and answering in place. You can **Resume** interrupted sessions. On failing and error rows, use **Got it**, **Fix in this session** or **Fix in new session**. Other ↑ reminders offer **Got it** and **Handle in this session**.
 - **All:** every project's sessions in *Needs attention*, *Running* and *Recently done*.
 - **Status bar:** a short status such as `1 to approve` or `2 running`; the icon turns red on errors and failing checks that need your attention, ice blue for 8 seconds when a session finishes, and moves gently while sessions run (no animation with *reduce motion*).
@@ -52,11 +53,15 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 
 ![Settings page with the four-step reminder level bar, English, light](assets/screenshots/08-settings-strength-en-light.png)
 
+![Project mode switcher, project rules and This is wrong quick rules, English, light](assets/screenshots/10-rules-wrong-en-light.png)
+
+![Settings page Rule learning card (off by default), English, light](assets/screenshots/11-settings-learn-en-light.png)
+
 More screenshots (dark mode for the status bar and settings, the three checklist hints) are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data comes from test fixtures.
 
 ## Works with DSH-Strata and DSH-Mem0
 
-Both are optional. With [DSH-Strata](https://github.com/light-cheng/dsh-strata), another live session's row shows its context use: in amber from 5 percentage points before Strata's auto-fold line and red at its forced fold line when Strata provides per-session fold lines (`strataBudget` v2 `lines()`), otherwise amber from 65% and red from 75%; and Slate's reminder steps aside when Strata has a notice for the same step. Project names follow the same rules as [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0). When either is missing, its parts do not appear at all.
+Both are optional. With [DSH-Strata](https://github.com/light-cheng/dsh-strata), another live session's row shows its context use: in amber from 5 percentage points before Strata's auto-fold line and red at its forced fold line when Strata provides per-session fold lines (`strataBudget` v2 `lines()`), otherwise amber from 65% and red from 75%; and Slate's reminder steps aside when Strata has a notice for the same step. Project names follow the same rules as [DSH-Mem0](https://github.com/light-cheng/DSH-Mem0); when a compatible Mem0 exposes `mem0Recall` v1, optional **Rule learning** can also read redacted non-Slate project memories with 0 self-feedback loop. When either is missing, its parts do not appear at all.
 
 ## Install
 
@@ -71,7 +76,7 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## Settings
 
-In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with* (status only, no switches: Linked, Installed or Not installed for DSH-Strata and DSH-Mem0, with one sentence on what linking adds or why it is not linked). Changes apply after **Save**, without a restart.
+In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Rule learning* (off by default, schedule, token caps, **Run now**, pause learned rules, and **What Slate learned**), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with* (status only, no switches: Linked, Installed or Not installed for DSH-Strata and DSH-Mem0, with one sentence on what linking adds or why it is not linked). Changes apply after **Save**, without a restart.
 
 ## Upgrading from 0.1.x
 

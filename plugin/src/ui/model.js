@@ -1098,3 +1098,141 @@ export function sbInsertIntoComposer(inputActions, text) {
     return false;
   }
 }
+
+/* ------------------------------------------------ 0.2.x: project mode, rules & learning */
+
+export const SB_WRONG_REASONS = ['not-code', 'is-check', 'expected-fail', 'not-same', 'wrong-mode', 'other'];
+
+const SB_WRONG_REASON_KEY = {
+  'not-code': 'remind.wrong.reason.notCode',
+  'is-check': 'remind.wrong.reason.isCheck',
+  'expected-fail': 'remind.wrong.reason.expectedFail',
+  'not-same': 'remind.wrong.reason.notSame',
+  'wrong-mode': 'remind.wrong.reason.wrongMode',
+  other: 'remind.wrong.reason.other',
+};
+
+export function sbWrongReasonKey(reason) {
+  return SB_WRONG_REASON_KEY[reason] || 'remind.wrong.reason.other';
+}
+
+/**
+ * Project working mode metadata (FR-33): normalizes `mode`, `detectedMode` and `effectiveMode`
+ * from a snapshot project object so the sidebar mode pill and inline picker stay consistent.
+ */
+export function sbProjectModeInfo(project) {
+  const rawMode = project?.mode;
+  const mode = rawMode === 'code' || rawMode === 'general' || rawMode === 'auto' ? rawMode : 'auto';
+  const detectedMode = project?.detectedMode === 'general' ? 'general' : 'code';
+  const effectiveMode =
+    project?.effectiveMode === 'general' || project?.effectiveMode === 'code'
+      ? project.effectiveMode
+      : mode === 'auto'
+        ? detectedMode
+        : mode;
+  return {
+    mode,
+    detectedMode,
+    effectiveMode,
+    isAuto: mode === 'auto',
+    isGeneral: effectiveMode === 'general',
+    hasModeData: Boolean(project && (project.mode || project.effectiveMode || project.detectedMode)),
+  };
+}
+
+/**
+ * Compact token count formatting (FR-38): `850`, `1.5k`, `60k`, `412k`, `2M`.
+ * Tokens only — never currency.
+ */
+export function sbFormatTokenCount(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num < 1000) return String(Math.round(num));
+  if (num < 1_000_000) {
+    if (num >= 999_500) return '1M';
+    if (num >= 10_000 || num % 1000 === 0) return `${Math.round(num / 1000)}k`;
+    const k = Number((num / 1000).toFixed(1));
+    return k >= 1000 ? '1M' : `${k}k`;
+  }
+  const m = Number((num / 1_000_000).toFixed(1));
+  return `${m}M`;
+}
+
+/**
+ * Whether "This is wrong" feedback is offered on a reminder log entry (FR-36):
+ * available for both active and handled rows as long as the entry carries a `causeId`.
+ */
+export function sbCanReportWrong(entry) {
+  return Boolean(entry && typeof entry.causeId === 'string' && entry.causeId.trim().length > 0);
+}
+
+/**
+ * Extract structured `{ files, file, cmd, runner }` params for `getQuickRules` from a reminder
+ * entry (prefers `entry.params`, falls back to parsed summary placeholders).
+ */
+export function sbWrongQuickParams(entry) {
+  const out = {};
+  const parsed = sbSummaryParse(entry)?.values || {};
+  const src = entry?.params && typeof entry.params === 'object' ? entry.params : {};
+  if (Array.isArray(src.files) && src.files.length) out.files = src.files;
+  else if (typeof src.files === 'string' && src.files.trim()) out.files = src.files.trim();
+  else if (typeof parsed.files === 'string' && parsed.files.trim()) out.files = parsed.files.trim();
+  if (typeof src.file === 'string' && src.file.trim()) out.file = src.file.trim();
+  else if (typeof parsed.file === 'string' && parsed.file.trim()) out.file = parsed.file.trim();
+  if (typeof src.cmd === 'string' && src.cmd.trim()) out.cmd = src.cmd.trim();
+  else if (typeof parsed.cmd === 'string' && parsed.cmd.trim()) out.cmd = parsed.cmd.trim();
+  if (typeof src.runner === 'string' && src.runner.trim()) out.runner = src.runner.trim();
+  else if (typeof parsed.runner === 'string' && parsed.runner.trim()) out.runner = parsed.runner.trim();
+  return out;
+}
+
+function sbFormatCommandMatch(match) {
+  if (!match || typeof match !== 'object') return '';
+  const parts = [];
+  if (typeof match.exe === 'string' && match.exe) parts.push(match.exe);
+  if (Array.isArray(match.args) && match.args.length) parts.push(...match.args.map(String));
+  if (typeof match.script === 'string' && match.script) parts.push(match.script);
+  if (typeof match.path === 'string' && match.path) parts.push(match.path);
+  return parts.join(' ').trim();
+}
+
+/**
+ * Concise localized one-line summary of any declarative rule (FR-35 / FR-38).
+ */
+export function sbRuleSummaryText(rule, t) {
+  if (!rule || typeof rule !== 'object') return '';
+  const tr = typeof t === 'function' ? t : (k) => k;
+  const type = rule.type;
+  const match = rule.match && typeof rule.match === 'object' ? rule.match : {};
+  const effect = rule.effect && typeof rule.effect === 'object' ? rule.effect : {};
+  if (type === 'pathClass') {
+    const glob = Array.isArray(match.glob) ? match.glob.join(', ') : '';
+    const clsKey = effect.class === 'code' || effect.class === 'doc' || effect.class === 'ignore' ? `project.rules.class.${effect.class}` : '';
+    const cls = clsKey ? tr(clsKey) : String(effect.class || '');
+    return tr('project.rules.type.pathClass', { glob, cls });
+  }
+  if (type === 'verifyCommand') {
+    const cmd = sbFormatCommandMatch(match);
+    const tierKey = effect.tier === 'A' || effect.tier === 'B' || effect.tier === 'none' ? `project.rules.tier.${effect.tier}` : '';
+    const tier = tierKey ? tr(tierKey) : String(effect.tier || '');
+    return tr('project.rules.type.verifyCommand', { cmd, tier });
+  }
+  if (type === 'probeCommand') {
+    return tr('project.rules.type.probeCommand', { cmd: sbFormatCommandMatch(match) });
+  }
+  if (type === 'runnerCoverage') {
+    const runner = typeof match.runner === 'string' ? match.runner : '';
+    const covers = Array.isArray(effect.covers) ? effect.covers.join(', ') : '';
+    return tr('project.rules.type.runnerCoverage', { runner, covers });
+  }
+  if (type === 'fileDependency') {
+    const from = Array.isArray(match.from) ? match.from.join(', ') : '';
+    const readBy = Array.isArray(effect.readBy) ? effect.readBy.join(', ') : '';
+    return tr('project.rules.type.fileDependency', { from, readBy });
+  }
+  if (type === 'projectMode') {
+    const mode = effect.mode === 'general' ? tr('project.mode.general') : tr('project.mode.code');
+    return tr('project.rules.type.projectMode', { mode });
+  }
+  return String(rule.label || rule.note || rule.id || '');
+}

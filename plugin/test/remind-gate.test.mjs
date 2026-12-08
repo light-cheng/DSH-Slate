@@ -79,12 +79,13 @@ for (const level of ['restrained', 'standard', 'active']) {
         const st = await s.step();
         assert.equal(st.slate.length, 1, 'the gate notice is claimed by the very next step');
       }
-      // Two runners passed before the edit (npm test, npm run lint): two stale causes.
-      const expected = level === 'restrained' ? ['gap', 'stale', 'stale'] : ['gap', 'stale', 'stale', 'recon'];
-      assert.deepEqual(order, expected, 'priority order, each cause once');
+      // 0.2.x (FR-34 / AC-42): single-turn global gate cap = 1; highest-priority cause (gap) wins,
+      // and subsequent turnStopping calls in the same turn are let go so the model never loops.
+      const expected = ['gap'];
+      assert.deepEqual(order, expected, 'priority order, capped at 1 gate stop per turn (AC-42)');
       assert.equal(s.turnStopping().length, 0, 'the model still ends: let go, never held again this turn');
       s.turnEnd();
-      for (const kind of new Set(expected)) assert.equal(byKind(h, kind).length, expected.filter((k) => k === kind).length, `${kind}: the turn-end fallback skips what the gate held`);
+      assert.equal(byKind(h, 'gap').length, 1, 'gap: the turn-end fallback skips what the gate held');
       assert.equal(byKind(h, 'gap')[0].response, 'pending', 'unanswered stays open (no response) for the next judging point');
     } finally {
       await h.close();

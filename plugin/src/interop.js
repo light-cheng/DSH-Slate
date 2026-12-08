@@ -15,7 +15,7 @@
  * §3.4); the settings card tells the reasons apart (`src/family.js`).
  */
 
-import { redactLine } from './redact.js';
+import { redactBlock, redactLine } from './redact.js';
 import { checkContract, familyFromChecks, siblingInstalled } from './family.js';
 
 export { siblingInstalled };
@@ -23,6 +23,11 @@ export { siblingInstalled };
 /** Accepted `strataBudget` versions (§3.1 rule 5): v2 only adds `lines()`. */
 export const STRATA_BUDGET_VERSIONS = Object.freeze([1, 2]);
 export const MEM0_CONTEXT_VERSION = 1;
+export const MEM0_RECALL_VERSION = 1;
+export const MEM0_RECALL_TIMEOUT_MS = 3000;
+export const MEM0_RECALL_MAX_LIMIT = 20;
+export const MEM0_RECALL_MAX_ITEM_CHARS = 500;
+export const MEM0_RECALL_MAX_TOTAL_CHARS = 6000;
 export const RATIO_SHOW_MIN = 0.65;
 
 /**
@@ -164,6 +169,145 @@ export function normalizeFoldLanded(payload, now = Date.now()) {
 /** Whether a Mem0 `mem0Context` v1 service is present and reports itself available. */
 export function mem0ContextAvailable(ctx) {
   return mem0ContextCheck(ctx).ok;
+}
+
+const SLATE_PURPOSE_PREFIX = 'dsh-slate/';
+const SLATE_ORIGINS = new Set(['slate', 'slate-learning']);
+
+function mem0RecallService(ctx) {
+  try {
+    const svc = ctx?.get?.('mem0Recall');
+    if (!svc || svc.version !== MEM0_RECALL_VERSION) return null;
+    if (typeof svc.capabilities !== 'function' || typeof svc.search !== 'function') return null;
+    return svc;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Inspect optional DSH-Mem0 `mem0Recall` v1 capabilities (SPEC §6 M4–M7).
+ * Synchronous, zero I/O, never throws.
+ * @param {object} ctx
+ * @returns {{ available: boolean, search: boolean, topics: boolean, origin: boolean, excludedPurposes: string[], excludesSlate: boolean }}
+ */
+export function mem0RecallCapabilities(ctx) {
+  const empty = {
+    available: false,
+    search: false,
+    topics: false,
+    origin: false,
+    excludedPurposes: [],
+    excludesSlate: false,
+  };
+  const svc = mem0RecallService(ctx);
+  if (!svc) return empty;
+  try {
+    const raw = svc.capabilities();
+    if (!raw || typeof raw !== 'object') return empty;
+    const excludedPurposes = Array.isArray(raw.excludedPurposes)
+      ? raw.excludedPurposes.filter((p) => typeof p === 'string' && p.length > 0)
+      : [];
+    const excludesSlate = excludedPurposes.some(
+      (p) => p === SLATE_PURPOSE_PREFIX || SLATE_PURPOSE_PREFIX.startsWith(p)
+    );
+    return {
+      available: true,
+      search: raw.search === true,
+      topics: raw.topics === true,
+      origin: raw.origin === true,
+      excludedPurposes,
+      excludesSlate,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function clampRecallChars(text, max) {
+  const chars = Array.from(String(text || ''));
+  if (chars.length <= max) return chars.join('');
+  return `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
+}
+
+/**
+ * Read-only query to optional `mem0Recall` v1 (SPEC §6 M4–M6).
+ * Enforces 3s AbortController timeout, requires `origin === true`, drops any item originating
+ * from Slate (`origin: 'slate' | 'slate-learning'` or `provenance.purpose` starting with
+ * `'dsh-slate/'`), and redacts every item via `redactBlock`. Never throws.
+ * @param {object} ctx
+ * @param {{ projectId?: string, query?: string, limit?: number, timeoutMs?: number }} [req]
+ * @returns {Promise<{ available: boolean, reason?: string, items: Array<{ id?: string, text: string, origin: string, updatedAt?: string | number | null }> }>}
+ */
+export async function searchMem0Recall(ctx, req = {}) {
+  const caps = mem0RecallCapabilities(ctx);
+  if (!caps.available) return { available: false, reason: 'unavailable', items: [] };
+  if (!caps.search) return { available: false, reason: 'search-disabled', items: [] };
+  if (caps.origin !== true) return { available: false, reason: 'missing-origin', items: [] };
+
+  const svc = mem0RecallService(ctx);
+  if (!svc) return { available: false, reason: 'unavailable', items: [] };
+
+  const timeoutMs = Number.isFinite(Number(req?.timeoutMs)) && Number(req.timeoutMs) > 0
+    ? Number(req.timeoutMs)
+    : MEM0_RECALL_TIMEOUT_MS;
+  const limit = Number.isInteger(req?.limit) && req.limit > 0
+    ? Math.min(req.limit, MEM0_RECALL_MAX_LIMIT)
+    : MEM0_RECALL_MAX_LIMIT;
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error('mem0Recall timed out'));
+  }, timeoutMs);
+  timer.unref?.();
+
+  try {
+    const queryPayload = {
+      ...(typeof req?.projectId === 'string' && req.projectId ? { projectId: req.projectId } : {}),
+      ...(typeof req?.query === 'string' && req.query.trim() ? { query: req.query.trim() } : {}),
+      limit,
+      signal: controller.signal,
+    };
+    const raw = await svc.search(queryPayload);
+    if (timedOut || controller.signal.aborted) {
+      return { available: false, reason: 'timeout', items: [] };
+    }
+    const rawList = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
+    if (!rawList) return { available: false, reason: 'bad-response', items: [] };
+
+    const items = [];
+    let totalChars = 0;
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const origin = typeof item.origin === 'string' ? item.origin.trim() : '';
+      if (SLATE_ORIGINS.has(origin)) continue;
+      const purpose = typeof item.provenance?.purpose === 'string' ? item.provenance.purpose : '';
+      if (purpose.startsWith(SLATE_PURPOSE_PREFIX)) continue;
+
+      const rawText = typeof item.text === 'string' ? item.text : (typeof item.content === 'string' ? item.content : '');
+      if (!rawText.trim()) continue;
+      const redacted = redactBlock(rawText, 4096).content.trim();
+      if (!redacted) continue;
+      const clamped = clampRecallChars(redacted, MEM0_RECALL_MAX_ITEM_CHARS);
+      const len = Array.from(clamped).length;
+      if (totalChars + len > MEM0_RECALL_MAX_TOTAL_CHARS) break;
+      totalChars += len;
+      items.push({
+        ...(typeof item.id === 'string' && item.id ? { id: item.id } : {}),
+        text: clamped,
+        origin: origin || 'other',
+        ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
+      });
+      if (items.length >= limit) break;
+    }
+    return { available: true, items };
+  } catch {
+    return { available: false, reason: timedOut ? 'timeout' : 'error', items: [] };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Package names of the siblings in the profile (`cordis.yml` entry `name`). */

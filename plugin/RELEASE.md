@@ -8,6 +8,23 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.2.5 — 2026-12-08
+
+General-task project mode, a declarative rules layer with one-click **This is wrong** quick rules, optional out-of-session **Rule learning** (off by default, 0 tokens when off), and optional DSH-Mem0 `mem0Recall` v1 linkage. Upgrading from 0.2.4 requires no manual migration: non-code workspaces auto-detect as **General task**, and rule learning stays off until you enable it.
+
+#### What changes for you
+
+- **General-task vs. code project mode.** Workspaces without a software build manifest default to **General task** mode, turning off code-check reminders (*Tests not passing*, *No tests run*, *Not retested after changes*, *Tests failing again*) while keeping general collaboration reminders. Switch any project between **Auto**, **General task**, and **Code project** on its project card.
+- **Fewer false alarms.** Non-code outputs (`.pdf`, `.png`, `.pptx`, `.docx`, `.xlsx`, `.csv`, archives, media, binaries) are treated as non-code by default; built-in language checkers (`py_compile`, `pytest`, `tsc`, `cargo`, `go`, etc.) only cover their own language scope; ad-hoc guessed scripts skip *Not retested after changes*; at most one pre-end hold per turn; and pre-check artifacts or deletions are no longer stamped as post-check edits.
+- **Declarative rules & "This is wrong" quick rules.** Click **This is wrong** on a reminder in the log to close it, record feedback, and optionally apply an instant 0-token quick rule. Supports 6 safe, non-regex rule types stored under `$DSH_HOME/storages/dsh-slate/v3/rules/` (plus optional read-only `<project>/.dsh/slate-rules.json`), automatic fallback on file errors, and **Undo** / **Restore**.
+- **Opt-in rule learning (off by default).** Enable the new **Rule learning** card in **Plugins → Slate** to run out-of-session analysis on past reminders and feedback using DSH's default model (strict redaction, per-run/monthly token caps, never altering in-session requests). Safe project rules can auto-apply; higher-impact rules appear as **Suggested rules** for one-click **Apply** / **Dismiss**, with a **Pause learned rules for now** switch.
+- **Optional DSH-Mem0 `mem0Recall` v1 linkage.** Works standalone; when a compatible DSH-Mem0 is installed, rule learning can read redacted non-Slate project memories as extra context with 0 self-feedback loop.
+- **Checked by** `npm run verify` (574/574 pass across 46 suites), Playwright UI tests (`test:ui-stress` 72/72, `dock-ui-test` 32/32), and isolated live E2E with a real model and DSH-Mem0 `mem0Recall` v1 (5/5 pass).
+
+#### Included PRs
+
+#32 release 0.2.5: general-task mode, declarative rules & opt-in rule learning
+
 ### v0.2.4 — 2026-12-06
 
 A fix for tests that passed but stayed marked as failing (PR #30). Nothing to do when upgrading from 0.2.3; marketplace installs get it within a day, or right away by reinstalling.
@@ -168,6 +185,23 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.5 — 2026-12-08
+
+新增通用任务项目模式、声明式规则层与「这条不对」一键快捷规则、默认关闭（关闭时 0 Token）的可选「规则学习」，以及可选 DSH-Mem0 `mem0Recall` v1 联动。从 0.2.4 升级无需手动迁移：非代码工作区自动识别为「通用任务」，规则学习保持默认关闭。
+
+#### 你能看到的变化
+
+- **通用任务 / 代码开发项目模式。** 不含软件工程清单的工作区默认识别为「通用任务」，自动关闭四类代码检查提醒（测试未通过、没跑测试、改后没重测、测试又失败），保留通用协作提醒；项目卡可随时在「自动」「通用任务」「代码开发」间切换。
+- **减少误报。** `.pdf`、`.png`、`.pptx`、`.docx`、`.xlsx`、`.csv` 等非代码产出默认不再算代码改动；Python / TypeScript / Rust / Go 等内置检查器只覆盖对应语言范围；临时猜测脚本不再触发「改后没重测」；单轮最多拦截一次；验证前产物和纯删除不再被误标为验证后修改。
+- **声明式规则与「这条不对」快捷规则。** 提醒记录新增 **这条不对**，可关闭问题、记录反馈并一键写入立即生效的确定性快捷规则（0 Token）。支持 6 类无正则安全规则，仅存于 `$DSH_HOME/storages/dsh-slate/v3/rules/`（另支持只读 `<项目>/.dsh/slate-rules.json`），文件异常自动回退上一可用版，支持 **撤销** / **恢复**。
+- **可选规则学习（默认关闭）。** 在 **插件 → Slate** 的 **规则学习** 卡片开启后，于会话外调用 DSH 默认模型整理历史提醒与反馈（严格脱敏、单次与月度 token 上限、不改动会话内请求）。安全的项目局部规则可自动生效，高影响或单样本候选归入 **待采纳建议** 供一键 **采纳** / **忽略**，支持 **先不用学到的规则** 暂停。
+- **可选 DSH-Mem0 `mem0Recall` v1 联动。** 无 Mem0 亦可独立运行；装有兼容 Mem0 时可只读召回脱敏项目记忆（严格过滤 Slate 来源，0 自我循环）。
+- **验证：** `npm run verify` 574 项（46 套件）全过；Playwright UI 验收（`test:ui-stress` 72/72、`dock-ui-test` 32/32）全过；隔离实机 E2E（真实模型 + DSH-Mem0 `mem0Recall` v1）5/5 全过。
+
+#### 包含的 PR
+
+#32 发版 0.2.5：通用任务模式、声明式规则层与可选规则自学习
 
 ### v0.2.4 — 2026-12-06
 

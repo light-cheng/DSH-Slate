@@ -483,6 +483,23 @@ function useFeedState(feed) {
   return state;
 }
 
+function createSlateApi(callRpc) {
+  return {
+    setProjectMode: (payload) => callRpc('setProjectMode', payload),
+    reportWrongReminder: (payload) => callRpc('reportWrongReminder', payload),
+    getQuickRules: (payload) => callRpc('getQuickRules', payload),
+    applyQuickRule: (payload) => callRpc('applyQuickRule', payload),
+    getRules: (payload) => callRpc('getRules', payload || {}),
+    revokeRule: (payload) => callRpc('revokeRule', payload),
+    restoreRule: (payload) => callRpc('restoreRule', payload),
+    revertRules: (payload) => callRpc('revertRules', payload),
+    acceptSuggestion: (payload) => callRpc('acceptSuggestion', payload),
+    dismissSuggestion: (payload) => callRpc('dismissSuggestion', payload),
+    learnNow: (payload) => callRpc('learnNow', payload || {}),
+    getLearnState: (payload) => callRpc('getLearnState', payload || {}),
+  };
+}
+
 /**
  * "Projects" tab (M3, SPEC §4.2–§4.7). The body lives in `src/ui/sidebar.js`
  * (`SlateSidebar`); this wrapper keeps the M1 props contract and the first-open width
@@ -521,6 +538,7 @@ function App(props) {
     feed,
     feedState,
     callRpc: props.callRpc,
+    api: props.api,
     openSession: props.openSession,
     sessionId: props.sessionId,
     useSessions: props.useSessions,
@@ -707,6 +725,8 @@ function apply(ctx) {
     return res.value;
   };
 
+  const api = createSlateApi(callRpc);
+
   const openSession = (targetSessionId) => {
     if (!targetSessionId) return;
     pendingNav = {
@@ -791,6 +811,7 @@ function apply(ctx) {
             inject: () => ({
               feed,
               callRpc,
+              api,
               openSession,
               requestWidth,
               isLiveHttp,
@@ -827,7 +848,7 @@ function apply(ctx) {
   // ---- M4: Composer Dock (conversation.composer.dock, order 0) and settings page
   // (plugins.bundle.config). Both reuse the module-level `feed`: no second SSE.
   SLATE_M4.mountSlateDock(ctx, { feed, openSession, getLocale, subscribeLocale });
-  SLATE_M4.mountSlateSettings(ctx, { feed, callRpc, getLocale, subscribeLocale });
+  SLATE_M4.mountSlateSettings(ctx, { feed, callRpc, api, getLocale, subscribeLocale });
 }
 
 module.exports = { name, inject, apply };

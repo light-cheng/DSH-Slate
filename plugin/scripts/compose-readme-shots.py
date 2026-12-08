@@ -32,5 +32,8 @@ for L in ['zh','en']:
         stack([f'{R}/dock-{L}-{theme}-{s}.png' for s in states], f'{R}/{n}-dock-states-{L}-{theme}.png', gap=4, pad=8)
     copy(f'{R}/settings-strength-{L}-light.png', f'{R}/08-settings-strength-{L}-light.png')
     copy(f'{R}/settings-strength-{L}-dark.png', f'{R}/09-settings-strength-{L}-dark.png')
+    stack([f'{R}/rules-card-{L}-light.png', f'{R}/wrong-box-{L}-light.png'], f'{R}/10-rules-wrong-{L}-light.png')
+    copy(f'{R}/settings-learn-{L}-light.png', f'{R}/11-settings-learn-{L}-light.png')
+    copy(f'{R}/settings-learn-{L}-dark.png', f'{R}/12-settings-learn-{L}-dark.png')
 for f in sorted(os.listdir(R)):
     if f[:2].isdigit(): print(f, Image.open(f'{R}/{f}').size, os.path.getsize(f'{R}/{f}')//1024,'KB')

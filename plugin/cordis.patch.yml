@@ -15,3 +15,10 @@
         remindWakeStepMinutes: 30
         remindWakeMaxHours: 6
         remindWakeMax: 5
+        learnEnabled: false
+        learnFrequency: daily
+        learnOnSessionEnd: false
+        learnDisableApplied: false
+        learnRunInputCap: 60000
+        learnRunOutputCap: 4000
+        learnMonthlyCap: 2000000

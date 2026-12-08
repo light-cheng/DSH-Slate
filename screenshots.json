@@ -2,19 +2,15 @@
   "screenshots": [
     {
       "path": "plugin/assets/screenshots/01-board-en-light.png",
-      "alt": "Projects tab, This project board in English light mode: project card with the progress checklist, Needs you tags, running sessions with their latest reminder, and the Slate reminders log"
+      "alt": "Projects tab, This project board in English light mode: project card with mode switcher, rules entry, progress checklist, Needs you tags, running sessions, and the Slate reminders log"
     },
     {
       "path": "plugin/assets/screenshots/02-board-en-dark.png",
-      "alt": "Projects tab, This project board in English dark mode: project card with the progress checklist, Needs you tags, running sessions with their latest reminder, and the Slate reminders log"
+      "alt": "Projects tab, This project board in English dark mode: project card with mode switcher, rules entry, progress checklist, Needs you tags, running sessions, and the Slate reminders log"
     },
     {
-      "path": "plugin/assets/screenshots/04-reminder-log-en-light.png",
-      "alt": "Slate reminders log in English light mode: reminders with different outcomes (rerun and passed, stopped, model didn't respond) and one passed to you"
-    },
-    {
-      "path": "plugin/assets/screenshots/05-away-summary-en-light.png",
-      "alt": "Come-back summary banner in English light mode: time away, done and verified counts, failing in red, checklist progress and reminder count"
+      "path": "plugin/assets/screenshots/10-rules-wrong-en-light.png",
+      "alt": "Project card mode switcher, rules and suggestions drawer, and This is wrong feedback box with instant 0-token quick rules in English light mode"
     },
     {
       "path": "plugin/assets/screenshots/06-dock-states-en-light.png",
@@ -23,6 +19,10 @@
     {
       "path": "plugin/assets/screenshots/08-settings-strength-en-light.png",
       "alt": "Settings page in English light mode: the Remind the model card with the Off / Light / Standard / Active reminder level bar"
+    },
+    {
+      "path": "plugin/assets/screenshots/11-settings-learn-en-light.png",
+      "alt": "Settings page Rule learning card in English light mode: off by default, 0 tokens used, frequency picker, token caps, pause switch and expanded What Slate learned section"
     }
   ]
 }

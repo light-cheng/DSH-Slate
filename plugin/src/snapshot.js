@@ -197,12 +197,24 @@ export function buildSnapshotBody(input) {
   for (const [projectId, c] of counts) {
     const meta = input.projects.get(projectId) || {};
     const unassigned = projectId === UNASSIGNED_ID;
+    const pMeta = !unassigned && typeof input.projectMetaFor === 'function'
+      ? (input.projectMetaFor(projectId) || {})
+      : {};
+    const mode = unassigned ? 'auto' : (pMeta.mode === 'code' || pMeta.mode === 'general' ? pMeta.mode : (meta.mode === 'code' || meta.mode === 'general' ? meta.mode : 'auto'));
+    const detectedMode = unassigned ? 'general' : (pMeta.detectedMode === 'general' ? 'general' : 'code');
+    const effectiveMode = unassigned ? 'general' : (pMeta.effectiveMode === 'general' ? 'general' : (mode === 'general' ? 'general' : (mode === 'code' ? 'code' : detectedMode)));
     projects.push({
       projectId,
       name: unassigned ? '' : String(meta.name || ''),
       kind: unassigned ? 'unassigned' : (meta.kind || 'cwd'),
       revision: unassigned ? 0 : (Number.isInteger(meta.revision) ? meta.revision : 0),
       background: null,
+      mode,
+      detectedMode,
+      effectiveMode,
+      rulesCount: unassigned ? 0 : (Number.isInteger(pMeta.rulesCount) ? pMeta.rulesCount : 0),
+      suggestionsCount: unassigned ? 0 : (Number.isInteger(pMeta.suggestionsCount) ? pMeta.suggestionsCount : 0),
+      rulesFileError: unassigned ? false : Boolean(pMeta.rulesFileError),
       ...m9ProjectFields(projectId, unassigned, m9, input),
       counts: c,
       reminderLog: reminders ? reminders.projectLog(projectId) : [],
@@ -218,6 +230,7 @@ export function buildSnapshotBody(input) {
     truncated: false,
     settings: snapshotSettings(settings, { strataLines: Boolean(capabilities.strataLines), remind: input.remind }),
     capabilities: { ...capabilities },
+    learnSummary: input.learnSummary && typeof input.learnSummary === 'object' ? input.learnSummary : null,
     projects,
     sessions,
   };

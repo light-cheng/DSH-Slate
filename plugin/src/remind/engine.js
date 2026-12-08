@@ -19,9 +19,12 @@
 
 import { randomUUID } from 'node:crypto';
 import { countsAsCheck, isPrefixRunnerKey, runnerSigOf, shellCommandOf } from '../observer.js';
+import { parseShellOutputStatus } from '../evidence.js';
 import { setEscalated, stateAckHolds } from '../state-machine.js';
 import { hiddenTempPathNote, redactLine } from '../redact.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../files.js';
+import { effectiveProjectRemind } from '../project-mode.js';
+import { runnerCoversPath } from '../runner-scope.js';
 import { byPriority, causeIdOf, createCauseBook } from './causes.js';
 import { wakeGapMs } from '../settings.js';
 import { buildNotice, detectLang, fallbackTokens, KIND_NAMES, noticeOwner, NOTICE_SOURCE_KIND, renderReminder, renderSummary, responseText } from './text.js';
@@ -95,6 +98,7 @@ export function factsOf(rec) {
       files: [],
       runners: new Map(),
       calls: new Map(),
+      shellCalls: new Map(),
       step: 0,
       lang: 'en',
       langKnown: false,
@@ -104,6 +108,8 @@ export function factsOf(rec) {
       turnChecklistEdited: false,
       /** Causes the turn-stopping gate already held up this turn (each at most once a turn). */
       gated: new Set(),
+      /** Total turn-stopping gate interceptions issued this turn (FR-34 cap: 1). */
+      turnGateCount: 0,
       lastCodeEditAt: 0,
       lastCodeEditStep: -1,
       lastGuessEditAt: 0,
@@ -121,7 +127,7 @@ export function factsOf(rec) {
 function runnerOf(rm, sig) {
   let r = rm.runners.get(sig);
   if (!r) {
-    r = { sig, lastPassAt: 0, lastPassCmd: '', lastPassId: '', lastFailId: '', lastResultAt: 0, lastStatus: '', lastCmd: '', turnFails: [], failTurnStreak: 0, lastCallStep: -1, turnLast: '' };
+    r = { sig, lastPassAt: 0, lastPassCmd: '', lastPassId: '', lastPassTier: '', lastFailId: '', lastResultAt: 0, lastStatus: '', lastCmd: '', turnFails: [], failTurnStreak: 0, lastCallStep: -1, turnLast: '' };
     rm.runners.set(sig, r);
     if (rm.runners.size > 40) rm.runners.delete(rm.runners.keys().next().value);
   }
@@ -170,6 +176,23 @@ export function createReminderEngine(deps) {
   let loaded = false;
 
   const remind = () => deps.getRemind();
+  const modeOf = (rec) => {
+    if (!rec?.projectId || typeof deps.projectModeOf !== 'function') return 'code';
+    try {
+      return deps.projectModeOf(rec.projectId) === 'general' ? 'general' : 'code';
+    } catch {
+      return 'code';
+    }
+  };
+  const remindFor = (rec) => effectiveProjectRemind(remind(), modeOf(rec));
+  const rulesOf = (rec) => {
+    if (!rec?.projectId || typeof deps.rulesFor !== 'function') return null;
+    try {
+      return deps.rulesFor(rec.projectId) || null;
+    } catch {
+      return null;
+    }
+  };
   const countTokens = () => deps.deliverer?.countTokens || fallbackTokens;
 
   // ------------------------------------------------------------------ persistence (next tick)
@@ -914,15 +937,19 @@ export function createReminderEngine(deps) {
 
   /** While the turn-stopping gate judges: the causes it already held open this turn. */
   let gateSkip = null;
+  /** At turn end after a gate already fired: allow only capped gated causes to escalate. */
+  let gateAllowOnly = null;
 
   /**
    * One judging point for a cause that holds.
    * @returns {boolean} whether a reminder was issued
    */
   function holds(rec, kind, key, params, opts = {}) {
-    const r = remind();
+    const r = remindFor(rec);
     if (!r.enabled || !r.types[kind]) return false;
-    if (gateSkip && gateSkip.has(causeIdOf(rec.id, kind, key))) return false;
+    const cid = causeIdOf(rec.id, kind, key);
+    if (gateSkip && gateSkip.has(cid)) return false;
+    if (gateAllowOnly && !gateAllowOnly.has(cid)) return false;
     if (!deliverable(rec)) return false;
     if (PAUSED_STATES.has(rec.state)) return false;
     const cause = book.ensure(rec.id, kind, key);
@@ -969,7 +996,7 @@ export function createReminderEngine(deps) {
    * (「已失效」, user 2026-12-05 E9) rather than escalating for a model that never saw it.
    */
   function judgeRestored(rec, collect) {
-    const r = remind();
+    const r = remindFor(rec);
     if (!r.enabled || !deliverable(rec) || PAUSED_STATES.has(rec.state)) return;
     for (const c of book.open(rec.id)) {
       if (c.state !== 'active' || !c.data.restored || !RESTORED_JUDGED_KINDS.has(c.kind) || !r.types[c.kind]) continue;
@@ -1019,7 +1046,9 @@ export function createReminderEngine(deps) {
 
   function recordTouch(rec, rel, { at, via, callId = '' }) {
     if (!rel) return null;
-    const kind = classifyPath(rel, isIgnored(rec));
+    const ruleQ = rulesOf(rec);
+    const ruleClassify = ruleQ && typeof ruleQ.classifyPath === 'function' ? (p) => ruleQ.classifyPath(p) : undefined;
+    const kind = classifyPath(rel, isIgnored(rec), ruleClassify);
     if (!kind) return null;
     const rm = factsOf(rec);
     const touch = addTouch(rm.files, { path: rel, at, via, turn: rm.turn, callId, code: kind === 'code' });
@@ -1068,6 +1097,7 @@ export function createReminderEngine(deps) {
     rm.turnPassed = false;
     rm.turnChecklistEdited = false;
     rm.gated = new Set();
+    rm.turnGateCount = 0;
     restoredOwned.delete(rec.id);
     // A new turn ends what the user acknowledged: a failure of this turn shows again (decision 1).
     if (stateAcks.has(rec.id)) {
@@ -1154,6 +1184,7 @@ export function createReminderEngine(deps) {
       r.lastPassAt = ev.at;
       r.lastPassCmd = ev.command;
       r.lastPassId = evidenceIdOf(ev.id);
+      r.lastPassTier = ev.tier || 'A';
       rm.turnPassed = true;
     } else {
       r.lastFailId = evidenceIdOf(ev.id);
@@ -1173,7 +1204,7 @@ export function createReminderEngine(deps) {
       else if ((c.kind === 'loop' || c.kind === 'regress' || c.kind === 'failing') && c.key === sig && ev.status === 'passed') respond(rec, c, 'fixed');
     }
     if (ev.status !== 'failed') return;
-    const rem = remind();
+    const rem = remindFor(rec);
     // loop ①: N failures of the same runner in this turn, arguments not all identical.
     if (r.turnFails.length >= rem.loopThreshold && new Set(r.turnFails.map((c) => c.trim())).size > 1) {
       holds(rec, 'loop', sig, { runner: sig, n: r.turnFails.length }, { collect, evidenceId: ev.id });
@@ -1204,7 +1235,9 @@ export function createReminderEngine(deps) {
   /** conflict: this session's write / edit of F vs another session of the project (§2.11.1). */
   function checkConflict(rec, rel, at, collect) {
     if (!rel) return;
-    const kind = classifyPath(rel, isIgnored(rec));
+    const ruleQ = rulesOf(rec);
+    const ruleClassify = ruleQ && typeof ruleQ.classifyPath === 'function' ? (p) => ruleQ.classifyPath(p) : undefined;
+    const kind = classifyPath(rel, isIgnored(rec), ruleClassify);
     if (!kind) return;
     const root = rootOf(rec);
     let hit = null;
@@ -1225,6 +1258,7 @@ export function createReminderEngine(deps) {
 
   function onTurnEnd(rec, data) {
     const rm = factsOf(rec);
+    const rem = remindFor(rec);
     const kind = data.reason?.kind;
     const normalEnd = kind === 'completed' || kind === 'max-tokens' || kind === undefined;
     const collect = [];
@@ -1233,8 +1267,8 @@ export function createReminderEngine(deps) {
     for (const r of rm.runners.values()) {
       if (r.turnLast === 'failed') r.failTurnStreak += 1;
       else if (r.turnLast === 'passed') r.failTurnStreak = 0;
-      if (normalEnd && r.failTurnStreak >= remind().loopThreshold) {
-        if (remind().types.failing && failingCauseOf(rec, r.sig)) continue;
+      if (normalEnd && r.failTurnStreak >= rem.loopThreshold) {
+        if (rem.types.failing && failingCauseOf(rec, r.sig)) continue;
         holds(rec, 'loop', r.sig, { runner: r.sig, n: r.failTurnStreak }, { collect, evidenceId: r.lastFailId });
       }
     }
@@ -1243,8 +1277,11 @@ export function createReminderEngine(deps) {
       // waits for the next turn's judging (user 2026-12-03), not reminded again right away.
       // A held cause already at the cap is judged here all the same: the model ended past the
       // last reminder, so it escalates this turn (user 2026-12-04, "当轮转给我").
-      const max = remind().maxRepeats;
+      const max = rem.maxRepeats;
       gateSkip = new Set([...rm.gated].filter((id) => !(book.get(id)?.attempts >= max)));
+      gateAllowOnly = (rm.turnGateCount || 0) >= 1
+        ? new Set([...rm.gated].filter((id) => (book.get(id)?.attempts || 0) >= max))
+        : null;
       try {
         lapseOldGaps(rec);
         // A failed check already asks for a rerun: no "no tests run" on top of it.
@@ -1255,6 +1292,7 @@ export function createReminderEngine(deps) {
         judgeRestored(rec, collect);
       } finally {
         gateSkip = null;
+        gateAllowOnly = null;
       }
       markModelReplied(rec);
       rec.slateOwnedFailing = ownsFailing(rec);
@@ -1303,7 +1341,7 @@ export function createReminderEngine(deps) {
 
   /** Whether this turn's failure is being reminded (the kind is on and a runner failed). */
   function failingHandled(rec) {
-    const r = remind();
+    const r = remindFor(rec);
     return Boolean(r.enabled && r.types.failing && failingRunners(rec).length);
   }
 
@@ -1313,7 +1351,7 @@ export function createReminderEngine(deps) {
    * reminder of the same runner went out this turn: that cause is judged in its place.
    */
   function judgeFailing(rec, collect, via) {
-    const r = remind();
+    const r = remindFor(rec);
     if (!r.enabled || !r.types.failing) return;
     for (const run of failingRunners(rec)) {
       const ev = lastFailOf(rec, run.sig);
@@ -1337,7 +1375,7 @@ export function createReminderEngine(deps) {
    */
   function judgeHeldFailures(rec, collect) {
     const rm = factsOf(rec);
-    const r = remind();
+    const r = remindFor(rec);
     for (const id of rm.gated) {
       if (gateSkip && gateSkip.has(id)) continue;
       const c = book.get(id);
@@ -1418,10 +1456,41 @@ export function createReminderEngine(deps) {
   function judgeStale(rec, collect) {
     const rm = factsOf(rec);
     const editAt = Math.max(rm.lastCodeEditAt, rm.lastGuessEditAt);
+    const ruleQ = rulesOf(rec);
+    const ruleCovers = ruleQ && typeof ruleQ.runnerCovers === 'function' ? ruleQ.runnerCovers : undefined;
+    const ruleClassifyCmd = ruleQ && typeof ruleQ.classifyCommand === 'function' ? ruleQ.classifyCommand : null;
     for (const r of rm.runners.values()) {
       if (!r.lastPassAt || r.lastStatus !== 'passed') continue;
+      // FR-34 / AC-41: B-tier filename guesses (e.g. scripts/build_report.py) never trigger stale.
+      if (r.lastPassTier === 'B') continue;
+      if (ruleClassifyCmd && r.lastPassCmd) {
+        try {
+          const rc = ruleClassifyCmd(r.lastPassCmd, null);
+          if (rc && (rc.probe === true || rc.tier === '' || rc.tier === 'B')) continue;
+        } catch {
+          // fall back to builtin
+        }
+      }
       if (!(editAt > r.lastPassAt && r.lastResultAt < editAt)) continue;
-      const files = [...new Set(rm.files.filter((t) => t.code && t.at > r.lastPassAt).map((t) => t.path))].reverse();
+      const files = [
+        ...new Set(
+          rm.files
+            .filter((t) => {
+              if (!t.code || !(t.at > r.lastPassAt)) return false;
+              if (ruleQ && typeof ruleQ.classifyPath === 'function') {
+                try {
+                  const pathClass = ruleQ.classifyPath(t.path);
+                  if (pathClass === 'doc' || pathClass === 'ignore') return false;
+                } catch {
+                  // ignore rule query error
+                }
+              }
+              return runnerCoversPath(r.sig, t.path, ruleCovers);
+            })
+            .map((t) => t.path)
+        ),
+      ].reverse();
+      if (files.length === 0) continue;
       holds(rec, 'stale', r.sig, { cmd: r.lastPassCmd, time: r.lastPassAt, files }, { collect, evidenceId: r.lastPassId });
     }
   }
@@ -1504,6 +1573,10 @@ export function createReminderEngine(deps) {
           } else {
             const command = shellCommandOf(data);
             if (command) {
+              if (callId) {
+                rm.shellCalls.set(callId, { command });
+                if (rm.shellCalls.size > 64) rm.shellCalls.delete(rm.shellCalls.keys().next().value);
+              }
               const sig = sigOf(command);
               if (sig) runnerOf(rm, sig).lastCallStep = rm.step;
               rm.turnShellAt = Math.max(rm.turnShellAt, at);
@@ -1517,6 +1590,8 @@ export function createReminderEngine(deps) {
           const msg = data.message || {};
           const callId = (typeof msg.toolCallId === 'string' && msg.toolCallId) || (typeof msg.callId === 'string' && msg.callId) || (typeof msg.source?.callId === 'string' && msg.source.callId) || '';
           const call = rm.calls.get(callId);
+          const shellCall = rm.shellCalls.get(callId);
+          if (shellCall) rm.shellCalls.delete(callId);
           const collect = [];
           if (call) {
             if (msg.isError || data.error) {
@@ -1526,8 +1601,53 @@ export function createReminderEngine(deps) {
             }
           } else {
             const ev = (rec.evidence || []).find((e) => e.callId === callId);
-            // Tier-A results and B-tier passes only: a failing file-name guess is no check (§2.7.3 rule 2).
-            if (ev && countsAsCheck(ev)) onShellResult(rec, ev, collect);
+            const ruleQ = rulesOf(rec);
+            if (ev) {
+              let ruled = null;
+              if (ruleQ && typeof ruleQ.classifyCommand === 'function') {
+                try {
+                  ruled = ruleQ.classifyCommand(ev.command, null);
+                } catch {
+                  ruled = null;
+                }
+              }
+              if (ruled && (ruled.probe === true || ruled.tier === '')) {
+                // Declarative rule marks this command as probe or non-verification.
+              } else if (ruled && (ruled.tier === 'A' || ruled.tier === 'B')) {
+                const effectiveEv = { ...ev, tier: ruled.tier, interesting: !(ev.status === 'failed' && ruled.tier === 'B') };
+                if (countsAsCheck(effectiveEv)) onShellResult(rec, effectiveEv, collect);
+              } else if (countsAsCheck(ev)) {
+                // Tier-A results and B-tier passes only: a failing file-name guess is no check (§2.7.3 rule 2).
+                onShellResult(rec, ev, collect);
+              }
+            } else if (shellCall && ruleQ && typeof ruleQ.classifyCommand === 'function') {
+              let ruled = null;
+              try {
+                ruled = ruleQ.classifyCommand(shellCall.command, null);
+              } catch {
+                ruled = null;
+              }
+              if (ruled && !ruled.probe && (ruled.tier === 'A' || ruled.tier === 'B')) {
+                const outText = textOfContent(msg.content);
+                const parsed = parseShellOutputStatus(outText, Boolean(msg.isError || data.error), shellCall.command);
+                if (parsed.status === 'passed' || (parsed.status === 'failed' && ruled.tier === 'A')) {
+                  onShellResult(
+                    rec,
+                    {
+                      id: '',
+                      callId,
+                      command: parsed.reportedCommand ?? shellCall.command,
+                      status: parsed.status,
+                      exitCode: parsed.exitCode,
+                      at,
+                      interesting: true,
+                      tier: ruled.tier,
+                    },
+                    collect
+                  );
+                }
+              }
+            }
           }
           issueCollected(collect);
           break;
@@ -1559,10 +1679,27 @@ export function createReminderEngine(deps) {
    */
   function onTurnDiff(rec, paths) {
     const rm = factsOf(rec);
-    const at = rm.turnShellAt || rm.turnStartAt || now();
-    for (const p of paths || []) {
-      const rel = cleanRel(p);
-      if (rel && rm.files.some((t) => t.path === rel && t.via === 'tool' && t.turn === rm.turn)) continue;
+    let at = rm.turnShellAt || rm.turnStartAt || now();
+    // FR-34 / AC-41: if a check already passed this turn and no write/edit tool or guessed bash edit
+    // happened after that check, clamp turn-diff timestamps to <= lastVerifyAt so pre-check bash outputs
+    // are not dated after the verification.
+    const hasToolEditAfterVerify = rm.lastVerifyAt > 0 && rm.files.some(
+      (t) => t.code && t.via === 'tool' && t.turn === rm.turn && t.at > rm.lastVerifyAt
+    );
+    if (
+      rm.lastVerifyAt > 0 &&
+      rm.lastVerifyAt >= rm.turnStartAt &&
+      !hasToolEditAfterVerify &&
+      !(rm.lastGuessEditAt > rm.lastVerifyAt)
+    ) {
+      at = Math.min(at, rm.lastVerifyAt);
+    }
+    for (const item of paths || []) {
+      if (item && typeof item === 'object' && item.status === 'deleted') continue;
+      const raw = typeof item === 'string' ? item : (typeof item?.path === 'string' ? item.path : '');
+      const rel = cleanRel(raw);
+      if (!rel) continue;
+      if (rm.files.some((t) => t.path === rel && t.via === 'tool' && t.turn === rm.turn)) continue;
       recordTouch(rec, rel, { at, via: 'turn-diff' });
     }
   }
@@ -1675,7 +1812,7 @@ export function createReminderEngine(deps) {
   }
 
   function judgeRelay(rec, session) {
-    const r = remind();
+    const r = remindFor(rec);
     if (!r.enabled || !r.types.relay || !deps.relay || !session) return;
     if (r.level !== 'standard' && r.level !== 'active' && !r.custom) return;
     let read = null;
@@ -1709,10 +1846,13 @@ export function createReminderEngine(deps) {
    */
   function onTurnStopping(sid) {
     const rec = deps.index.get(sid);
-    const r = remind();
-    if (!rec || !r.enabled || r.level === 'off') return null;
+    if (!rec) return null;
+    const r = remindFor(rec);
+    if (!r.enabled || r.level === 'off') return null;
     if (!r.types.failing && !r.types.gap && !r.types.stale && !r.types.recon) return null;
     const rm = factsOf(rec);
+    // FR-34 / AC-42: global single-turn gate cap = 1 (never chain multiple gate stops in one turn).
+    if ((rm.turnGateCount || 0) >= 1) return null;
     const collect = [];
     // Causes this turn already held open are let go: not judged again here (no repeat).
     gateSkip = rm.gated;
@@ -1727,6 +1867,7 @@ export function createReminderEngine(deps) {
     if (!collect.length) return null;
     const item = collect.sort(byPriority)[0];
     rm.gated.add(item.cause.id);
+    rm.turnGateCount = (rm.turnGateCount || 0) + 1;
     const { notice } = issue(item.rec, item.cause, item.params, { attempt: item.attempt, via: 'turn-stopping' });
     return notice;
   }
@@ -1816,6 +1957,12 @@ export function createReminderEngine(deps) {
   function projectLog(pid, limit = PROJECT_LOG_SNAPSHOT) {
     const list = logs.get(pid) || [];
     return list.slice(-limit).reverse().map(publicEntry);
+  }
+
+  /** Raw log entries (including `params` and `causeKey`) for quick rules & learning replay. */
+  function rawProjectLog(pid, limit = LOG_MEMORY_MAX) {
+    const list = logs.get(pid) || [];
+    return list.slice(-limit).map((e) => ({ ...e }));
   }
 
   /** Paged log (RPC getReminderLog). */
@@ -1925,6 +2072,7 @@ export function createReminderEngine(deps) {
     flush: flushPersist,
     sessionReminder,
     projectLog,
+    rawProjectLog,
     pageLog,
     verified,
     spawnTakeover,

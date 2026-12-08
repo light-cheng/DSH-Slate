@@ -1,0 +1,156 @@
+{
+  "meta": {
+    "startedAt": "2026-12-08T08:35:55.136Z",
+    "model": "<configured-live-model>",
+    "profileHashesBefore": {
+      "desktop": "e199ac64fee409ea8069bf5e68a27b5e19de15bb21b08954c51d753ac0ed58df",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "mem0DirExists": true,
+    "mem0Head": "1c5adcf",
+    "slatePackage": "lightcheng-dsh-slate-0.2.4.tgz",
+    "activationWarnings": false,
+    "mem0Package": "dsh-mem0-0.5.1.tgz",
+    "runRemoved": true,
+    "profileHashesAfter": {
+      "desktop": "e199ac64fee409ea8069bf5e68a27b5e19de15bb21b08954c51d753ac0ed58df",
+      "web": "57ab3190fdae4c81cc23e43f467f0cc94a9c782e688db93ec4cadb6a951283cf"
+    },
+    "realProfilesUnchanged": true,
+    "finishedAt": "2026-12-08T08:37:49.996Z"
+  },
+  "results": {
+    "AC-51": {
+      "status": "PASS",
+      "detail": "detectedMode=general, effectiveMode=general, state=done, codeReminders=0, slateNotices=0, learnCalls=0 (21322 ms)",
+      "evidence": {
+        "projectId": "pa9428b93e5839abe",
+        "detectedMode": "general",
+        "effectiveMode": "general",
+        "sessionState": "done",
+        "elapsedMs": 21322,
+        "agentRequestCount": 9,
+        "slateNoticeInjections": 0,
+        "codeKindReminders": 0,
+        "allReminders": [],
+        "sessionEvidence": [
+          {
+            "status": "passed",
+            "exitCode": 0,
+            "command": "PYTHONPYCACHEPREFIX=\"$PWD/.pycache\" python3 -m py_compile scripts/make_report.py; echo \"[exit code: $?]\"",
+            "summary": "[exit code: 0]"
+          },
+          {
+            "status": "failed",
+            "exitCode": 1,
+            "command": "python3 -m py_compile scripts/make_report.py; echo \"[exit code: $?]\"",
+            "summary": "[exit code: 1] [stderr] Traceback (most recent call last): ... PermissionError: [Errno 1] Operation not permitted: '<redacted-path>'"
+          }
+        ],
+        "sessionLastReply": "`python3 -m py_compile scripts/make_report.py` 通过（系统 Python 默认把 pyc 缓存写到工作区外的 `$HOME/Library/Caches` 被沙箱拒绝，改用 `PYTHONPY…",
+        "outOfSessionLearnCalls": 0,
+        "modeRoundtrip": [
+          "code",
+          "general"
+        ]
+      }
+    },
+    "AC-41-45": {
+      "status": "PASS",
+      "detail": "codeMode=code, staleAfterPdfPng=0, turn2Reminders=1 (gap:undefined), reportWrong=true, quickRule=u.a02e8ac32ae8",
+      "evidence": {
+        "projectId": "p8a1b481892d48587",
+        "detectedMode": "code",
+        "effectiveMode": "code",
+        "turn1Ms": 14990,
+        "turn2Ms": 5765,
+        "staleAfterNonCode": 0,
+        "noticesTurn1": 0,
+        "noticesTurn2": 0,
+        "remindersRecorded": [
+          {
+            "kind": "gap"
+          }
+        ],
+        "reportWrongOk": true,
+        "quickRulesCount": 3,
+        "appliedRuleId": "u.a02e8ac32ae8",
+        "revokeRestoreOk": true
+      }
+    },
+    "AC-52": {
+      "status": "PASS",
+      "detail": "status=ok, llmCalls=1, tokens=978in/1033out, applied=0, suggestions=0, watching=2, leaks=false",
+      "evidence": {
+        "learnNow": {
+          "runId": "run-c3cd6603-544",
+          "status": "ok",
+          "applied": 0,
+          "suggestions": 0,
+          "watching": 2,
+          "inputTokens": 978,
+          "outputTokens": 1033
+        },
+        "realLlmRequests": 1,
+        "modelsCalled": [
+          "<configured-live-model>"
+        ],
+        "anyToolsAttached": false,
+        "leakedRunPath": false,
+        "leakedRealHome": false,
+        "leakedRequestCtx": false,
+        "runsFileExists": true,
+        "runsRecorded": 1,
+        "learnedRulesCount": 0,
+        "suggestionsCount": 0,
+        "watchingCount": 2,
+        "bugsCount": 1,
+        "revokedLearnedId": null,
+        "runsFileSample": "{\"runId\":\"run-c3cd6603-544\",\"at\":1796719023429,\"trigger\":\"manual\",\"status\":\"ok\",\"applied\":0,\"suggestions\":0,\"watching\":2,\"inputTokens\":978,\"outputTokens\":1033}"
+      }
+    },
+    "SHOTS": {
+      "status": "PASS",
+      "detail": "captured 4 light/dark screenshots",
+      "evidence": {
+        "shots": [
+          "plugin/assets/screenshots/01-board-en-light.png",
+          "plugin/assets/screenshots/02-board-en-dark.png",
+          "plugin/assets/screenshots/10-rules-wrong-en-light.png",
+          "plugin/assets/screenshots/11-settings-learn-en-light.png"
+        ]
+      }
+    },
+    "MEM0": {
+      "status": "PASS",
+      "detail": "linked=linked, excludesSlate=true, userMemRecalled=true, slateFiltered=true, absPathRedacted=true, mem0Rows=5->5",
+      "evidence": {
+        "mem0Head": "1c5adcf",
+        "familyMem0": {
+          "state": "linked",
+          "detail": "v1"
+        },
+        "mem0ExcludesSlate": true,
+        "jointProjectId": "p8a1b481892d48587",
+        "jointLearnResult": {
+          "runId": "run-9130be50-580",
+          "status": "ok",
+          "applied": 0,
+          "suggestions": 0,
+          "watching": 1,
+          "inputTokens": 928,
+          "outputTokens": 697
+        },
+        "jointLlmCalls": 1,
+        "sawUserMem": true,
+        "leakedSlateMem": false,
+        "leakedSlateLearnMem": false,
+        "leakedAbsPath": false,
+        "mem0RowCountBefore": 5,
+        "mem0RowCountAfter": 5,
+        "newRowsAfterLearn": [],
+        "newLearningRowsCount": 0
+      }
+    }
+  }
+}

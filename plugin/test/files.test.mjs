@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addTouch, classifyPath, compileGitignore, createRootResolver, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, toProjectRelative } from '../src/files.js';
+import { addTouch, classifyPath, compileGitignore, createRootResolver, dropCallTouches, fileToolPathOf, guessBashWrites, isHandoffDoc, NON_CODE_EXT, toProjectRelative } from '../src/files.js';
 
 test('paths are stored relative to the project root; outside the root they are dropped', () => {
   const root = '/work/repo';
@@ -89,4 +89,103 @@ test('root resolver: walks up to the .git folder and loads the root .gitignore (
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('AC-41: non-code artifacts (media, office docs, archives, fonts, binaries, data) default to doc', () => {
+  const nonCodeSamples = [
+    'report/final.pdf',
+    'charts/fig1.png',
+    'photos/pic.JPG',
+    'photos/pic.jpeg',
+    'anim.gif',
+    'hero.webp',
+    'scan.bmp',
+    'scan.tiff',
+    'scan.tif',
+    'favicon.ico',
+    'diagram.svg',
+    'deck.pptx',
+    'legacy.ppt',
+    'spec.docx',
+    'old.doc',
+    'data/table.xlsx',
+    'data/old.xls',
+    'data/measurements.csv',
+    'data/table.tsv',
+    'bundle.zip',
+    'bundle.tar',
+    'bundle.gz',
+    'bundle.tgz',
+    'bundle.bz2',
+    'bundle.xz',
+    'bundle.7z',
+    'bundle.rar',
+    'demo.mp4',
+    'demo.mov',
+    'demo.avi',
+    'demo.mkv',
+    'audio.mp3',
+    'audio.wav',
+    'audio.flac',
+    'audio.ogg',
+    'fonts/inter.ttf',
+    'fonts/inter.otf',
+    'fonts/inter.woff',
+    'fonts/inter.woff2',
+    'fonts/inter.eot',
+    'out/firmware.bin',
+    'out/app.exe',
+    'out/lib.dll',
+    'out/lib.so',
+    'out/lib.dylib',
+    'out/installer.dmg',
+    'out/installer.pkg',
+    'out/module.wasm',
+    'data/runs.parquet',
+    'data/runs.feather',
+    'data/runs.arrow',
+  ];
+  for (const sample of nonCodeSamples) {
+    assert.equal(NON_CODE_EXT.test(sample), true, `NON_CODE_EXT should match ${sample}`);
+    assert.equal(classifyPath(sample), 'doc', `${sample} should default to doc`);
+  }
+
+  for (const codeSample of ['src/app.js', 'src/main.ts', 'scripts/plot.py', 'src/lib.rs', 'cmd/main.go', 'package.json', 'Makefile']) {
+    assert.equal(NON_CODE_EXT.test(codeSample), false, `NON_CODE_EXT should not match ${codeSample}`);
+    assert.equal(classifyPath(codeSample), 'code', `${codeSample} should remain code`);
+  }
+});
+
+test('AC-41: classifyPath supports ruleClassify overrides while preserving ignore guards', () => {
+  const rule = (p) => {
+    if (p.endsWith('.pdf')) return 'code';
+    if (p.startsWith('generated/')) return 'doc';
+    if (p.startsWith('scratch/')) return 'ignore';
+    return null;
+  };
+  assert.equal(classifyPath('report/check.pdf', null, rule), 'code', 'rule overrides non-code to code');
+  assert.equal(classifyPath('generated/bundle.js', null, rule), 'doc', 'rule overrides code to doc');
+  assert.equal(classifyPath('scratch/tmp.py', null, rule), null, 'rule ignore returns null');
+  assert.equal(classifyPath('src/app.py', null, rule), 'code', 'null rule falls through to builtin code');
+  assert.equal(classifyPath('charts/out.png', null, rule), 'doc', 'null rule falls through to builtin doc');
+
+  let called = false;
+  const spy = () => {
+    called = true;
+    return 'code';
+  };
+  assert.equal(classifyPath('', null, spy), null);
+  assert.equal(classifyPath('../escape.js', null, spy), null);
+  assert.equal(classifyPath('node_modules/pkg/a.js', null, spy), null);
+  assert.equal(classifyPath('.git/HEAD', null, spy), null);
+  assert.equal(classifyPath('dist/a.js', (p) => p.startsWith('dist/'), spy), null);
+  assert.equal(called, false, 'hard ignore guards run before ruleClassify');
+
+  assert.equal(
+    classifyPath('charts/a.png', null, () => {
+      throw new Error('boom');
+    }),
+    'doc',
+    'throwing ruleClassify falls back to builtin',
+  );
 });

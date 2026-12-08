@@ -17,6 +17,72 @@ const SETTINGS_LOCALE_NS = 'dsh-slate.settings';
 
 const SETTINGS_REFRESH_CHOICES = REFRESH_SECONDS_CHOICES;
 const SETTINGS_RECENT_CHOICES = RECENT_DONE_HOURS_CHOICES;
+const SETTINGS_LEARN_FREQUENCIES = typeof LEARN_FREQUENCIES !== 'undefined' ? LEARN_FREQUENCIES : Object.freeze(['daily', '3days', 'weekly', 'manual']);
+const SETTINGS_LEARN_DEFAULTS = Object.freeze({
+  learnEnabled: false,
+  learnFrequency: 'daily',
+  learnDisableApplied: false,
+});
+const SETTINGS_LEARN_KEYS = Object.freeze(['learnEnabled', 'learnFrequency', 'learnDisableApplied']);
+
+function settingsResolveLearnDraft(raw) {
+  const input = unwrapConfig(raw);
+  return {
+    learnEnabled: typeof input.learnEnabled === 'boolean' ? input.learnEnabled : SETTINGS_LEARN_DEFAULTS.learnEnabled,
+    learnFrequency: SETTINGS_LEARN_FREQUENCIES.includes(input.learnFrequency) ? input.learnFrequency : SETTINGS_LEARN_DEFAULTS.learnFrequency,
+    learnDisableApplied: typeof input.learnDisableApplied === 'boolean' ? input.learnDisableApplied : SETTINGS_LEARN_DEFAULTS.learnDisableApplied,
+  };
+}
+
+function settingsLearnSaveOps(draft, initial) {
+  const ops = [];
+  for (const key of SETTINGS_LEARN_KEYS) {
+    if (draft[key] === initial[key]) continue;
+    ops.push(draft[key] === SETTINGS_LEARN_DEFAULTS[key] ? { op: 'unset', path: [key] } : { op: 'set', path: [key], value: draft[key] });
+  }
+  return ops;
+}
+
+function settingsLearnResetOps() {
+  return SETTINGS_LEARN_KEYS.map((key) => ({ op: 'unset', path: [key] }));
+}
+
+function settingsDedupeOps(ops) {
+  const map = new Map();
+  for (const op of ops) {
+    if (!op || !Array.isArray(op.path)) continue;
+    map.set(op.path.join('.'), op);
+  }
+  return [...map.values()];
+}
+
+function settingsFormatTokens(n) {
+  if (typeof sbFormatTokenCount === 'function') return sbFormatTokenCount(n);
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num < 1000) return String(Math.round(num));
+  if (num < 1_000_000) {
+    if (num >= 999_500) return '1M';
+    if (num >= 10_000 || num % 1000 === 0) return `${Math.round(num / 1000)}k`;
+    return `${Number((num / 1000).toFixed(1))}k`;
+  }
+  return `${Number((num / 1_000_000).toFixed(1))}M`;
+}
+
+function settingsFormatRunTime(t, at) {
+  if (!at) return '';
+  if (typeof sbFormatClock === 'function') return sbFormatClock(at);
+  const ms = typeof at === 'number' ? at : Date.parse(at);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const pad = (x) => String(x).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function settingsRuleSummary(rule, t) {
+  if (typeof sbRuleSummaryText === 'function') return sbRuleSummaryText(rule, t);
+  return String(rule?.label || rule?.id || '');
+}
 /**
  * Hot reload (§4.9.3) was verified on a real Host in M4 (scripts/dock-ui-test.mjs):
  * a saved value reaches the next snapshot without a restart. Flip to true only
@@ -399,6 +465,340 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
   );
 }
 
+/** "Rule learning" card (0.2.x, FR-38): opt-in, default off, tokens only. */
+function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api }) {
+  const rpc = api || {
+    getLearnState: (p) => callRpc('getLearnState', p || {}),
+    getRules: (p) => callRpc('getRules', p || {}),
+    learnNow: (p) => callRpc('learnNow', p || {}),
+    revokeRule: (p) => callRpc('revokeRule', p),
+    restoreRule: (p) => callRpc('restoreRule', p),
+    acceptSuggestion: (p) => callRpc('acceptSuggestion', p),
+    dismissSuggestion: (p) => callRpc('dismissSuggestion', p),
+  };
+  const [live, setLive] = React.useState(null);
+  const [open, setOpen] = React.useState(false);
+  const [details, setDetails] = React.useState({ status: 'idle', rules: [], suggestions: [], watching: [], bugs: [] });
+  const [running, setRunning] = React.useState(false);
+  const [runMsg, setRunMsg] = React.useState({ tone: '', text: '' });
+  const [busyId, setBusyId] = React.useState('');
+  const [copiedBugs, setCopiedBugs] = React.useState(false);
+
+  const loadState = React.useCallback(() => {
+    let alive = true;
+    rpc
+      .getLearnState({})
+      .then((res) => {
+        if (alive && res && typeof res === 'object') setLive(res);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [callRpc, api]);
+
+  const loadRules = React.useCallback(() => {
+    let alive = true;
+    setDetails((prev) => ({ ...prev, status: prev.rules.length || prev.suggestions.length ? 'ready' : 'loading' }));
+    rpc
+      .getRules({})
+      .then((res) => {
+        if (!alive || !res || typeof res !== 'object') return;
+        const rules = Array.isArray(res.rules) ? res.rules : [];
+        const suggestions = (Array.isArray(res.suggestions) ? res.suggestions : []).filter((s) => !s.status || s.status === 'suggestion');
+        const watching = Array.isArray(res.watching) ? res.watching : [];
+        const bugs = Array.isArray(res.bugs) ? res.bugs : [];
+        setDetails({ status: 'ready', rules, suggestions, watching, bugs });
+      })
+      .catch(() => {
+        if (alive) setDetails((prev) => ({ ...prev, status: 'failed' }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [callRpc, api]);
+
+  React.useEffect(() => loadState(), [loadState]);
+  React.useEffect(() => {
+    if (!open) return undefined;
+    return loadRules();
+  }, [open, loadRules]);
+
+  const summary = (live && live.summary) || learnSummary || {};
+  const learnCfg = hostSettings?.learn || {};
+  const runInputCap = Number(learnCfg.runInputCap) || 60000;
+  const runOutputCap = Number(learnCfg.runOutputCap) || 4000;
+  const monthlyCap = Number(summary.monthlyCap || learnCfg.monthlyCap) || 2000000;
+  const monthTokens = Number(summary.monthTokens) || 0;
+  const lastRun = summary.lastRun || (Array.isArray(live?.runs) && live.runs.length ? live.runs[live.runs.length - 1] : null);
+  const rawModel = summary.model;
+  const model = typeof rawModel === 'string'
+    ? rawModel.trim()
+    : (rawModel && typeof rawModel === 'object' && typeof rawModel.model === 'string' && rawModel.model.trim()
+        ? (typeof rawModel.provider === 'string' && rawModel.provider.trim() ? `${rawModel.provider.trim()} / ${rawModel.model.trim()}` : rawModel.model.trim())
+        : '');
+  const isRunning = running || summary.running === true;
+  const appliedCount = Number.isFinite(summary.appliedCount) ? summary.appliedCount : details.rules.filter((r) => r.enabled !== false).length;
+  const suggestionCount = Number.isFinite(summary.suggestionCount) ? summary.suggestionCount : details.suggestions.length;
+  const watchingCount = Number.isFinite(summary.watchingCount) ? summary.watchingCount : details.watching.length;
+  const bugs = Array.isArray(live?.bugs) && live.bugs.length ? live.bugs : details.bugs;
+  const bugCount = Number.isFinite(summary.bugCount) ? Math.max(summary.bugCount, bugs.length) : bugs.length;
+
+  const runNow = async () => {
+    if (isRunning) return;
+    setRunning(true);
+    setRunMsg({ tone: '', text: '' });
+    try {
+      const res = await rpc.learnNow({});
+      if (res?.error) {
+        setRunMsg({ tone: 'error', text: t('settings.learn.runFailed', { message: String(res.error) }) });
+      } else {
+        const applied = Array.isArray(res?.applied) ? res.applied.length : Number(res?.applied) || 0;
+        const suggestions = Array.isArray(res?.suggestions) ? res.suggestions.length : Number(res?.suggestions) || 0;
+        const watching = Array.isArray(res?.watching) ? res.watching.length : Number(res?.watching) || 0;
+        setRunMsg({ tone: 'ok', text: t('settings.learn.runDone', { applied, suggestions, watching }) });
+      }
+      loadState();
+      if (open) loadRules();
+    } catch (err) {
+      const msg = err && typeof err.message === 'string' ? err.message : t('settings.checklistFailed');
+      setRunMsg({ tone: 'error', text: t('settings.learn.runFailed', { message: msg }) });
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const actRule = async (id, fn) => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await fn();
+      loadState();
+      loadRules();
+    } catch {
+      // Errors surface via next refresh.
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const copyBugs = async () => {
+    if (!bugs.length) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(bugs, null, 2));
+      setCopiedBugs(true);
+      setTimeout(() => setCopiedBugs(false), 1800);
+    } catch {
+      // Clipboard may be blocked.
+    }
+  };
+
+  const lastRunText = lastRun && (lastRun.at || lastRun.finishedAt)
+    ? t('settings.learn.lastRun', {
+        time: settingsFormatRunTime(t, lastRun.at || lastRun.finishedAt),
+        in: settingsFormatTokens(lastRun.inputTokens),
+        out: settingsFormatTokens(lastRun.outputTokens),
+      })
+    : t('settings.learn.neverRun');
+
+  const bodyDisabled = !writable || !ldraft.learnEnabled;
+
+  return h(
+    'section',
+    { className: 'slate-card', 'data-slate-learn': 'true', 'data-off': !ldraft.learnEnabled ? 'true' : undefined },
+    h(
+      'div',
+      { className: 'slate-card-head' },
+      h('h4', { className: 'slate-card-title' }, t('settings.learn.title')),
+      h(SlateSwitch, {
+        label: t('settings.learn.enabled'),
+        checked: ldraft.learnEnabled,
+        disabled: !writable,
+        onChange: (on) => setL({ ...ldraft, learnEnabled: on }),
+      })
+    ),
+    h('p', { className: 'slate-hint' }, t('settings.learn.hint')),
+    h(
+      'div',
+      { className: 'slate-learn-meta' },
+      h(
+        'div',
+        { className: 'slate-learn-line' },
+        h('span', { className: 'slate-label' }, t('settings.learn.model')),
+        h('span', { className: 'slate-learn-val', 'data-slate-learn-model': 'true' }, model ? t('settings.learn.modelDefault', { model }) : t('settings.learn.modelNone'))
+      )
+    ),
+    h(SlateSegments, {
+      label: t('settings.learn.frequency'),
+      value: ldraft.learnFrequency,
+      choices: SETTINGS_LEARN_FREQUENCIES,
+      labelOf: (choice) => t(`settings.learn.freq.${choice}`),
+      onChange: (choice) => setL({ ...ldraft, learnFrequency: choice }),
+      disabled: bodyDisabled,
+    }),
+    h(
+      'div',
+      { className: 'slate-learn-meta' },
+      h('p', { className: 'slate-hint' }, t('settings.learn.caps', { in: settingsFormatTokens(runInputCap), out: settingsFormatTokens(runOutputCap), month: settingsFormatTokens(monthlyCap) })),
+      h('p', { className: 'slate-hint', 'data-slate-learn-last': 'true' }, lastRunText),
+      h('p', { className: 'slate-hint', 'data-slate-learn-month': 'true' }, t('settings.learn.monthUsed', { used: settingsFormatTokens(monthTokens), month: settingsFormatTokens(monthlyCap) }))
+    ),
+    h(
+      'div',
+      { className: 'slate-learn-actions' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'slate-secondary',
+          'data-slate-learn-run': 'true',
+          disabled: isRunning,
+          onClick: () => void runNow(),
+        },
+        isRunning ? t('settings.learn.running') : t('settings.learn.runNow')
+      ),
+      runMsg.text ? h('span', { className: runMsg.tone === 'error' ? 'slate-error' : 'slate-ok', role: runMsg.tone === 'error' ? 'alert' : 'status' }, runMsg.text) : null
+    ),
+    h(SlateToggle, {
+      label: t('settings.learn.disableApplied'),
+      checked: ldraft.learnDisableApplied,
+      disabled: !writable,
+      onChange: (on) => setL({ ...ldraft, learnDisableApplied: on }),
+    }),
+    caps?.mem0ExcludesSlate === false
+      ? h('p', { className: 'slate-hint', 'data-slate-learn-mem0': 'true' }, t('settings.learn.mem0Note'))
+      : null,
+    h(
+      'div',
+      { className: 'slate-custom' },
+      h(
+        'div',
+        { className: 'slate-learn-head-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'slate-disclosure',
+            'aria-expanded': open,
+            'data-slate-learned-toggle': 'true',
+            onClick: () => setOpen((v) => !v),
+          },
+          h('span', { className: 'slate-disclosure-mark', 'aria-hidden': 'true' }),
+          t('settings.learn.learnedHeader')
+        ),
+        h('span', { className: 'slate-hint' }, t('settings.learn.summary', { applied: appliedCount, suggestions: suggestionCount, watching: watchingCount }))
+      ),
+      open
+        ? h(
+            'div',
+            { className: 'slate-custom-body', 'data-slate-learned': 'true' },
+            details.status === 'loading' ? h('p', { className: 'slate-hint' }, t('settings.loading')) : null,
+            details.status === 'ready' && !details.suggestions.length && !details.rules.length
+              ? h('p', { className: 'slate-hint' }, t('settings.learn.empty'))
+              : null,
+            details.suggestions.length
+              ? h(
+                  'div',
+                  { className: 'slate-learn-list' },
+                  h('span', { className: 'slate-label' }, t('project.rules.suggestionsTitle')),
+                  details.suggestions.map((cand) => {
+                    const cid = cand.id || cand.candidateId || '';
+                    const pid = cand.projectId || '';
+                    const text = settingsRuleSummary(cand.rule || cand, t);
+                    return h(
+                      'div',
+                      { key: cid || text, className: 'slate-learn-item' },
+                      h('span', { className: 'slate-learn-item-text', title: text }, text),
+                      h(
+                        'span',
+                        { className: 'slate-learn-item-acts' },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'slate-secondary',
+                            disabled: Boolean(busyId),
+                            onClick: () => void actRule(cid, () => rpc.acceptSuggestion({ projectId: pid, candidateId: cid })),
+                          },
+                          t('project.rules.adopt')
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'slate-text-button',
+                            disabled: Boolean(busyId),
+                            onClick: () => void actRule(cid, () => rpc.dismissSuggestion({ projectId: pid, candidateId: cid })),
+                          },
+                          t('project.rules.dismiss')
+                        )
+                      )
+                    );
+                  })
+                )
+              : null,
+            details.rules.length
+              ? h(
+                  'div',
+                  { className: 'slate-learn-list' },
+                  h('span', { className: 'slate-label' }, t('project.rules.activeTitle')),
+                  details.rules.map((rule) => {
+                    const rid = rule.id || '';
+                    const disabled = rule.enabled === false;
+                    const scope = rule.scope === 'global' ? 'global' : 'project';
+                    const pid = rule.projectId || '';
+                    const readOnly = rule.source?.kind === 'repo';
+                    const text = settingsRuleSummary(rule, t);
+                    return h(
+                      'div',
+                      { key: rid || text, className: `slate-learn-item${disabled ? ' is-disabled' : ''}` },
+                      h('span', { className: 'slate-learn-item-text', title: text }, text),
+                      h(
+                        'span',
+                        { className: 'slate-learn-item-acts' },
+                        h('span', { className: 'slate-learn-tag' }, disabled ? t('project.rules.disabled') : rule.source?.kind === 'learned' ? t('project.rules.source.learned') : rule.source?.kind === 'repo' ? t('project.rules.source.repo') : t('project.rules.source.user')),
+                        !readOnly && rid
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'slate-text-button',
+                                disabled: Boolean(busyId),
+                                onClick: () =>
+                                  void actRule(rid, () =>
+                                    disabled
+                                      ? rpc.restoreRule({ scope, projectId: pid || undefined, ruleId: rid })
+                                      : rpc.revokeRule({ scope, projectId: pid || undefined, ruleId: rid })
+                                  ),
+                              },
+                              disabled ? t('project.rules.restore') : t('project.rules.undo')
+                            )
+                          : null
+                      )
+                    );
+                  })
+                )
+              : null,
+            bugCount > 0
+              ? h(
+                  'div',
+                  { className: 'slate-learn-bugs' },
+                  h('span', { className: 'slate-hint' }, t('settings.learn.bugs', { n: bugCount })),
+                  bugs.length
+                    ? h(
+                        'button',
+                        { type: 'button', className: 'slate-text-button', 'data-slate-copy-bugs': 'true', onClick: () => void copyBugs() },
+                        copiedBugs ? t('settings.learn.copied') : t('settings.learn.copyBugs')
+                      )
+                    : null
+                )
+              : null
+          )
+        : null
+    )
+  );
+}
+
 /** "Board" card (§4.9.2): the come-back summary switch and manually chosen checklists. */
 function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
   const [status, setStatus] = React.useState({});
@@ -525,7 +925,7 @@ function SlateFamilyRows({ t, caps }) {
   );
 }
 
-function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
+function SlateSettingsPage({ ctx, feed, callRpc, api, getLocale, subscribeLocale }) {
   const locale = useDockLocale(getLocale, subscribeLocale);
   const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
   const form = React.useMemo(() => {
@@ -544,8 +944,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
   // M10: reminder / board keys (§4.9.2), kept apart from the M4 keys in src/settings.js.
   const [rdraft, setRdraft] = React.useState(null);
   const [rinitial, setRinitial] = React.useState(null);
+  // 0.2.x: rule learning keys (FR-38).
+  const [ldraft, setLdraft] = React.useState(null);
+  const [linitial, setLinitial] = React.useState(null);
   const [hostSettings, setHostSettings] = React.useState(() => feed.getState().snapshot?.settings || null);
   const [projects, setProjects] = React.useState(() => feed.getState().snapshot?.projects || []);
+  const [learnSummary, setLearnSummary] = React.useState(() => feed.getState().snapshot?.learnSummary || null);
   const reduced = useDockReducedMotion();
 
   React.useEffect(() => (form?.subscribe ? form.subscribe(() => setSnapshot(form.getSnapshot())) : undefined), [form]);
@@ -555,6 +959,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       setCapabilities(snap?.capabilities || null);
       setHostSettings(snap?.settings || null);
       setProjects(Array.isArray(snap?.projects) ? snap.projects : []);
+      setLearnSummary(snap?.learnSummary || null);
     };
     const unsubscribe = feed.subscribe(sync);
     sync();
@@ -573,15 +978,20 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       if (!current || !rdraft || JSON.stringify(rdraft) === JSON.stringify(current)) setRdraft(nextR);
       return nextR;
     });
+    const nextL = settingsResolveLearnDraft(snapshot.value);
+    setLinitial((current) => {
+      if (!current || !ldraft || JSON.stringify(ldraft) === JSON.stringify(current)) setLdraft(nextL);
+      return nextL;
+    });
   }, [snapshot]);
 
   const header = h('div', null, h('h3', { className: 'slate-title' }, t('settings.title')), h('p', { className: 'slate-sub' }, t('settings.subtitle')));
-  if (!form || !draft || !initial || !rdraft || !rinitial) {
+  if (!form || !draft || !initial || !rdraft || !rinitial || !ldraft || !linitial) {
     return h('div', { className: 'slate-page', 'data-slate-settings': 'true', lang: locale }, header, h('p', { className: 'slate-sub' }, t('settings.loading')));
   }
 
   const writable = snapshot.writable !== false;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || remindSaveOps(rdraft, rinitial).length > 0;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || remindSaveOps(rdraft, rinitial).length > 0 || settingsLearnSaveOps(ldraft, linitial).length > 0;
   const set = (key) => (value) => {
     setDraft({ ...draft, [key]: value });
     setState({ phase: 'idle', message: '' });
@@ -590,9 +1000,14 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     setRdraft(next);
     setState({ phase: 'idle', message: '' });
   };
+  const setL = (next) => {
+    setLdraft(next);
+    setState({ phase: 'idle', message: '' });
+  };
 
   const save = async () => {
-    const ops = [...settingsSaveOps(draft, initial), ...remindSaveOps(rdraft, rinitial)];
+    const baseOps = [...settingsSaveOps(draft, initial), ...remindSaveOps(rdraft, rinitial)];
+    const ops = settingsDedupeOps([...baseOps, ...settingsLearnSaveOps(ldraft, linitial)]);
     if (!ops.length) return;
     setState({ phase: 'saving', message: '' });
     try {
@@ -600,6 +1015,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
       if (accepted) {
         setInitial({ ...draft });
         setRinitial(normalizeRemindDraft(rdraft));
+        setLinitial({ ...ldraft });
       }
       setState(accepted ? { phase: 'saved', message: t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
@@ -615,12 +1031,14 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     setConfirmReset(false);
     setState({ phase: 'saving', message: '' });
     try {
-      const accepted = await form.mutate([...settingsResetOps(), ...remindResetOps()], snapshot.revision);
+      const accepted = await form.mutate(settingsDedupeOps([...settingsResetOps(), ...remindResetOps(), ...settingsLearnResetOps()]), snapshot.revision);
       if (accepted) {
         setDraft({ ...DEFAULT_SETTINGS });
         setInitial({ ...DEFAULT_SETTINGS });
         setRdraft(remindDefaultDraft());
         setRinitial(remindDefaultDraft());
+        setLdraft({ ...SETTINGS_LEARN_DEFAULTS });
+        setLinitial({ ...SETTINGS_LEARN_DEFAULTS });
       }
       setState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
@@ -635,8 +1053,9 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
-    // Card order (§4.9.2): remind → board → refresh → status bar → works with.
+    // Card order (§4.9.2 + FR-38): remind → rule learning → board → refresh → status bar → works with.
     h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
+    h(SlateLearnCard, { t, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
       'section',
@@ -697,7 +1116,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, getLocale, subscribeLocale }) {
 }
 
 /** `plugins.bundle.config` for `@lightcheng/dsh-slate`, only where the Host offers config forms. */
-function mountSlateSettings(ctx, { feed, callRpc, getLocale, subscribeLocale }) {
+function mountSlateSettings(ctx, { feed, callRpc, api, getLocale, subscribeLocale }) {
   if (typeof ctx.inject !== 'function') return;
   try {
     const localeService = ctx.get?.('locale');
@@ -710,7 +1129,7 @@ function mountSlateSettings(ctx, { feed, callRpc, getLocale, subscribeLocale }) 
   ctx.inject(['configForms'], (child) => {
     child.slots.inject('plugins.bundle.config', () =>
       child.slots.register({ name: 'plugins.bundle.config', key: DOCK_PKG, locale: SETTINGS_LOCALE_NS }, () =>
-        h(SlateSettingsPage, { ctx: child, feed, callRpc, getLocale, subscribeLocale })
+        h(SlateSettingsPage, { ctx: child, feed, callRpc, api, getLocale, subscribeLocale })
       )
     );
   });

@@ -159,9 +159,8 @@ test('AC-27 active: loop after 2, up to 3 reminders, checklist kind, end-of-turn
     const gated = s.turnStopping();
     assert.equal(gated.length, 1, 'gate: a missing check injects before the turn may end');
     assert.match(gated[0].content[0].text, /No tests run/);
-    // The edit came after the pass: stale is held next (each cause once a turn), then nothing.
-    assert.match(s.turnStopping()[0]?.content[0].text || '', /Not retested after changes/);
-    assert.equal(s.turnStopping().length, 0, 'gap is not held twice in a turn');
+    // 0.2.x (FR-34 / AC-42): single-turn global gate cap = 1; no second gate stop in the same turn.
+    assert.equal(s.turnStopping().length, 0, 'at most 1 gate stop per turn (AC-42)');
     const st = await s.step();
     assert.equal(st.slate.length, 1, 'the gate notice is claimed by the next step');
     s.turnEnd();

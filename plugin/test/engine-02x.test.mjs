@@ -1,0 +1,720 @@
+/**
+ * End-to-end host integration tests for DSH-Slate 0.2.x
+ * (AC-40, AC-41, AC-42, AC-45, AC-46, AC-47, AC-48, AC-49, X22–X24, SPEC §6 mem0Recall).
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
+import { createSlateEngine } from '../index.js';
+import { DEFAULT_SETTINGS, resolveSettings, snapshotSettings } from '../src/settings.js';
+import { classifyExecution, shellCheckTierWithRules } from '../src/observer.js';
+import { mem0RecallCapabilities, searchMem0Recall } from '../src/interop.js';
+import { checkRemindGates, LEARN_STORE_FILE, LLM_FILE, RULES_STORE_FILE } from '../scripts/remind-gates.mjs';
+import { remindHost, PROJECT } from './helpers/remind-host.mjs';
+
+const ROOT = join(import.meta.dirname, '..');
+// Split fake secret so source never holds a raw token literal.
+const FAKE_SECRET = 'sk-' + 'testsecret1234567890abcd';
+
+function mockLlmServices(responder) {
+  const calls = [];
+  const llm = {
+    listProviders: () => ['mock-provider'],
+    async *stream(options) {
+      calls.push(options);
+      const out = await responder(options, calls.length);
+      const text = typeof out?.text === 'string' ? out.text : JSON.stringify(out?.json ?? { candidates: [], missEvidence: [], bugReports: [] });
+      yield { type: 'text-delta', text };
+      yield {
+        type: 'usage',
+        usage: out?.usage || { inputTokens: 120, outputTokens: 60, totalTokens: 180 },
+      };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const agentDefaultModel = {
+    currentSelection: () => ({ provider: 'mock-provider', model: 'mock-model' }),
+  };
+  return { llm, agentDefaultModel, calls };
+}
+
+async function turn(h, s, actions = [], { user } = {}) {
+  s.turnStart();
+  if (user) s.user(user);
+  await s.step();
+  for (const act of actions) {
+    await act();
+    h.advance(1000);
+    await s.step();
+  }
+  s.turnEnd();
+}
+
+// ---------------------------------------------------------------------------
+// AC-40: General task mode auto-detection & setProjectMode persistence
+// ---------------------------------------------------------------------------
+
+test('AC-40: report workspace auto-detects as general (silences code kinds, keeps collaboration); setProjectMode persists & overrides', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-slate-ac40-'));
+  try {
+    const reportDir = join(dir, 'demo-report');
+    const codeDir = join(dir, 'MyApp');
+    await mkdir(reportDir, { recursive: true });
+    await mkdir(codeDir, { recursive: true });
+    await writeFile(join(reportDir, 'progress.md'), '# Progress\n- [ ] run test\n');
+    await writeFile(join(reportDir, 'report.pdf'), 'fake pdf');
+    await writeFile(join(codeDir, 'package.json'), '{"name":"my-app"}\n');
+
+    const h = await remindHost({ dir });
+    try {
+      const sRep = h.session('session-rep', { projectId: PROJECT, cwd: reportDir });
+      h.engine.projects.set(PROJECT, { name: 'demo-report', kind: 'cwd', revision: 0 });
+      await h.engine.refreshProjectModeAndRules(PROJECT);
+
+      assert.equal(h.engine.detectedModeOf(PROJECT), 'general');
+      assert.equal(h.engine.effectiveModeOf(PROJECT), 'general');
+
+      // In general mode: code edit without check produces NO gap / NO stale.
+      sRep.turnStart();
+      sRep.user('整理一下测试脚本');
+      await sRep.step();
+      await sRep.edit('scripts/analyze.py');
+      h.advance(1000);
+      await sRep.step();
+      assert.equal(sRep.turnStopping().length, 0, 'general mode silences gap at gate');
+      sRep.turnEnd();
+      assert.equal(h.log(PROJECT).filter((e) => e.kind === 'gap' || e.kind === 'stale').length, 0);
+
+      // Collaboration kind (conflict) STILL fires in general mode!
+      const sOther = h.session('session-rep-2', { projectId: PROJECT, cwd: reportDir });
+      sOther.turnStart();
+      await sOther.step();
+      await sOther.edit('notes/shared.py');
+      h.advance(1000);
+      sRep.turnStart();
+      await sRep.step();
+      await sRep.edit('notes/shared.py');
+      assert.equal(h.log(PROJECT).filter((e) => e.kind === 'conflict').length, 1, 'conflict still active in general mode');
+
+      // Snapshot reflects general mode fields.
+      const snap1 = h.snapshot();
+      const proj1 = snap1.projects.find((p) => p.projectId === PROJECT);
+      assert.equal(proj1.mode, 'auto');
+      assert.equal(proj1.detectedMode, 'general');
+      assert.equal(proj1.effectiveMode, 'general');
+
+      // Manual override via RPC setProjectMode('code') takes effect immediately and persists.
+      const switched = await h.engine.endpoints.setProjectMode({ projectId: PROJECT, mode: 'code' });
+      assert.deepEqual(switched, {
+        projectId: PROJECT,
+        mode: 'code',
+        detectedMode: 'general',
+        effectiveMode: 'code',
+      });
+      const stored = await h.engine.store.readProject(PROJECT);
+      assert.equal(stored.mode, 'code', 'mode persisted in v3 project state');
+
+      // Now gap fires in code mode.
+      sRep.turnStart();
+      await sRep.step();
+      await sRep.edit('scripts/analyze2.py');
+      assert.equal(sRep.turnStopping().length, 1, 'code mode re-enables gap');
+      sRep.turnEnd();
+
+      // Software directory with package.json auto-detects as 'code'.
+      const codePid = 'p1111222233334444';
+      h.session('session-code', { projectId: codePid, cwd: codeDir });
+      h.engine.projects.set(codePid, { name: 'MyApp', kind: 'cwd', revision: 0 });
+      await h.engine.refreshProjectModeAndRules(codePid);
+      assert.equal(h.engine.detectedModeOf(codePid), 'code');
+      assert.equal(h.engine.effectiveModeOf(codePid), 'code');
+    } finally {
+      await h.close({ keep: true });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AC-41: Non-code outputs, onTurnDiff timestamp & delete fix, B-tier & runner scope
+// ---------------------------------------------------------------------------
+
+test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile scope, and B-tier scripts do not trigger stale/gap', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-a');
+
+    // 1. Non-code artifacts (.pdf, .png, .pptx, .xlsx, .csv, .zip) never trigger gap.
+    s.turnStart();
+    s.user('生成报告产物');
+    await s.step();
+    for (const f of ['out/report.pdf', 'out/chart.png', 'out/deck.pptx', 'out/data.xlsx', 'out/metrics.csv', 'out/archive.zip']) {
+      await s.edit(f);
+    }
+    assert.equal(s.turnStopping().length, 0, 'non-code artifacts never trigger gap');
+    s.turnEnd();
+    assert.equal(h.log().length, 0);
+
+    // 2. py_compile passes -> later JS edit does NOT trigger stale (Python checker covers only Python files),
+    //    whereas a later .py edit DOES trigger stale.
+    await turn(h, s, [() => s.bash('python3 -m py_compile app/main.py', 0)]);
+    s.turnStart();
+    await s.step();
+    await s.edit('web/widget.js');
+    h.advance(1000);
+    await s.step();
+    await s.bash('npm test', 0); // clears gap, leaves py_compile older than widget.js
+    h.advance(1000);
+    await s.step();
+    assert.equal(s.turnStopping().length, 0, 'py_compile not made stale by .js edit');
+    s.turnEnd();
+    assert.equal(h.log().filter((e) => e.kind === 'stale').length, 0);
+
+    // Now edit a .py file after py_compile passed -> stale triggers!
+    s.turnStart();
+    await s.step();
+    await s.edit('app/main.py');
+    h.advance(1000);
+    await s.step();
+    await s.bash('npm test', 0);
+    h.advance(1000);
+    await s.step();
+    assert.equal(s.turnStopping().length, 1, 'py_compile IS made stale by .py edit');
+    assert.equal(h.log()[0].kind, 'stale');
+    s.turnEnd();
+
+    // 3. B-tier script (scripts/build_report.py) passing does NOT trigger stale later.
+    const sB = h.session('session-b');
+    await turn(h, sB, [() => sB.bash('python3 scripts/build_report.py', 0)]);
+    sB.turnStart();
+    await sB.step();
+    await sB.edit('app/helper.py');
+    h.advance(1000);
+    await sB.step();
+    await sB.bash('pytest', 0);
+    h.advance(1000);
+    await sB.step();
+    assert.equal(sB.turnStopping().length, 0, 'B-tier build_report.py does not trigger stale');
+    sB.turnEnd();
+
+    // 4. onTurnDiff: pre-check bash artifact + deleted file after check do NOT push lastCodeEditAt past lastVerifyAt.
+    const sDiff = h.session('session-diff');
+    sDiff.turnStart();
+    await sDiff.step();
+    await sDiff.bash('python3 -m py_compile app/main.py', 0);
+    const verifyAt = sDiff.rec.rm.lastVerifyAt;
+    h.advance(2000);
+    // Cleanup shell command after check (no write/edit tool, no guessed bash edit)
+    await sDiff.bash('rm -f tmp/old.py', 0);
+    h.reminders.onTurnDiff(sDiff.rec, [
+      { path: 'scripts/generated.py', status: 'added' },
+      { path: 'tmp/old.py', status: 'deleted' },
+    ]);
+    assert.ok(sDiff.rec.rm.lastCodeEditAt <= verifyAt, 'onTurnDiff timestamp clamped to <= lastVerifyAt');
+    assert.equal(sDiff.rec.rm.files.some((f) => f.path === 'tmp/old.py'), false, 'deleted file skipped');
+    assert.equal(sDiff.turnStopping().length, 0, 'no false stale from pre-check bash artifact or delete');
+    sDiff.turnEnd();
+  } finally {
+    await h.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AC-42: Single-turn global gate cap = 1
+// ---------------------------------------------------------------------------
+
+test('AC-42: 4 stale runners in the same turn trigger onTurnStopping at most 1 time', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-cap');
+    // 4 distinct A-tier runners pass in turn 1
+    await turn(h, s, [
+      () => s.bash('npm test', 0),
+      () => s.bash('npm run lint', 0),
+      () => s.bash('npm run build', 0),
+      () => s.bash('npm run typecheck', 0),
+    ], { user: 'run all checks' });
+
+    // Turn 2: edit code, run one unrelated passing check so gap is cleared, leaving 4 stale runners
+    s.turnStart();
+    await s.step();
+    await s.edit('src/index.ts');
+    h.advance(1000);
+    await s.step();
+    await s.bash('vitest run', 0);
+    h.advance(1000);
+    await s.step();
+
+    let stops = 0;
+    for (let i = 0; i < 6; i += 1) {
+      const gated = s.turnStopping();
+      if (!gated.length) break;
+      stops += 1;
+      await s.step();
+    }
+    assert.equal(stops, 1, 'global single-turn gate cap = 1 even with 4 stale runners');
+    s.turnEnd();
+    assert.equal(h.log().filter((e) => e.kind === 'stale').length, 1, 'no extra stale dump at turnEnd');
+  } finally {
+    await h.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AC-45: reportWrongReminder, quickRules, applyQuickRule, getRules, revoke/restore/revert
+// ---------------------------------------------------------------------------
+
+test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getRules exposes version & rulesVersion; revoke/restore/revert work', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  try {
+    const s = h.session('session-qr');
+    s.turnStart();
+    s.user('改一下自定义数据文件');
+    await s.step();
+    await s.edit('reports/scan.dat');
+    const gated = s.turnStopping();
+    assert.equal(gated.length, 1);
+    const gapEntry = h.log()[0];
+    assert.equal(gapEntry.kind, 'gap');
+
+    // getQuickRules returns concrete drafts for .dat
+    const qrRes = h.engine.endpoints.getQuickRules({
+      projectId: PROJECT,
+      kind: 'gap',
+      params: { files: ['reports/scan.dat'] },
+      locale: 'zh',
+    });
+    assert.ok(qrRes.quickRules.length >= 1 && qrRes.quickRules.length <= 3);
+
+    // reportWrongReminder closes the cause, writes feedback.jsonl, and returns quickRules
+    const rep = await h.engine.endpoints.reportWrongReminder({
+      projectId: PROJECT,
+      sessionId: s.id,
+      causeId: gapEntry.causeId,
+      reason: 'not-code',
+      note: 'scan.dat is test output, not source code',
+    });
+    assert.equal(rep.closed, true);
+    assert.ok(rep.feedbackId);
+    assert.ok(rep.quickRules.length >= 1);
+
+    const fb = await h.engine.learnStore.readFeedback(PROJECT);
+    assert.equal(fb.length, 1);
+    assert.equal(fb[0].reason, 'not-code');
+
+    // Apply the *.dat quick rule immediately
+    const datDraft = rep.quickRules.find((d) => d.rule.type === 'pathClass');
+    assert.ok(datDraft, 'quick rule draft for pathClass generated');
+    const applied = await h.engine.endpoints.applyQuickRule({ projectId: PROJECT, rule: datDraft.rule });
+    assert.equal(applied.version, 1);
+    assert.equal(applied.rulesVersion, 1);
+
+    // Subsequent edit to another .dat file no longer triggers gap!
+    s.turnEnd();
+    s.turnStart();
+    await s.step();
+    await s.edit('reports/scan2.dat');
+    assert.equal(s.turnStopping().length, 0, 'newly applied pathClass rule immediately silences .dat gap');
+    s.turnEnd();
+
+    // getRules returns both version and rulesVersion (X11-safe)
+    const rulesView = await h.engine.endpoints.getRules({ projectId: PROJECT });
+    assert.equal(rulesView.version, 1);
+    assert.equal(rulesView.rulesVersion, 1);
+    assert.equal(rulesView.rules.length, 1);
+
+    // observer shellCheckTierWithRules & classifyExecution honor verifyCommand / probeCommand rules
+    await h.engine.endpoints.applyQuickRule({
+      projectId: PROJECT,
+      rule: {
+        type: 'verifyCommand',
+        match: { exe: 'my-checker' },
+        effect: { tier: 'A' },
+      },
+    });
+    const q = h.engine.ruleCompiler.queryFor(PROJECT);
+    assert.equal(shellCheckTierWithRules('my-checker --all', q), 'A');
+    assert.deepEqual(
+      classifyExecution('my-checker --all', { status: 'passed' }, { ruleQuery: q }),
+      { interesting: true, tier: 'A' }
+    );
+
+    // revokeRule & restoreRule
+    const rev = await h.engine.endpoints.revokeRule({ scope: 'project', projectId: PROJECT, ruleId: applied.rule.id });
+    assert.equal(rev.ok, true);
+    assert.equal(h.engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/scan2.dat'), null);
+
+    const rest = await h.engine.endpoints.restoreRule({ scope: 'project', projectId: PROJECT, ruleId: applied.rule.id });
+    assert.equal(rest.ok, true);
+    assert.equal(h.engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/scan2.dat'), 'doc');
+
+    // revertRules preserves user rules
+    const rv = await h.engine.endpoints.revertRules({ scope: 'project', projectId: PROJECT, targetVersion: 1 });
+    assert.equal(rv.ok, true);
+    assert.ok(rv.version > rest.version);
+  } finally {
+    await h.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AC-46, AC-47, AC-48, AC-49: Learning runner end-to-end
+// ---------------------------------------------------------------------------
+
+test('AC-46 / AC-47 / AC-48: rerun-pass deadlock unlocked, dual-track routing (auto-apply vs suggestion), 0-token when off, privacy redaction', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-slate-learn-e2e-'));
+  try {
+    const repo = join(dir, 'repo');
+    await mkdir(join(repo, '.git'), { recursive: true });
+    await writeFile(join(repo, 'package.json'), '{"name":"learn-test"}\n');
+
+    let llmCalls = 0;
+    const mock = mockLlmServices((options) => {
+      llmCalls += 1;
+      // AC-48 checks on real outgoing LLM request:
+      assert.equal(options.purpose, 'dsh-slate/rule-learning', 'X22 purpose must be set');
+      assert.equal('sessionId' in options, false, 'X22 must not pass sessionId');
+      const promptText = options.messages?.[0]?.content?.[0]?.text || '';
+      assert.equal(promptText.includes(FAKE_SECRET), false, 'AC-48: secret must be redacted');
+      assert.equal(promptText.includes(repo), false, 'AC-48: project absolute path must not leak');
+
+      // Find feedback ref F1 in prompt
+      const fbRefMatch = promptText.match(/\[(F\d+)\]/);
+      const fbRef = fbRefMatch ? fbRefMatch[1] : 'F1';
+      return {
+        json: {
+          candidates: [
+            // Safe local pathClass rule backed by F1 feedback -> auto-apply (even with 3 rerun-pass entries!)
+            {
+              scope: 'project',
+              type: 'pathClass',
+              match: { glob: ['**/*.dat'] },
+              effect: { class: 'doc' },
+              reason: '.dat files are generated measurement outputs',
+              evidence: [{ ref: fbRef, quote: 'not code' }],
+            },
+            // High-impact projectMode rule -> suggestion (never auto-apply!)
+            {
+              scope: 'project',
+              type: 'projectMode',
+              match: { project: true },
+              effect: { mode: 'general' },
+              reason: 'Workspace is mostly reports',
+              evidence: [{ ref: fbRef, quote: 'report workspace' }],
+            },
+          ],
+          missEvidence: [],
+          bugReports: [],
+        },
+        usage: { inputTokens: 300, outputTokens: 120, totalTokens: 420 },
+      };
+    });
+
+    let settings = { ...DEFAULT_SETTINGS, learnEnabled: false };
+    const ctx = {
+      get(name) {
+        if (name === 'llm') return mock.llm;
+        if (name === 'agentDefaultModel') return mock.agentDefaultModel;
+        return undefined;
+      },
+      on() { return () => {}; },
+    };
+
+    const engine = createSlateEngine(ctx, {
+      getSettings: () => settings,
+      dshHome: join(dir, 'dsh-home'),
+    });
+    engine.mountHooks(ctx);
+
+    const T0 = Date.now() - 60_000;
+    const rec = engine.index.ensure('session-l1');
+    Object.assign(rec, {
+      cwd: repo,
+      workspacePath: repo,
+      projectId: PROJECT,
+      live: true,
+      events: [
+        { type: 'user/message', source: { kind: 'user' }, text: `check ${repo}/reports/a.dat`, at: T0 + 1000 },
+        { type: 'assistant/message', text: `${'a'.repeat(590)} ${FAKE_SECRET} done`, at: T0 + 2000 },
+      ],
+    });
+    engine.projects.set(PROJECT, { name: 'learn-test', kind: 'git', mode: 'auto', revision: 0 });
+    await engine.refreshProjectModeAndRules(PROJECT);
+
+    // AC-48: When learnEnabled is false, maybeRunIdle makes 0 LLM calls.
+    const idleOff = await engine.learnRunner.maybeRunIdle();
+    assert.equal(idleOff.skipped, true);
+    assert.equal(llmCalls, 0);
+
+    // Seed 3 historical rerun-pass stale entries + 1 wrong feedback entry on .dat files (AC-46)
+    const logList = engine.reminders.logs;
+    logList.set(PROJECT, [
+      { id: 'r1', at: T0 + 1000, sessionId: 'session-l1', projectId: PROJECT, kind: 'stale', causeId: 'c0000000000000001', causeKey: 'npm test', response: 'ok', responseCode: 'rerun-pass', params: { files: ['reports/a.dat'], cmd: 'npm test' } },
+      { id: 'r2', at: T0 + 2000, sessionId: 'session-l1', projectId: PROJECT, kind: 'stale', causeId: 'c0000000000000002', causeKey: 'npm test', response: 'ok', responseCode: 'rerun-pass', params: { files: ['reports/b.dat'], cmd: 'npm test' } },
+      { id: 'r3', at: T0 + 3000, sessionId: 'session-l1', projectId: PROJECT, kind: 'stale', causeId: 'c0000000000000003', causeKey: 'npm test', response: 'ok', responseCode: 'rerun-pass', params: { files: ['reports/c.dat'], cmd: 'npm test' } },
+    ]);
+    await engine.learnStore.appendFeedback({
+      projectId: PROJECT,
+      sessionId: 'session-l1',
+      causeId: 'c0000000000000003',
+      reason: 'not-code',
+      note: 'not code',
+      at: T0 + 3500,
+    });
+
+    // Enable learning and invoke learnNow RPC
+    settings = { ...settings, learnEnabled: true };
+    const runRes = await engine.endpoints.learnNow({ projectId: PROJECT });
+    assert.equal(runRes.status, 'ok');
+    assert.equal(runRes.applied, 1, 'safe .dat pathClass rule auto-applied despite 3 rerun-pass entries (AC-46)');
+    assert.equal(runRes.suggestions, 1, 'high-impact projectMode rule routed to suggestion (AC-47)');
+    assert.equal(llmCalls, 1);
+
+    // Auto-applied rule is active immediately in ruleCompiler
+    assert.equal(engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/new.dat'), 'doc');
+
+    // learnDisableApplied immediately pauses learned rules
+    settings = { ...settings, learnDisableApplied: true };
+    assert.equal(engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/new.dat'), null);
+    settings = { ...settings, learnDisableApplied: false };
+    assert.equal(engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/new.dat'), 'doc');
+
+    // Accept the projectMode suggestion -> takes effect immediately
+    const rulesState = await engine.endpoints.getRules({ projectId: PROJECT });
+    assert.equal(rulesState.suggestions.length, 1);
+    const sugId = rulesState.suggestions[0].id;
+    const accepted = await engine.endpoints.acceptSuggestion({ projectId: PROJECT, candidateId: sugId });
+    assert.equal(accepted.rule.type, 'projectMode');
+    assert.equal(engine.effectiveModeOf(PROJECT), 'general');
+
+    // Revoke the learned pathClass rule -> 30-day cooldown blocks re-learning it!
+    const learnedRule = rulesState.rules.find((r) => r.type === 'pathClass');
+    assert.ok(learnedRule);
+    await engine.endpoints.revokeRule({ scope: 'project', projectId: PROJECT, ruleId: learnedRule.id });
+
+    // Add new feedback for the same pattern and run learnNow again -> revoked cooldown rejects it!
+    await engine.learnStore.appendFeedback({
+      projectId: PROJECT,
+      sessionId: 'session-l1',
+      causeId: 'c0000000000000002',
+      reason: 'not-code',
+      note: 'again',
+      at: T0 + 4500,
+    });
+    const runRes2 = await engine.endpoints.learnNow({ projectId: PROJECT });
+    assert.equal(runRes2.applied, 0, 'revoked rule is NOT re-learned within 30-day cooldown (AC-47)');
+
+    // getLearnState returns summary, runs, bugs
+    const ls = await engine.endpoints.getLearnState({});
+    assert.ok(ls.runs.length >= 2);
+    assert.ok(ls.summary.monthTokens >= 420);
+    assert.deepEqual(ls.summary.model, { provider: 'mock-provider', model: 'mock-model' });
+
+    engine.dispose();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('AC-49: token cap stops run with 0 LLM calls, watermark prevents re-processing, and run.lock enforces mutual exclusion', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-slate-ac49-'));
+  try {
+    const repo = join(dir, 'repo');
+    await mkdir(repo, { recursive: true });
+    let releaseHold;
+    const holdPromise = new Promise((r) => { releaseHold = r; });
+
+    const mock = mockLlmServices(async () => {
+      await holdPromise;
+      return {
+        json: { candidates: [], missEvidence: [], bugReports: [] },
+        usage: { inputTokens: 50, outputTokens: 20, totalTokens: 70 },
+      };
+    });
+
+    let settings = { ...DEFAULT_SETTINGS, learnEnabled: true, learnMonthlyCap: 50000 };
+    const ctx = {
+      get: (n) => (n === 'llm' ? mock.llm : n === 'agentDefaultModel' ? mock.agentDefaultModel : undefined),
+      on: () => () => {},
+    };
+    const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home') });
+    const rec = engine.index.ensure('session-lock');
+    Object.assign(rec, { cwd: repo, workspacePath: repo, projectId: PROJECT, live: true });
+    engine.projects.set(PROJECT, { name: 'cap-test', kind: 'cwd', mode: 'auto', revision: 0 });
+
+    const T0 = Date.now() - 60_000;
+    await engine.learnStore.appendFeedback({
+      projectId: PROJECT,
+      sessionId: 'session-lock',
+      causeId: 'c1111111111111111',
+      reason: 'not-code',
+      at: T0 + 5000,
+    });
+
+    // 1. Concurrent runNow while lock is held returns status: 'locked'
+    const firstRun = engine.learnRunner.runNow({ projectId: PROJECT, trigger: 'manual', force: true });
+    await new Promise((r) => setTimeout(r, 25));
+    const secondRun = await engine.learnRunner.runNow({ projectId: PROJECT, trigger: 'manual', force: true });
+    assert.equal(secondRun.status, 'locked');
+    releaseHold();
+    const firstDone = await firstRun;
+    assert.equal(firstDone.status, 'ok');
+    assert.equal(mock.calls.length, 1);
+
+    // 2. Watermark advanced -> running again with no new feedback makes 0 LLM calls!
+    const repeatRun = await engine.learnRunner.runNow({ projectId: PROJECT, trigger: 'manual', force: true });
+    assert.equal(repeatRun.status, 'ok');
+    assert.equal(mock.calls.length, 1, 'watermark skipped already-processed feedback');
+
+    // 3. Monthly cap already exceeded -> stops immediately with budget-cap and 0 LLM calls!
+    await engine.learnStore.saveState((cur) => ({
+      ...cur,
+      usage: { ...cur.usage, inputTokens: 40000, outputTokens: 15000, totalTokens: 55000 },
+    }));
+    await engine.learnStore.appendFeedback({
+      projectId: PROJECT,
+      sessionId: 'session-lock',
+      causeId: 'c2222222222222222',
+      reason: 'not-code',
+      at: T0 + 9000,
+    });
+    const capped = await engine.learnRunner.runNow({ projectId: PROJECT, trigger: 'manual', force: true });
+    assert.equal(capped.status, 'budget-cap');
+    assert.equal(mock.calls.length, 1, 'monthly cap stopped run with 0 LLM calls');
+
+    engine.dispose();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// SPEC §6: mem0Recall capabilities, filtering, redaction & timeout degradation
+// ---------------------------------------------------------------------------
+
+test('SPEC §6 mem0Recall: capability check, slate-origin filtering, redaction, and timeout degradation', async () => {
+  // Absent
+  assert.deepEqual(mem0RecallCapabilities({ get: () => undefined }), {
+    available: false,
+    search: false,
+    topics: false,
+    origin: false,
+    excludedPurposes: [],
+    excludesSlate: false,
+  });
+  assert.equal((await searchMem0Recall({ get: () => undefined }, { projectId: PROJECT })).available, false);
+
+  // origin !== true -> refuses recall
+  const noOriginCtx = {
+    get: (n) => (n === 'mem0Recall' ? {
+      version: 1,
+      capabilities: () => ({ search: true, topics: false, origin: false, excludedPurposes: ['dsh-slate/'] }),
+      search: async () => [{ text: 'hello', origin: 'user' }],
+    } : undefined),
+  };
+  assert.equal(mem0RecallCapabilities(noOriginCtx).excludesSlate, true);
+  assert.deepEqual(await searchMem0Recall(noOriginCtx, { projectId: PROJECT }), {
+    available: false,
+    reason: 'missing-origin',
+    items: [],
+  });
+
+  // Filters slate / slate-learning / dsh-slate/* provenance AND redacts secrets
+  const goodCtx = {
+    get: (n) => (n === 'mem0Recall' ? {
+      version: 1,
+      capabilities: () => ({ search: true, topics: false, origin: true, excludedPurposes: ['dsh-slate/'] }),
+      search: async () => ({
+        items: [
+          { id: '1', text: 'From slate notice', origin: 'slate' },
+          { id: '2', text: 'From slate learning', origin: 'slate-learning' },
+          { id: '3', text: 'Laundered via provenance', origin: 'extracted', provenance: { purpose: 'dsh-slate/rule-learning' } },
+          { id: '4', text: `User note with ${FAKE_SECRET}`, origin: 'user' },
+        ],
+      }),
+    } : undefined),
+  };
+  const res = await searchMem0Recall(goodCtx, { projectId: PROJECT, limit: 10 });
+  assert.equal(res.available, true);
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].id, '4');
+  assert.equal(res.items[0].text.includes(FAKE_SECRET), false, 'secret redacted via redactBlock');
+
+  // Timeout via AbortController degrades cleanly without throwing
+  const slowCtx = {
+    get: (n) => (n === 'mem0Recall' ? {
+      version: 1,
+      capabilities: () => ({ search: true, topics: false, origin: true, excludedPurposes: ['dsh-slate/'] }),
+      search: ({ signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+    } : undefined),
+  };
+  const timedOut = await searchMem0Recall(slowCtx, { projectId: PROJECT, timeoutMs: 30 });
+  assert.equal(timedOut.available, false);
+  assert.equal(timedOut.reason, 'timeout');
+});
+
+// ---------------------------------------------------------------------------
+// FR-39: Static gates X22, X23, X24 (reverse probes + real plugin sources)
+// ---------------------------------------------------------------------------
+
+test('FR-39 X22 / X23 / X24: reverse probes catch violations and all real plugin host files pass', async () => {
+  // X22: ctx.llm, .stream(, get('llm') outside allowed files
+  assert.match(checkRemindGates([['src/probe.js', 'ctx.llm.stream({})']]).join(), /X22/);
+  assert.match(checkRemindGates([['src/probe.js', "ctx.get('llm')"]]).join(), /X22/);
+  assert.match(checkRemindGates([['src/learn/runner.js', 'svc.stream(opts)']]).join(), /X22/);
+  assert.match(checkRemindGates([[LLM_FILE, 'const options = { messages: [] }; llm.stream(options);']]).join(), /X22.*purpose/);
+  assert.match(checkRemindGates([[LLM_FILE, 'const options = { purpose: "x", sessionId: "s1" };']]).join(), /X22.*sessionId/);
+
+  // X23: v3/rules & v3/learn writes outside dedicated stores
+  assert.match(checkRemindGates([['src/probe.js', 'writeFile("v3/rules/global.json", "{}")']]).join(), /X23/);
+  assert.match(checkRemindGates([['src/probe.js', 'writeAtomicJson(join(root, "v3", "learn", "state.json"), {})']]).join(), /X23/);
+  assert.deepEqual(checkRemindGates([[RULES_STORE_FILE, 'writeAtomicJson(join(root, "v3", "rules", "global.json"), {})']]), []);
+  assert.deepEqual(checkRemindGates([[LEARN_STORE_FILE, 'writeAtomicJson(join(root, "v3", "learn", "state.json"), {})']]), []);
+
+  // X24: new RegExp forbidden in src/rules/
+  assert.match(checkRemindGates([['src/rules/evil.js', 'const r = new RegExp(pat);']]).join(), /X24/);
+
+  // Real plugin source files pass all gates (X2, X18, X20, X22, X23, X24)
+  async function walk(rel) {
+    const out = [];
+    for (const ent of await readdir(join(ROOT, rel), { withFileTypes: true })) {
+      const child = join(rel, ent.name);
+      if (ent.isDirectory()) out.push(...(await walk(child)));
+      else if (/\.m?js$/.test(ent.name)) out.push(child);
+    }
+    return out;
+  }
+  const files = ['index.js', ...(await walk('src')), ...(await walk('lib'))].filter((f) => f !== join('lib', 'client.js'));
+  const sources = await Promise.all(files.map(async (rel) => [rel.split('/').join(sep), await readFile(join(ROOT, rel), 'utf8')]));
+  assert.deepEqual(checkRemindGates(sources), []);
+});
+
+test('settings: 0.2.x learn settings default off, resolve valid ranges, and appear in snapshotSettings', () => {
+  assert.equal(DEFAULT_SETTINGS.learnEnabled, false);
+  assert.equal(DEFAULT_SETTINGS.learnFrequency, 'daily');
+  assert.equal(DEFAULT_SETTINGS.learnRunInputCap, 60000);
+  assert.equal(DEFAULT_SETTINGS.learnRunOutputCap, 4000);
+  assert.equal(DEFAULT_SETTINGS.learnMonthlyCap, 2000000);
+
+  const resolved = resolveSettings({ learnEnabled: true, learnFrequency: 'weekly', learnRunInputCap: 999999999 });
+  assert.equal(resolved.learnEnabled, true);
+  assert.equal(resolved.learnFrequency, 'weekly');
+  assert.equal(resolved.learnRunInputCap, 60000, 'out-of-range cap falls back to default');
+
+  const snap = snapshotSettings(resolved);
+  assert.deepEqual(snap.learn, {
+    enabled: true,
+    frequency: 'weekly',
+    onSessionEnd: false,
+    disableApplied: false,
+    runInputCap: 60000,
+    runOutputCap: 4000,
+    monthlyCap: 2000000,
+  });
+});

@@ -703,6 +703,8 @@ function buildShowcaseSnapshot({ currentId, locale, now = Date.now(), revision =
     capabilities: { strata: true, strataLines: false, mem0Context: false, mem0Milestone: false, family: { strata: 'linked', mem0: 'installed' }, coldHistory: true, dispatch: true, remind: true, hostVersion: '0.2.2-rc.5' },
     projects: [{
       projectId: pid, name: 'shop-web', kind: 'git', revision: 3,
+      mode: 'auto', detectedMode: 'code', effectiveMode: 'code',
+      rulesCount: 1, suggestionsCount: 1, rulesFileError: false,
       background: null,
       counts, branch: 'main', sessionCount: sessions.length, checklist, reminderLog: log,
     }],
@@ -751,6 +753,38 @@ async function readmeShots({ page, root, push, settle, setWidth, setView, locale
   }
   if (theme === 'light') {
     await root.locator('[data-section="remind-log"]').screenshot({ path: join(dir, `reminder-log-${combo}.png`) });
+    // 0.2.5: capture project mode switcher + project rules/suggestions drawer, and "This is wrong" quick rules.
+    {
+      const card = root.locator('[data-section="project"]');
+      const modeBtn = card.locator('[data-action="project-mode"]');
+      if (await modeBtn.count()) {
+        await modeBtn.click();
+        await card.locator('[data-mode-picker="true"]').waitFor({ state: 'visible', timeout: 3000 });
+      }
+      const rulesBtn = card.locator('[data-section="project-rules"] .sl-rules-bar');
+      if (await rulesBtn.count()) {
+        await rulesBtn.click();
+        await card.locator('[data-rules-drawer="true"]').waitFor({ state: 'visible', timeout: 3000 });
+      }
+      await settle();
+      await card.screenshot({ path: join(dir, `rules-card-${combo}.png`) });
+      if (await rulesBtn.count()) await rulesBtn.click();
+      if (await modeBtn.count()) await modeBtn.click();
+      await settle();
+
+      const logSec = root.locator('[data-section="remind-log"]');
+      const firstRow = logSec.locator('.sl-rl').first();
+      const wrongBtn = firstRow.locator('[data-action="report-wrong"]');
+      if (await wrongBtn.count()) {
+        await wrongBtn.click();
+        await firstRow.locator('.sl-wrong-box').waitFor({ state: 'visible', timeout: 3000 });
+        await firstRow.locator('.sl-quick-btn').first().waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+        await settle();
+        await firstRow.screenshot({ path: join(dir, `wrong-box-${combo}.png`) });
+        await wrongBtn.click();
+        await settle();
+      }
+    }
     // REMIND_LOG_SHOTS_DIR (optional, user 2026-12-03): the log with the handed-over problem opened.
     if (process.env.REMIND_LOG_SHOTS_DIR) {
       const rlDir = process.env.REMIND_LOG_SHOTS_DIR;
@@ -905,6 +939,34 @@ async function main() {
           // 0.2.2 (§5.2): 知道了 on a failing / error row; 在原会话修复 / 处理 (preview: the prompt only).
           else if (endpoint === 'acknowledgeState') value = { acknowledged: true, state: 'idle', escalated: false };
           else if (endpoint === 'dispatchFixInPlace') value = payload.preview === true ? { sessionId: payload.sessionId, prompt: rpc.previewPrompt || 'preview' } : { sessionId: rpc.currentId, replied: true, escalated: false };
+          else if (endpoint === 'getRules') {
+            value = {
+              projectId: payload?.projectId || '',
+              version: 2,
+              fileError: false,
+              rules: [
+                { id: 'u.demo01', type: 'pathClass', match: { glob: ['reports/**/*.pdf'] }, effect: { class: 'doc' }, source: 'user', enabled: true },
+              ],
+              suggestions: [
+                { id: 'cand.demo01', projectId: payload?.projectId || '', status: 'suggestion', rule: { type: 'pathClass', match: { glob: ['exports/**/*.csv'] }, effect: { class: 'doc' } } },
+              ],
+              watching: [],
+              history: [],
+              bugs: [],
+            };
+          } else if (endpoint === 'getQuickRules') {
+            const isZh = locale === 'zh';
+            value = {
+              quickRules: [
+                { id: 'qr-ext', label: isZh ? '忽略 reports/** 下的文件' : 'Ignore files under reports/**', rule: { type: 'pathClass', match: { glob: ['reports/**'] }, effect: { class: 'ignore' } } },
+                { id: 'qr-mode', label: isZh ? '切本项目为「通用任务」模式' : 'Switch this project to General task', rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'general' } } },
+              ],
+            };
+          } else if (endpoint === 'setProjectMode') value = { projectId: payload?.projectId || '', mode: payload?.mode || 'auto', detectedMode: 'code', effectiveMode: payload?.mode === 'general' ? 'general' : 'code' };
+          else if (endpoint === 'reportWrongReminder') value = { closed: true, feedbackId: 'fb_demo', quickRules: [] };
+          else if (endpoint === 'applyQuickRule' || endpoint === 'acceptSuggestion') value = { rule: payload?.rule || {}, version: 3 };
+          else if (endpoint === 'revokeRule' || endpoint === 'restoreRule') value = { ok: true, version: 3 };
+          else if (endpoint === 'dismissSuggestion') value = { ok: true };
           else return route.fulfill({ json: { ok: false, error: { code: 'slate/unknown-endpoint', message: endpoint } } });
           return route.fulfill({ json: { ok: true, value } });
         });

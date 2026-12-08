@@ -216,10 +216,10 @@ async function main() {
       const radios = await sp.locator('[data-slate-refresh] [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
       assert.deepEqual(radios, [['10 s', 'false'], ['30 s', 'false'], ['60 s', 'true'], ['5 min', 'false'], ['Manual', 'false'], ['2 hours', 'false'], ['24 hours', 'true'], ['3 days', 'false']]);
       const toggles = await sp.locator('[role=switch]').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')]));
-      assert.deepEqual(toggles, [['Remind the model', 'true'], ['Show a summary when you come back', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
-      // M10 (§4.9.2): card order, level bar, "when another session has a problem".
+      assert.deepEqual(toggles, [['Remind the model', 'true'], ['Enable rule learning', 'false'], ['Pause learned rules for now (kept)', 'false'], ['Show a summary when you come back', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
+      // M10 (§4.9.2) + 0.2.x FR-38: card order, level bar, rule learning card, "when another session has a problem".
       const cards = await sp.locator('.slate-card-title').allInnerTexts();
-      assert.deepEqual(cards, ['Remind the model', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
+      assert.deepEqual(cards, ['Remind the model', 'Rule learning', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
       const steps = await sp.locator('.slate-step').evaluateAll((els) => els.map((e) => [e.querySelector('.slate-step-name').innerText.replace(/\n+/g, ' '), e.getAttribute('aria-checked'), e.dataset.st, e.tabIndex]));
       // User 2026-12-03: Standard is the default ("Default" under it).
       assert.deepEqual(steps, [['Off', 'false', 'done', -1], ['Light', 'false', 'done', -1], ['Standard Default', 'true', 'current', 0], ['Active', 'false', 'todo', -1]]);
@@ -330,7 +330,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|remindWakeFirstMinutes|remindWakeStepMinutes|remindWakeMaxHours|remindWakeMax|otherSessionAction|awaySummary)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|remindEnabled|remindLevel|remindTypes|remindLoopThreshold|remindMaxRepeats|remindWakeFirstMinutes|remindWakeStepMinutes|remindWakeMaxHours|remindWakeMax|otherSessionAction|awaySummary|learnEnabled|learnFrequency|learnOnSessionEnd|learnDisableApplied|learnRunInputCap|learnRunOutputCap|learnMonthlyCap)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -586,8 +586,8 @@ async function main() {
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
-    // README_SHOTS_DIR (optional): the reminder card with the level bar, zh / en × light / dark
-    // (each README shows only its own language; the dock states follow the M10 block below).
+    // README_SHOTS_DIR (optional): the reminder card with the level bar + 0.2.5 Rule learning card,
+    // zh / en × light / dark (each README shows only its own language; dock states follow M10).
     if (process.env.README_SHOTS_DIR) {
       const dir = process.env.README_SHOTS_DIR;
       await mkdir(dir, { recursive: true });
@@ -596,6 +596,84 @@ async function main() {
           const page = await newPage({ colorScheme, locale, height: 2400, deviceScaleFactor: 2 });
           const sp = await openSettings(page);
           await shootSettings(page, sp, join(dir, `settings-strength-${locale}-${colorScheme}.png`), '[data-slate-remind]');
+          await page.context().close();
+        }
+      }
+      // 0.2.5 Rule learning card: neutral fixture (off by default, 0 tokens, generic model, expanded What Slate learned).
+      for (const locale of ['zh', 'en']) {
+        for (const colorScheme of ['light', 'dark']) {
+          const page = await newPage({ colorScheme, locale, fakeSse: true, height: 2400, deviceScaleFactor: 2 });
+          await page.route('**/api/dsh-slate/rpc', async (route) => {
+            const { endpoint } = JSON.parse(route.request().postData() || '{}');
+            if (endpoint === 'getLearnState') {
+              return route.fulfill({
+                json: {
+                  ok: true,
+                  value: {
+                    summary: {
+                      model: { provider: 'deepseek', model: 'deepseek-chat' },
+                      monthTokens: 0,
+                      monthlyCap: 2000000,
+                      appliedCount: 1,
+                      suggestionCount: 1,
+                      watchingCount: 0,
+                      bugCount: 0,
+                      lastRun: null,
+                      running: false,
+                    },
+                    runs: [],
+                    bugs: [],
+                  },
+                },
+              });
+            }
+            if (endpoint === 'getRules') {
+              return route.fulfill({
+                json: {
+                  ok: true,
+                  value: {
+                    projectId: 'p5c0e7a91b2d34f60',
+                    version: 2,
+                    fileError: false,
+                    rules: [
+                      { id: 'u.demo01', scope: 'project', projectId: 'p5c0e7a91b2d34f60', type: 'pathClass', match: { glob: ['reports/**/*.pdf'] }, effect: { class: 'doc' }, source: 'user', enabled: true },
+                    ],
+                    suggestions: [
+                      { id: 'cand.demo01', projectId: 'p5c0e7a91b2d34f60', status: 'suggestion', rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'general' } } },
+                    ],
+                    watching: [],
+                    bugs: [],
+                  },
+                },
+              });
+            }
+            return route.continue();
+          });
+          const sp = await openSettings(page);
+          await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
+            ...s,
+            settings: {
+              ...s.settings,
+              learn: { enabled: false, frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 4000, monthlyCap: 2000000 },
+            },
+            capabilities: { ...s.capabilities, learnLlm: true, mem0ExcludesSlate: true },
+            learnSummary: {
+              model: { provider: 'deepseek', model: 'deepseek-chat' },
+              monthTokens: 0,
+              monthlyCap: 2000000,
+              appliedCount: 1,
+              suggestionCount: 1,
+              watchingCount: 0,
+              bugCount: 0,
+              lastRun: null,
+              running: false,
+            },
+          })));
+          await sp.locator('[data-slate-learn-model]').waitFor({ timeout: 5000 });
+          await sp.locator('[data-slate-learned-toggle]').click();
+          await sp.locator('[data-slate-learned] .slate-learn-item').first().waitFor({ state: 'visible', timeout: 5000 });
+          await page.waitForTimeout(300);
+          await shootSettings(page, sp, join(dir, `settings-learn-${locale}-${colorScheme}.png`), '[data-slate-learn]');
           await page.context().close();
         }
       }
