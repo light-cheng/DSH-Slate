@@ -18,17 +18,34 @@ const SETTINGS_LOCALE_NS = 'dsh-slate.settings';
 const SETTINGS_REFRESH_CHOICES = REFRESH_SECONDS_CHOICES;
 const SETTINGS_RECENT_CHOICES = RECENT_DONE_HOURS_CHOICES;
 const SETTINGS_LEARN_FREQUENCIES = typeof LEARN_FREQUENCIES !== 'undefined' ? LEARN_FREQUENCIES : Object.freeze(['daily', '3days', 'weekly', 'manual']);
+const SETTINGS_LEARN_MODEL_MODES = typeof LEARN_MODEL_MODES !== 'undefined' ? LEARN_MODEL_MODES : Object.freeze(['auto', 'default', 'custom']);
 const SETTINGS_LEARN_DEFAULTS = Object.freeze({
   learnEnabled: false,
+  learnModelMode: 'auto',
+  learnDecisionBaseUrl: '',
+  learnDecisionModel: '',
+  learnDecisionApiKey: '',
   learnFrequency: 'daily',
   learnDisableApplied: false,
 });
-const SETTINGS_LEARN_KEYS = Object.freeze(['learnEnabled', 'learnFrequency', 'learnDisableApplied']);
+const SETTINGS_LEARN_KEYS = Object.freeze([
+  'learnEnabled',
+  'learnModelMode',
+  'learnDecisionBaseUrl',
+  'learnDecisionModel',
+  'learnDecisionApiKey',
+  'learnFrequency',
+  'learnDisableApplied',
+]);
 
 function settingsResolveLearnDraft(raw) {
   const input = unwrapConfig(raw);
   return {
     learnEnabled: typeof input.learnEnabled === 'boolean' ? input.learnEnabled : SETTINGS_LEARN_DEFAULTS.learnEnabled,
+    learnModelMode: SETTINGS_LEARN_MODEL_MODES.includes(input.learnModelMode) ? input.learnModelMode : SETTINGS_LEARN_DEFAULTS.learnModelMode,
+    learnDecisionBaseUrl: typeof input.learnDecisionBaseUrl === 'string' ? input.learnDecisionBaseUrl.trim() : '',
+    learnDecisionModel: typeof input.learnDecisionModel === 'string' ? input.learnDecisionModel.trim() : '',
+    learnDecisionApiKey: typeof input.learnDecisionApiKey === 'string' ? input.learnDecisionApiKey.trim() : '',
     learnFrequency: SETTINGS_LEARN_FREQUENCIES.includes(input.learnFrequency) ? input.learnFrequency : SETTINGS_LEARN_DEFAULTS.learnFrequency,
     learnDisableApplied: typeof input.learnDisableApplied === 'boolean' ? input.learnDisableApplied : SETTINGS_LEARN_DEFAULTS.learnDisableApplied,
   };
@@ -515,8 +532,8 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
   );
 }
 
-/** "Rule learning" card (0.2.x, FR-38): opt-in, default off, tokens only. */
-function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api }) {
+/** "Rule learning" card (0.2.x, FR-38): opt-in, default off, 3-state decision model selector. */
+function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }) {
   const rpc = api || {
     getLearnState: (p) => callRpc('getLearnState', p || {}),
     getRules: (p) => callRpc('getRules', p || {}),
@@ -525,6 +542,9 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
     restoreRule: (p) => callRpc('restoreRule', p),
     acceptSuggestion: (p) => callRpc('acceptSuggestion', p),
     dismissSuggestion: (p) => callRpc('dismissSuggestion', p),
+    detectLearnModels: (p) => callRpc('detectLearnModels', p || {}),
+    testDecisionModel: (p) => callRpc('testDecisionModel', p || {}),
+    assistDecisionModelSetup: (p) => callRpc('assistDecisionModelSetup', p || {}),
   };
   const [live, setLive] = React.useState(null);
   const [open, setOpen] = React.useState(false);
@@ -534,7 +554,26 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
   const [busyId, setBusyId] = React.useState('');
   const [copiedBugs, setCopiedBugs] = React.useState(false);
   const [expandedDetails, setExpandedDetails] = React.useState({});
+  const [manualOpen, setManualOpen] = React.useState(false);
+  const [manualUrl, setManualUrl] = React.useState(ldraft.learnDecisionBaseUrl || '');
+  const [manualModel, setManualModel] = React.useState(ldraft.learnDecisionModel || '');
+  const [manualKey, setManualKey] = React.useState('');
+  const [manualTesting, setManualTesting] = React.useState(false);
+  const [manualMsg, setManualMsg] = React.useState({ tone: '', text: '' });
+  const [rescanning, setRescanning] = React.useState(false);
+  const [rescanMsg, setRescanMsg] = React.useState('');
+  const [scannedEnv, setScannedEnv] = React.useState(null);
+  const [assistState, setAssistState] = React.useState({ shown: false, tone: '', text: '' });
   const toggleDetail = (key) => setExpandedDetails((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  React.useEffect(() => {
+    setScannedEnv(null);
+  }, [learnSummary?.modelEnv]);
+
+  React.useEffect(() => {
+    setManualUrl(ldraft.learnDecisionBaseUrl || '');
+    setManualModel(ldraft.learnDecisionModel || '');
+  }, [ldraft.learnDecisionBaseUrl, ldraft.learnDecisionModel]);
 
   const loadState = React.useCallback(() => {
     let alive = true;
@@ -577,6 +616,7 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
   }, [open, loadRules]);
 
   const summary = (live && live.summary) || learnSummary || {};
+  const modelEnv = scannedEnv || learnSummary?.modelEnv || summary.modelEnv || null;
   const learnCfg = hostSettings?.learn || {};
   const runInputCap = Number(learnCfg.runInputCap) || 60000;
   const runOutputCap = Number(learnCfg.runOutputCap) || 16000;
@@ -589,6 +629,118 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
     : (rawModel && typeof rawModel === 'object' && typeof rawModel.model === 'string' && rawModel.model.trim()
         ? (typeof rawModel.provider === 'string' && rawModel.provider.trim() ? `${rawModel.provider.trim()} / ${rawModel.model.trim()}` : rawModel.model.trim())
         : '');
+  const detectedDecision = modelEnv?.detectedDecision || null;
+  const customBaseUrl = ldraft.learnDecisionBaseUrl || learnCfg.customBaseUrl || '';
+  const customModel = ldraft.learnDecisionModel || learnCfg.customModel || '';
+  const customConfigured = Boolean(customBaseUrl && customModel);
+  const customHasSavedKey = Boolean(ldraft.learnDecisionApiKey || learnCfg.customHasApiKey || modelEnv?.customDecision?.hasApiKey);
+  const defaultModelInfo = modelEnv?.defaultModel || null;
+  const forcedThinking = Boolean(defaultModelInfo?.forcedThinking);
+  const envState = (detectedDecision || (ldraft.learnModelMode === 'custom' && customConfigured))
+    ? 'detected'
+    : (forcedThinking ? 'forced_thinking' : 'none');
+  const activeDecisionName = ldraft.learnModelMode === 'custom' && customConfigured
+    ? customModel
+    : (detectedDecision?.model || customModel || '');
+  const usingDecision = (ldraft.learnModelMode === 'auto' && Boolean(detectedDecision))
+    || (ldraft.learnModelMode === 'custom' && customConfigured);
+  const defaultModelDisplay = defaultModelInfo?.model
+    ? (defaultModelInfo.provider ? `${defaultModelInfo.provider} / ${defaultModelInfo.model}` : defaultModelInfo.model)
+    : (model || t('settings.learn.optDefault.sub'));
+  const pillKey = ldraft.learnModelMode === 'custom' && customConfigured
+    ? 'settings.learn.pill.custom'
+    : (usingDecision
+        ? 'settings.learn.pill.decision'
+        : (forcedThinking ? 'settings.learn.pill.forced' : 'settings.learn.pill.default'));
+  const pillTone = usingDecision ? 'success' : (forcedThinking ? 'warn' : 'neutral');
+
+  const rescanModels = async () => {
+    if (rescanning) return;
+    setRescanning(true);
+    setRescanMsg('');
+    try {
+      const fn = typeof rpc.detectLearnModels === 'function'
+        ? rpc.detectLearnModels
+        : (p) => callRpc('detectLearnModels', p || {});
+      const res = await fn({});
+      const nextEnv = res?.modelEnv || null;
+      if (nextEnv) {
+        setScannedEnv(nextEnv);
+        setLive((prev) => ({
+          ...(prev || {}),
+          summary: { ...(prev?.summary || summary), modelEnv: nextEnv },
+        }));
+      }
+      if (nextEnv?.detectedDecision?.model) {
+        setRescanMsg(t('settings.learn.rescanFound', { model: nextEnv.detectedDecision.model }));
+      } else {
+        setRescanMsg(t('settings.learn.rescanNone'));
+      }
+    } catch {
+      loadState();
+    } finally {
+      setRescanning(false);
+    }
+  };
+
+  const askDshToSetup = async () => {
+    setAssistState({ shown: true, tone: 'info', text: t('settings.learn.askDshHint') });
+    try {
+      const fn = typeof rpc.assistDecisionModelSetup === 'function'
+        ? rpc.assistDecisionModelSetup
+        : (p) => callRpc('assistDecisionModelSetup', p || {});
+      const res = await fn({ locale });
+      if (res?.sessionId && typeof openSession === 'function') {
+        openSession(res.sessionId);
+      }
+    } catch {
+      setAssistState({ shown: true, tone: 'warn', text: t('settings.learn.askDshUnavailable') });
+    }
+  };
+
+  const runManualTest = async (enableOnSuccess) => {
+    if (manualTesting) return;
+    const baseUrl = manualUrl.trim();
+    const modelId = manualModel.trim();
+    const apiKey = manualKey.trim() || ldraft.learnDecisionApiKey || '';
+    setManualTesting(true);
+    setManualMsg({ tone: '', text: t('settings.learn.manual.testing') });
+    try {
+      const fn = typeof rpc.testDecisionModel === 'function'
+        ? rpc.testDecisionModel
+        : (p) => callRpc('testDecisionModel', p || {});
+      const res = await fn({ baseUrl, model: modelId, apiKey });
+      if (res?.ok) {
+        const ms = Number.isFinite(Number(res.latencyMs)) ? Math.round(Number(res.latencyMs)) : 0;
+        setManualMsg({
+          tone: 'ok',
+          text: t(res.supportsProbabilities ? 'settings.learn.manual.testOkProb' : 'settings.learn.manual.testOk', { ms }),
+        });
+        if (enableOnSuccess && writable) {
+          setL({
+            ...ldraft,
+            learnModelMode: 'custom',
+            learnDecisionBaseUrl: baseUrl,
+            learnDecisionModel: modelId,
+            learnDecisionApiKey: apiKey,
+          });
+          setManualOpen(false);
+        }
+      } else {
+        setManualMsg({
+          tone: 'error',
+          text: t('settings.learn.manual.testFail', { message: res?.error || res?.errorCode || t('settings.learn.err.LLM_FAILED') }),
+        });
+      }
+    } catch (err) {
+      setManualMsg({
+        tone: 'error',
+        text: t('settings.learn.manual.testFail', { message: err?.message || t('settings.learn.err.LLM_FAILED') }),
+      });
+    } finally {
+      setManualTesting(false);
+    }
+  };
   const isRunning = running || summary.running === true;
   const appliedCount = Number.isFinite(summary.appliedCount)
     ? summary.appliedCount
@@ -614,6 +766,8 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
       } else if (res?.error || res?.errorCode) {
         const msg = settingsFormatLearnError(t, res.errorCode, res.error);
         setRunMsg({ tone: 'error', text: t('settings.learn.runFailed', { message: msg }) });
+      } else if (res?.fallbackUsed) {
+        setRunMsg({ tone: 'ok', text: `${t('settings.learn.runDone', { applied, suggestions, watching })} · ${t('settings.learn.fallbackNotice')}` });
       } else {
         setRunMsg({ tone: 'ok', text: t('settings.learn.runDone', { applied, suggestions, watching }) });
       }
@@ -653,14 +807,117 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
   };
 
   const lastRunText = lastRun && (lastRun.at || lastRun.finishedAt)
-    ? t('settings.learn.lastRun', {
-        time: settingsFormatRunTime(t, lastRun.at || lastRun.finishedAt),
-        in: settingsFormatTokens(lastRun.inputTokens),
-        out: settingsFormatTokens(lastRun.outputTokens),
-      })
+    ? (lastRun.engine === 'decision'
+        ? t('settings.learn.lastRunDecision', {
+            time: settingsFormatRunTime(t, lastRun.at || lastRun.finishedAt),
+            sec: Number(((Number(lastRun.durationMs) || 0) / 1000).toFixed(1)),
+            n: Number(lastRun.classifications) || 0,
+          })
+        : t('settings.learn.lastRun', {
+            time: settingsFormatRunTime(t, lastRun.at || lastRun.finishedAt),
+            in: settingsFormatTokens(lastRun.inputTokens),
+            out: settingsFormatTokens(lastRun.outputTokens),
+          }))
     : t('settings.learn.neverRun');
 
   const bodyDisabled = !writable || !ldraft.learnEnabled;
+
+  const manualFormNode = manualOpen
+    ? h(
+        'div',
+        { className: 'slate-learn-manual', 'data-slate-learn-manual-form': 'true' },
+        h(
+          'div',
+          { className: 'slate-learn-manual-head' },
+          h('span', { className: 'slate-label' }, t('settings.learn.manual.title')),
+          h('span', { className: 'slate-hint' }, t('settings.learn.manual.hint'))
+        ),
+        h(
+          'div',
+          { className: 'slate-learn-manual-grid' },
+          h(
+            'label',
+            { className: 'slate-learn-input-wrap' },
+            h('span', { className: 'slate-hint' }, t('settings.learn.manual.baseUrl')),
+            h('input', {
+              type: 'text',
+              className: 'slate-learn-input',
+              'data-slate-learn-manual-url': 'true',
+              placeholder: 'https://api.example.com/v1',
+              value: manualUrl,
+              disabled: !writable || manualTesting,
+              onChange: (e) => setManualUrl(e.target.value),
+            })
+          ),
+          h(
+            'label',
+            { className: 'slate-learn-input-wrap' },
+            h('span', { className: 'slate-hint' }, t('settings.learn.manual.model')),
+            h('input', {
+              type: 'text',
+              className: 'slate-learn-input',
+              'data-slate-learn-manual-model': 'true',
+              placeholder: 'decision-1',
+              value: manualModel,
+              disabled: !writable || manualTesting,
+              onChange: (e) => setManualModel(e.target.value),
+            })
+          ),
+          h(
+            'label',
+            { className: 'slate-learn-input-wrap slate-learn-input-full' },
+            h('span', { className: 'slate-hint' }, t('settings.learn.manual.apiKey')),
+            h('input', {
+              type: 'password',
+              className: 'slate-learn-input',
+              'data-slate-learn-manual-key': 'true',
+              placeholder: customHasSavedKey ? t('settings.learn.manual.savedKeyPlaceholder') : t('settings.learn.manual.apiKeyPlaceholder'),
+              value: manualKey,
+              disabled: !writable || manualTesting,
+              onChange: (e) => setManualKey(e.target.value),
+            })
+          )
+        ),
+        h(
+          'div',
+          { className: 'slate-learn-manual-foot' },
+          h(
+            'span',
+            {
+              className: manualMsg.tone === 'error' ? 'slate-error' : (manualMsg.tone === 'ok' ? 'slate-ok' : 'slate-hint'),
+              'data-slate-learn-manual-msg': 'true',
+            },
+            manualMsg.text || t('settings.learn.manual.testHint')
+          ),
+          h(
+            'div',
+            { className: 'slate-learn-manual-btns' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'slate-secondary',
+                'data-slate-learn-manual-test': 'true',
+                disabled: !writable || manualTesting || !manualUrl.trim() || !manualModel.trim(),
+                onClick: () => void runManualTest(false),
+              },
+              manualTesting ? t('settings.learn.manual.testing') : t('settings.learn.manual.test')
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'slate-primary',
+                'data-slate-learn-manual-save': 'true',
+                disabled: !writable || manualTesting || !manualUrl.trim() || !manualModel.trim(),
+                onClick: () => void runManualTest(true),
+              },
+              t('settings.learn.manual.saveEnable')
+            )
+          )
+        )
+      )
+    : null;
 
   return h(
     'section',
@@ -679,13 +936,186 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
     h('p', { className: 'slate-hint' }, t('settings.learn.hint')),
     h(
       'div',
-      { className: 'slate-learn-meta' },
+      { className: 'slate-learn-model-box', 'data-slate-learn-model-box': 'true', 'data-env-state': envState },
       h(
         'div',
-        { className: 'slate-learn-line' },
+        { className: 'slate-learn-model-head' },
         h('span', { className: 'slate-label' }, t('settings.learn.model')),
-        h('span', { className: 'slate-learn-val', 'data-slate-learn-model': 'true' }, model ? t('settings.learn.modelDefault', { model }) : t('settings.learn.modelNone'))
-      )
+        h(
+          'span',
+          {
+            className: `slate-learn-pill is-${pillTone}`,
+            'data-slate-learn-mode-pill': 'true',
+            'data-slate-learn-model': 'true',
+          },
+          t(pillKey)
+        )
+      ),
+      envState === 'detected'
+        ? h(
+            'div',
+            { className: 'slate-learn-env', 'data-slate-learn-env': 'detected' },
+            h(
+              'div',
+              { className: 'slate-learn-rec-banner', 'data-slate-learn-rec-banner': 'true' },
+              h(
+                'span',
+                { className: 'slate-learn-rec-text' },
+                h('span', { className: 'slate-learn-dot', 'aria-hidden': 'true' }),
+                t('settings.learn.recBanner', { model: activeDecisionName })
+              ),
+              !usingDecision
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'slate-primary slate-learn-btn-sm',
+                      'data-slate-learn-use-rec': 'true',
+                      disabled: !writable,
+                      onClick: () => setL({ ...ldraft, learnModelMode: detectedDecision ? 'auto' : 'custom' }),
+                    },
+                    t('settings.learn.useRec')
+                  )
+                : null
+            ),
+            h(
+              'div',
+              { className: 'slate-learn-cards', role: 'radiogroup', 'aria-label': t('settings.learn.model'), 'data-slate-learn-model-cards': 'true' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  role: 'radio',
+                  'aria-checked': usingDecision,
+                  className: 'slate-learn-opt-card',
+                  'data-active': usingDecision ? 'true' : 'false',
+                  'data-slate-learn-opt': 'decision',
+                  disabled: !writable,
+                  onClick: () => setL({ ...ldraft, learnModelMode: detectedDecision ? 'auto' : 'custom' }),
+                },
+                h(
+                  'div',
+                  { className: 'slate-learn-opt-head' },
+                  h('span', { className: 'slate-learn-opt-title' }, t('settings.learn.optDecision.title')),
+                  h('span', { className: 'slate-learn-badge is-success' }, t('settings.learn.optDecision.badge'))
+                ),
+                h('div', { className: 'slate-learn-opt-mono' }, activeDecisionName),
+                h('div', { className: 'slate-learn-opt-desc' }, t('settings.learn.optDecision.desc'))
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  role: 'radio',
+                  'aria-checked': !usingDecision,
+                  className: 'slate-learn-opt-card',
+                  'data-active': !usingDecision ? 'true' : 'false',
+                  'data-slate-learn-opt': 'default',
+                  disabled: !writable,
+                  onClick: () => setL({ ...ldraft, learnModelMode: 'default' }),
+                },
+                h(
+                  'div',
+                  { className: 'slate-learn-opt-head' },
+                  h('span', { className: 'slate-learn-opt-title' }, t('settings.learn.optDefault.title')),
+                  h('span', { className: 'slate-learn-badge' }, t('settings.learn.optDefault.badge'))
+                ),
+                h('div', { className: 'slate-learn-opt-mono' }, defaultModelDisplay),
+                h('div', { className: 'slate-learn-opt-desc' }, t('settings.learn.optDefault.desc'))
+              )
+            ),
+            h(
+              'div',
+              { className: 'slate-learn-setup-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'slate-secondary slate-learn-btn-sm',
+                  'data-slate-learn-manual-toggle': 'true',
+                  'aria-expanded': manualOpen,
+                  onClick: () => setManualOpen((v) => !v),
+                },
+                manualOpen ? t('settings.learn.manualClose') : t('settings.learn.manualOpen')
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'slate-text-button',
+                  'data-slate-learn-rescan': 'true',
+                  disabled: rescanning,
+                  onClick: () => void rescanModels(),
+                },
+                rescanning ? t('settings.learn.rescanning') : t('settings.learn.rescan')
+              ),
+              rescanMsg ? h('span', { className: 'slate-hint', 'data-slate-learn-rescan-msg': 'true' }, rescanMsg) : null
+            ),
+            manualFormNode
+          )
+        : h(
+            'div',
+            { className: 'slate-learn-env', 'data-slate-learn-env': envState },
+            h(
+              'div',
+              { className: 'slate-learn-fallback-row' },
+              h(
+                'div',
+                { className: 'slate-learn-fallback-copy' },
+                h('div', { className: 'slate-learn-opt-title' }, t(envState === 'forced_thinking' ? 'settings.learn.forced.title' : 'settings.learn.none.title')),
+                h('div', { className: 'slate-hint' }, t(envState === 'forced_thinking' ? 'settings.learn.forced.sub' : 'settings.learn.none.sub'))
+              ),
+              h(
+                'span',
+                { className: `slate-learn-badge${envState === 'forced_thinking' ? ' is-warn' : ''}` },
+                t(envState === 'forced_thinking' ? 'settings.learn.forced.badge' : 'settings.learn.none.badge')
+              )
+            ),
+            envState === 'forced_thinking'
+              ? h('div', { className: 'slate-learn-warn-box', 'data-slate-learn-forced-warn': 'true' }, t('settings.learn.forced.warn'))
+              : h('p', { className: 'slate-hint', 'data-slate-learn-none-hint': 'true' }, t('settings.learn.none.hint')),
+            h(
+              'div',
+              { className: 'slate-learn-setup-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'slate-primary slate-learn-btn-sm',
+                  'data-slate-learn-ask-dsh': 'true',
+                  onClick: () => void askDshToSetup(),
+                },
+                t('settings.learn.askDsh')
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'slate-secondary slate-learn-btn-sm',
+                  'data-slate-learn-manual-toggle': 'true',
+                  'aria-expanded': manualOpen,
+                  onClick: () => setManualOpen((v) => !v),
+                },
+                manualOpen ? t('settings.learn.manualClose') : t('settings.learn.manualOpen')
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'slate-text-button',
+                  'data-slate-learn-rescan': 'true',
+                  disabled: rescanning,
+                  onClick: () => void rescanModels(),
+                },
+                rescanning ? t('settings.learn.rescanning') : t('settings.learn.rescan')
+              ),
+              rescanMsg ? h('span', { className: 'slate-hint', 'data-slate-learn-rescan-msg': 'true' }, rescanMsg) : null
+            ),
+            assistState.shown
+              ? h('div', { className: `slate-learn-assist-hint is-${assistState.tone || 'info'}`, 'data-slate-learn-assist-hint': 'true' }, assistState.text)
+              : null,
+            manualFormNode
+          )
     ),
     h(SlateSegments, {
       label: t('settings.learn.frequency'),
@@ -698,9 +1128,12 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
     h(
       'div',
       { className: 'slate-learn-meta' },
-      h('p', { className: 'slate-hint' }, t('settings.learn.caps', { in: settingsFormatTokens(runInputCap), out: settingsFormatTokens(runOutputCap), month: settingsFormatTokens(monthlyCap) })),
+      usingDecision
+        ? h('p', { className: 'slate-hint', 'data-slate-learn-decision-line': 'true' }, t('settings.learn.decisionModeLine'))
+        : h('p', { className: 'slate-hint' }, t('settings.learn.caps', { in: settingsFormatTokens(runInputCap), out: settingsFormatTokens(runOutputCap), month: settingsFormatTokens(monthlyCap) })),
       h('p', { className: 'slate-hint', 'data-slate-learn-last': 'true' }, lastRunText),
-      h('p', { className: 'slate-hint', 'data-slate-learn-month': 'true' }, t('settings.learn.monthUsed', { used: settingsFormatTokens(monthTokens), month: settingsFormatTokens(monthlyCap) }))
+      lastRun?.fallbackUsed ? h('p', { className: 'slate-hint', 'data-slate-learn-fallback-note': 'true' }, t('settings.learn.fallbackNotice')) : null,
+      !usingDecision ? h('p', { className: 'slate-hint', 'data-slate-learn-month': 'true' }, t('settings.learn.monthUsed', { used: settingsFormatTokens(monthTokens), month: settingsFormatTokens(monthlyCap) })) : null
     ),
     h(
       'div',
@@ -781,6 +1214,9 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
                           'div',
                           { className: 'slate-learn-item-meta' },
                           reason ? h('span', { className: 'slate-learn-item-reason', title: reason }, reason) : null,
+                          Number.isFinite(Number(cand.confidence))
+                            ? h('span', { className: 'slate-learn-conf', 'data-slate-learn-conf': 'true' }, t('settings.learn.confidence', { pct: Math.round(Number(cand.confidence) * 100) }))
+                            : null,
                           techExpr
                             ? h(
                                 'button',
@@ -1053,7 +1489,7 @@ function SlateFamilyRows({ t, caps }) {
   );
 }
 
-function SlateSettingsPage({ ctx, feed, callRpc, api, getLocale, subscribeLocale }) {
+function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, subscribeLocale }) {
   const locale = useDockLocale(getLocale, subscribeLocale);
   const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
   const form = React.useMemo(() => {
@@ -1183,7 +1619,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, getLocale, subscribeLocale
     header,
     // Card order (§4.9.2 + FR-38): remind → rule learning → board → refresh → status bar → works with.
     h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
-    h(SlateLearnCard, { t, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api }),
+    h(SlateLearnCard, { t, locale, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
       'section',
@@ -1244,7 +1680,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, getLocale, subscribeLocale
 }
 
 /** `plugins.bundle.config` for `@lightcheng/dsh-slate`, only where the Host offers config forms. */
-function mountSlateSettings(ctx, { feed, callRpc, api, getLocale, subscribeLocale }) {
+function mountSlateSettings(ctx, { feed, callRpc, api, openSession, getLocale, subscribeLocale }) {
   if (typeof ctx.inject !== 'function') return;
   try {
     const localeService = ctx.get?.('locale');
@@ -1257,7 +1693,7 @@ function mountSlateSettings(ctx, { feed, callRpc, api, getLocale, subscribeLocal
   ctx.inject(['configForms'], (child) => {
     child.slots.inject('plugins.bundle.config', () =>
       child.slots.register({ name: 'plugins.bundle.config', key: DOCK_PKG, locale: SETTINGS_LOCALE_NS }, () =>
-        h(SlateSettingsPage, { ctx: child, feed, callRpc, api, getLocale, subscribeLocale })
+        h(SlateSettingsPage, { ctx: child, feed, callRpc, api, openSession, getLocale, subscribeLocale })
       )
     );
   });

@@ -710,6 +710,10 @@ test('settings: 0.2.x learn settings default off, resolve valid ranges, and appe
   const snap = snapshotSettings(resolved);
   assert.deepEqual(snap.learn, {
     enabled: true,
+    modelMode: 'auto',
+    customBaseUrl: '',
+    customModel: '',
+    customHasApiKey: false,
     frequency: 'weekly',
     onSessionEnd: false,
     disableApplied: false,

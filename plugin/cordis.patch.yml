@@ -16,6 +16,7 @@
         remindWakeMaxHours: 6
         remindWakeMax: 5
         learnEnabled: false
+        learnModelMode: auto
         learnFrequency: daily
         learnOnSessionEnd: false
         learnDisableApplied: false

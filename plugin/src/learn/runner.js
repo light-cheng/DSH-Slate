@@ -14,7 +14,18 @@ import { randomUUID } from 'node:crypto';
 import { searchMem0Recall } from '../interop.js';
 import { learnedRuleId, ruleDedupeKey, validateRule } from '../rules/schema.js';
 import { buildLearningPrompt, extractAnchors } from './extract.js';
-import { completeLearningJson, defaultModel, totalInputTokens } from './llm.js';
+import {
+  classifyProjectWithDecisionModel,
+  routeDecisionCandidate,
+} from './decision.js';
+import {
+  completeLearningJson,
+  defaultModel,
+  inspectLearnModelEnvironment,
+  refreshRegisteredModels,
+  testDecisionEndpoint,
+  totalInputTokens,
+} from './llm.js';
 import {
   candidateDedupeKey,
   dedupeSubsumedCandidates,
@@ -203,16 +214,43 @@ export function createLearnRunner(deps) {
 
   function currentModel() {
     const svc = resolveLlmServices();
+    const env = inspectLearnModelEnvironment(svc, getSettings?.() || {}, deps.env);
+    if (env.activeModel) return { provider: env.activeModel.provider, model: env.activeModel.model };
     return defaultModel(svc?.agentDefaultModel);
+  }
+
+  function getModelEnv() {
+    const svc = resolveLlmServices();
+    return inspectLearnModelEnvironment(svc, getSettings?.() || {}, deps.env);
+  }
+
+  async function testDecisionModel(config = {}) {
+    const settings = getSettings?.() || {};
+    const merged = {
+      baseUrl: typeof config.baseUrl === 'string' && config.baseUrl.trim() ? config.baseUrl.trim() : settings.learnDecisionBaseUrl,
+      model: typeof config.model === 'string' && config.model.trim() ? config.model.trim() : settings.learnDecisionModel,
+      apiKey: typeof config.apiKey === 'string' && config.apiKey.trim() ? config.apiKey.trim() : settings.learnDecisionApiKey,
+    };
+    return testDecisionEndpoint(merged, { env: deps.env, fetchImpl: deps.fetchImpl });
+  }
+
+  async function refreshModelEnv() {
+    const svc = resolveLlmServices();
+    await refreshRegisteredModels(svc?.llm);
+    return inspectLearnModelEnvironment(svc, getSettings?.() || {}, deps.env);
   }
 
   function hasLlm() {
     const svc = resolveLlmServices();
-    return Boolean(svc?.llm && typeof svc.llm.stream === 'function' && defaultModel(svc?.agentDefaultModel));
+    const env = inspectLearnModelEnvironment(svc, getSettings?.() || {}, deps.env);
+    if (env.activeSource === 'custom-decision') return true;
+    return Boolean(svc?.llm && typeof svc.llm.stream === 'function' && (env.activeModel || defaultModel(svc?.agentDefaultModel)));
   }
 
   async function refreshCache() {
     try {
+      const svc = resolveLlmServices();
+      await refreshRegisteredModels(svc?.llm).catch(() => {});
       const [state, runs, candidates, bugs] = await Promise.all([
         learnStore.readState(),
         learnStore.readRuns(5),
@@ -235,6 +273,11 @@ export function createLearnRunner(deps) {
             inputTokens: Number(latest.inputTokens) || 0,
             outputTokens: Number(latest.outputTokens) || 0,
             batchesDone: Number(latest.batchesDone) || 0,
+            ...(latest.engine ? { engine: String(latest.engine) } : {}),
+            ...(Number.isFinite(Number(latest.durationMs)) ? { durationMs: Number(latest.durationMs) } : {}),
+            ...(Number.isFinite(Number(latest.classifications)) ? { classifications: Number(latest.classifications) } : {}),
+            ...(latest.fallbackUsed === true ? { fallbackUsed: true } : {}),
+            ...(latest.fallbackReason ? { fallbackReason: String(latest.fallbackReason) } : {}),
             ...(latest.errorCode ? { errorCode: String(latest.errorCode) } : {}),
             ...(latest.error ? { error: String(latest.error) } : {}),
           }
@@ -291,7 +334,10 @@ export function createLearnRunner(deps) {
     const s = getSettings?.() || {};
     const curMonth = monthKey(now());
     const monthTokens = cached.month === curMonth ? cached.monthTokens : 0;
-    const model = currentModel();
+    const modelEnv = getModelEnv();
+    const model = modelEnv.activeModel
+      ? { provider: modelEnv.activeModel.provider, model: modelEnv.activeModel.model }
+      : currentModel();
     return {
       lastRun: cached.lastRun,
       monthTokens,
@@ -302,6 +348,7 @@ export function createLearnRunner(deps) {
       bugCount: cached.bugCount,
       running,
       model: model ? { provider: model.provider, model: model.model } : null,
+      modelEnv,
     };
   }
 
@@ -392,6 +439,7 @@ export function createLearnRunner(deps) {
       type: candidate.type,
       status,
       reason: candidate.reason || '',
+      ...(Number.isFinite(Number(candidate.confidence)) ? { confidence: Number(candidate.confidence) } : {}),
       rule,
       replay,
       evidence: candidate.evidence || [],
@@ -442,7 +490,28 @@ export function createLearnRunner(deps) {
       onChange();
       try {
         const services = resolveLlmServices();
-        if (!services?.llm || typeof services.llm.stream !== 'function') {
+        await refreshRegisteredModels(services?.llm).catch(() => {});
+        const modelEnv = inspectLearnModelEnvironment(services, settings, deps.env);
+        const canUseHostLlm = Boolean(services?.llm && typeof services.llm.stream === 'function');
+        const hostDefaultModel = defaultModel(services?.agentDefaultModel);
+
+        let decisionTarget = null;
+        if (modelEnv.activeSource === 'custom-decision') {
+          decisionTarget = {
+            kind: 'custom',
+            baseUrl: settings.learnDecisionBaseUrl,
+            model: settings.learnDecisionModel,
+            apiKey: settings.learnDecisionApiKey,
+          };
+        } else if (modelEnv.activeSource === 'host-decision' && canUseHostLlm && modelEnv.detectedDecision) {
+          decisionTarget = {
+            kind: 'host',
+            provider: modelEnv.detectedDecision.provider,
+            model: modelEnv.detectedDecision.model,
+          };
+        }
+
+        if (!decisionTarget && !canUseHostLlm) {
           return {
             runId,
             status: 'unavailable',
@@ -456,8 +525,7 @@ export function createLearnRunner(deps) {
             error: 'LLM service is unavailable',
           };
         }
-        const model = defaultModel(services?.agentDefaultModel);
-        if (!model) {
+        if (!decisionTarget && !hostDefaultModel) {
           return {
             runId,
             status: 'unavailable',
@@ -471,6 +539,12 @@ export function createLearnRunner(deps) {
             error: 'Default model is unavailable',
           };
         }
+
+        const runStartedAt = now();
+        let activeEngine = decisionTarget ? 'decision' : 'default';
+        let classifications = 0;
+        let fallbackUsed = false;
+        let fallbackReason = '';
 
         const runInputCap = Math.max(100, Number(settings.learnRunInputCap) || 60_000);
         const runOutputCap = Math.max(100, Number(settings.learnRunOutputCap) || 16_000);
@@ -562,6 +636,164 @@ export function createLearnRunner(deps) {
             if (recalled.available && Array.isArray(recalled.items)) memoryItems = recalled.items;
           } catch {
             memoryItems = [];
+          }
+
+          // Phase 2 decision-model path: deterministic pre-clustering + 3 closed-set classifiers
+          // with calibrated probability routing, plus safe single-run fallback to default LLM.
+          if (decisionTarget && activeEngine === 'decision') {
+            const extractedForDecision = extractAnchors({
+              projectId: pid,
+              projectName,
+              sessions,
+              reminderLog,
+              feedback,
+              eventsBySession,
+              watermarks: state,
+              projectRoots: roots,
+              maxAnchors: MAX_ANCHORS_PER_BATCH * 2,
+            });
+            const projectDoc = await rulesStore.readProject(pid);
+            const existingPending = await learnStore.readCandidates(pid);
+            const existingEffectiveRules = [
+              ...(globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null })),
+              ...(projectDoc.rules || []).map((r) => ({ ...r, scope: 'project', projectId: pid })),
+              ...existingPending
+                .filter((c) => c && (c.status === 'suggestion' || c.status === 'watching'))
+                .map((c) => ({ ...(c.rule || c), scope: c.scope === 'global' ? 'global' : 'project', projectId: c.projectId || pid })),
+            ];
+
+            let decisionOk = false;
+            try {
+              const clsRes = await classifyProjectWithDecisionModel({
+                services,
+                target: decisionTarget,
+                projectId: pid,
+                projectName,
+                detectedMode,
+                effectiveMode,
+                reminderLog,
+                feedback,
+                anchors: extractedForDecision.anchors,
+                existingRules: existingEffectiveRules,
+                env: deps.env,
+                fetchImpl: deps.fetchImpl,
+              });
+              decisionOk = true;
+              classifications += clsRes.classifications;
+              runInputTokens += clsRes.inputTokens;
+              runOutputTokens += clsRes.outputTokens;
+              if (clsRes.classifications > 0) batchesDone += 1;
+
+              const userKeys = new Set([...globalUserKeys, ...collectUserRuleKeys(projectDoc.rules)]);
+              const revokedKeys = await collectRevokedKeys(pid);
+              const filteredCandidates = dedupeSubsumedCandidates(
+                clsRes.candidates
+                  .filter((cand) => !isBuiltinRedundantCandidate(cand))
+                  .map((cand) => ({ ...cand, projectId: cand.scope === 'global' ? null : pid })),
+                existingEffectiveRules,
+              );
+
+              let rulesChanged = false;
+              for (const cand of filteredCandidates) {
+                const ruleShape = buildRuleFromCandidate(cand, runId);
+                const enriched = {
+                  ...cand,
+                  key: ruleDedupeKey(ruleShape),
+                  id: ruleShape.id,
+                };
+                const routed = routeDecisionCandidate({
+                  candidate: enriched,
+                  confidence: cand.confidence,
+                  projectId: pid,
+                  reminderLog,
+                  feedback,
+                  revokedKeys,
+                  userKeys,
+                });
+
+                if (routed.verdict === 'auto-apply') {
+                  const checked = validateRule(ruleShape, { scope: 'project' });
+                  if (checked.ok) {
+                    await rulesStore.writeRule('project', pid, checked.rule, {
+                      by: 'learned',
+                      runId,
+                      replay: routed.replay,
+                    });
+                    rulesChanged = true;
+                    totalApplied += 1;
+                  }
+                } else if (routed.verdict === 'suggestion') {
+                  const saved = await upsertCandidate(pid, cand, 'suggestion', runId, routed.replay);
+                  if (saved) totalSuggestions += 1;
+                } else if (routed.verdict === 'watch') {
+                  const saved = await upsertCandidate(pid, cand, 'watching', runId, routed.replay);
+                  if (saved) totalWatching += 1;
+                }
+              }
+
+              if (rulesChanged && ruleCompiler?.compile) {
+                await ruleCompiler.compile(pid, roots);
+              }
+
+              // Advance watermarks and usage for processed decision anchors.
+              const maxRemAt = extractedForDecision.anchors.reduce(
+                (mx, a) => Math.max(mx, Number(a.reminder?.at) || 0),
+                Number(state.projects?.[pid]?.lastReminderAt) || 0,
+              );
+              let lastFbId = state.projects?.[pid]?.lastFeedbackId || '';
+              for (const fb of feedback) {
+                const matched = extractedForDecision.anchors.some(
+                  (a) => a.kind === 'feedback' && a.feedback?.causeId === fb.causeId && a.feedback?.at === fb.at,
+                );
+                if (matched && fb.id) lastFbId = fb.id;
+              }
+              state = await learnStore.saveState((cur) => {
+                const sameMonth = cur.usage?.month === curMonth;
+                const prevIn = sameMonth ? (Number(cur.usage.inputTokens) || 0) : 0;
+                const prevOut = sameMonth ? (Number(cur.usage.outputTokens) || 0) : 0;
+                const prevTot = sameMonth ? (Number(cur.usage.totalTokens) || 0) : 0;
+                return {
+                  ...cur,
+                  projects: {
+                    ...(cur.projects || {}),
+                    [pid]: {
+                      ...(cur.projects?.[pid] || {}),
+                      lastReminderAt: maxRemAt,
+                      lastFeedbackId: lastFbId,
+                      updatedAt: now(),
+                    },
+                  },
+                  usage: {
+                    month: curMonth,
+                    inputTokens: prevIn + clsRes.inputTokens,
+                    outputTokens: prevOut + clsRes.outputTokens,
+                    totalTokens: prevTot + clsRes.inputTokens + clsRes.outputTokens,
+                  },
+                  backoff: { consecutiveFailures: 0, lastFailureAt: 0 },
+                };
+              });
+              monthUsed = state.usage?.month === curMonth ? (Number(state.usage.totalTokens) || 0) : 0;
+            } catch (decErr) {
+              // Fault tolerance: safely fall back to standard LLM (thinking off) if available.
+              if (canUseHostLlm && hostDefaultModel) {
+                fallbackUsed = true;
+                fallbackReason = typeof decErr?.code === 'string' && decErr.code ? decErr.code : 'DECISION_FAILED';
+                activeEngine = 'default';
+              } else {
+                status = 'error';
+                errorCode = typeof decErr?.code === 'string' && decErr.code ? decErr.code : 'LLM_FAILED';
+                errorMsg = decErr?.message || String(decErr);
+                state = await learnStore.saveState((cur) => ({
+                  ...cur,
+                  backoff: {
+                    consecutiveFailures: (Number(cur.backoff?.consecutiveFailures) || 0) + 1,
+                    lastFailureAt: now(),
+                  },
+                }));
+                break projectLoop;
+              }
+            }
+            if (decisionOk) continue projectLoop;
           }
 
           while (batchesDone < MAX_BATCHES_PER_RUN) {
@@ -812,11 +1044,16 @@ export function createLearnRunner(deps) {
           }
         }
 
+        const durationMs = Math.max(0, now() - runStartedAt);
         const runSummary = {
           runId,
           at: now(),
           trigger,
           status,
+          engine: fallbackUsed ? 'default' : activeEngine,
+          durationMs,
+          classifications,
+          ...(fallbackUsed ? { fallbackUsed: true, fallbackReason } : {}),
           applied: totalApplied,
           suggestions: totalSuggestions,
           watching: totalWatching,
@@ -894,6 +1131,9 @@ export function createLearnRunner(deps) {
     runNow,
     maybeRunIdle,
     getSummary,
+    getModelEnv,
+    refreshModelEnv,
+    testDecisionModel,
     refreshCache,
     suggestionsCountFor,
     hasLlm,

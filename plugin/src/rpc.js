@@ -1089,6 +1089,11 @@ export function createEngineEndpoints(engine) {
       return {
         runId: res.runId,
         status: res.status,
+        ...(res.engine ? { engine: res.engine } : {}),
+        ...(Number.isFinite(Number(res.durationMs)) ? { durationMs: Number(res.durationMs) } : {}),
+        ...(Number.isFinite(Number(res.classifications)) ? { classifications: Number(res.classifications) } : {}),
+        ...(res.fallbackUsed === true ? { fallbackUsed: true } : {}),
+        ...(res.fallbackReason ? { fallbackReason: String(res.fallbackReason) } : {}),
         applied: Number(res.applied) || 0,
         suggestions: Number(res.suggestions) || 0,
         watching: Number(res.watching) || 0,
@@ -1112,6 +1117,35 @@ export function createEngineEndpoints(engine) {
         runs,
         bugs,
       };
+    },
+
+    async detectLearnModels() {
+      if (!engine.learnRunner) throw rpcError('slate/unavailable', 'Rule learning is not available');
+      const modelEnv = typeof engine.learnRunner.refreshModelEnv === 'function'
+        ? await engine.learnRunner.refreshModelEnv()
+        : (engine.learnRunner.getModelEnv?.() || null);
+      engine.hub.markDirty();
+      engine.hub.flushNow?.();
+      return { modelEnv };
+    },
+
+    async testDecisionModel(payload) {
+      if (!engine.learnRunner || typeof engine.learnRunner.testDecisionModel !== 'function') {
+        throw rpcError('slate/unavailable', 'Rule learning is not available');
+      }
+      return engine.learnRunner.testDecisionModel({
+        baseUrl: typeof payload.baseUrl === 'string' ? payload.baseUrl.trim() : '',
+        model: typeof payload.model === 'string' ? payload.model.trim() : '',
+        apiKey: typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '',
+      });
+    },
+
+    async assistDecisionModelSetup(payload) {
+      if (typeof engine.dispatch?.triggerDecisionSetupSession !== 'function') {
+        throw rpcError('slate/unavailable', 'Session dispatch is not available');
+      }
+      const lang = payload.locale === 'en' ? 'en' : 'zh';
+      return engine.dispatch.triggerDecisionSetupSession(engine.ctx, { lang });
     },
   };
 }

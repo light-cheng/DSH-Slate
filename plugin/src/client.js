@@ -497,6 +497,9 @@ function createSlateApi(callRpc) {
     dismissSuggestion: (payload) => callRpc('dismissSuggestion', payload),
     learnNow: (payload) => callRpc('learnNow', payload || {}),
     getLearnState: (payload) => callRpc('getLearnState', payload || {}),
+    detectLearnModels: (payload) => callRpc('detectLearnModels', payload || {}),
+    testDecisionModel: (payload) => callRpc('testDecisionModel', payload || {}),
+    assistDecisionModelSetup: (payload) => callRpc('assistDecisionModelSetup', payload || {}),
   };
 }
 
@@ -848,7 +851,7 @@ function apply(ctx) {
   // ---- M4: Composer Dock (conversation.composer.dock, order 0) and settings page
   // (plugins.bundle.config). Both reuse the module-level `feed`: no second SSE.
   SLATE_M4.mountSlateDock(ctx, { feed, openSession, getLocale, subscribeLocale });
-  SLATE_M4.mountSlateSettings(ctx, { feed, callRpc, api, getLocale, subscribeLocale });
+  SLATE_M4.mountSlateSettings(ctx, { feed, callRpc, api, openSession, getLocale, subscribeLocale });
 }
 
 module.exports = { name, inject, apply };
