@@ -84,6 +84,30 @@ function settingsRuleSummary(rule, t) {
   return String(rule?.label || rule?.id || '');
 }
 
+function settingsLearnPlainText(item, t) {
+  if (typeof sbLearnPlainText === 'function') return sbLearnPlainText(item, t);
+  return settingsRuleSummary(item?.rule || item, t);
+}
+
+function settingsLearnTechExpr(item) {
+  const rule = item?.rule && typeof item.rule === 'object' ? item.rule : item;
+  if (typeof sbRuleTechDetail === 'function') return sbRuleTechDetail(rule);
+  return String(rule?.id || '');
+}
+
+function settingsLearnScopeLabel(item, t) {
+  if (item?.scope === 'global') return t('settings.learn.scopeGlobal');
+  const name = typeof item?.projectName === 'string' ? item.projectName.trim() : '';
+  if (name) return name;
+  const pid = typeof item?.projectId === 'string' ? item.projectId.trim() : '';
+  return pid || t('sidebar.project.unassigned');
+}
+
+function settingsLearnReasonText(item) {
+  const raw = item?.reason || item?.note || item?.rule?.note || item?.rule?.source?.reason || item?.source?.reason || '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 const SETTINGS_LEARN_ERROR_CODES = new Set([
   'MAX_TOKENS',
   'TIMEOUT',
@@ -509,6 +533,8 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
   const [runMsg, setRunMsg] = React.useState({ tone: '', text: '' });
   const [busyId, setBusyId] = React.useState('');
   const [copiedBugs, setCopiedBugs] = React.useState(false);
+  const [expandedDetails, setExpandedDetails] = React.useState({});
+  const toggleDetail = (key) => setExpandedDetails((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const loadState = React.useCallback(() => {
     let alive = true;
@@ -578,13 +604,17 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
     setRunMsg({ tone: '', text: '' });
     try {
       const res = await rpc.learnNow({});
-      if (res?.error || res?.errorCode) {
+      const applied = Array.isArray(res?.applied) ? res.applied.length : Number(res?.applied) || 0;
+      const suggestions = Array.isArray(res?.suggestions) ? res.suggestions.length : Number(res?.suggestions) || 0;
+      const watching = Array.isArray(res?.watching) ? res.watching.length : Number(res?.watching) || 0;
+      const batchesDone = Number(res?.batchesDone) || 0;
+      const partialBudgetCap = res?.status === 'budget-cap' && (batchesDone > 0 || applied > 0 || suggestions > 0 || watching > 0);
+      if (partialBudgetCap) {
+        setRunMsg({ tone: 'ok', text: t('settings.learn.runPartial', { applied, suggestions, watching }) });
+      } else if (res?.error || res?.errorCode) {
         const msg = settingsFormatLearnError(t, res.errorCode, res.error);
         setRunMsg({ tone: 'error', text: t('settings.learn.runFailed', { message: msg }) });
       } else {
-        const applied = Array.isArray(res?.applied) ? res.applied.length : Number(res?.applied) || 0;
-        const suggestions = Array.isArray(res?.suggestions) ? res.suggestions.length : Number(res?.suggestions) || 0;
-        const watching = Array.isArray(res?.watching) ? res.watching.length : Number(res?.watching) || 0;
         setRunMsg({ tone: 'ok', text: t('settings.learn.runDone', { applied, suggestions, watching }) });
       }
       loadState();
@@ -729,15 +759,50 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
               ? h(
                   'div',
                   { className: 'slate-learn-list' },
-                  h('span', { className: 'slate-label' }, t('project.rules.suggestionsTitle')),
+                  h('span', { className: 'slate-label' }, t('settings.learn.confirmTitle')),
                   details.suggestions.map((cand) => {
                     const cid = cand.id || cand.candidateId || '';
                     const pid = cand.projectId || '';
-                    const text = settingsRuleSummary(cand.rule || cand, t);
+                    const scope = cand.scope === 'global' ? 'global' : 'project';
+                    const scopeLabel = settingsLearnScopeLabel(cand, t);
+                    const text = settingsLearnPlainText(cand, t);
+                    const reason = settingsLearnReasonText(cand);
+                    const detailKey = `s:${cid || text}`;
+                    const detailOpen = Boolean(expandedDetails[detailKey]);
+                    const techExpr = settingsLearnTechExpr(cand);
                     return h(
                       'div',
                       { key: cid || text, className: 'slate-learn-item' },
-                      h('span', { className: 'slate-learn-item-text', title: text }, text),
+                      h(
+                        'div',
+                        { className: 'slate-learn-item-main' },
+                        h('span', { className: 'slate-learn-item-text', title: text }, text),
+                        h(
+                          'div',
+                          { className: 'slate-learn-item-meta' },
+                          reason ? h('span', { className: 'slate-learn-item-reason', title: reason }, reason) : null,
+                          techExpr
+                            ? h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'slate-learn-detail-btn',
+                                  'aria-expanded': detailOpen,
+                                  'data-slate-learn-detail-toggle': 'true',
+                                  onClick: () => toggleDetail(detailKey),
+                                },
+                                detailOpen ? t('settings.learn.hideDetails') : t('settings.learn.techDetails')
+                              )
+                            : null
+                        ),
+                        detailOpen && techExpr
+                          ? h(
+                              'div',
+                              { className: 'slate-learn-tech-detail', 'data-slate-learn-detail': 'true', 'data-slate-learn-scope': scope },
+                              t('settings.learn.detailLine', { scope: scopeLabel, expr: techExpr })
+                            )
+                          : null
+                      ),
                       h(
                         'span',
                         { className: 'slate-learn-item-acts' },
@@ -749,7 +814,7 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
                             disabled: Boolean(busyId),
                             onClick: () => void actRule(cid, () => rpc.acceptSuggestion({ projectId: pid, candidateId: cid })),
                           },
-                          t('project.rules.adopt')
+                          t('settings.learn.remember')
                         ),
                         h(
                           'button',
@@ -759,7 +824,7 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
                             disabled: Boolean(busyId),
                             onClick: () => void actRule(cid, () => rpc.dismissSuggestion({ projectId: pid, candidateId: cid })),
                           },
-                          t('project.rules.dismiss')
+                          t('settings.learn.skip')
                         )
                       )
                     );
@@ -770,18 +835,52 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
               ? h(
                   'div',
                   { className: 'slate-learn-list' },
-                  h('span', { className: 'slate-label' }, t('project.rules.activeTitle')),
+                  h('span', { className: 'slate-label' }, t('settings.learn.activeTitle')),
                   details.rules.map((rule) => {
                     const rid = rule.id || '';
                     const disabled = rule.enabled === false;
                     const scope = rule.scope === 'global' ? 'global' : 'project';
+                    const scopeLabel = settingsLearnScopeLabel(rule, t);
                     const pid = rule.projectId || '';
                     const readOnly = rule.source?.kind === 'repo';
-                    const text = settingsRuleSummary(rule, t);
+                    const text = settingsLearnPlainText(rule, t);
+                    const reason = settingsLearnReasonText(rule);
+                    const detailKey = `r:${rid || text}`;
+                    const detailOpen = Boolean(expandedDetails[detailKey]);
+                    const techExpr = settingsLearnTechExpr(rule);
                     return h(
                       'div',
                       { key: rid || text, className: `slate-learn-item${disabled ? ' is-disabled' : ''}` },
-                      h('span', { className: 'slate-learn-item-text', title: text }, text),
+                      h(
+                        'div',
+                        { className: 'slate-learn-item-main' },
+                        h('span', { className: 'slate-learn-item-text', title: text }, text),
+                        h(
+                          'div',
+                          { className: 'slate-learn-item-meta' },
+                          reason ? h('span', { className: 'slate-learn-item-reason', title: reason }, reason) : null,
+                          techExpr
+                            ? h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'slate-learn-detail-btn',
+                                  'aria-expanded': detailOpen,
+                                  'data-slate-learn-detail-toggle': 'true',
+                                  onClick: () => toggleDetail(detailKey),
+                                },
+                                detailOpen ? t('settings.learn.hideDetails') : t('settings.learn.techDetails')
+                              )
+                            : null
+                        ),
+                        detailOpen && techExpr
+                          ? h(
+                              'div',
+                              { className: 'slate-learn-tech-detail', 'data-slate-learn-detail': 'true', 'data-slate-learn-scope': scope },
+                              t('settings.learn.detailLine', { scope: scopeLabel, expr: techExpr })
+                            )
+                          : null
+                      ),
                       h(
                         'span',
                         { className: 'slate-learn-item-acts' },

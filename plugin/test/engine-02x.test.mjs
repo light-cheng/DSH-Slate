@@ -808,3 +808,137 @@ test('learn runner & rpc: counts cacheReadTokens/cacheWriteTokens in inputTokens
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Multi-batch output budget threshold stops gracefully, filters builtin/subsumed rules, and getRules includes projectName', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'slate-learn-ux-'));
+  const T0 = Date.UTC(2026, 11, 10, 0, 0, 0);
+  try {
+    const repo = join(dir, 'alpha-repo');
+    await mkdir(repo, { recursive: true });
+    let llmCalls = 0;
+
+    const llm = {
+      stream: () => (async function* () {
+        llmCalls += 1;
+        const payload = {
+          candidates: [
+            // Built-in commonsense noise (must be dropped):
+            {
+              scope: 'project',
+              type: 'verifyCommand',
+              match: { exe: 'mkdir' },
+              effect: { tier: 'none' },
+              reason: 'mkdir is not a check',
+              evidence: [{ ref: 'F1', quote: 'not-code' }],
+            },
+            {
+              scope: 'project',
+              type: 'pathClass',
+              match: { glob: ['**/*.pdf'] },
+              effect: { class: 'ignore' },
+              reason: 'pdf is not code',
+              evidence: [{ ref: 'F1', quote: 'not-code' }],
+            },
+            // Overlapping narrower + broader globs (must subsume to tmp/**):
+            {
+              scope: 'project',
+              type: 'pathClass',
+              match: { glob: ['tmp/*.ps1'] },
+              effect: { class: 'ignore' },
+              reason: 'narrow ps1',
+              evidence: [{ ref: 'F1', quote: 'not-code' }],
+            },
+            {
+              scope: 'project',
+              type: 'pathClass',
+              match: { glob: ['tmp/**'] },
+              effect: { class: 'ignore' },
+              reason: 'temporary scripts under tmp do not need tests',
+              evidence: [{ ref: 'F1', quote: 'not-code' }],
+            },
+            {
+              scope: 'project',
+              type: 'pathClass',
+              match: { glob: ['tmp/*.py'] },
+              effect: { class: 'ignore' },
+              reason: 'narrow py',
+              evidence: [{ ref: 'F1', quote: 'not-code' }],
+            },
+          ],
+          missEvidence: [],
+          bugReports: [],
+        };
+        yield { type: 'text-delta', text: JSON.stringify(payload) };
+        // Spend 13000 / 16000 output tokens -> remaining 3000 < MIN_BATCH_OUTPUT_BUDGET (4000)
+        yield { type: 'usage', usage: { inputTokens: 2000, outputTokens: 13000, totalTokens: 15000 } };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      })(),
+    };
+    const agentDefaultModel = { currentSelection: () => ({ provider: 'p', model: 'fast-m' }) };
+    const ctx = {
+      get: (n) => (n === 'llm' ? llm : n === 'agentDefaultModel' ? agentDefaultModel : undefined),
+      on: () => () => {},
+    };
+    const settings = { ...DEFAULT_SETTINGS, learnEnabled: true, learnRunOutputCap: 16000 };
+    const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home') });
+    const rec = engine.index.ensure('s-batch');
+    Object.assign(rec, { cwd: repo, workspacePath: repo, projectId: PROJECT, live: true });
+    engine.projects.set(PROJECT, { name: 'AlphaProject', kind: 'git', goal: null, revision: 0 });
+
+    // Seed 1 neutral gap reminder under tmp/ so tmp/** routes to suggestion, plus 7 feedback entries (> MAX_ANCHORS_PER_BATCH = 5) so a 2nd batch WOULD be needed
+    engine.reminders.logs.set(PROJECT, [
+      { id: 'r-tmp', at: T0 + 500, sessionId: 's-batch', projectId: PROJECT, kind: 'gap', causeId: 'c9999999999999999', causeKey: 'tmp/run.py', response: 'ok', responseCode: 'check-pass', params: { files: ['tmp/run.py'] } },
+    ]);
+    for (let i = 1; i <= 7; i += 1) {
+      await engine.learnStore.appendFeedback({
+        projectId: PROJECT,
+        sessionId: 's-batch',
+        causeId: `c444444444444444${i}`,
+        reason: 'not-code',
+        at: T0 + i * 1000,
+      });
+    }
+
+    const res = await engine.endpoints.learnNow({ projectId: PROJECT });
+    assert.equal(llmCalls, 1, 'must NOT send a 2nd batch when remaining output < MIN_BATCH_OUTPUT_BUDGET');
+    assert.equal(res.status, 'budget-cap');
+    assert.equal(res.batchesDone, 1);
+    assert.equal(res.errorCode, 'TOKEN_CAP');
+    assert.equal(res.suggestions, 1, 'only tmp/** survives after builtin filtering & subsumption');
+
+    // Backoff must NOT be incremented on graceful budget-cap stop
+    const learnState = await engine.learnStore.readState();
+    assert.equal(learnState.backoff.consecutiveFailures, 0);
+
+    // getRules returns projectName for project-scoped rules/suggestions and null for global
+    await engine.rulesStore.writeRule('global', null, {
+      id: 'l-global-demo',
+      enabled: true,
+      type: 'probeCommand',
+      match: { exe: 'custom-probe' },
+      effect: { probe: true },
+      source: { kind: 'learned', reason: 'global read-only helper' },
+      note: 'global read-only helper',
+    }, { by: 'learned' });
+
+    const allRules = await engine.endpoints.getRules({});
+    const sugg = allRules.suggestions.find((s) => s.rule?.match?.glob?.[0] === 'tmp/**');
+    assert.ok(sugg, 'tmp/** suggestion persisted');
+    assert.equal(sugg.projectName, 'AlphaProject');
+    assert.equal(sugg.scope, 'project');
+    assert.equal(allRules.suggestions.length, 1, 'no mkdir, .pdf, or narrower tmp/*.ps1/py duplicates');
+
+    const globalRule = allRules.rules.find((r) => r.id === 'l-global-demo');
+    assert.ok(globalRule);
+    assert.equal(globalRule.scope, 'global');
+    assert.equal(globalRule.projectName, null);
+
+    const projRules = await engine.endpoints.getRules({ projectId: PROJECT });
+    assert.equal(projRules.suggestions[0].projectName, 'AlphaProject');
+    assert.equal(projRules.rules.find((r) => r.id === 'l-global-demo').projectName, null);
+
+    engine.dispose();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

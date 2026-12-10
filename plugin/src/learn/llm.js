@@ -11,6 +11,20 @@
  */
 
 export const LEARN_PURPOSE = 'dsh-slate/rule-learning';
+export const DEFAULT_LEARN_TIMEOUT_MS = 120_000;
+
+function isAbortError(error) {
+  if (!error || typeof error !== 'object') return false;
+  const name = typeof error.name === 'string' ? error.name : '';
+  const code = typeof error.code === 'string' ? error.code : '';
+  const msg = typeof error.message === 'string' ? error.message : '';
+  return (
+    name === 'AbortError'
+    || code === 'ABORT_ERR'
+    || code === 'ABORTED'
+    || /\bAbortError\b/i.test(msg)
+  );
+}
 
 /**
  * Preferred reasoning-effort ids in ascending cost order (explicit disable / minimal first).
@@ -292,7 +306,7 @@ export async function completeLearningJson(
     prompt,
     maxTokens = 16000,
     temperature = 0,
-    timeoutMs = 45_000,
+    timeoutMs = DEFAULT_LEARN_TIMEOUT_MS,
     signal,
     selection: explicitSelection,
     providerWaitMs = 1_000,
@@ -355,6 +369,9 @@ export async function completeLearningJson(
         if (abortCtx.didTimeout()) {
           throw new DshLlmError('model call timed out', { code: 'TIMEOUT' });
         }
+        if (abortCtx.signal.aborted || isAbortError(error)) {
+          throw new DshLlmError('model call aborted', { code: 'ABORTED' });
+        }
         const code = typeof error?.code === 'string' ? error.code : 'LLM_FAILED';
         throw new DshLlmError(`${code}: ${error instanceof Error ? error.message : String(error)}`, { code });
       }
@@ -393,7 +410,7 @@ export async function completeLearningJson(
       if (abortCtx.didTimeout()) {
         throw new DshLlmError('model call timed out', { code: 'TIMEOUT', usage });
       }
-      if (abortCtx.signal.aborted) {
+      if (abortCtx.signal.aborted || isAbortError(error)) {
         throw new DshLlmError('model call aborted', { code: 'ABORTED', usage });
       }
       throw new DshLlmError(error instanceof Error ? error.message : String(error), {
@@ -403,15 +420,18 @@ export async function completeLearningJson(
     }
 
     const kind = finish?.kind;
-    if (kind === 'error') {
-      const code = typeof finish.failure?.code === 'string' ? finish.failure.code : 'LLM_FAILED';
-      throw new DshLlmError(`${code}: ${finish.failure?.message ?? 'model call failed'}`, { code, finish, usage });
+    if (abortCtx.didTimeout()) {
+      throw new DshLlmError('model call timed out', { code: 'TIMEOUT', finish, usage });
     }
     if (kind === 'aborted' || abortCtx.signal.aborted) {
-      throw new DshLlmError(
-        abortCtx.didTimeout() ? 'model call timed out' : 'model call aborted',
-        { code: abortCtx.didTimeout() ? 'TIMEOUT' : 'ABORTED', finish, usage },
-      );
+      throw new DshLlmError('model call aborted', { code: 'ABORTED', finish, usage });
+    }
+    if (kind === 'error') {
+      if (isAbortError(finish.failure)) {
+        throw new DshLlmError('model call aborted', { code: 'ABORTED', finish, usage });
+      }
+      const code = typeof finish.failure?.code === 'string' ? finish.failure.code : 'LLM_FAILED';
+      throw new DshLlmError(`${code}: ${finish.failure?.message ?? 'model call failed'}`, { code, finish, usage });
     }
 
     const rawText = parts.join('');

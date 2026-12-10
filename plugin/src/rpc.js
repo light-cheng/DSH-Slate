@@ -890,6 +890,21 @@ export function createEngineEndpoints(engine) {
 
     async getRules(payload) {
       if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
+      const projectNameOf = (pid) => {
+        if (!pid) return null;
+        const name = engine.projects.get(pid)?.name;
+        return typeof name === 'string' && name.trim() ? name.trim() : null;
+      };
+      const withCandidateScope = (cand, fallbackPid = null) => {
+        const isGlobal = cand?.scope === 'global';
+        const cpid = isGlobal ? null : (cand?.projectId || fallbackPid || null);
+        return {
+          ...cand,
+          scope: isGlobal ? 'global' : 'project',
+          projectId: cpid,
+          projectName: isGlobal ? null : projectNameOf(cpid),
+        };
+      };
       const hasPid = typeof payload.projectId === 'string' && payload.projectId.trim().length > 0;
       if (hasPid) {
         const pid = payload.projectId.trim();
@@ -902,12 +917,13 @@ export function createEngineEndpoints(engine) {
           engine.learnStore ? engine.learnStore.readBugs(50) : [],
         ]);
         const query = engine.ruleCompiler?.queryFor?.(pid) || null;
+        const pName = projectNameOf(pid);
         const rules = [
-          ...(projectDoc.rules || []).map((r) => ({ ...r, scope: 'project', projectId: pid })),
-          ...(globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null })),
+          ...(projectDoc.rules || []).map((r) => ({ ...r, scope: 'project', projectId: pid, projectName: pName })),
+          ...(globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null, projectName: null })),
         ];
-        const suggestions = candidates.filter((c) => c.status === 'suggestion');
-        const watching = candidates.filter((c) => c.status === 'watching');
+        const suggestions = candidates.filter((c) => c.status === 'suggestion').map((c) => withCandidateScope(c, pid));
+        const watching = candidates.filter((c) => c.status === 'watching').map((c) => withCandidateScope(c, pid));
         const bugs = allBugs.filter((b) => !b.projectId || b.projectId === pid);
         const version = projectDoc.version || 0;
         return {
@@ -929,7 +945,7 @@ export function createEngineEndpoints(engine) {
         engine.rulesStore.readHistory({ limit: 100 }),
         engine.learnStore ? engine.learnStore.readBugs(50) : [],
       ]);
-      const rules = (globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null }));
+      const rules = (globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null, projectName: null }));
       let fileError = Boolean(globalDoc.fileError);
       const pids = new Set([...engine.projects.keys()]);
       for (const rec of engine.index.values()) {
@@ -939,10 +955,11 @@ export function createEngineEndpoints(engine) {
         if (!/^p[0-9a-f]{16}$/.test(pid)) continue;
         const pDoc = await engine.rulesStore.readProject(pid);
         if (pDoc.fileError) fileError = true;
-        for (const r of pDoc.rules || []) rules.push({ ...r, scope: 'project', projectId: pid });
+        const pName = projectNameOf(pid);
+        for (const r of pDoc.rules || []) rules.push({ ...r, scope: 'project', projectId: pid, projectName: pName });
       }
-      const suggestions = candidates.filter((c) => c.status === 'suggestion');
-      const watching = candidates.filter((c) => c.status === 'watching');
+      const suggestions = candidates.filter((c) => c.status === 'suggestion').map((c) => withCandidateScope(c));
+      const watching = candidates.filter((c) => c.status === 'watching').map((c) => withCandidateScope(c));
       const version = globalDoc.version || 0;
       return {
         projectId: null,
@@ -1077,6 +1094,7 @@ export function createEngineEndpoints(engine) {
         watching: Number(res.watching) || 0,
         inputTokens: Number(res.inputTokens) || 0,
         outputTokens: Number(res.outputTokens) || 0,
+        batchesDone: Number(res.batchesDone) || 0,
         ...(res.errorCode ? { errorCode: res.errorCode } : {}),
         ...(res.error ? { error: res.error } : {}),
       };

@@ -728,6 +728,8 @@ async function main() {
         { id: 'r.user00000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['docs/**'] }, effect: { class: 'non-code' }, source: { kind: 'user' } },
         { id: 'r.repo00000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['notes/**'] }, effect: { class: 'non-code' }, source: { kind: 'repo' } },
       ];
+      let learnCallIndex = 0;
+      let suggestionsFixture = [];
       await page.route('**/api/dsh-slate/rpc', async (route) => {
         const body = route.request().postDataJSON?.() || {};
         if (body.endpoint === 'getLearnState') {
@@ -742,7 +744,7 @@ async function main() {
                   monthTokens: 9747,
                   monthlyCap: 2000000,
                   appliedCount: 0,
-                  suggestionCount: 0,
+                  suggestionCount: suggestionsFixture.length,
                   watchingCount: 0,
                   bugCount: 0,
                   lastRun: { runId: 'run-1', at: new Date().toISOString(), status: 'error', inputTokens: 9747, outputTokens: 4000, errorCode: 'MAX_TOKENS', error: 'model answer was cut off (max tokens)' },
@@ -760,26 +762,49 @@ async function main() {
             contentType: 'application/json',
             body: JSON.stringify({
               ok: true,
-              value: { rules: rulesFixture, suggestions: [], watching: [], bugs: [] },
+              value: { rules: rulesFixture, suggestions: suggestionsFixture, watching: [], bugs: [] },
             }),
           });
         }
         if (body.endpoint === 'learnNow') {
+          learnCallIndex += 1;
+          if (learnCallIndex === 1) {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                ok: true,
+                value: {
+                  runId: 'run-max',
+                  status: 'error',
+                  applied: 0,
+                  suggestions: 0,
+                  watching: 0,
+                  batchesDone: 0,
+                  inputTokens: 9747,
+                  outputTokens: 4000,
+                  errorCode: 'MAX_TOKENS',
+                  error: 'model answer was cut off (max tokens)',
+                },
+              }),
+            });
+          }
           return route.fulfill({
             status: 200,
             contentType: 'application/json',
             body: JSON.stringify({
               ok: true,
               value: {
-                runId: 'run-max',
-                status: 'error',
-                applied: 0,
-                suggestions: 0,
+                runId: 'run-partial',
+                status: 'budget-cap',
+                applied: 1,
+                suggestions: 1,
                 watching: 0,
-                inputTokens: 9747,
-                outputTokens: 4000,
-                errorCode: 'MAX_TOKENS',
-                error: 'model answer was cut off (max tokens)',
+                batchesDone: 1,
+                inputTokens: 4200,
+                outputTokens: 13000,
+                errorCode: 'TOKEN_CAP',
+                error: 'token-cap-reached',
               },
             }),
           });
@@ -812,7 +837,7 @@ async function main() {
       await learnCard.locator('[data-slate-learn-model]').waitFor({ timeout: 5000 });
       const cardText = await learnCard.innerText();
       assert.match(cardText, /16k\s*输出/, 'default output cap shows 16k');
-      assert.match(cardText, /已生效\s*0/, 'manual/repo rules do not inflate 已生效 count');
+      assert.match(cardText, /已记住\s*0/, 'manual/repo rules do not inflate 已记住 count');
 
       // 1. Trigger learnNow -> MAX_TOKENS shows localized Chinese copy, never raw English
       await learnCard.locator('[data-slate-learn-run]').click();
@@ -822,6 +847,14 @@ async function main() {
       assert.match(errText, /深度思考|推理模型/, `MAX_TOKENS must show Chinese reasoning hint (got: ${errText})`);
       assert.doesNotMatch(errText, /model answer was cut off/i, 'must not expose raw English error text');
 
+      // 1b. Second learnNow -> partial completion (batchesDone >= 1 + budget-cap) shows neutral/ok copy, NOT red error
+      await learnCard.locator('[data-slate-learn-run]').click();
+      const partialStatus = learnCard.locator('.slate-ok[role="status"]');
+      await partialStatus.waitFor({ state: 'visible', timeout: 5000 });
+      const partialText = await partialStatus.innerText();
+      assert.match(partialText, /已整理部分内容/, `partial budget-cap must show neutral partial copy (got: ${partialText})`);
+      assert.doesNotMatch(partialText, /整理未完成/, 'partial budget-cap must not show failure copy');
+
       // 2. Expand 「Slate 学到了什么」 with only manual/repo rules -> empty state, 0 items
       await learnCard.locator('[data-slate-learned-toggle]').click();
       const learnedBody = learnCard.locator('[data-slate-learned]');
@@ -829,19 +862,71 @@ async function main() {
       await learnedBody.getByText('还没有学到的规则').waitFor({ state: 'visible', timeout: 5000 });
       assert.equal(await learnedBody.locator('.slate-learn-item').count(), 0, 'manual/repo rules must not appear in learned list');
 
-      // 3. Add 1 learned rule alongside manual/repo rules -> only the 1 learned rule renders
+      // 3. Add learned project rule, global rule, and project suggestion -> scope badges, human-friendly text, and reasons render
       rulesFixture = [
         ...rulesFixture,
-        { id: 'r.lrn000000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['scripts/tmp/**'] }, effect: { class: 'non-code' }, source: { kind: 'learned' } },
+        {
+          id: 'r.lrn000000001',
+          scope: 'project',
+          projectId: 'p5c0e7a91b2d34f60',
+          projectName: 'DemoRepo',
+          enabled: true,
+          type: 'pathClass',
+          match: { glob: ['scripts/tmp/**'] },
+          effect: { class: 'ignore' },
+          note: '临时脚本目录无需触发代码测试提醒',
+          source: { kind: 'learned', reason: '临时脚本目录无需触发代码测试提醒' },
+        },
+        {
+          id: 'r.lrn000000002',
+          scope: 'global',
+          projectId: null,
+          projectName: null,
+          enabled: true,
+          type: 'probeCommand',
+          match: { exe: 'custom-probe' },
+          effect: { probe: true },
+          note: '只读探测工具失败不影响代码验证',
+          source: { kind: 'learned', reason: '只读探测工具失败不影响代码验证' },
+        },
+      ];
+      suggestionsFixture = [
+        {
+          id: 'cand-demo001',
+          scope: 'project',
+          projectId: 'p5c0e7a91b2d34f60',
+          projectName: 'DemoRepo',
+          status: 'suggestion',
+          reason: '该项目为文档整理仓库',
+          rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'general' } },
+        },
       ];
       await learnCard.locator('[data-slate-learned-toggle]').click();
       await learnCard.locator('[data-slate-learned-toggle]').click();
       await learnedBody.locator('.slate-learn-item').first().waitFor({ state: 'visible', timeout: 5000 });
-      assert.equal(await learnedBody.locator('.slate-learn-item').count(), 1, 'only learned rule renders, manual/repo filtered out');
-      assert.match(await learnedBody.locator('.slate-learn-item').first().innerText(), /scripts\/tmp\/\*\*/);
+      assert.equal(await learnedBody.locator('.slate-learn-item').count(), 3, '2 learned rules + 1 suggestion render, manual/repo filtered out');
+      const learnedText = await learnedBody.innerText();
+      assert.match(learnedText, /需要你点一下确认/, 'v2 confirmation section title');
+      assert.match(learnedText, /好的，记住/, 'v2 remember button');
+      assert.match(learnedText, /不用/, 'v2 skip button');
+      assert.match(learnedText, /在 DemoRepo 里改 scripts\/tmp 文件夹时，别再提醒我“没跑测试”/, 'v2 zero-jargon pathClass headline');
+      assert.match(learnedText, /把 DemoRepo 当作通用任务项目，关闭“改代码后提醒跑测试”/, 'v2 zero-jargon projectMode headline');
+      assert.match(learnedText, /在所有项目里运行 custom-probe 只当查看信息，失败不报错/, 'v2 zero-jargon global probe headline');
+      assert.match(learnedText, /临时脚本目录无需触发代码测试提醒/, 'learned rule reason renders');
+      assert.match(learnedText, /该项目为文档整理仓库/, 'suggestion reason renders');
+      assert.equal(await learnedBody.locator('[data-slate-learn-detail]').count(), 0, 'technical details collapsed by default');
+      assert.doesNotMatch(learnedText, /scripts\/tmp\/\*\*/, 'raw glob hidden until technical details expanded');
+
+      // Expand technical details on the project pathClass rule -> reveals scope & underlying rule expression
+      await learnedBody.locator('[data-slate-learn-detail-toggle]').nth(1).click();
+      const techDetail = learnedBody.locator('[data-slate-learn-detail]').first();
+      await techDetail.waitFor({ state: 'visible', timeout: 5000 });
+      const techText = await techDetail.innerText();
+      assert.match(techText, /DemoRepo/, 'tech detail shows project scope');
+      assert.match(techText, /pathClass\(scripts\/tmp\/\*\*\) → ignore/, 'tech detail shows underlying rule expression');
 
       await page.context().close();
-      note('Learn UI: 16k default cap, MAX_TOKENS zh i18n copy, and learned-only list scope verified');
+      note('Learn UI: 16k default cap, MAX_TOKENS zh i18n copy, partial budget-cap neutral notice, v2 plain-language copy, collapsible tech details, and learned-only list scope verified');
     }
 
     // ================================================================ Dock (fixture-driven)

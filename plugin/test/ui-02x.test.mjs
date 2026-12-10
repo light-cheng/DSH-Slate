@@ -10,8 +10,11 @@ import {
   SB_WRONG_REASONS,
   sbCanReportWrong,
   sbFormatTokenCount,
+  sbHumanGlobTarget,
+  sbLearnPlainText,
   sbProjectModeInfo,
   sbRuleSummaryText,
+  sbRuleTechDetail,
   sbWrongQuickParams,
   sbWrongReasonKey,
 } from '../src/ui/model.js';
@@ -136,34 +139,59 @@ test('sbCanReportWrong and sbWrongQuickParams handle active and handled entries'
 test('sbRuleSummaryText summarizes all 6 declarative rule types in zh and en', () => {
   const cases = [
     {
+      rule: { type: 'pathClass', match: { glob: ['tmp/**'] }, effect: { class: 'ignore' } },
+      zh: '改 tmp/** 不再提醒跑测试',
+      en: "Edits to tmp/** won't trigger test reminders",
+    },
+    {
       rule: { type: 'pathClass', match: { glob: ['**/*.pdf', '**/*.png'] }, effect: { class: 'doc' } },
-      zh: '路径分类 **/*.pdf, **/*.png → 非代码',
-      en: 'Path **/*.pdf, **/*.png → non-code',
+      zh: '改 **/*.pdf, **/*.png 按文档处理（不提醒跑测试）',
+      en: 'Treat **/*.pdf, **/*.png as docs/non-code (no test reminders)',
+    },
+    {
+      rule: { type: 'pathClass', match: { glob: ['scripts/*.sh'] }, effect: { class: 'code' } },
+      zh: '改 scripts/*.sh 按代码处理（改动后需验证）',
+      en: 'Treat scripts/*.sh as code (require checks after edits)',
     },
     {
       rule: { type: 'verifyCommand', match: { exe: 'python', args: ['-m', 'py_compile'] }, effect: { tier: 'none' } },
-      zh: '验证命令 python -m py_compile → 非验证',
-      en: 'Check command python -m py_compile → not a check',
+      zh: '运行 python -m py_compile 不算跑过测试',
+      en: "Running python -m py_compile doesn't count as a test check",
+    },
+    {
+      rule: { type: 'verifyCommand', match: { exe: 'npm', args: ['run', 'check'] }, effect: { tier: 'A' } },
+      zh: '运行 npm run check 算作正式验证',
+      en: 'Running npm run check counts as a full check',
+    },
+    {
+      rule: { type: 'verifyCommand', match: { exe: 'node', path: 'scripts/smoke.mjs' }, effect: { tier: 'B' } },
+      zh: '运行 node scripts/smoke.mjs 算作脚本验证',
+      en: 'Running node scripts/smoke.mjs counts as a script check',
     },
     {
       rule: { type: 'probeCommand', match: { exe: 'rg', path: 'scripts/info.py' }, effect: { probe: true } },
-      zh: '只读探测 rg scripts/info.py',
-      en: 'Read-only probe rg scripts/info.py',
+      zh: '把 rg scripts/info.py 当作只读查看命令（失败不报错）',
+      en: 'Treat rg scripts/info.py as a read-only probe (failures ignored)',
     },
     {
       rule: { type: 'runnerCoverage', match: { runner: 'pytest' }, effect: { covers: ['**/*.py'] } },
-      zh: '检查范围 pytest → **/*.py',
-      en: 'Coverage pytest → **/*.py',
+      zh: 'pytest 只覆盖 **/*.py 的改动',
+      en: 'pytest only covers changes in **/*.py',
     },
     {
       rule: { type: 'fileDependency', match: { from: ['data/*.csv'] }, effect: { readBy: ['pytest'] } },
-      zh: '依赖关系 data/*.csv → pytest',
-      en: 'Dependency data/*.csv → pytest',
+      zh: '改 data/*.csv 后需要重跑 pytest',
+      en: 'Changes to data/*.csv require rerunning pytest',
     },
     {
       rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'general' } },
-      zh: '项目模式 → 通用任务',
-      en: 'Project mode → General task',
+      zh: '该项目按通用任务处理（不触发代码测试提醒）',
+      en: 'Treat this project as general tasks (no code-test reminders)',
+    },
+    {
+      rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'code' } },
+      zh: '该项目按代码开发处理（开启代码测试提醒）',
+      en: 'Treat this project as a code project (enable code-test reminders)',
     },
   ];
   for (const c of cases) {
@@ -172,6 +200,49 @@ test('sbRuleSummaryText summarizes all 6 declarative rule types in zh and en', (
   }
   assert.equal(sbRuleSummaryText({ id: 'r-custom', label: 'Custom label' }, tEn), 'Custom label');
   assert.equal(sbRuleSummaryText(null, tZh), '');
+});
+
+test('sbLearnPlainText and sbRuleTechDetail produce zero-jargon v2 headlines and technical details', () => {
+  assert.equal(sbHumanGlobTarget(['tmp/**'], tZh), 'tmp 文件夹');
+  assert.equal(sbHumanGlobTarget(['tmp/**'], tEn), 'the tmp folder');
+  assert.equal(sbHumanGlobTarget(['**/*.dat'], tZh), '.dat 文件');
+  assert.equal(sbHumanGlobTarget(['tmp/*.ps1'], tZh), 'tmp 里的 .ps1 文件');
+
+  const projPathRule = {
+    scope: 'project',
+    projectName: 'DemoRepo',
+    type: 'pathClass',
+    match: { glob: ['tmp/**'] },
+    effect: { class: 'ignore' },
+  };
+  const zhHeadline = sbLearnPlainText(projPathRule, tZh);
+  const enHeadline = sbLearnPlainText(projPathRule, tEn);
+  assert.equal(zhHeadline, '在 DemoRepo 里改 tmp 文件夹时，别再提醒我“没跑测试”');
+  assert.equal(enHeadline, "Don't remind me to run tests when editing the tmp folder in DemoRepo");
+  assert.equal(zhHeadline.includes('**'), false, 'plain headline must not expose raw glob wildcards');
+  assert.equal(enHeadline.includes('**'), false, 'plain headline must not expose raw glob wildcards');
+  assert.equal(sbRuleTechDetail(projPathRule), 'pathClass(tmp/**) → ignore');
+
+  const globalDocRule = {
+    scope: 'global',
+    projectName: null,
+    type: 'pathClass',
+    match: { glob: ['scratch/**'] },
+    effect: { class: 'doc' },
+  };
+  assert.equal(sbLearnPlainText(globalDocRule, tZh), '在所有项目里，改 scratch 文件夹时不当成改代码');
+  assert.equal(sbLearnPlainText(globalDocRule, tEn), "Don't treat edits to the scratch folder in any project as code changes");
+
+  const modeRule = {
+    scope: 'project',
+    projectName: 'DemoRepo',
+    type: 'projectMode',
+    match: { project: true },
+    effect: { mode: 'code' },
+  };
+  assert.equal(sbLearnPlainText(modeRule, tZh), '把 DemoRepo 当作代码项目，开启“改代码后提醒跑测试”');
+  assert.equal(sbLearnPlainText(modeRule, tEn), 'Treat DemoRepo as a code project (remind to run tests after code edits)');
+  assert.equal(sbRuleTechDetail(modeRule), 'projectMode → code');
 });
 
 test('0.2.x i18n keys exist in both zh and en with exact placeholder parity', () => {
@@ -377,6 +448,12 @@ test('Learn error codes have bilingual zh/en copy and settings-page filters lear
   }
   assert.match(zh['settings.learn.err.MAX_TOKENS'], /思考|推理/);
   assert.match(en['settings.learn.err.MAX_TOKENS'], /reasoning|thinking/i);
+  assert.match(zh['settings.learn.err.MAX_TOKENS'], /插件配置文件/);
+  assert.match(en['settings.learn.err.MAX_TOKENS'], /plugin config file/i);
+  assert.equal(zh['settings.learn.err.MAX_TOKENS'].includes('learnRunOutputCap'), false);
+  assert.equal(en['settings.learn.err.MAX_TOKENS'].includes('learnRunOutputCap'), false);
+  assert.ok(zh['settings.learn.runPartial'] && en['settings.learn.runPartial']);
+  assert.ok(zh['settings.learn.scopeGlobal'] && en['settings.learn.scopeGlobal']);
 
   const pageSrc = await readFile(join(root, 'src', 'settings-page.js'), 'utf8');
   assert.ok(

@@ -16,7 +16,7 @@ export const MAX_REPLY_CHARS = 600;
 export const MAX_ANCHOR_REPLY_CHARS = 2000;
 export const MAX_USER_CHARS = 300;
 export const MAX_CMD_CHARS = 400;
-export const MAX_RESULT_CHARS = 1500;
+export const MAX_RESULT_CHARS = 1000;
 
 const MAX_REDACT_INPUT_BYTES = 2 * 1024 * 1024;
 const REPLY_TRUNC_PREFIX = '…（截断）';
@@ -592,7 +592,7 @@ export function extractAnchors({
   watermarks = {},
   projectRoots = [],
   roots = [],
-  maxAnchors = 8,
+  maxAnchors = 5,
 } = {}) {
   const effectiveRoots = Array.isArray(projectRoots) && projectRoots.length > 0
     ? projectRoots
@@ -656,7 +656,7 @@ export function extractAnchors({
   const anchoredCauses = new Set();
   let eventSeq = 0;
   let feedbackSeq = 0;
-  const limit = Math.max(1, Number(maxAnchors) || 8);
+  const limit = Math.max(1, Number(maxAnchors) || 5);
 
   function buildAnchor({ kind, sessionId, reminder = null, feedbackEntry = null, anchorIdx = -1, turnEndIdxInWindow = -1 }) {
     const anchorId = `A${anchors.length + 1}`;
@@ -941,6 +941,7 @@ export function buildLearningPrompt({
     'Hard constraints:',
     '- NEVER use regular expressions. Use only command tokens, prefixes, and safe relative globs (`*`, `**`, `?`, `{a,b}`, no leading `/` or `..`).',
     '- NEVER propose changing reminder levels, repeat caps, cooldown windows, or deleting built-in probes.',
+    '- Do NOT propose rules already covered by built-in defaults (such as doc/image/artifact extensions like .md/.pdf/.png/.pptx, basic non-check shell commands like mkdir/ls/cd/echo, or built-in read-only probe commands).',
     '- `assistant/message` events are marked `context-only`: they may help you understand what happened, but MUST NOT be cited as `evidence.ref` for auto-apply rules. Cite real event IDs (`E#`) from user/tool/slate-notice events or feedback IDs (`F#`).',
     '- If no rule is clearly justified, return empty arrays.',
     '- Keep your reasoning brief and emit compact JSON (at most 5 candidates) so the response finishes cleanly within the output token cap.',
