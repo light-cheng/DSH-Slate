@@ -161,9 +161,13 @@ DSH 既用于软件开发，也用于报告、硬件测试、数据分析等通�
 
 ![设置页「提醒模型」卡片（中文深色）：关闭 / 克制 / 标准 / 积极四档提醒强度条，默认标准](plugin/assets/screenshots/09-settings-strength-zh-dark.png)
 
-![设置页「规则学习」卡片（中文浅色）：默认关闭、0 token 用量、整理频率、预算上限、暂停开关与展开的「Slate 学到了什么」](plugin/assets/screenshots/11-settings-learn-zh-light.png)
+![设置页「规则学习」卡片（中文浅色）：决策模型三态选择区（自动感知推荐决策模型 vs 跟随 DSH 默认模型）、整理频率，以及展开的「Slate 学到了什么」人话标题与可折叠技术详情](plugin/assets/screenshots/11-settings-learn-zh-light.png)
 
-![设置页「规则学习」卡片（中文深色）：默认关闭、0 token 用量、整理频率、预算上限、暂停开关与展开的「Slate 学到了什么」](plugin/assets/screenshots/12-settings-learn-zh-dark.png)
+![设置页「规则学习」卡片（中文深色）：决策模型三态选择区（自动感知推荐决策模型 vs 跟随 DSH 默认模型）、整理频率，以及展开的「Slate 学到了什么」人话标题与可折叠技术详情](plugin/assets/screenshots/12-settings-learn-zh-dark.png)
+
+![「让 DSH 帮我配决策模型」确认弹窗（中文浅色）：支持选择新建会话工作区、按分组切换可用模型并预览将发送的配置提示词](plugin/assets/screenshots/13-settings-learn-assist-zh-light.png)
+
+![「让 DSH 帮我配决策模型」确认弹窗（中文深色）：支持选择新建会话工作区、按分组切换可用模型并预览将发送的配置提示词](plugin/assets/screenshots/14-settings-learn-assist-zh-dark.png)
 
 在 DSH 里打开 **插件 → Slate**：
 

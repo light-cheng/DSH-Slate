@@ -613,26 +613,136 @@ export function buildDecisionSetupPrompt(lang = 'zh') {
 }
 
 /**
- * Start a guided DSH session to configure a decision model without exposing secrets.
+ * List available DSH workspaces for the decision-model assist dialog.
  * @param {object} ctx
- * @param {{ workspacePath?: string, lang?: 'zh' | 'en' }} [input]
- * @returns {Promise<{ sessionId: string, renamed: boolean }>}
+ * @returns {{ workspaces: Array<{ workspaceId: string, title: string, path: string }>, defaultWorkspaceId: string }}
  */
-export async function triggerDecisionSetupSession(ctx, { workspacePath = '', lang = 'zh' } = {}) {
-  const gateway = requireGateway(ctx);
-  let rawPath = typeof workspacePath === 'string' ? workspacePath.trim() : '';
-  if (!rawPath) {
-    const workspaces = ctx.get?.('workspaceRegistry')?.list?.();
-    if (Array.isArray(workspaces) && workspaces.length > 0) {
-      rawPath = workspacePathOf(workspaces[0]) || '';
+export function listAssistWorkspaces(ctx) {
+  let items = [];
+  try {
+    const listed = ctx?.get?.('workspaceRegistry')?.list?.();
+    if (Array.isArray(listed)) items = listed;
+  } catch {
+    items = [];
+  }
+  const workspaces = [];
+  const seen = new Set();
+  for (const ws of items) {
+    if (!ws || typeof ws !== 'object') continue;
+    const id = typeof ws.workspaceId === 'string' ? ws.workspaceId.trim() : (typeof ws.id === 'string' ? ws.id.trim() : '');
+    const rawPath = workspacePathOf(ws) || '';
+    if (!id && !rawPath) continue;
+    const key = id || rawPath;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const tail = rawPath ? rawPath.split(/[\\/]/).filter(Boolean).pop() || '' : '';
+    const title = (typeof ws.title === 'string' && ws.title.trim())
+      || (typeof ws.name === 'string' && ws.name.trim())
+      || tail
+      || id;
+    workspaces.push({ workspaceId: id, title, path: rawPath });
+  }
+  return {
+    workspaces,
+    defaultWorkspaceId: workspaces[0]?.workspaceId || '',
+  };
+}
+
+async function selectSessionModelPreservingDefault(ctx, gateway, sessionId, model) {
+  const provider = typeof model?.provider === 'string' ? model.provider.trim() : '';
+  const modelId = typeof model?.model === 'string' ? model.model.trim() : '';
+  if (!provider || !modelId) return false;
+
+  const agentDefault = ctx?.get?.('agentDefaultModel');
+  let savedDefault = null;
+  if (agentDefault && typeof agentDefault.currentSelection === 'function') {
+    try {
+      const cur = agentDefault.currentSelection();
+      if (cur && typeof cur === 'object' && cur.provider && cur.model) {
+        if (cur.provider === provider && cur.model === modelId) return true;
+        savedDefault = { ...cur };
+      }
+    } catch {
+      savedDefault = null;
     }
   }
-  const canonical = canonicalizeWorkspacePath(rawPath || process.cwd());
-  if (!canonical) throw dispatchError('slate/invalid-workspace', 'Unknown workspace');
+
+  const peer = resolveBrowserPeer(ctx);
+  try {
+    const res = await gateway.invoke({
+      namespace: 'session',
+      method: 'selectModel',
+      args: { request: { sessionId, provider, model: modelId } },
+      signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+      ...(peer ? { peer } : {}),
+    });
+    if (res?.ok === false) {
+      throw dispatchError('slate/model-select-failed', res?.error || 'Could not select model');
+    }
+    return true;
+  } catch (err) {
+    if (err?.code === 'slate/model-select-failed') throw err;
+    throw dispatchError('slate/model-select-failed', err?.message || 'Could not select model');
+  } finally {
+    if (savedDefault && typeof agentDefault?.saveSelection === 'function') {
+      await Promise.resolve(agentDefault.saveSelection(savedDefault)).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Start a guided DSH session to configure a decision model without exposing secrets.
+ * Supports explicit workspace selection (`workspaceId` / `workspacePath`) and optional
+ * model selection (`model: { provider, model }`, restoring DSH's default model afterward).
+ * @param {object} ctx
+ * @param {{ workspaceId?: string, workspacePath?: string, lang?: 'zh' | 'en', model?: { provider?: string, model?: string } | null }} [input]
+ * @returns {Promise<{ sessionId: string, renamed: boolean, workspaceId: string, modelApplied: boolean }>}
+ */
+export async function triggerDecisionSetupSession(ctx, { workspaceId = '', workspacePath = '', lang = 'zh', model = null } = {}) {
+  const gateway = requireGateway(ctx);
+  const peer = resolveBrowserPeer(ctx);
+  let targetWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+  let rawPath = typeof workspacePath === 'string' ? workspacePath.trim() : '';
+
+  if (targetWorkspaceId) {
+    const { workspaces } = listAssistWorkspaces(ctx);
+    const matched = workspaces.find((ws) => ws.workspaceId === targetWorkspaceId);
+    if (matched?.path && !rawPath) rawPath = matched.path;
+  }
+
+  let created = '';
+  if (targetWorkspaceId) {
+    const res = await gateway.invoke({
+      namespace: 'session',
+      method: 'create',
+      args: { request: { workspaceId: targetWorkspaceId } },
+      signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+      ...(peer ? { peer } : {}),
+    });
+    created = (typeof res?.sessionId === 'string' && res.sessionId) || (typeof res?.id === 'string' && res.id) || '';
+    if (!created) throw dispatchError('slate/dispatch-failed', 'Host did not return a sessionId');
+  } else {
+    if (!rawPath) {
+      const workspaces = ctx.get?.('workspaceRegistry')?.list?.();
+      if (Array.isArray(workspaces) && workspaces.length > 0) {
+        rawPath = workspacePathOf(workspaces[0]) || '';
+        const firstId = typeof workspaces[0]?.workspaceId === 'string' ? workspaces[0].workspaceId.trim() : '';
+        if (firstId) targetWorkspaceId = firstId;
+      }
+    }
+    const canonical = canonicalizeWorkspacePath(rawPath || process.cwd());
+    if (!canonical) throw dispatchError('slate/invalid-workspace', 'Unknown workspace');
+    created = await createSessionIn(ctx, gateway, canonical, '');
+  }
+
+  let modelApplied = false;
+  if (model && typeof model === 'object' && model.provider && model.model) {
+    modelApplied = await selectSessionModelPreservingDefault(ctx, gateway, created, model);
+  }
+
   const prompt = buildDecisionSetupPrompt(lang === 'en' ? 'en' : 'zh');
-  const created = await createSessionIn(ctx, gateway, canonical, '');
   await queuePrompt(ctx, gateway, created, prompt, 'slate-decision-setup');
   const title = lang === 'en' ? 'Set up decision model' : '配置决策模型';
   const renamed = await renameSession(ctx, gateway, created, title);
-  return { sessionId: created, renamed };
+  return { sessionId: created, renamed, workspaceId: targetWorkspaceId, modelApplied };
 }

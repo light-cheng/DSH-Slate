@@ -20,6 +20,7 @@ import { PROJECT_MODES } from './project-mode.js';
 import { quickRulesForReminder } from './rules/compiler.js';
 import { learnedRuleId, userRuleId, validateRule } from './rules/schema.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
+import { buildDecisionSetupPrompt, listAssistWorkspaces } from './dispatch.js';
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
 export const SSE_PATH = '/api/dsh-slate/events';
@@ -1140,12 +1141,54 @@ export function createEngineEndpoints(engine) {
       });
     },
 
+    async prepareDecisionAssist(payload) {
+      const lang = payload?.locale === 'en' ? 'en' : 'zh';
+      const { workspaces, defaultWorkspaceId } = typeof engine.dispatch?.listAssistWorkspaces === 'function'
+        ? engine.dispatch.listAssistWorkspaces(engine.ctx)
+        : listAssistWorkspaces(engine.ctx);
+      let models = null;
+      if (typeof engine.learnRunner?.listModelCatalog === 'function') {
+        try {
+          models = await engine.learnRunner.listModelCatalog();
+        } catch {
+          models = null;
+        }
+      }
+      const prompt = typeof engine.dispatch?.buildDecisionSetupPrompt === 'function'
+        ? engine.dispatch.buildDecisionSetupPrompt(lang)
+        : buildDecisionSetupPrompt(lang);
+      const canDispatch = Boolean(
+        typeof engine.dispatch?.triggerDecisionSetupSession === 'function'
+        && typeof engine.ctx?.get?.('typertGateway')?.invoke === 'function'
+      );
+      return {
+        canDispatch,
+        workspaces,
+        defaultWorkspaceId,
+        models,
+        prompt,
+        title: lang === 'en' ? 'Set up decision model' : '配置决策模型',
+      };
+    },
+
     async assistDecisionModelSetup(payload) {
       if (typeof engine.dispatch?.triggerDecisionSetupSession !== 'function') {
         throw rpcError('slate/unavailable', 'Session dispatch is not available');
       }
-      const lang = payload.locale === 'en' ? 'en' : 'zh';
-      return engine.dispatch.triggerDecisionSetupSession(engine.ctx, { lang });
+      const lang = payload?.locale === 'en' ? 'en' : 'zh';
+      const workspaceId = typeof payload?.workspaceId === 'string' ? payload.workspaceId.trim() : '';
+      const workspacePath = typeof payload?.workspacePath === 'string' ? payload.workspacePath.trim() : '';
+      const rawModel = payload?.model && typeof payload.model === 'object' ? payload.model : null;
+      const model = rawModel && typeof rawModel.provider === 'string' && typeof rawModel.model === 'string'
+        && rawModel.provider.trim() && rawModel.model.trim()
+        ? { provider: rawModel.provider.trim(), model: rawModel.model.trim() }
+        : null;
+      return engine.dispatch.triggerDecisionSetupSession(engine.ctx, {
+        lang,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(workspacePath ? { workspacePath } : {}),
+        ...(model ? { model } : {}),
+      });
     },
   };
 }

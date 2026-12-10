@@ -499,6 +499,7 @@ function createSlateApi(callRpc) {
     getLearnState: (payload) => callRpc('getLearnState', payload || {}),
     detectLearnModels: (payload) => callRpc('detectLearnModels', payload || {}),
     testDecisionModel: (payload) => callRpc('testDecisionModel', payload || {}),
+    prepareDecisionAssist: (payload) => callRpc('prepareDecisionAssist', payload || {}),
     assistDecisionModelSetup: (payload) => callRpc('assistDecisionModelSetup', payload || {}),
   };
 }
