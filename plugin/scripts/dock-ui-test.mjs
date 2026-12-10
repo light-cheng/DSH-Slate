@@ -586,6 +586,114 @@ async function main() {
       await page.context().close();
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
+
+    // Phase 2: verify the 3-state decision model settings card on the real Host (detected / none / forced_thinking).
+    {
+      const makeLearnSnap = (modelEnv) => snapshotWith((snap) => ({
+        ...snap,
+        learnSummary: {
+          ...(snap.learnSummary || {}),
+          model: modelEnv.activeModel || { provider: 'local-dummy', model: 'dummy-model' },
+          modelEnv,
+        },
+      }));
+      const states = [
+        {
+          name: 'detected',
+          env: {
+            mode: 'auto',
+            envState: 'detected',
+            activeSource: 'host-decision',
+            activeModel: { provider: 'host', model: 'decision-1', name: 'Decision 1' },
+            detectedDecision: { provider: 'host', model: 'decision-1', name: 'Decision 1' },
+            defaultModel: { provider: 'local-dummy', model: 'dummy-model', hasReasoning: false, lowestEffort: null, canDisableThinking: true, forcedThinking: false },
+            customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
+          },
+        },
+        {
+          name: 'none',
+          env: {
+            mode: 'auto',
+            envState: 'none',
+            activeSource: 'host-default',
+            activeModel: { provider: 'local-dummy', model: 'dummy-model', name: 'dummy-model' },
+            detectedDecision: null,
+            defaultModel: { provider: 'local-dummy', model: 'dummy-model', hasReasoning: false, lowestEffort: null, canDisableThinking: true, forcedThinking: false },
+            customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
+          },
+        },
+        {
+          name: 'forced_thinking',
+          env: {
+            mode: 'auto',
+            envState: 'forced_thinking',
+            activeSource: 'host-default',
+            activeModel: { provider: 'local-dummy', model: 'reasoner-only', name: 'reasoner-only' },
+            detectedDecision: null,
+            defaultModel: { provider: 'local-dummy', model: 'reasoner-only', hasReasoning: true, lowestEffort: 'low', canDisableThinking: false, forcedThinking: true },
+            customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
+          },
+        },
+      ];
+      const page = await newPage({ colorScheme: 'light', locale: 'zh', fakeSse: true, height: 2400 });
+      let currentEnv = states[0].env;
+      await page.route('**/api/dsh-slate/rpc', async (route) => {
+        const body = JSON.parse(route.request().postData() || '{}');
+        if (body.endpoint === 'getLearnState') {
+          return route.fulfill({
+            json: {
+              ok: true,
+              value: {
+                summary: {
+                  model: currentEnv.activeModel,
+                  modelEnv: currentEnv,
+                  monthTokens: 0,
+                  monthlyCap: 2000000,
+                  appliedCount: 0,
+                  suggestionCount: 0,
+                  watchingCount: 0,
+                  bugCount: 0,
+                  running: false,
+                  lastRun: null,
+                },
+                runs: [],
+                bugs: [],
+              },
+            },
+          });
+        }
+        return route.continue();
+      });
+      const sp = await openSettings(page);
+      for (const st of states) {
+        currentEnv = st.env;
+        await page.evaluate((snap) => window.__slateEmit(snap), makeLearnSnap(st.env));
+        await page.waitForFunction(
+          (want) => document.querySelector('[data-slate-learn-model-box]')?.dataset.envState === want,
+          st.name,
+          { timeout: 10_000 },
+        );
+        if (st.name === 'detected') {
+          assert.equal(await sp.locator('[data-slate-learn-rec-banner]').count(), 1, 'detected: recommendation banner visible');
+          assert.equal(await sp.locator('[data-slate-learn-model-cards] [role=radio]').count(), 2, 'detected: two radio cards');
+          await sp.locator('[data-slate-learn-opt="default"]').click();
+          assert.equal(await sp.locator('[data-slate-learn-use-rec]').count(), 1, 'detected: switch-to-recommended button appears on default');
+          await sp.locator('[data-slate-learn-use-rec]').click();
+        } else if (st.name === 'none') {
+          assert.equal(await sp.locator('[data-slate-learn-ask-dsh]').count(), 1, 'none: Ask DSH button visible');
+          assert.equal(await sp.locator('[data-slate-learn-manual-toggle]').count(), 1, 'none: manual toggle visible');
+          await sp.locator('[data-slate-learn-manual-toggle]').click();
+          assert.equal(await sp.locator('[data-slate-learn-manual-form]').count(), 1, 'none: manual form opens');
+          await sp.locator('[data-slate-learn-manual-toggle]').click();
+        } else if (st.name === 'forced_thinking') {
+          assert.equal(await sp.locator('[data-slate-learn-forced-warn]').count(), 1, 'forced_thinking: warning banner visible');
+          assert.equal(await sp.locator('[data-slate-learn-ask-dsh]').count(), 1, 'forced_thinking: Ask DSH button visible');
+        }
+      }
+      await page.unroute('**/api/dsh-slate/rpc');
+      await page.context().close();
+      note('Phase 2 decision model settings card: all 3 states (detected / none / forced_thinking) verified on real Host');
+    }
     // README_SHOTS_DIR (optional): the reminder card with the level bar + 0.2.5 Rule learning card,
     // zh / en × light / dark (each README shows only its own language; dock states follow M10).
     if (process.env.README_SHOTS_DIR) {
@@ -902,6 +1010,7 @@ async function main() {
         },
       ];
       await learnCard.locator('[data-slate-learned-toggle]').click();
+      await learnedBody.waitFor({ state: 'hidden', timeout: 5000 });
       await learnCard.locator('[data-slate-learned-toggle]').click();
       await learnedBody.locator('.slate-learn-item').first().waitFor({ state: 'visible', timeout: 5000 });
       assert.equal(await learnedBody.locator('.slate-learn-item').count(), 3, '2 learned rules + 1 suggestion render, manual/repo filtered out');

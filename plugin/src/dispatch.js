@@ -584,3 +584,55 @@ export async function renameChecklistSession(ctx, sessionId, title) {
   if (!sessionId || !text) return false;
   return renameSession(ctx, requireGateway(ctx), sessionId, text);
 }
+
+/**
+ * Bilingual prompt for the one-click "Let DSH help set up a decision model" flow.
+ * Strictly forbids reading, printing, or writing raw API key values.
+ * @param {'zh' | 'en'} [lang]
+ * @returns {string}
+ */
+export function buildDecisionSetupPrompt(lang = 'zh') {
+  if (lang === 'en') {
+    return [
+      'Please help me configure a dedicated decision model (for fast closed-set classification) in DSH so DSH-Slate rule learning can auto-detect and use it.',
+      '',
+      'Guidelines:',
+      '1. Check what OpenAI-compatible decision model providers or model entries are currently registered in DSH (read-only check; NEVER read, print, or echo any raw API key or secret value).',
+      '2. Guide me step-by-step to add a decision model entry (for example with a model ID containing `decision` or `jev`, or declared decision capability) and reference my API key via a DSH credential or environment variable name rather than pasting secrets into chat.',
+      '3. Once configured, let me know so I can return to DSH-Slate settings and click "Re-detect".',
+    ].join('\n');
+  }
+  return [
+    '请帮我在 DSH 中接入一个决策模型（用于毫秒级闭合分类），让 DSH-Slate 的「规则学习」能够自动感知并启用它。',
+    '',
+    '要求：',
+    '1. 先帮我检查当前 DSH 里已有哪些模型配置方向（严格遵守安全边界：绝不读取、打印或要求我发送任何 API Key / 密钥原文）。',
+    '2. 一步步引导我添加一个 OpenAI 兼容的决策模型配置（例如模型 ID 包含 `decision` 或 `jev`，或声明决策能力），并通过环境变量名 / DSH 本地凭证库引用密钥。',
+    '3. 配好后告诉我，我回到 DSH-Slate 设置页点「重新检测」即可自动识别并切换。',
+  ].join('\n');
+}
+
+/**
+ * Start a guided DSH session to configure a decision model without exposing secrets.
+ * @param {object} ctx
+ * @param {{ workspacePath?: string, lang?: 'zh' | 'en' }} [input]
+ * @returns {Promise<{ sessionId: string, renamed: boolean }>}
+ */
+export async function triggerDecisionSetupSession(ctx, { workspacePath = '', lang = 'zh' } = {}) {
+  const gateway = requireGateway(ctx);
+  let rawPath = typeof workspacePath === 'string' ? workspacePath.trim() : '';
+  if (!rawPath) {
+    const workspaces = ctx.get?.('workspaceRegistry')?.list?.();
+    if (Array.isArray(workspaces) && workspaces.length > 0) {
+      rawPath = workspacePathOf(workspaces[0]) || '';
+    }
+  }
+  const canonical = canonicalizeWorkspacePath(rawPath || process.cwd());
+  if (!canonical) throw dispatchError('slate/invalid-workspace', 'Unknown workspace');
+  const prompt = buildDecisionSetupPrompt(lang === 'en' ? 'en' : 'zh');
+  const created = await createSessionIn(ctx, gateway, canonical, '');
+  await queuePrompt(ctx, gateway, created, prompt, 'slate-decision-setup');
+  const title = lang === 'en' ? 'Set up decision model' : '配置决策模型';
+  const renamed = await renameSession(ctx, gateway, created, title);
+  return { sessionId: created, renamed };
+}
