@@ -21,6 +21,7 @@ export const CODE_MANIFEST_FILES = Object.freeze(
     'pyproject.toml',
     'setup.py',
     'setup.cfg',
+    'requirements.txt',
     'Cargo.toml',
     'go.mod',
     'pom.xml',
@@ -40,6 +41,14 @@ export const CODE_MANIFEST_FILES = Object.freeze(
     'build.zig',
     'meson.build',
     'tsconfig.json',
+    'flake.nix',
+    'shell.nix',
+    'MODULE.bazel',
+    'WORKSPACE',
+    'BUILD.bazel',
+    'build.sbt',
+    'deps.edn',
+    'project.clj',
   ]),
 );
 
@@ -49,8 +58,18 @@ function isCodeManifestName(name) {
   if (typeof name !== 'string' || !name) return false;
   const lower = name.toLowerCase();
   if (CODE_MANIFEST_LOWER.has(lower)) return true;
-  if (lower.length > 7 && lower.endsWith('.csproj')) return true;
+  if (lower.length > 7 && (lower.endsWith('.csproj') || lower.endsWith('.fsproj') || lower.endsWith('.vbproj'))) {
+    return true;
+  }
   if (lower.length > 4 && lower.endsWith('.sln')) return true;
+  return false;
+}
+
+function isCodeManifestDirName(name) {
+  if (typeof name !== 'string' || !name) return false;
+  const lower = name.toLowerCase();
+  if (lower.length > 10 && lower.endsWith('.xcodeproj')) return true;
+  if (lower.length > 12 && lower.endsWith('.xcworkspace')) return true;
   return false;
 }
 
@@ -72,7 +91,11 @@ export async function detectProjectMode(roots) {
       continue;
     }
     for (const entry of entries) {
-      if (!entry || (typeof entry.isDirectory === 'function' && entry.isDirectory())) continue;
+      if (!entry) continue;
+      if (typeof entry.isDirectory === 'function' && entry.isDirectory()) {
+        if (isCodeManifestDirName(entry.name)) return 'code';
+        continue;
+      }
       if (isCodeManifestName(entry.name)) return 'code';
     }
   }

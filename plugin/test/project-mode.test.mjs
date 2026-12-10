@@ -52,7 +52,18 @@ test('AC-40: detectProjectMode classifies report dirs as general and manifest di
       ['make-app', 'Makefile'],
       ['ts-app', 'tsconfig.json'],
       ['csharp-proj', 'App.csproj'],
+      ['fsharp-proj', 'App.fsproj'],
+      ['vb-proj', 'App.vbproj'],
       ['csharp-sln', 'Workspace.sln'],
+      ['nix-flake', 'flake.nix'],
+      ['nix-shell', 'shell.nix'],
+      ['bazel-mod', 'MODULE.bazel'],
+      ['bazel-ws', 'WORKSPACE'],
+      ['bazel-build', 'BUILD.bazel'],
+      ['scala-sbt', 'build.sbt'],
+      ['clj-deps', 'deps.edn'],
+      ['clj-lein', 'project.clj'],
+      ['py-reqs', 'requirements.txt'],
     ];
     for (const [folder, manifest] of manifestCases) {
       const dir = join(base, folder);
@@ -60,6 +71,21 @@ test('AC-40: detectProjectMode classifies report dirs as general and manifest di
       await writeFile(join(dir, manifest), '');
       assert.equal(await detectProjectMode(dir), 'code', `${manifest} should detect as code`);
     }
+
+    // Xcode bundle directories (*.xcodeproj / *.xcworkspace) must detect as code
+    for (const [folder, bundleDir] of [
+      ['xcode-proj', 'MyApp.xcodeproj'],
+      ['xcode-ws', 'MyApp.xcworkspace'],
+    ]) {
+      const dir = join(base, folder);
+      await mkdir(join(dir, bundleDir), { recursive: true });
+      assert.equal(await detectProjectMode(dir), 'code', `${bundleDir}/ should detect as code`);
+    }
+
+    // Bare suffix directory (no stem) or ordinary directory must remain general
+    const bareXcodeDir = join(base, 'bare-xcode');
+    await mkdir(join(bareXcodeDir, '.xcodeproj'), { recursive: true });
+    assert.equal(await detectProjectMode(bareXcodeDir), 'general', '.xcodeproj without stem is not a manifest');
 
     assert.equal(
       await detectProjectMode([reportDir, join(base, 'py-app')]),
@@ -143,6 +169,10 @@ test('AC-41: runnerCoversPath scopes built-in Python, TypeScript, Rust, and Go c
     'pylint',
     'pyright',
     'basedpyright',
+    'ty',
+    'ty check',
+    'pyrefly',
+    'pyrefly check',
     'bandit',
     'pytest',
     'unittest',
@@ -158,8 +188,22 @@ test('AC-41: runnerCoversPath scopes built-in Python, TypeScript, Rust, and Go c
     assert.equal(runnerCoversPath(sig, 'src/app.ts'), false, `${sig} ignores .ts`);
   }
 
-  // TypeScript
-  for (const sig of ['tsc', 'TSC --noEmit', 'npx tsc', 'pnpm tsc', 'yarn tsc', 'tsc.cmd']) {
+  // TypeScript / JS
+  for (const sig of [
+    'tsc',
+    'TSC --noEmit',
+    'npx tsc',
+    'pnpm tsc',
+    'yarn tsc',
+    'tsc.cmd',
+    'tsgo',
+    'npx tsgo',
+    'tsgolint',
+    'oxfmt --check',
+    'dprint check',
+    'knip',
+    'pnpm knip',
+  ]) {
     for (const covered of [
       'src/a.ts',
       'src/App.tsx',
@@ -189,7 +233,7 @@ test('AC-41: runnerCoversPath scopes built-in Python, TypeScript, Rust, and Go c
   }
 
   // Go
-  for (const sig of ['go', 'go test', 'go vet', 'golangci-lint', 'staticcheck']) {
+  for (const sig of ['go', 'go test', 'go vet', 'gotestsum', 'golangci-lint', 'staticcheck']) {
     for (const covered of ['main.go', 'pkg/api/handler.go', 'go.mod', 'go.sum']) {
       assert.equal(runnerCoversPath(sig, covered), true, `${sig} covers ${covered}`);
     }

@@ -21,8 +21,85 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const MAX_FILE_TOUCHES = 200;
 export const FILE_TOOL_NAMES = Object.freeze(new Set(['write', 'edit']));
-const DOC_EXT = /\.(?:md|mdx|txt|rst|adoc)$/i;
-export const NON_CODE_EXT = /\.(?:pdf|png|jpg|jpeg|gif|webp|bmp|tiff|tif|ico|svg|pptx|ppt|docx|doc|xlsx|xls|csv|tsv|zip|tar|gz|tgz|bz2|xz|7z|rar|mp4|mov|avi|mkv|mp3|wav|flac|ogg|ttf|otf|woff|woff2|eot|bin|exe|dll|so|dylib|dmg|pkg|wasm|parquet|feather|arrow)$/i;
+const DOC_EXT = /\.(?:md|mdx|txt|rst|adoc|mdc)$/i;
+export const NON_CODE_EXT = /\.(?:pdf|png|jpg|jpeg|gif|webp|bmp|tiff|tif|ico|svg|psd|ai|fig|sketch|pptx|ppt|docx|doc|xlsx|xls|csv|tsv|zip|tar|gz|tgz|bz2|xz|7z|rar|mp4|mov|avi|mkv|mp3|wav|flac|ogg|ttf|otf|woff|woff2|eot|bin|exe|dll|so|dylib|dmg|pkg|wasm|parquet|feather|arrow)$/i;
+
+/**
+ * Built-in ignored directories (AI agent / IDE config, scratch/temp dirs, vendor & standard
+ * build/cache outputs). Evaluated after `ruleClassify` so declarative rules can still override.
+ */
+export const BUILTIN_IGNORE_DIRS = Object.freeze(
+  new Set([
+    // AI Agent / IDE config & temp/scratch dirs
+    '.claude',
+    '.cursor',
+    '.codex',
+    '.windsurf',
+    '.roo',
+    '.cline',
+    '.kiro',
+    '.gemini',
+    '.dsh',
+    '.vscode',
+    '.idea',
+    'tmp',
+    'temp',
+    '.tmp',
+    '.scratch',
+    'scratch',
+    'test-results',
+    'playwright-report',
+    // Vendor & standard build/cache dirs
+    'Pods',
+    'bower_components',
+    '.venv',
+    'venv',
+    '__pycache__',
+    '.pytest_cache',
+    '.mypy_cache',
+    '.ruff_cache',
+    '.tox',
+    '.nox',
+    'dist',
+    'build',
+    'out',
+    'coverage',
+    '.next',
+    '.nuxt',
+    '.vite',
+    '.turbo',
+    '.cache',
+  ]),
+);
+
+/** Built-in ignored generated / log / temp / backup / swap extensions (evaluated after `ruleClassify`). */
+export const BUILTIN_IGNORE_EXT = /(?:\.min\.(?:js|css)|\.(?:map|log|bak|tmp|swp|swo|orig|pid))$/i;
+
+/** Built-in ignored OS metadata filenames (lowercase). */
+const BUILTIN_IGNORE_FILES = Object.freeze(new Set(['.ds_store']));
+
+/** Built-in non-code doc, agent-rule, and ignore/editor config basenames (lowercase). */
+export const BUILTIN_DOC_FILES = Object.freeze(
+  new Set([
+    // Non-.md AI agent rule files
+    '.cursorrules',
+    '.windsurfrules',
+    '.roorules',
+    '.clinerules',
+    // Extensionless pure documentation files
+    'license',
+    'licence',
+    'notice',
+    'authors',
+    'changelog',
+    // Ignore & editor config files
+    '.gitignore',
+    '.gitattributes',
+    '.editorconfig',
+    '.prettierignore',
+    '.eslintignore',
+  ]),
+);
 
 function parseArgs(raw) {
   if (raw && typeof raw === 'object') return raw;
@@ -85,7 +162,19 @@ export function classifyPath(rel, isIgnored, ruleClassify) {
     if (ruled === 'doc') return 'doc';
     if (ruled === 'code') return 'code';
   }
-  if (DOC_EXT.test(p) || NON_CODE_EXT.test(p) || parts[0] === 'docs') return 'doc';
+  if (parts.length > 1 && parts.slice(0, -1).some((seg) => BUILTIN_IGNORE_DIRS.has(seg))) return null;
+  const base = parts[parts.length - 1] || '';
+  const baseLower = base.toLowerCase();
+  if (BUILTIN_IGNORE_FILES.has(baseLower) || BUILTIN_IGNORE_EXT.test(base)) return null;
+  if (
+    DOC_EXT.test(p) ||
+    NON_CODE_EXT.test(p) ||
+    parts[0] === 'docs' ||
+    BUILTIN_DOC_FILES.has(baseLower) ||
+    baseLower.startsWith('.aider')
+  ) {
+    return 'doc';
+  }
   return 'code';
 }
 

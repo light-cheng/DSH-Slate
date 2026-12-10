@@ -901,27 +901,66 @@ describe('learn timeout 120s, AbortError mapping, builtin filter & subsumption',
       false,
     );
 
-    // Builtin non-code / doc extensions -> redundant when class is doc/ignore
-    for (const glob of [['**/*.pdf'], ['**/*.pptx'], ['out/*.png'], ['**/*.md'], ['docs/**'], ['**/*.{pdf,png}']]) {
+    // Builtin non-code / doc / ignored extensions, dirs & files -> redundant when class is doc/ignore
+    for (const glob of [
+      ['**/*.pdf'],
+      ['**/*.pptx'],
+      ['out/*.png'],
+      ['**/*.md'],
+      ['docs/**'],
+      ['**/*.{pdf,png}'],
+      ['tmp/**'],
+      ['.claude/**'],
+      ['.cursor/**'],
+      ['dist/**'],
+      ['build/**'],
+      ['.venv/**'],
+      ['playwright-report/**'],
+      ['**/*.log'],
+      ['**/*.min.js'],
+      ['**/*.min.css'],
+      ['**/*.map'],
+      ['**/*.swp'],
+      ['**/.DS_Store'],
+      ['**/*.psd'],
+      ['**/*.fig'],
+      ['.cursorrules'],
+      ['**/*.mdc'],
+      ['.aider*'],
+      ['LICENSE'],
+      ['.gitignore'],
+    ]) {
       assert.equal(
         isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob }, effect: { class: 'ignore' } }),
         true,
         `${glob.join(',')} must be filtered as builtin redundant`,
       );
     }
-    // Real custom paths -> NOT redundant
+    // Real custom paths & lockfiles -> NOT redundant
     assert.equal(
-      isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob: ['tmp/**'] }, effect: { class: 'ignore' } }),
+      isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob: ['generated/**'] }, effect: { class: 'ignore' } }),
       false,
     );
     assert.equal(
       isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob: ['**/*.dat'] }, effect: { class: 'doc' } }),
       false,
     );
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob: ['package-lock.json'] }, effect: { class: 'ignore' } }),
+      false,
+    );
 
     // Builtin read-only probes -> redundant
     assert.equal(
       isBuiltinRedundantCandidate({ type: 'probeCommand', match: { exe: 'rg' }, effect: { probe: true } }),
+      true,
+    );
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'probeCommand', match: { exe: 'npm', args: ['view'] }, effect: { probe: true } }),
+      true,
+    );
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'probeCommand', match: { exe: 'kubectl', args: ['get'] }, effect: { probe: true } }),
       true,
     );
     assert.equal(

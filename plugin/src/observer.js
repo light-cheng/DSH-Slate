@@ -291,7 +291,7 @@ export function isPrefixRunnerKey(key) {
   return PREFIX_COMMANDS.has(k.replace(/;+$/, ''));
 }
 
-const WRAPPER_KEY_RE = /^(?:sudo|time|timeout|nice|nohup|cross-env|npx(?: \S+)?|pnpx|bunx|(?:npm|pnpm|yarn) (?:exec|dlx))$/;
+const WRAPPER_KEY_RE = /^(?:sudo|time|timeout|nice|nohup|cross-env|npx(?: \S+)?|pnpx|bunx|uvx|(?:npm|pnpm|yarn) (?:exec|dlx)|mise (?:exec|run)|pixi run)$/;
 
 const SHELL_FLOW_KEYWORDS = new Set([
   'if',
@@ -343,8 +343,11 @@ const DIRECT_INTERESTING_EXES = new Set([
   'bats',
   'k6',
   'tsc',
+  'tsgo',
   'eslint',
   'oxlint',
+  'tsgolint',
+  'knip',
   'biome',
   'ruff',
   'flake8',
@@ -356,7 +359,10 @@ const DIRECT_INTERESTING_EXES = new Set([
   'clippy',
   'shellcheck',
   'hadolint',
+  'actionlint',
+  'tflint',
   'stylelint',
+  'gotestsum',
   'golangci-lint',
   'staticcheck',
   'rubocop',
@@ -406,6 +412,8 @@ const PYTHON_INTERESTING_MODULES = new Set([
   'pylint',
   'pyright',
   'basedpyright',
+  'ty',
+  'pyrefly',
   'bandit',
   'tox',
   'nox',
@@ -517,14 +525,42 @@ function unwrapCommandTokens(tokens) {
       }
       continue;
     }
+    if (exe === 'uvx') {
+      idx += 1;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) {
+        const flag = tokens[idx];
+        idx += (flag === '--from' || flag === '--with' || flag === '--python' || flag === '-p' || flag === '--index-url' || flag === '-i') ? 2 : 1;
+      }
+      continue;
+    }
     if (
-      (exe === 'uv' || exe === 'poetry' || exe === 'pipenv' || exe === 'pdm' || exe === 'hatch' || exe === 'rye') &&
+      (exe === 'uv' || exe === 'poetry' || exe === 'pipenv' || exe === 'pdm' || exe === 'hatch' || exe === 'rye' || exe === 'pixi') &&
       tokens[idx + 1] === 'run'
     ) {
       idx += 2;
       while (idx < tokens.length && tokens[idx].startsWith('-')) {
         const flag = tokens[idx];
-        idx += (flag === '--with' || flag === '--group' || flag === '--python' || flag === '-p') ? 2 : 1;
+        idx += (flag === '--with' || flag === '--group' || flag === '--python' || flag === '-p' || flag === '-e' || flag === '--environment' || flag === '--manifest-path') ? 2 : 1;
+      }
+      continue;
+    }
+    if (exe === 'mise' && (tokens[idx + 1] === 'exec' || tokens[idx + 1] === 'run')) {
+      const sub = tokens[idx + 1];
+      idx += 2;
+      if (sub === 'exec') {
+        const dashIdx = tokens.indexOf('--', idx);
+        if (dashIdx >= 0) {
+          idx = dashIdx + 1;
+          continue;
+        }
+      }
+      while (idx < tokens.length && (tokens[idx].startsWith('-') || tokens[idx] === '--')) {
+        const flag = tokens[idx];
+        if (flag === '--') {
+          idx += 1;
+          break;
+        }
+        idx += (flag === '-C' || flag === '--cd' || flag === '-E' || flag === '--env' || flag === '-j' || flag === '--jobs') ? 2 : 1;
       }
       continue;
     }
@@ -576,8 +612,49 @@ function isInterestingSegment(segment, depth) {
   if (!exe || INSPECTION_COMMANDS.has(exe)) return false;
   if (DIRECT_INTERESTING_EXES.has(exe)) return true;
 
-  if (exe === 'prettier') {
+  if (exe === 'prettier' || exe === 'oxfmt') {
     return args.some((a) => a === '--check' || a === '-c' || a === '--list-different' || a === '-l');
+  }
+
+  if (exe === 'dprint') {
+    const pos = collectPositionalArgs(args, new Set(['-c', '--config']));
+    return (pos[0] || '').toLowerCase() === 'check';
+  }
+
+  if (exe === 'ty') {
+    const pos = collectPositionalArgs(args, new Set(['--config-file', '--python', '--project', '--extra-search-path']));
+    return (pos[0] || '').toLowerCase() === 'check';
+  }
+
+  if (exe === 'pyrefly') {
+    if (args.length > 0 && args.every((a) => VERSION_OR_HELP_FLAGS.has(a))) return false;
+    const pos = collectPositionalArgs(args, new Set(['-c', '--config', '--python-version', '--python-interpreter']));
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'check' || (sub !== 'init' && sub !== 'lsp' && sub !== 'version' && sub !== 'help' && pos.length === 0);
+  }
+
+  if (exe === 'terraform') {
+    const pos = collectPositionalArgs(args, new Set());
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'validate' || sub === 'test';
+  }
+
+  if (exe === 'helm') {
+    const pos = collectPositionalArgs(args, new Set(['-n', '--namespace', '--kubeconfig', '--kube-context']));
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'lint' || sub === 'test';
+  }
+
+  if (exe === 'buf') {
+    const pos = collectPositionalArgs(args, new Set(['--config']));
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'lint' || sub === 'breaking' || sub === 'build';
+  }
+
+  if (exe === 'sqlfluff') {
+    const pos = collectPositionalArgs(args, new Set(['--dialect', '-d', '--config']));
+    const sub = (pos[0] || '').toLowerCase();
+    return sub === 'lint';
   }
 
   if (exe === 'npm' || exe === 'pnpm' || exe === 'yarn' || exe === 'bun') {
@@ -960,6 +1037,23 @@ function stripShellWrapperTokens(tokens) {
   return cleaned.slice(idx);
 }
 
+const JS_PM_INSPECTION_SUBS = new Set([
+  'view',
+  'info',
+  'show',
+  'ls',
+  'list',
+  'whoami',
+  'config',
+  'search',
+  'outdated',
+]);
+const PIP_INSPECTION_SUBS = new Set(['list', 'show', 'freeze']);
+const DOCKER_INSPECTION_SUBS = new Set(['ps', 'images', 'logs', 'inspect']);
+const KUBECTL_INSPECTION_SUBS = new Set(['get', 'describe', 'logs']);
+const CARGO_INSPECTION_SUBS = new Set(['metadata', 'tree']);
+const GO_INSPECTION_SUBS = new Set(['list', 'env', 'version']);
+
 function isPureInspectionSegment(segment, depth) {
   const rawTokens = tokenizeSegment(segment);
   const stripped = stripShellWrapperTokens(rawTokens);
@@ -981,6 +1075,48 @@ function isPureInspectionSegment(segment, depth) {
   // Bare version/help probes (e.g. `swift --version`, `xcodebuild -version`, `go version`, `node -v`)
   if (args.length > 0 && args.every((a) => VERSION_OR_HELP_FLAGS.has(a))) {
     return true;
+  }
+
+  // Read-only package manager / container / k8s / toolchain inspection subcommands
+  if (exe === 'npm' || exe === 'pnpm' || exe === 'yarn' || exe === 'bun') {
+    const pos = collectPositionalArgs(
+      args,
+      new Set(['-C', '--cwd', '--prefix', '--filter', '-F', '--workspace', '-w', '--dir', '--loglevel', '--registry'])
+    );
+    const sub = (pos[0] || '').toLowerCase();
+    const next = (pos[1] || '').toLowerCase();
+    if (JS_PM_INSPECTION_SUBS.has(sub)) return true;
+    if (sub === 'pack' && args.includes('--dry-run')) return true;
+    if (exe === 'bun' && sub === 'pm' && (JS_PM_INSPECTION_SUBS.has(next) || (next === 'pack' && args.includes('--dry-run')))) {
+      return true;
+    }
+  }
+  if (exe === 'pip' || exe === 'pip3') {
+    const pos = collectPositionalArgs(args, new Set(['--python', '-C']));
+    if (PIP_INSPECTION_SUBS.has((pos[0] || '').toLowerCase())) return true;
+  }
+  if (exe === 'uv') {
+    const pos = collectPositionalArgs(args, new Set(['--directory', '--project', '--python', '-p']));
+    if ((pos[0] || '').toLowerCase() === 'pip' && PIP_INSPECTION_SUBS.has((pos[1] || '').toLowerCase())) {
+      return true;
+    }
+  }
+  if (exe === 'docker') {
+    const pos = collectPositionalArgs(args, new Set(['-H', '--host', '--context', '--config', '-l', '--log-level']));
+    if (DOCKER_INSPECTION_SUBS.has((pos[0] || '').toLowerCase())) return true;
+  }
+  if (exe === 'kubectl') {
+    const pos = collectPositionalArgs(args, new Set(['-n', '--namespace', '--context', '--kubeconfig', '--cluster', '--user']));
+    if (KUBECTL_INSPECTION_SUBS.has((pos[0] || '').toLowerCase())) return true;
+  }
+  if (exe === 'cargo') {
+    const filtered = args.filter((a) => !a.startsWith('+'));
+    const pos = collectPositionalArgs(filtered, new Set(['--manifest-path', '--color', '--config', '-Z']));
+    if (CARGO_INSPECTION_SUBS.has((pos[0] || '').toLowerCase())) return true;
+  }
+  if (exe === 'go') {
+    const pos = collectPositionalArgs(args, new Set(['-C']));
+    if (GO_INSPECTION_SUBS.has((pos[0] || '').toLowerCase())) return true;
   }
 
   // Ad-hoc inline eval one-liners (`node -e`, `python3 -c`, `ruby -e`, `php -r`) are workspace probes, not test suites.
