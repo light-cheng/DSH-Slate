@@ -6,7 +6,7 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
 - Publishable root: `plugin/` (`private: false`)
-- Latest published version: `0.2.5` (see `plugin/package.json`)
+- Latest published version: `0.2.6` (see `plugin/package.json`)
 - License: `MIT` ([LICENSE](LICENSE))
 - Keywords include `dsh-plugin`
 - `dsh.bundle.patch` points to `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -29,11 +29,11 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 4. **Push & publish GitHub Release**:
    - Update `plugin/package.json` `version`, `RELEASE.md`, and `plugin/RELEASE.md`, and merge them into `main` through a release PR (no direct pushes to `main`).
    - Publish a GitHub Release tagged `vX.Y.Z` matching `plugin/package.json`'s `version`.
-   - `.github/workflows/release.yml` verifies `TAG#v == version`, runs `npm run verify` inside `plugin/`, and executes `npm publish --access public --tag latest` with automatic provenance via OIDC (`v0.1.0`–`v0.2.4` already published; `v0.2.5` pending release).
+   - `.github/workflows/release.yml` verifies `TAG#v == version`, runs `npm run verify` inside `plugin/`, and executes `npm publish --access public --tag latest` with automatic provenance via OIDC (`v0.1.0`–`v0.2.5` already published; `v0.2.6` pending release).
 
 ## awesome-dsh-plugin Submission
 
-The entry `data/plugins/light-cheng__DSH-Slate--plugin.yml` was added in [awesome-dsh-plugin/awesome-dsh-plugin#17699](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699) (0.1.x). The update [awesome-dsh-plugin/awesome-dsh-plugin#21162](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162) is still open, so the entry merged upstream still carries the 0.1.x description and the name `light-cheng/DSH-Slate#plugin`. Recommended entry text updated for `0.2.5`:
+The entry `data/plugins/light-cheng__DSH-Slate--plugin.yml` was added in [awesome-dsh-plugin/awesome-dsh-plugin#17699](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17699) (0.1.x). The update [awesome-dsh-plugin/awesome-dsh-plugin#21162](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162) is still open, so the entry merged upstream still carries the 0.1.x description and the name `light-cheng/DSH-Slate#plugin`. Recommended entry text updated for `0.2.5` (still matches `0.2.6`):
 
 ```yaml
 url: https://github.com/light-cheng/DSH-Slate/tree/main/plugin

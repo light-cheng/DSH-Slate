@@ -1,12 +1,28 @@
 # Release notes
 
-A short version. The complete notes are in the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md). English is the default; the Chinese version follows below.
+A short version. The complete notes are in the repository root [RELEASE.md](https://github.com/light-cheng/DSH-Slate/blob/main/RELEASE.md). English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 ## English
 
 ### Publishing
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
+
+### v0.2.6 — 2026-12-10
+
+Improves opt-in **Rule learning** on reasoning / deep-thinking models, adds bilingual error messages, scopes **What Slate learned** strictly to learned rules, and stabilizes Windows CI cold-start tests. Nothing to migrate when upgrading from 0.2.5; rule learning remains off by default.
+
+#### What changes for you
+
+- **Rule learning adapts to reasoning models.** Prefers the lowest/disabled reasoning effort tier advertised by the model, raises the default per-run output cap from `4000` to `16000`, and includes prompt cache read/write tokens (`cacheReadTokens` / `cacheWriteTokens`) in learning input token accounting.
+- **Structured bilingual error messages.** Rule learning propagates structured error codes and shows clear English and Chinese messages in **Plugins → Slate** instead of raw English errors in the Chinese UI.
+- **Consistent "What Slate learned" scope.** The collapsible section and count in settings now strictly show learned rules (`source.kind === 'learned'`); manual and repository rules remain in the project sidebar **Rules** panel.
+- **Windows CI stability.** Relaxed the Windows CI cold-start test budget (PR #33) to reduce intermittent CI flakiness.
+- **Checked by** `npm run verify` (578/578 pass across 46 suites, 508 bilingual i18n keys aligned).
+
+#### Included PRs
+
+#33 relax Windows CI cold-start budget in AC-22 · #34 adapt reasoning effort, raise output cap, localize errors, and scope learned rules
 
 ### v0.2.5 — 2026-12-08
 
@@ -180,11 +196,28 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 - **Zero-token bootstrap hints & Quick Init**: displays Git state and an expandable full-width vertical list of real sidebar sessions (excluding archived, blank, deleted, and subagent sessions) with 0 model tokens, plus bounded one-click **Quick Init** via `typertGateway`.
 - **Manual overrides & native monochrome DSH sidebar**: protects manual edits with **Restore session sync**, supports click-through cross-session navigation, preserves dragged rightbar widths, ships paired light/dark mineral slate icons, and provides localized en/zh plugin-manager pages.
 
+<a name="zh"></a>
 ## 简体中文
 
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.6 — 2026-12-10
+
+优化可选 **规则学习** 对推理/深度思考模型的适配，补齐双语友好错误提示，统一设置页「Slate 学到了什么」的展示与计数口径，并放宽 Windows CI 冷启动测试预算。从 0.2.5 升级无需手动迁移，规则学习仍默认关闭。
+
+#### 你能看到的变化
+
+- **规则学习适配推理/深度思考模型。** 在模型声明档位内优先选择最低/关闭思考档位，默认单次输出上限由 `4000` 提升至 `16000`；输入 token 统计纳入 prompt cache 读写 token（`cacheReadTokens` / `cacheWriteTokens`）。
+- **错误码结构化透传与双语友好提示。** 规则学习失败后透传结构化错误码，在 **插件 → Slate** 中显示中英文友好提示，不再在中文界面裸露底层英文错误。
+- **「Slate 学到了什么」口径统一。** 设置页折叠区与计数仅展示学到的规则（`source.kind === 'learned'`）；手动与仓库规则继续保留在项目侧栏规则面板。
+- **Windows CI 更稳定。** 放宽 Windows CI 冷启动测试预算（PR #33），减少 CI 偶发抖动。
+- **验证：** `npm run verify` 578 项（46 套件）全过，508 条双语词条对齐。
+
+#### 包含的 PR
+
+#33 放宽 AC-22 在 Windows CI 下的冷启动预算 · #34 规则学习适配推理模型、提升输出上限、双语错误提示与学到规则口径收束
 
 ### v0.2.5 — 2026-12-08
 

@@ -207,7 +207,7 @@ DSH 既用于软件开发，也用于报告、硬件测试、数据分析等通�
 ```sh
 cd plugin
 npm pack
-dsh plugin --profile web add ./lightcheng-dsh-slate-0.2.5.tgz
+dsh plugin --profile web add ./lightcheng-dsh-slate-0.2.6.tgz
 ```
 
 用 `link:` 方式安装时，设置页读不到配置 schema（可选依赖 `@deepseek-ai/schemastery` 无法从链接目录解析），设置会回退为默认值。请用 tarball 或 npm 包。
