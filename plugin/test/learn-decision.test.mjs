@@ -258,6 +258,69 @@ describe('Phase 2: OpenAI-compatible decision endpoint & logprobs calibration', 
     assert.equal(calls[0].auth, 'Bearer secret-token-xyz');
     assert.equal(JSON.stringify(res).includes('secret-token-xyz'), false);
   });
+
+  it('falls back to /v1/systemone when /v1/chat/completions rejects a decision-only model with HTTP 400 and caches the route', async () => {
+    const urls = [];
+    const mockFetch = async (url) => {
+      urls.push(url);
+      if (url.endsWith('/chat/completions')) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({ error: { message: 'model does not support chat completions' } }),
+        };
+      }
+      if (url.endsWith('/systemone')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            answers: {
+              decision: {
+                type: 'choice',
+                choice: 'doc',
+                confidence: 0.9912,
+                probabilities: { doc: 0.9912, code: 0.0088 },
+              },
+            },
+            usage: { input_tokens: 96, output_tokens: 0 },
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const cfg = { baseUrl: 'https://decision-api.example.com/v1', model: 'decision-cls-1', apiKey: 'DECISION_TEST_KEY' };
+    const env = { DECISION_TEST_KEY: 'tok-abc' };
+
+    const first = await testDecisionEndpoint(cfg, { env, fetchImpl: mockFetch });
+    assert.equal(first.ok, true);
+    assert.equal(first.choice, 'doc');
+    assert.equal(first.confidence, 0.9912);
+    assert.equal(first.supportsProbabilities, true);
+    assert.deepEqual(urls, [
+      'https://decision-api.example.com/v1/chat/completions',
+      'https://decision-api.example.com/v1/chat/completions',
+      'https://decision-api.example.com/v1/systemone',
+    ]);
+
+    // Subsequent call to the same baseUrl+model goes directly to /v1/systemone via endpoint cache.
+    const second = await completeDecisionChoice(
+      {},
+      {
+        target: { kind: 'custom', ...cfg },
+        prompt: 'Classify README.md',
+        options: ['code', 'doc'],
+        env,
+        fetchImpl: mockFetch,
+      },
+    );
+    assert.equal(second.choice, 'doc');
+    assert.equal(second.calibrated, true);
+    assert.equal(second.usage.inputTokens, 96);
+    assert.equal(urls.length, 4);
+    assert.equal(urls[3], 'https://decision-api.example.com/v1/systemone');
+  });
 });
 
 describe('Phase 2: deterministic pre-clustering, 3 classifiers & calibrated probability routing', () => {

@@ -108,6 +108,7 @@ export function isDecisionModelDescriptor(model) {
 }
 
 const REGISTERED_MODELS_CACHE = new WeakMap();
+const SYSTEM_ONE_ENDPOINT_CACHE = new Set();
 
 function swallowPromise(maybePromise) {
   if (maybePromise && typeof maybePromise.then === 'function') {
@@ -1029,19 +1030,27 @@ async function callOpenAiCompatibleDecision({
 
   const abortCtx = createLinkedAbort(timeoutMs, signal);
   const startedAt = Date.now();
+  const endpointCacheKey = `${cleanBase}::${cleanModel}`;
+  const canTrySystemOne = !cleanBase.endsWith('/chat/completions');
   try {
-    if (cleanBase.endsWith('/systemone')) {
-      return await callSystemOneDecision({
-        baseUrl: cleanBase,
-        model: cleanModel,
-        headers,
-        system,
-        prompt,
-        options,
-        signal: abortCtx.signal,
-        startedAt,
-        fetchImpl,
-      });
+    if (cleanBase.endsWith('/systemone') || (canTrySystemOne && SYSTEM_ONE_ENDPOINT_CACHE.has(endpointCacheKey))) {
+      try {
+        return await callSystemOneDecision({
+          baseUrl: cleanBase,
+          model: cleanModel,
+          headers,
+          system,
+          prompt,
+          options,
+          signal: abortCtx.signal,
+          startedAt,
+          fetchImpl,
+        });
+      } catch (err) {
+        if (cleanBase.endsWith('/systemone')) throw err;
+        // Cached protocol hint is stale; fall through to standard chat/completions.
+        SYSTEM_ONE_ENDPOINT_CACHE.delete(endpointCacheKey);
+      }
     }
 
     const sendOnce = async (withLogprobs) => {
@@ -1065,8 +1074,8 @@ async function callOpenAiCompatibleDecision({
     };
 
     let res = await sendOnce(true);
-    if (res.status === 404 && !cleanBase.endsWith('/chat/completions')) {
-      return await callSystemOneDecision({
+    if (res.status === 404 && canTrySystemOne) {
+      const s1 = await callSystemOneDecision({
         baseUrl: cleanBase,
         model: cleanModel,
         headers,
@@ -1077,10 +1086,37 @@ async function callOpenAiCompatibleDecision({
         startedAt,
         fetchImpl,
       });
+      SYSTEM_ONE_ENDPOINT_CACHE.add(endpointCacheKey);
+      return s1;
     }
     if ((res.status === 400 || res.status === 422)) {
       // Retry once without logprobs if the provider does not support the parameter.
       res = await sendOnce(false);
+    }
+
+    // Some gateways host dedicated decision models on `/v1/systemone` and reject
+    // `/v1/chat/completions` with 400/405/422/501 when a decision-only model is requested.
+    if (!res.ok && canTrySystemOne && (res.status === 400 || res.status === 405 || res.status === 422 || res.status === 501)) {
+      try {
+        const s1 = await callSystemOneDecision({
+          baseUrl: cleanBase,
+          model: cleanModel,
+          headers,
+          system,
+          prompt,
+          options,
+          signal: abortCtx.signal,
+          startedAt,
+          fetchImpl,
+        });
+        SYSTEM_ONE_ENDPOINT_CACHE.add(endpointCacheKey);
+        return s1;
+      } catch (s1Err) {
+        if (s1Err instanceof DshLlmError && (s1Err.code === 'AUTH' || s1Err.code === 'RATE_LIMIT')) {
+          throw s1Err;
+        }
+        // Preserve the primary chat/completions error status below.
+      }
     }
 
     if (!res.ok) {
