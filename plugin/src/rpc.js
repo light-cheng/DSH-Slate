@@ -1077,6 +1077,7 @@ export function createEngineEndpoints(engine) {
         watching: Number(res.watching) || 0,
         inputTokens: Number(res.inputTokens) || 0,
         outputTokens: Number(res.outputTokens) || 0,
+        ...(res.errorCode ? { errorCode: res.errorCode } : {}),
         ...(res.error ? { error: res.error } : {}),
       };
     },

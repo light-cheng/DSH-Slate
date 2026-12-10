@@ -12,6 +12,59 @@
 
 export const LEARN_PURPOSE = 'dsh-slate/rule-learning';
 
+/**
+ * Preferred reasoning-effort ids in ascending cost order (explicit disable / minimal first).
+ * Only ever selects an id advertised in `model.reasoning.efforts` so `dsh-llm` validation
+ * never rejects with `UNSUPPORTED_REASONING_EFFORT`.
+ */
+const LOWEST_REASONING_EFFORT_PRIORITY = Object.freeze([
+  'none',
+  'off',
+  'disabled',
+  'false',
+  '0',
+  'minimal',
+  'min',
+  'low',
+]);
+
+/**
+ * Pick the lowest / disabled reasoning effort advertised by the exact model,
+ * falling back to `efforts[0].id` (the `@deepseek-ai/dsh-llm` least-effort convention).
+ * @param {Array<{ id?: string }> | null | undefined} efforts
+ * @returns {string | undefined}
+ */
+export function pickLowestReasoningEffort(efforts) {
+  if (!Array.isArray(efforts) || efforts.length === 0) return undefined;
+  const byNormalized = new Map();
+  for (const effort of efforts) {
+    if (typeof effort?.id !== 'string' || !effort.id) continue;
+    const norm = effort.id.trim().toLowerCase();
+    if (norm && !byNormalized.has(norm)) byNormalized.set(norm, effort.id);
+  }
+  for (const preferred of LOWEST_REASONING_EFFORT_PRIORITY) {
+    if (byNormalized.has(preferred)) return byNormalized.get(preferred);
+  }
+  const firstId = efforts[0]?.id;
+  return typeof firstId === 'string' && firstId ? firstId : undefined;
+}
+
+/**
+ * Total billed input tokens for one `@deepseek-ai/dsh-llm` usage record.
+ * `dsh-llm` keeps `inputTokens` (uncached), `cacheReadTokens`, and `cacheWriteTokens` disjoint.
+ * @param {object | null | undefined} usage
+ * @returns {number}
+ */
+export function totalInputTokens(usage) {
+  if (!usage || typeof usage !== 'object') return 0;
+  let sum = 0;
+  for (const key of ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens']) {
+    const value = Number(usage[key]);
+    if (Number.isFinite(value) && value > 0) sum += value;
+  }
+  return sum;
+}
+
 export class DshLlmError extends Error {
   constructor(message, { code = 'LLM_FAILED', finish, usage, rawText } = {}) {
     super(message);
@@ -89,7 +142,8 @@ export function addUsage(total, usage) {
     if (Number.isFinite(value) && value > 0) out[key] = (out[key] ?? 0) + value;
   }
   if (!(Number(usage.totalTokens) > 0)) {
-    const sum = (Number(usage.inputTokens) || 0) + (Number(usage.outputTokens) || 0);
+    const outTok = Number(usage.outputTokens);
+    const sum = totalInputTokens(usage) + (Number.isFinite(outTok) && outTok > 0 ? outTok : 0);
     if (sum > 0) out.totalTokens += sum;
   }
   return out;
@@ -236,7 +290,7 @@ export async function completeLearningJson(
   {
     system,
     prompt,
-    maxTokens = 4000,
+    maxTokens = 16000,
     temperature = 0,
     timeoutMs = 45_000,
     signal,
@@ -293,9 +347,9 @@ export async function completeLearningJson(
       let prepared;
       try {
         prepared = await llm.prepareCall(config, abortCtx.signal, (current, model) => {
-          const first = model?.reasoning?.efforts?.[0];
+          const effortId = pickLowestReasoningEffort(model?.reasoning?.efforts);
           const next = { ...current, ...controls };
-          return first?.id === undefined ? next : { ...next, reasoningEffort: first.id };
+          return effortId === undefined ? next : { ...next, reasoningEffort: effortId };
         });
       } catch (error) {
         if (abortCtx.didTimeout()) {

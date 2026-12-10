@@ -699,7 +699,7 @@ test('settings: 0.2.x learn settings default off, resolve valid ranges, and appe
   assert.equal(DEFAULT_SETTINGS.learnEnabled, false);
   assert.equal(DEFAULT_SETTINGS.learnFrequency, 'daily');
   assert.equal(DEFAULT_SETTINGS.learnRunInputCap, 60000);
-  assert.equal(DEFAULT_SETTINGS.learnRunOutputCap, 4000);
+  assert.equal(DEFAULT_SETTINGS.learnRunOutputCap, 16000);
   assert.equal(DEFAULT_SETTINGS.learnMonthlyCap, 2000000);
 
   const resolved = resolveSettings({ learnEnabled: true, learnFrequency: 'weekly', learnRunInputCap: 999999999 });
@@ -714,7 +714,97 @@ test('settings: 0.2.x learn settings default off, resolve valid ranges, and appe
     onSessionEnd: false,
     disableApplied: false,
     runInputCap: 60000,
-    runOutputCap: 4000,
+    runOutputCap: 16000,
     monthlyCap: 2000000,
   });
+});
+
+test('learn runner & rpc: counts cacheReadTokens/cacheWriteTokens in inputTokens and propagates errorCode', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'slate-learn-errcode-'));
+  try {
+    const repo = join(dir, 'repo');
+    await mkdir(repo, { recursive: true });
+    const T0 = Date.now() - 60_000;
+    // 1. MAX_TOKENS failure with cached input tokens
+    let mode = 'max-tokens';
+    const llm = {
+      listProviders: () => [{ id: 'p' }],
+      stream() {
+        return (async function* () {
+          if (mode === 'max-tokens') {
+            yield { type: 'text-delta', text: '{"candidates":[' };
+            yield { type: 'usage', usage: { inputTokens: 147, cacheReadTokens: 8400, cacheWriteTokens: 1200, outputTokens: 4000 } };
+            yield { type: 'finish', reason: { kind: 'max-tokens' } };
+          } else {
+            yield { type: 'text-delta', text: '{"candidates":[],"missEvidence":[],"bugReports":[]}' };
+            yield { type: 'usage', usage: { inputTokens: 120, cacheReadTokens: 6000, cacheWriteTokens: 880, outputTokens: 200 } };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+          }
+        })();
+      },
+    };
+    const agentDefaultModel = { currentSelection: () => ({ provider: 'p', model: 'reasoning-m' }) };
+    const ctx = {
+      get: (n) => (n === 'llm' ? llm : n === 'agentDefaultModel' ? agentDefaultModel : undefined),
+      on: () => () => {},
+    };
+    const settings = { ...DEFAULT_SETTINGS, learnEnabled: true, learnRunOutputCap: 16000 };
+    const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home') });
+    const rec = engine.index.ensure('s-cache');
+    Object.assign(rec, { cwd: repo, workspacePath: repo, projectId: PROJECT, live: true });
+    engine.projects.set(PROJECT, { name: 'demo', kind: 'git', goal: null, revision: 0 });
+
+    await engine.learnStore.appendFeedback({
+      projectId: PROJECT,
+      sessionId: 's-cache',
+      causeId: 'c3333333333333333',
+      reason: 'not-code',
+      at: T0 + 1000,
+    });
+
+    const failed = await engine.endpoints.learnNow({ projectId: PROJECT });
+    assert.equal(failed.status, 'error');
+    assert.equal(failed.errorCode, 'MAX_TOKENS');
+    assert.equal(failed.inputTokens, 9747, 'includes inputTokens + cacheReadTokens + cacheWriteTokens');
+    assert.equal(failed.outputTokens, 4000);
+    assert.equal(engine.learnRunner.getSummary().lastRun.errorCode, 'MAX_TOKENS');
+
+    // 2. Success run with cached input tokens
+    mode = 'ok';
+    const okRes = await engine.endpoints.learnNow({ projectId: PROJECT });
+    assert.equal(okRes.status, 'ok');
+    assert.equal(okRes.errorCode, undefined);
+    assert.equal(okRes.inputTokens, 7000);
+    assert.equal(okRes.outputTokens, 200);
+
+    // 3. MONTHLY_CAP errorCode
+    await engine.learnStore.saveState((cur) => ({
+      ...cur,
+      usage: { ...cur.usage, inputTokens: 1_900_000, outputTokens: 200_000, totalTokens: 2_100_000 },
+    }));
+    const capped = await engine.endpoints.learnNow({ projectId: PROJECT });
+    assert.equal(capped.status, 'budget-cap');
+    assert.equal(capped.errorCode, 'MONTHLY_CAP');
+
+    engine.dispose();
+
+    // 4. NO_SERVICE and NO_MODEL errorCodes
+    const noSvcEngine = createSlateEngine(
+      { get: () => undefined, on: () => () => {} },
+      { getSettings: () => settings, dshHome: join(dir, 'no-svc') },
+    );
+    const rNoSvc = await noSvcEngine.endpoints.learnNow({});
+    assert.equal(rNoSvc.errorCode, 'NO_SERVICE');
+    noSvcEngine.dispose();
+
+    const noModEngine = createSlateEngine(
+      { get: (n) => (n === 'llm' ? { stream: () => {} } : undefined), on: () => () => {} },
+      { getSettings: () => settings, dshHome: join(dir, 'no-mod') },
+    );
+    const rNoMod = await noModEngine.endpoints.learnNow({});
+    assert.equal(rNoMod.errorCode, 'NO_MODEL');
+    noModEngine.dispose();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

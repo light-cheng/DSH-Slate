@@ -10,7 +10,9 @@ import {
   defaultModel,
   DshLlmError,
   LEARN_PURPOSE,
+  pickLowestReasoningEffort,
   providerListed,
+  totalInputTokens,
   waitForProvider,
 } from '../src/learn/llm.js';
 import { createLearnStore } from '../src/learn/store.js';
@@ -192,6 +194,56 @@ describe('learn/llm.js', () => {
     assert.equal(sum.inputTokens, 150);
     assert.equal(sum.outputTokens, 30);
     assert.equal(sum.totalTokens, 180);
+  });
+
+  it('pickLowestReasoningEffort prefers none/off/minimal/low regardless of adapter order and defaults maxTokens to 16000', async () => {
+    assert.equal(pickLowestReasoningEffort([{ id: 'high' }, { id: 'medium' }, { id: 'none' }]), 'none');
+    assert.equal(pickLowestReasoningEffort([{ id: 'high' }, { id: 'off' }, { id: 'low' }]), 'off');
+    assert.equal(pickLowestReasoningEffort([{ id: 'high' }, { id: 'minimal' }, { id: 'low' }]), 'minimal');
+    assert.equal(pickLowestReasoningEffort([{ id: 'high' }, { id: 'low' }]), 'low');
+    assert.equal(pickLowestReasoningEffort([{ id: 'custom-fast' }, { id: 'custom-deep' }]), 'custom-fast');
+    assert.equal(pickLowestReasoningEffort([]), undefined);
+    assert.equal(pickLowestReasoningEffort(null), undefined);
+
+    const seen = [];
+    const services = {
+      agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'thinking-model' }) },
+      llm: {
+        async prepareCall(config, _signal, adjust) {
+          const adjusted = adjust(config, { reasoning: { efforts: [{ id: 'high' }, { id: 'medium' }, { id: 'none' }] } });
+          return {
+            config: adjusted,
+            stream(options) {
+              seen.push(options);
+              return (async function* () {
+                yield { type: 'text-delta', text: '{"candidates":[],"missEvidence":[],"bugReports":[]}' };
+                yield { type: 'finish', reason: { kind: 'stop' } };
+              })();
+            },
+          };
+        },
+        stream() {
+          throw new Error('should use prepared stream');
+        },
+      },
+    };
+    await completeLearningJson(services, { prompt: 'hello' });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].reasoningEffort, 'none');
+    assert.equal(seen[0].maxTokens, 16000);
+  });
+
+  it('totalInputTokens and addUsage include cacheReadTokens and cacheWriteTokens', () => {
+    assert.equal(totalInputTokens({ inputTokens: 147, cacheReadTokens: 8200, cacheWriteTokens: 1300 }), 9647);
+    assert.equal(totalInputTokens({ inputTokens: 500 }), 500);
+    assert.equal(totalInputTokens(null), 0);
+
+    const sum = addUsage(null, { inputTokens: 147, cacheReadTokens: 8200, cacheWriteTokens: 1300, outputTokens: 4000 });
+    assert.equal(sum.inputTokens, 147);
+    assert.equal(sum.cacheReadTokens, 8200);
+    assert.equal(sum.cacheWriteTokens, 1300);
+    assert.equal(sum.outputTokens, 4000);
+    assert.equal(sum.totalTokens, 13647);
   });
 });
 

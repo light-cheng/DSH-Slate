@@ -77,7 +77,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   learnOnSessionEnd: false,
   learnDisableApplied: false,
   learnRunInputCap: 60000,
-  learnRunOutputCap: 4000,
+  learnRunOutputCap: 16000,
   learnMonthlyCap: 2000000,
 });
 
