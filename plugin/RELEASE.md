@@ -8,6 +8,21 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.2.7 — 2026-12-10
+
+Hardens opt-in **Rule learning** (120s timeout, budget-aware partial completion, v2 plain-language UI, rule dedup/filtering), expands built-in file/toolchain/probe/manifest coverage, and adds an optional decision-model classifier engine with a 3-state settings card. Nothing to migrate when upgrading from 0.2.6; rule learning remains off by default.
+
+#### What changes for you
+
+- **Rule learning reliability & v2 plain-language UI (PR #36).** Raises timeout from `45s` to `120s`, tunes batch sizing, finishes gracefully as partial completion when remaining output budget is `< 4000` (no red error or failure backoff), redesigns **What Slate learned** with jargon-free headlines, collapsed **Technical details ▸**, and clear confirmation actions, and adds same-scope subsumption dedup plus built-in common-sense filtering.
+- **Expanded built-in rules & modern toolchains (PR #37).** Broadens built-in classification (AI agent/IDE/scratch dirs, non-`.md` agent rules, build/cache/vendor dirs, generated/log/temp/design extensions, extensionless docs and ignore configs, without hardcoding lockfiles), adds 2025–2026 toolchains (`ty`, `pyrefly`, `tsgo`, `tsgolint`, `oxfmt`, `dprint`, `knip`, `gotestsum`, `uvx`/`mise`/`pixi` wrappers), package-manager/container read-only query subcommands, and project manifests including `*.xcodeproj`/`*.xcworkspace`.
+- **Optional decision-model classifier engine & 3-state settings card (PR #38).** Auto-detects host decision models with `auto` / `default` / `custom` modes, supports OpenAI-compatible and System One style endpoints with protocol caching, runs deterministic pre-clustering + 3 closed-set classifiers + calibrated 3-tier routing, safely falls back to DSH's default model (preferring disabled reasoning), and adds a 3-state settings card (recommended dual cards, guided setup, collapsible manual config with **Test connection** and **Re-detect**).
+- **Checked by** `npm run verify` (598/598 pass across 47 suites, 597 bilingual i18n keys aligned).
+
+#### Included PRs
+
+#36 raise timeout to 120s, add budget gate, dedup/filter rules, and v2 plain-language UI · #37 expand built-in file classification, 2025–2026 toolchains, read-only probes, and manifests · #38 optional decision-model classifier engine and 3-state settings card
+
 ### v0.2.6 — 2026-12-10
 
 Improves opt-in **Rule learning** on reasoning / deep-thinking models, adds bilingual error messages, scopes **What Slate learned** strictly to learned rules, and stabilizes Windows CI cold-start tests. Nothing to migrate when upgrading from 0.2.5; rule learning remains off by default.
@@ -202,6 +217,21 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.7 — 2026-12-10
+
+加固可选 **规则学习** 的超时、多批预算收尾、v2 极简人话界面与去重过滤，系统补齐内置文件/目录分类、2025–2026 现代工具链、只读查询子命令与工程 Manifest，并新增可选决策模型分类引擎与 3 态设置卡 UI。从 0.2.6 升级无需手动迁移，规则学习仍默认关闭。
+
+#### 你能看到的变化
+
+- **规则学习加固与 v2 极简人话改版（PR #36）。** 超时由 `45s` 放宽至 `120s`，优化单批规模，残余输出预算 `< 4000` 时体面部分完成收尾（不报红字/不触发失败退避）；设置页「Slate 学到了什么」升级为零黑话直出标题 + 默认折叠「技术详情 ▸」+ 「需要你点一下确认」（「好的，记住 / 不用」）；新增同作用域 subsumption 去重与内置常识过滤。
+- **内置文件分类、现代工具链、只读查询与工程 Manifest 补齐（PR #37）。** 覆盖主流 AI Agent / IDE / 临时演草目录、非 `.md` Agent 规则文件、标准构建 / 缓存 / Vendor 目录、生成物 / 日志 / 临时 / 设计稿后缀、无后缀文档与忽略配置（不硬编码 lockfile）；新增 `ty`、`pyrefly`、`tsgo`、`tsgolint`、`oxfmt`、`dprint`、`knip`、`gotestsum` 等及 `uvx` / `mise` / `pixi` 包装器、包管理与容器只读查询子命令，以及更多工程 Manifest 与 `*.xcodeproj` / `*.xcworkspace` 目录识别。
+- **可选决策模型分类引擎与 3 态设置卡 UI（PR #38）。** 自动感知宿主决策模型，支持 `auto` / `default` / `custom` 3 种模式、OpenAI-compatible 与 System One 风格端点及协议缓存、前置确定性聚类 + 3 类封闭集分类器 + 校准概率三档路由，异常安全回退至 DSH 默认模型并优先关闭思考；设置页提供推荐双卡片、引导配置与含「测试连接」「重新检测」的折叠手动配置。
+- **验证：** `npm run verify` 598 项（47 套件）全过，597 条双语词条对齐。
+
+#### 包含的 PR
+
+#36 规则学习 120s 超时、残余预算收尾、v2 极简人话界面与去重过滤 · #37 补齐内置文件分类、2025–2026 工具链、只读查询与工程 Manifest · #38 可选决策模型分类引擎与 3 态设置卡 UI
 
 ### v0.2.6 — 2026-12-10
 

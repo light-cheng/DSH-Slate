@@ -3,7 +3,7 @@
 Package metadata for DSH Marketplace & npm publishing:
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
-- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (latest release `0.2.6`)
+- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (latest release `0.2.7`)
 - Marketplace submission PR: <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162> (entry `light-cheng/DSH-Slate`; updated `0.2.5` description in the repository root `MARKETPLACE.md`)
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -12,6 +12,7 @@ Package metadata for DSH Marketplace & npm publishing:
 
 ## Recent versions
 
+- **0.2.7:** Hardens opt-in **Rule learning** (120s timeout, tuned batch size, graceful partial completion under remaining output budget `< 4000`, v2 plain-language "What Slate learned" UI, same-scope subsumption dedup & built-in filtering), expands built-in file/directory classification, 2025–2026 toolchains, read-only probes, and project manifests, and adds an optional decision-model classifier engine (`auto` / `default` / `custom`, OpenAI-compatible & System One endpoints, calibrated 3-tier routing, safe fallback) with a 3-state settings card.
 - **0.2.6:** Rule learning adapts to reasoning models (prefers lowest/disabled reasoning effort, raises default per-run output cap from `4000` to `16000`, includes prompt cache read/write tokens in input accounting), propagates structured bilingual error messages, scopes **What Slate learned** strictly to learned rules, and relaxes the Windows CI cold-start test budget.
 - **0.2.5:** General-task vs. code project mode, non-code artifact defaults and language-scoped checkers, declarative rules with one-click **This is wrong** quick rules, optional out-of-session **Rule learning** (off by default, 0 tokens when off), and optional DSH-Mem0 `mem0Recall` v1 linkage.
 - **0.2.4:** A test that passed is now recorded as passed when npm notices or DSH's notes follow the exit code the model printed, so the session no longer stays at “Test failed again”.

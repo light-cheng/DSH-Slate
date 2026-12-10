@@ -8,6 +8,29 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.7 — 2026-12-10
+
+Hardens opt-in **Rule learning** with longer timeouts, graceful budget-aware partial completion, a plain-language v2 "What Slate learned" UI, and smarter rule deduplication; expands built-in file, toolchain, read-only probe, and project-manifest recognition; and adds an optional decision-model classifier engine with a 3-state settings card.
+
+#### Upgrading from 0.2.6
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **Rule learning stays off by default, and the decision-model engine is optional.** When rule learning is enabled, Slate defaults to `auto` engine detection (using a host decision model when available and safely falling back to DSH's default model otherwise). No manual migration is needed.
+
+#### What changes for you
+
+- **More reliable rule learning and plain-language v2 settings UI (PR #36).** Raises the per-call rule-learning timeout from `45s` to `120s`, tunes per-batch sizing, and adds a multi-batch remaining output budget gate (`< 4000` tokens): when remaining budget drops below the threshold, the run finishes gracefully as a partial completion without flashing red errors or triggering failure backoff. In **Plugins → Slate**, **What Slate learned** gets a v2 plain-language redesign with jargon-free headlines, a collapsed-by-default **Technical details ▸** drawer, and clearer confirmation prompts (**Needs your confirmation** with **Got it, remember** / **No thanks**). Also adds same-scope subsumption deduplication and built-in common-sense filtering so redundant rules are not re-suggested.
+- **Expanded built-in rules for modern files, toolchains, probes, and manifests (PR #37).** Systematically broadens built-in file and directory classification to cover mainstream AI agent / IDE / scratch directories, non-`.md` agent rule files, standard build / cache / vendor directories, generated / log / temp / design extensions, and extensionless docs and ignore configs (without hardcoding lockfiles). Adds 2025–2026 modern toolchains (`ty`, `pyrefly`, `tsgo`, `tsgolint`, `oxfmt`, `dprint`, `knip`, `gotestsum`, and `uvx` / `mise` / `pixi` wrappers), package-manager and container read-only query subcommands, and additional project manifests plus `*.xcodeproj` / `*.xcworkspace` directory recognition.
+- **Optional decision-model classifier engine and 3-state settings card (PR #38).** Adds an optional decision-model engine for rule learning that auto-detects host decision models and supports three modes (`auto`, `default`, `custom`), both OpenAI-compatible and System One style endpoints with protocol caching, deterministic pre-clustering plus three closed-set classifiers with calibrated-probability 3-tier routing, and safe fallback to DSH's default model (preferring disabled reasoning) on errors. The settings UI now presents a 3-state card: recommended dual cards when a decision model is detected, guided setup when none is configured, and a collapsible manual configuration panel with **Test connection** and **Re-detect**.
+
+#### How it was checked
+
+- `npm run verify` in `plugin/`: 598 of 598 tests pass across 47 test suites, 597 bilingual i18n keys aligned, and all static anti-regression gates pass.
+
+#### Included PRs
+
+#36 raise rule-learning timeout to 120s, add batch budget gate, dedup/filter rules, and v2 plain-language UI · #37 expand built-in file classification, 2025–2026 toolchains, read-only probes, and project manifests · #38 add optional decision-model classifier engine and 3-state settings card
+
 ### v0.2.6 — 2026-12-10
 
 Improves opt-in **Rule learning** reliability on reasoning / deep-thinking models, adds bilingual user-facing error messages, scopes **What Slate learned** in settings strictly to learned rules, and stabilizes Windows CI cold-start test timing.
@@ -297,6 +320,29 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.7 — 2026-12-10
+
+全面加固可选 **规则学习** 的超时、多批预算收尾、人话化 v2 展示与去重过滤；系统补齐现代文件/目录、2025–2026 工具链、只读查询子命令与工程 Manifest 内置识别；并新增可选决策模型分类引擎与 3 态设置卡 UI。
+
+#### 从 0.2.6 升级
+
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **规则学习继续默认关闭，决策模型引擎为可选增强。** 开启规则学习后默认采用 `auto` 自动感知模式（检测到宿主决策模型时自动启用，未配置或异常时安全回退至 DSH 默认模型），无需手动迁移。
+
+#### 你能看到的变化
+
+- **规则学习更稳、设置页 v2 极简人话改版（PR #36）。** 单次规则学习超时由 `45s` 放宽至 `120s`，优化单批规模，并加入多批残余输出预算门槛（剩余预算 `< 4000` 时体面按部分完成收尾，不再报红字或触发失败退避）。设置页「Slate 学到了什么」升级为 v2 极简人话界面：零黑话直出标题、默认折叠「技术详情 ▸」、更直观的待确认区（「需要你点一下确认」与「好的，记住 / 不用」）。同时加入同作用域 subsumption 去重与内置常识过滤，减少冗余建议。
+- **系统补齐内置文件分类、现代工具链、只读查询与工程 Manifest（PR #37）。** 补齐主流 AI Agent / IDE / 临时演草目录、非 `.md` Agent 规则文件、标准构建 / 缓存 / Vendor 目录、生成物 / 日志 / 临时 / 设计稿后缀，以及无后缀文档与忽略配置（不硬编码 lockfile）。新增 2025–2026 现代工具链（`ty`、`pyrefly`、`tsgo`、`tsgolint`、`oxfmt`、`dprint`、`knip`、`gotestsum` 等及 `uvx` / `mise` / `pixi` 包装器）、包管理与容器只读查询子命令，以及更多工程 Manifest 与 `*.xcodeproj` / `*.xcworkspace` 目录识别。
+- **可选决策模型分类引擎与 3 态设置卡 UI（PR #38）。** 规则学习新增可选决策模型分类引擎：自动感知宿主决策模型，支持 `auto` / `default` / `custom` 3 种模式；兼容 OpenAI-compatible 与 System One 风格端点并支持协议缓存；内置前置确定性聚类 + 3 类封闭集分类器 + 校准概率三档路由；异常时安全回退至 DSH 默认模型并优先关闭思考。设置页同步升级为 3 态卡片：推荐双卡片、引导配置、以及带「测试连接」与「重新检测」的折叠手动配置。
+
+#### 怎么验证的
+
+- 在 `plugin/` 里跑 `npm run verify`：598 项测试（47 个测试套件）全部通过，597 条中英双语词条对齐，全部静态反回归门禁通过。
+
+#### 包含的 PR
+
+#36 规则学习 120s 超时、残余预算体面收尾、v2 极简人话界面与去重过滤 · #37 系统补齐内置文件/目录分类、2025–2026 工具链、只读查询与工程 Manifest · #38 可选决策模型分类引擎与 3 态设置卡 UI
 
 ### v0.2.6 — 2026-12-10
 
