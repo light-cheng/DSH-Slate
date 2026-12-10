@@ -8,6 +8,28 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.8 — 2026-12-10
+
+Upgrades the **Let DSH help set up a decision model** flow in settings with a full confirmation dialog (workspace picker, provider-grouped model selector, prompt preview, **Copy prompt** fallback, and focus-triggered auto re-detection) and refreshes bilingual light/dark settings screenshots across README and plugin docs.
+
+#### Upgrading from 0.2.7
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **No migration required.** Rule learning stays off by default, and existing decision-model settings continue to work as before.
+
+#### What changes for you
+
+- **Upgraded "Let DSH help set up a decision model" confirmation dialog (PR #40).** Clicking the guided setup action now opens a confirmation dialog where you can choose the workspace for the new session, pick the session's model grouped by provider (defaulting to DSH's current default model, applying the selected model when creating the session, and restoring the original default model afterward), and preview the setup prompt before launching. When session creation is unavailable or fails, a **Copy prompt** fallback lets you copy the prompt directly. Switching back to the settings page triggers a debounced automatic re-detection once the window regains focus.
+- **Refreshed bilingual light/dark settings screenshots (PR #40).** Updated the English and Chinese light/dark settings screenshots in the README and plugin docs to reflect the new decision-model recommendation card and v2 plain-language **What Slate learned** UI, and added light/dark screenshots of the new decision-model assist dialog in both languages.
+
+#### How it was checked
+
+- `npm run verify` in `plugin/`: 601 of 601 tests pass across 47 test suites, 614 bilingual i18n keys aligned, and all static anti-regression gates pass.
+
+#### Included PRs
+
+#40 upgrade decision-model assist dialog (workspace/model picker, prompt preview, copy fallback, focus re-detect) and refresh bilingual light/dark settings screenshots
+
 ### v0.2.7 — 2026-12-10
 
 Hardens opt-in **Rule learning** with longer timeouts, graceful budget-aware partial completion, a plain-language v2 "What Slate learned" UI, and smarter rule deduplication; expands built-in file, toolchain, read-only probe, and project-manifest recognition; and adds an optional decision-model classifier engine with a 3-state settings card.
@@ -320,6 +342,28 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.8 — 2026-12-10
+
+全面升级设置页「让 DSH 帮我配决策模型」弹窗交互（支持选工作区、按 provider 分组选模型、预览提示词、复制提示词兜底及切回设置页自动防抖重检），并刷新双语 README 与插件文档的中英 × 浅深色设置页截图。
+
+#### 从 0.2.7 升级
+
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **无需手动迁移。** 规则学习继续默认关闭，已有决策模型配置保持生效。
+
+#### 你能看到的变化
+
+- **「让 DSH 帮我配决策模型」弹窗全面升级（PR #40）。** 点击引导配置后弹出确认对话框，支持选择新建会话所在工作区、按 provider 分组选择本次会话所用模型（默认选中当前 DSH 默认模型，建会话时真实应用并在结束后恢复原默认模型），以及预览配置提示词。当建会话不可用或失败时提供「复制提示词」兜底；切回设置页重新获得焦点时自动防抖重检决策模型状态。
+- **刷新双语 README 与插件文档设置页截图（PR #40）。** 同步更新中英 × 浅深色设置页截图（新版决策模型推荐卡片 + v2 极简人话「Slate 学到了什么」），并新增帮配决策模型弹窗的中英浅深色截图。
+
+#### 怎么验证的
+
+- 在 `plugin/` 里跑 `npm run verify`：601 项测试（47 个测试套件）全部通过，614 条中英双语词条对齐，全部静态反回归门禁通过。
+
+#### 包含的 PR
+
+#40 升级决策模型帮配弹窗（工作区/模型选择、提示词预览、复制兜底、焦点防抖重检）并刷新双语浅深色设置页截图
 
 ### v0.2.7 — 2026-12-10
 

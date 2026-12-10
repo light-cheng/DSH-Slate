@@ -8,6 +8,20 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.2.8 — 2026-12-10
+
+Upgrades the **Let DSH help set up a decision model** settings flow with a confirmation dialog (workspace/model picker, prompt preview, **Copy prompt** fallback, and focus-triggered auto re-detection) and refreshes bilingual light/dark settings screenshots across README and plugin docs. Nothing to migrate when upgrading from 0.2.7; rule learning remains off by default.
+
+#### What changes for you
+
+- **Upgraded "Let DSH help set up a decision model" dialog (PR #40).** Opens a confirmation dialog to choose the target workspace, select the session model grouped by provider (defaults to DSH's current default model, applies it during session creation, and restores the original default afterward), and preview the setup prompt; provides a **Copy prompt** fallback when session creation is unavailable or fails, and runs debounced automatic re-detection when the settings page regains focus.
+- **Refreshed bilingual light/dark settings screenshots (PR #40).** Updates English and Chinese light/dark settings screenshots in README and plugin docs (new decision-model recommendation card + v2 plain-language **What Slate learned** UI) and adds assist-dialog screenshots in both languages and themes.
+- **Checked by** `npm run verify` (601/601 pass across 47 suites, 614 bilingual i18n keys aligned).
+
+#### Included PRs
+
+#40 upgrade decision-model assist dialog and refresh bilingual light/dark settings screenshots
+
 ### v0.2.7 — 2026-12-10
 
 Hardens opt-in **Rule learning** (120s timeout, budget-aware partial completion, v2 plain-language UI, rule dedup/filtering), expands built-in file/toolchain/probe/manifest coverage, and adds an optional decision-model classifier engine with a 3-state settings card. Nothing to migrate when upgrading from 0.2.6; rule learning remains off by default.
@@ -217,6 +231,20 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.8 — 2026-12-10
+
+全面升级设置页「让 DSH 帮我配决策模型」弹窗交互（选工作区、按 provider 分组选模型、预览提示词、复制提示词兜底与焦点自动防抖重检），并刷新双语 README 与插件文档中英 × 浅深色设置页截图。从 0.2.7 升级无需手动迁移，规则学习仍默认关闭。
+
+#### 你能看到的变化
+
+- **「让 DSH 帮我配决策模型」弹窗升级（PR #40）。** 弹出确认对话框，支持选择新建会话所在工作区、按 provider 分组选择本次会话所用模型（默认选中当前 DSH 默认模型并在建会话时真实应用、结束后恢复原默认模型）及预览配置提示词；建会话不可用或失败时提供「复制提示词」兜底；切回设置页重新获得焦点时自动防抖重检。
+- **刷新双语浅深色设置页截图（PR #40）。** 更新 README 与插件文档的中英 × 浅深色设置页截图（新版决策模型推荐卡片 + v2 人话「Slate 学到了什么」），并新增帮配弹窗中英浅深色截图。
+- **验证：** `npm run verify` 601 项（47 套件）全过，614 条双语词条对齐。
+
+#### 包含的 PR
+
+#40 升级决策模型帮配弹窗并刷新双语浅深色设置页截图
 
 ### v0.2.7 — 2026-12-10
 
