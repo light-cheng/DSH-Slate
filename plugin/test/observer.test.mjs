@@ -532,3 +532,132 @@ test('PIPESTATUS echo missing from cut-short output keeps the pipefail result', 
   assert.deepEqual(parseShellOutputStatus('ok\n[exit code: 0]', false, cmd), { status: 'passed', exitCode: 0 });
   assert.deepEqual(parseShellOutputStatus('ok\n[exit code: 0]', false, 'npm test | tail; echo "EXIT_CODE=${PIPESTATUS[0]}"'), { status: 'masked', exitCode: null });
 });
+
+test('2025-2026 toolchains, modern wrappers, and read-only inspection subcommands', () => {
+  const interesting = [
+    // Python
+    'ty check',
+    'ty check src/',
+    'python -m ty check',
+    'pyrefly check',
+    'pyrefly check src/',
+    'pyrefly',
+    'python3 -m pyrefly check',
+    // JS/TS
+    'tsgo',
+    'tsgo --noEmit',
+    'tsgolint',
+    'oxfmt --check .',
+    'oxfmt -c src/',
+    'dprint check',
+    'dprint check --config dprint.json',
+    'knip',
+    'npm run knip',
+    // Modern wrappers
+    'uvx ruff check .',
+    'uvx --from ruff ruff check .',
+    'uvx ty check',
+    'mise exec -- pytest -q',
+    'mise exec python@3.12 -- pytest',
+    'mise run pytest -q',
+    'pixi run pytest',
+    'pixi run -e dev ruff check .',
+    // Go / Infra / CI
+    'gotestsum ./...',
+    'actionlint',
+    'tflint',
+    'terraform validate',
+    'terraform -chdir=infra validate',
+    'helm lint ./charts/app',
+    'buf lint',
+    'sqlfluff lint sql/',
+  ];
+  for (const cmd of interesting) {
+    assert.equal(isInterestingShellCommand(cmd), true, `expected interesting: ${cmd}`);
+  }
+
+  const nonInteresting = [
+    'oxfmt --write .',
+    'oxfmt src/',
+    'dprint fmt',
+    'ty --version',
+    'ty server',
+    'pyrefly --version',
+    'pyrefly init',
+    'terraform plan',
+    'helm template ./charts/app',
+    'sqlfluff fix sql/',
+  ];
+  for (const cmd of nonInteresting) {
+    assert.equal(isInterestingShellCommand(cmd), false, `expected non-interesting: ${cmd}`);
+  }
+
+  // Wrapper runner signatures unwrap cleanly
+  assert.equal(runnerSigOf('uvx ruff check .'), 'ruff');
+  assert.equal(runnerSigOf('mise exec -- pytest -q'), 'pytest');
+  assert.equal(runnerSigOf('mise exec python@3.12 -- pytest -q'), 'pytest');
+  assert.equal(runnerSigOf('mise run pytest -q'), 'pytest');
+  assert.equal(runnerSigOf('pixi run pytest -q'), 'pytest');
+
+  // Read-only inspection subcommands -> isPureInspectionCommand === true
+  const pureProbes = [
+    'npm view react version',
+    'npm info vitest',
+    'npm show @scope/pkg',
+    'npm ls --depth=0',
+    'pnpm list',
+    'yarn list --depth=0',
+    'bun pm ls',
+    'npm whoami',
+    'npm config get registry',
+    'npm search vitest',
+    'npm outdated',
+    'npm pack --dry-run',
+    'pnpm pack --dry-run',
+    'pip list',
+    'pip3 show requests',
+    'pip freeze',
+    'uv pip list',
+    'uv pip show ruff',
+    'uv pip freeze',
+    'docker ps -a',
+    'docker images',
+    'docker logs web-1',
+    'docker inspect web-1',
+    'kubectl get pods -n default',
+    'kubectl describe pod web-1',
+    'kubectl logs web-1',
+    'cargo metadata --no-deps',
+    'cargo tree',
+    'go list ./...',
+    'go env GOPATH',
+    'go version',
+  ];
+  for (const cmd of pureProbes) {
+    assert.equal(isPureInspectionCommand(cmd), true, `expected pure inspection: ${cmd}`);
+  }
+
+  // Verification & mutating commands must NEVER be treated as pure inspection
+  const nonProbes = [
+    'npm test',
+    'npm run test',
+    'npm pack',
+    'npm publish',
+    'pnpm test',
+    'yarn build',
+    'bun test',
+    'pip install ruff',
+    'uv pip install ruff',
+    'docker build .',
+    'kubectl apply -f deploy.yaml',
+    'cargo test',
+    'cargo check',
+    'cargo build',
+    'go test ./...',
+    'go build ./...',
+    'go vet ./...',
+  ];
+  for (const cmd of nonProbes) {
+    assert.equal(isPureInspectionCommand(cmd), false, `must NOT be pure inspection: ${cmd}`);
+  }
+});

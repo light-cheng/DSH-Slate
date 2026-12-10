@@ -839,11 +839,19 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
               reason: 'pdf is not code',
               evidence: [{ ref: 'F1', quote: 'not-code' }],
             },
-            // Overlapping narrower + broader globs (must subsume to tmp/**):
             {
               scope: 'project',
               type: 'pathClass',
-              match: { glob: ['tmp/*.ps1'] },
+              match: { glob: ['tmp/**'] },
+              effect: { class: 'ignore' },
+              reason: 'tmp is built-in ignored',
+              evidence: [{ ref: 'F1', quote: 'not-code' }],
+            },
+            // Overlapping narrower + broader globs (must subsume to generated/**):
+            {
+              scope: 'project',
+              type: 'pathClass',
+              match: { glob: ['generated/*.ps1'] },
               effect: { class: 'ignore' },
               reason: 'narrow ps1',
               evidence: [{ ref: 'F1', quote: 'not-code' }],
@@ -851,15 +859,15 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
             {
               scope: 'project',
               type: 'pathClass',
-              match: { glob: ['tmp/**'] },
+              match: { glob: ['generated/**'] },
               effect: { class: 'ignore' },
-              reason: 'temporary scripts under tmp do not need tests',
+              reason: 'generated helper scripts do not need tests',
               evidence: [{ ref: 'F1', quote: 'not-code' }],
             },
             {
               scope: 'project',
               type: 'pathClass',
-              match: { glob: ['tmp/*.py'] },
+              match: { glob: ['generated/*.py'] },
               effect: { class: 'ignore' },
               reason: 'narrow py',
               evidence: [{ ref: 'F1', quote: 'not-code' }],
@@ -885,9 +893,9 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     Object.assign(rec, { cwd: repo, workspacePath: repo, projectId: PROJECT, live: true });
     engine.projects.set(PROJECT, { name: 'AlphaProject', kind: 'git', goal: null, revision: 0 });
 
-    // Seed 1 neutral gap reminder under tmp/ so tmp/** routes to suggestion, plus 7 feedback entries (> MAX_ANCHORS_PER_BATCH = 5) so a 2nd batch WOULD be needed
+    // Seed 1 neutral gap reminder under generated/ so generated/** routes to suggestion, plus 7 feedback entries (> MAX_ANCHORS_PER_BATCH = 5) so a 2nd batch WOULD be needed
     engine.reminders.logs.set(PROJECT, [
-      { id: 'r-tmp', at: T0 + 500, sessionId: 's-batch', projectId: PROJECT, kind: 'gap', causeId: 'c9999999999999999', causeKey: 'tmp/run.py', response: 'ok', responseCode: 'check-pass', params: { files: ['tmp/run.py'] } },
+      { id: 'r-gen', at: T0 + 500, sessionId: 's-batch', projectId: PROJECT, kind: 'gap', causeId: 'c9999999999999999', causeKey: 'generated/run.py', response: 'ok', responseCode: 'check-pass', params: { files: ['generated/run.py'] } },
     ]);
     for (let i = 1; i <= 7; i += 1) {
       await engine.learnStore.appendFeedback({
@@ -904,7 +912,7 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     assert.equal(res.status, 'budget-cap');
     assert.equal(res.batchesDone, 1);
     assert.equal(res.errorCode, 'TOKEN_CAP');
-    assert.equal(res.suggestions, 1, 'only tmp/** survives after builtin filtering & subsumption');
+    assert.equal(res.suggestions, 1, 'only generated/** survives after builtin filtering & subsumption');
 
     // Backoff must NOT be incremented on graceful budget-cap stop
     const learnState = await engine.learnStore.readState();
@@ -922,11 +930,11 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     }, { by: 'learned' });
 
     const allRules = await engine.endpoints.getRules({});
-    const sugg = allRules.suggestions.find((s) => s.rule?.match?.glob?.[0] === 'tmp/**');
-    assert.ok(sugg, 'tmp/** suggestion persisted');
+    const sugg = allRules.suggestions.find((s) => s.rule?.match?.glob?.[0] === 'generated/**');
+    assert.ok(sugg, 'generated/** suggestion persisted');
     assert.equal(sugg.projectName, 'AlphaProject');
     assert.equal(sugg.scope, 'project');
-    assert.equal(allRules.suggestions.length, 1, 'no mkdir, .pdf, or narrower tmp/*.ps1/py duplicates');
+    assert.equal(allRules.suggestions.length, 1, 'no mkdir, .pdf, tmp/**, or narrower generated/*.ps1/py duplicates');
 
     const globalRule = allRules.rules.find((r) => r.id === 'l-global-demo');
     assert.ok(globalRule);

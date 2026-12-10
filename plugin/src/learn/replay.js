@@ -8,7 +8,7 @@
  *   on false alarms where the model simply complied and reran a passing check.
  */
 
-import { classifyPath, cleanRel } from '../files.js';
+import { BUILTIN_IGNORE_DIRS, classifyPath, cleanRel } from '../files.js';
 import { isPureInspectionCommand, shellCheckTier } from '../observer.js';
 import { verifyMissEvidence } from './extract.js';
 
@@ -826,15 +826,19 @@ function isBuiltinNonCodeGlob(pattern) {
   const branches = expandSimpleBraces(pattern);
   if (branches.length === 0) return false;
   return branches.every((branch) => {
-    const clean = cleanRel(branch);
+    const raw = String(branch || '').trim();
+    const clean = cleanRel(raw);
     if (!clean) return false;
     const segs = clean.split('/');
     if (segs.includes('node_modules') || segs.includes('.git')) return true;
     if (segs[0] === 'docs') return true;
+    if (segs.length > 1 && segs.slice(0, -1).some((seg) => BUILTIN_IGNORE_DIRS.has(seg))) return true;
+    if (raw.endsWith('/') && BUILTIN_IGNORE_DIRS.has(segs[segs.length - 1])) return true;
     const leaf = segs[segs.length - 1] || '';
-    const extMatch = leaf.match(/\.([A-Za-z0-9]+)$/);
-    if (extMatch && !/[*?{}]/.test(extMatch[1])) {
-      return classifyPath(`sample.${extMatch[1]}`) !== 'code';
+    if (!leaf || leaf === '*' || leaf === '**' || leaf.includes('**')) return false;
+    const probe = leaf.replace(/\*/g, 'sample').replace(/\?/g, 'a');
+    if (probe && !/[*?{}]/.test(probe)) {
+      return classifyPath(probe) !== 'code';
     }
     return false;
   });

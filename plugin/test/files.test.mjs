@@ -104,6 +104,10 @@ test('AC-41: non-code artifacts (media, office docs, archives, fonts, binaries, 
     'scan.tif',
     'favicon.ico',
     'diagram.svg',
+    'design/hero.psd',
+    'design/logo.ai',
+    'design/wireframe.fig',
+    'design/mock.sketch',
     'deck.pptx',
     'legacy.ppt',
     'spec.docx',
@@ -133,14 +137,14 @@ test('AC-41: non-code artifacts (media, office docs, archives, fonts, binaries, 
     'fonts/inter.woff',
     'fonts/inter.woff2',
     'fonts/inter.eot',
-    'out/firmware.bin',
-    'out/app.exe',
-    'out/lib.dll',
-    'out/lib.so',
-    'out/lib.dylib',
-    'out/installer.dmg',
-    'out/installer.pkg',
-    'out/module.wasm',
+    'artifacts/firmware.bin',
+    'artifacts/app.exe',
+    'artifacts/lib.dll',
+    'artifacts/lib.so',
+    'artifacts/lib.dylib',
+    'artifacts/installer.dmg',
+    'artifacts/installer.pkg',
+    'artifacts/module.wasm',
     'data/runs.parquet',
     'data/runs.feather',
     'data/runs.arrow',
@@ -188,4 +192,113 @@ test('AC-41: classifyPath supports ruleClassify overrides while preserving ignor
     'doc',
     'throwing ruleClassify falls back to builtin',
   );
+});
+
+test('builtin rules: agent/IDE/scratch/vendor/build dirs, agent rules, generated/temp exts, extensionless docs, and lockfile boundary', () => {
+  // AI Agent / IDE config & temp/scratch dirs -> ignored (null)
+  const ignoreDirs = [
+    '.claude/settings.json',
+    '.cursor/rules/foo.ts',
+    '.codex/config.toml',
+    '.windsurf/rules.json',
+    '.roo/mode.json',
+    '.cline/state.json',
+    '.kiro/spec.json',
+    '.gemini/tmp.js',
+    '.dsh/state.json',
+    '.vscode/settings.json',
+    '.idea/workspace.xml',
+    'tmp/run.py',
+    'sub/tmp/helper.js',
+    'temp/check.sh',
+    '.tmp/cache.js',
+    '.scratch/probe.mjs',
+    'scratch/test.py',
+    'test-results/trace.json',
+    'playwright-report/index.html',
+    // Vendor & standard build/cache dirs
+    'Pods/AFNetworking/AF.m',
+    'bower_components/jquery/index.js',
+    '.venv/lib/site.py',
+    'venv/bin/activate.py',
+    'pkg/__pycache__/mod.pyc',
+    '.pytest_cache/v/cache/nodeids',
+    '.mypy_cache/3.12/app.json',
+    '.ruff_cache/0.8/state',
+    '.tox/py312/lib.py',
+    '.nox/test/lib.py',
+    'dist/bundle.js',
+    'build/output.js',
+    'out/app.js',
+    'out/firmware.bin',
+    'coverage/lcov.info',
+    '.next/static/chunk.js',
+    '.nuxt/types.d.ts',
+    '.vite/deps/chunk.js',
+    '.turbo/cache/meta.json',
+    '.cache/babel/a.json',
+  ];
+  for (const p of ignoreDirs) {
+    assert.equal(classifyPath(p), null, `${p} should be builtin ignored (null)`);
+  }
+  // Directory rules must NOT match bare root files of the same name or lowercase `pods/`
+  assert.equal(classifyPath('tmp'), 'code');
+  assert.equal(classifyPath('build'), 'code');
+  assert.equal(classifyPath('pkg/pods/handler.go'), 'code');
+
+  // Generated / log / temp / backup / swap / OS files -> ignored (null)
+  const ignoreFiles = [
+    'public/app.min.js',
+    'public/styles.min.css',
+    'public/app.js.map',
+    'logs/server.log',
+    'config.json.bak',
+    'draft.tmp',
+    '.app.js.swp',
+    '.app.js.swo',
+    'merge.js.orig',
+    'daemon.pid',
+    '.DS_Store',
+    'src/.DS_Store',
+  ];
+  for (const p of ignoreFiles) {
+    assert.equal(classifyPath(p), null, `${p} should be builtin ignored (null)`);
+  }
+
+  // Non-.md agent rule files, extensionless docs, and ignore/editor configs -> doc
+  const docFiles = [
+    '.cursorrules',
+    '.windsurfrules',
+    '.roorules',
+    '.clinerules',
+    'rules/frontend.mdc',
+    '.aider.conf.yml',
+    '.aiderignore',
+    '.aider.input.history',
+    'LICENSE',
+    'LICENCE',
+    'NOTICE',
+    'AUTHORS',
+    'CHANGELOG',
+    'sub/LICENSE',
+    '.gitignore',
+    '.gitattributes',
+    '.editorconfig',
+    '.prettierignore',
+    '.eslintignore',
+  ];
+  for (const p of docFiles) {
+    assert.equal(classifyPath(p), 'doc', `${p} should classify as doc`);
+  }
+
+  // Declarative ruleClassify can still override all new builtin dirs/files/exts
+  const forceCode = () => 'code';
+  for (const p of ['tmp/run.py', '.claude/hook.js', 'dist/app.js', 'app.min.js', 'debug.log', '.DS_Store', 'LICENSE', '.cursorrules']) {
+    assert.equal(classifyPath(p, null, forceCode), 'code', `ruleClassify must be able to override ${p}`);
+  }
+
+  // Boundary: lockfiles must NOT be hardcoded as non-code/ignored
+  for (const lockfile of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.lock', 'uv.lock', 'go.sum']) {
+    assert.equal(classifyPath(lockfile), 'code', `${lockfile} must remain code (not hardcoded)`);
+  }
 });

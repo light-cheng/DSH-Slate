@@ -56,6 +56,8 @@ export const BUILTIN_RUNNER_COVERS = Object.freeze({
       'pylint',
       'pyright',
       'basedpyright',
+      'ty',
+      'pyrefly',
       'bandit',
       'pytest',
       'unittest',
@@ -65,7 +67,7 @@ export const BUILTIN_RUNNER_COVERS = Object.freeze({
     match: matchPythonPath,
   }),
   typescript: Object.freeze({
-    runners: Object.freeze(['tsc']),
+    runners: Object.freeze(['tsc', 'tsgo', 'tsgolint', 'oxfmt', 'dprint', 'knip']),
     extensions: Object.freeze(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']),
     files: Object.freeze(['tsconfig*.json', 'package.json']),
     match: matchTypeScriptPath,
@@ -77,7 +79,7 @@ export const BUILTIN_RUNNER_COVERS = Object.freeze({
     match: matchRustPath,
   }),
   go: Object.freeze({
-    runners: Object.freeze(['go', 'golangci-lint', 'staticcheck']),
+    runners: Object.freeze(['go', 'gotestsum', 'golangci-lint', 'staticcheck']),
     extensions: Object.freeze(['.go']),
     files: Object.freeze(['go.mod', 'go.sum']),
     match: matchGoPath,
@@ -93,9 +95,20 @@ const PYTHON_CHECKER_MODULES = new Set([
   'pylint',
   'pyright',
   'basedpyright',
+  'ty',
+  'pyrefly',
   'bandit',
   'pytest',
   'unittest',
+]);
+
+const TS_JS_CHECKER_EXES = new Set([
+  'tsc',
+  'tsgo',
+  'tsgolint',
+  'oxfmt',
+  'dprint',
+  'knip',
 ]);
 
 function normalizeExe(tok) {
@@ -130,14 +143,14 @@ function resolveBuiltinScope(runnerSig) {
     if (PYTHON_CHECKER_MODULES.has(modRoot)) return BUILTIN_RUNNER_COVERS.python;
   }
 
-  if (head === 'tsc') return BUILTIN_RUNNER_COVERS.typescript;
-  if ((head === 'npx' || head === 'bunx' || head === 'pnpx') && normalizeExe(arg1) === 'tsc') {
+  if (TS_JS_CHECKER_EXES.has(head)) return BUILTIN_RUNNER_COVERS.typescript;
+  if ((head === 'npx' || head === 'bunx' || head === 'pnpx') && TS_JS_CHECKER_EXES.has(normalizeExe(arg1))) {
     return BUILTIN_RUNNER_COVERS.typescript;
   }
-  if ((head === 'pnpm' || head === 'yarn' || head === 'bun') && normalizeExe(arg1) === 'tsc') {
+  if ((head === 'pnpm' || head === 'yarn' || head === 'bun') && TS_JS_CHECKER_EXES.has(normalizeExe(arg1))) {
     return BUILTIN_RUNNER_COVERS.typescript;
   }
-  if ((head === 'npm' || head === 'pnpm' || head === 'yarn') && arg1 === 'exec' && normalizeExe(arg2) === 'tsc') {
+  if ((head === 'npm' || head === 'pnpm' || head === 'yarn') && arg1 === 'exec' && TS_JS_CHECKER_EXES.has(normalizeExe(arg2))) {
     return BUILTIN_RUNNER_COVERS.typescript;
   }
 
@@ -145,7 +158,7 @@ function resolveBuiltinScope(runnerSig) {
     return BUILTIN_RUNNER_COVERS.rust;
   }
 
-  if (head === 'go' || head === 'golangci-lint' || head === 'staticcheck') {
+  if (head === 'go' || head === 'gotestsum' || head === 'golangci-lint' || head === 'staticcheck') {
     return BUILTIN_RUNNER_COVERS.go;
   }
 
