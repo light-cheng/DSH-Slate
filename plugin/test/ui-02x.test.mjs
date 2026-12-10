@@ -365,3 +365,30 @@ test('Static gates X4, X5, X6, X7, X11 and M5 pass across all T-E UI files', asy
 
   assert.deepEqual(failures, [], `Static gates failed:\n${failures.join('\n')}`);
 });
+
+test('Learn error codes have bilingual zh/en copy and settings-page filters learned rules strictly', async () => {
+  const codes = ['MAX_TOKENS', 'TIMEOUT', 'BAD_JSON', 'ABORTED', 'NO_MODEL', 'NO_SERVICE', 'MONTHLY_CAP', 'TOKEN_CAP', 'LLM_FAILED'];
+  for (const code of codes) {
+    const key = `settings.learn.err.${code}`;
+    assert.equal(typeof zh[key], 'string', `missing zh key ${key}`);
+    assert.equal(typeof en[key], 'string', `missing en key ${key}`);
+    assert.ok(zh[key].trim().length > 0, `empty zh key ${key}`);
+    assert.ok(en[key].trim().length > 0, `empty en key ${key}`);
+  }
+  assert.match(zh['settings.learn.err.MAX_TOKENS'], /思考|推理/);
+  assert.match(en['settings.learn.err.MAX_TOKENS'], /reasoning|thinking/i);
+
+  const pageSrc = await readFile(join(root, 'src', 'settings-page.js'), 'utf8');
+  assert.ok(
+    pageSrc.includes(".filter((r) => r?.source?.kind === 'learned')"),
+    'settings-page.js must filter learned list to source.kind === learned',
+  );
+  assert.ok(
+    pageSrc.includes("r.enabled !== false && r.source?.kind === 'learned'"),
+    'appliedCount fallback must only count enabled learned rules',
+  );
+  assert.ok(
+    pageSrc.includes('settingsFormatLearnError(t, res.errorCode, res.error)'),
+    'runNow must format structured errorCode via settingsFormatLearnError',
+  );
+});

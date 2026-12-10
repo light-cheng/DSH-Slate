@@ -83,6 +83,32 @@ function settingsRuleSummary(rule, t) {
   if (typeof sbRuleSummaryText === 'function') return sbRuleSummaryText(rule, t);
   return String(rule?.label || rule?.id || '');
 }
+
+const SETTINGS_LEARN_ERROR_CODES = new Set([
+  'MAX_TOKENS',
+  'TIMEOUT',
+  'BAD_JSON',
+  'ABORTED',
+  'NO_MODEL',
+  'NO_SERVICE',
+  'MONTHLY_CAP',
+  'TOKEN_CAP',
+  'LLM_FAILED',
+]);
+
+function settingsFormatLearnError(t, errorCode, fallbackMessage) {
+  let code = typeof errorCode === 'string' ? errorCode.trim() : '';
+  const raw = typeof fallbackMessage === 'string' ? fallbackMessage.trim() : '';
+  if (!code && raw) {
+    if (raw === 'monthly-cap-reached') code = 'MONTHLY_CAP';
+    else if (raw === 'token-cap-reached') code = 'TOKEN_CAP';
+    else if (/max tokens/i.test(raw)) code = 'MAX_TOKENS';
+  }
+  if (code && SETTINGS_LEARN_ERROR_CODES.has(code)) {
+    return t(`settings.learn.err.${code}`);
+  }
+  return raw || t('settings.learn.err.LLM_FAILED');
+}
 /**
  * Hot reload (§4.9.3) was verified on a real Host in M4 (scripts/dock-ui-test.mjs):
  * a saved value reaches the next snapshot without a restart. Flip to true only
@@ -504,7 +530,7 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
       .getRules({})
       .then((res) => {
         if (!alive || !res || typeof res !== 'object') return;
-        const rules = Array.isArray(res.rules) ? res.rules : [];
+        const rules = (Array.isArray(res.rules) ? res.rules : []).filter((r) => r?.source?.kind === 'learned');
         const suggestions = (Array.isArray(res.suggestions) ? res.suggestions : []).filter((s) => !s.status || s.status === 'suggestion');
         const watching = Array.isArray(res.watching) ? res.watching : [];
         const bugs = Array.isArray(res.bugs) ? res.bugs : [];
@@ -527,7 +553,7 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
   const summary = (live && live.summary) || learnSummary || {};
   const learnCfg = hostSettings?.learn || {};
   const runInputCap = Number(learnCfg.runInputCap) || 60000;
-  const runOutputCap = Number(learnCfg.runOutputCap) || 4000;
+  const runOutputCap = Number(learnCfg.runOutputCap) || 16000;
   const monthlyCap = Number(summary.monthlyCap || learnCfg.monthlyCap) || 2000000;
   const monthTokens = Number(summary.monthTokens) || 0;
   const lastRun = summary.lastRun || (Array.isArray(live?.runs) && live.runs.length ? live.runs[live.runs.length - 1] : null);
@@ -538,7 +564,9 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
         ? (typeof rawModel.provider === 'string' && rawModel.provider.trim() ? `${rawModel.provider.trim()} / ${rawModel.model.trim()}` : rawModel.model.trim())
         : '');
   const isRunning = running || summary.running === true;
-  const appliedCount = Number.isFinite(summary.appliedCount) ? summary.appliedCount : details.rules.filter((r) => r.enabled !== false).length;
+  const appliedCount = Number.isFinite(summary.appliedCount)
+    ? summary.appliedCount
+    : details.rules.filter((r) => r.enabled !== false && r.source?.kind === 'learned').length;
   const suggestionCount = Number.isFinite(summary.suggestionCount) ? summary.suggestionCount : details.suggestions.length;
   const watchingCount = Number.isFinite(summary.watchingCount) ? summary.watchingCount : details.watching.length;
   const bugs = Array.isArray(live?.bugs) && live.bugs.length ? live.bugs : details.bugs;
@@ -550,8 +578,9 @@ function SlateLearnCard({ t, ldraft, setL, writable, hostSettings, caps, learnSu
     setRunMsg({ tone: '', text: '' });
     try {
       const res = await rpc.learnNow({});
-      if (res?.error) {
-        setRunMsg({ tone: 'error', text: t('settings.learn.runFailed', { message: String(res.error) }) });
+      if (res?.error || res?.errorCode) {
+        const msg = settingsFormatLearnError(t, res.errorCode, res.error);
+        setRunMsg({ tone: 'error', text: t('settings.learn.runFailed', { message: msg }) });
       } else {
         const applied = Array.isArray(res?.applied) ? res.applied.length : Number(res?.applied) || 0;
         const suggestions = Array.isArray(res?.suggestions) ? res.suggestions.length : Number(res?.suggestions) || 0;

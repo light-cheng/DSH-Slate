@@ -37,7 +37,7 @@
       "onSessionEnd": false,
       "disableApplied": false,
       "runInputCap": 60000,
-      "runOutputCap": 4000,
+      "runOutputCap": 16000,
       "monthlyCap": 2000000
     }
   },

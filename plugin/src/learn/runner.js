@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { searchMem0Recall } from '../interop.js';
 import { learnedRuleId, ruleDedupeKey, validateRule } from '../rules/schema.js';
 import { buildLearningPrompt, extractAnchors } from './extract.js';
-import { completeLearningJson, defaultModel } from './llm.js';
+import { completeLearningJson, defaultModel, totalInputTokens } from './llm.js';
 import { candidateDedupeKey, evaluateCandidate, validateModelOutput } from './replay.js';
 
 export const MAX_ANCHORS_PER_BATCH = 8;
@@ -226,6 +226,7 @@ export function createLearnRunner(deps) {
             watching: Number(latest.watching) || 0,
             inputTokens: Number(latest.inputTokens) || 0,
             outputTokens: Number(latest.outputTokens) || 0,
+            ...(latest.errorCode ? { errorCode: String(latest.errorCode) } : {}),
             ...(latest.error ? { error: String(latest.error) } : {}),
           }
         : null;
@@ -423,8 +424,7 @@ export function createLearnRunner(deps) {
       onChange();
       try {
         const services = resolveLlmServices();
-        const model = defaultModel(services?.agentDefaultModel);
-        if (!services?.llm || typeof services.llm.stream !== 'function' || !model) {
+        if (!services?.llm || typeof services.llm.stream !== 'function') {
           return {
             runId,
             status: 'unavailable',
@@ -433,12 +433,27 @@ export function createLearnRunner(deps) {
             watching: 0,
             inputTokens: 0,
             outputTokens: 0,
-            error: 'LLM service or default model is unavailable',
+            errorCode: 'NO_SERVICE',
+            error: 'LLM service is unavailable',
+          };
+        }
+        const model = defaultModel(services?.agentDefaultModel);
+        if (!model) {
+          return {
+            runId,
+            status: 'unavailable',
+            applied: 0,
+            suggestions: 0,
+            watching: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            errorCode: 'NO_MODEL',
+            error: 'Default model is unavailable',
           };
         }
 
         const runInputCap = Math.max(100, Number(settings.learnRunInputCap) || 60_000);
-        const runOutputCap = Math.max(100, Number(settings.learnRunOutputCap) || 4_000);
+        const runOutputCap = Math.max(100, Number(settings.learnRunOutputCap) || 16_000);
         const monthlyCap = Math.max(100, Number(settings.learnMonthlyCap) || 2_000_000);
         const curMonth = monthKey(now());
 
@@ -455,6 +470,7 @@ export function createLearnRunner(deps) {
             watching: 0,
             inputTokens: 0,
             outputTokens: 0,
+            errorCode: 'MONTHLY_CAP',
             error: 'monthly-cap-reached',
           };
           await learnStore.appendRun(entry);
@@ -490,6 +506,7 @@ export function createLearnRunner(deps) {
         let runOutputTokens = 0;
         let batchesDone = 0;
         let status = 'ok';
+        let errorCode = '';
         let errorMsg = '';
 
         const globalDoc = await rulesStore.readGlobal();
@@ -562,14 +579,18 @@ export function createLearnRunner(deps) {
             }
 
             const estInput = built.estimatedInputTokens + Math.ceil(memoryItems.length * 40);
+            const hitsMonthly = monthUsed + runInputTokens + runOutputTokens + estInput > monthlyCap;
             if (
               runInputTokens >= runInputCap ||
               runOutputTokens >= runOutputCap ||
               runInputTokens + estInput > runInputCap ||
-              monthUsed + runInputTokens + runOutputTokens + estInput > monthlyCap
+              hitsMonthly
             ) {
               status = 'budget-cap';
-              errorMsg = 'token-cap-reached';
+              errorCode = hitsMonthly && runInputTokens < runInputCap && runOutputTokens < runOutputCap && runInputTokens + estInput <= runInputCap
+                ? 'MONTHLY_CAP'
+                : 'TOKEN_CAP';
+              errorMsg = errorCode === 'MONTHLY_CAP' ? 'monthly-cap-reached' : 'token-cap-reached';
               break projectLoop;
             }
 
@@ -583,11 +604,12 @@ export function createLearnRunner(deps) {
               });
             } catch (err) {
               const u = err?.usage || null;
-              const inTok = Number(u?.inputTokens) || 0;
+              const inTok = totalInputTokens(u);
               const outTok = Number(u?.outputTokens) || 0;
               runInputTokens += inTok;
               runOutputTokens += outTok;
               status = 'error';
+              errorCode = typeof err?.code === 'string' && err.code ? err.code : 'LLM_FAILED';
               errorMsg = err?.message || String(err);
               state = await learnStore.saveState((cur) => {
                 const sameMonth = cur.usage?.month === curMonth;
@@ -612,7 +634,7 @@ export function createLearnRunner(deps) {
             }
 
             batchesDone += 1;
-            const batchIn = Number(res.usage?.inputTokens) || estInput;
+            const batchIn = totalInputTokens(res.usage) || estInput;
             const batchOut = Number(res.usage?.outputTokens) || Math.ceil(String(res.rawText || '').length / 3);
             runInputTokens += batchIn;
             runOutputTokens += batchOut;
@@ -761,6 +783,7 @@ export function createLearnRunner(deps) {
           watching: totalWatching,
           inputTokens: runInputTokens,
           outputTokens: runOutputTokens,
+          ...(errorCode ? { errorCode } : {}),
           ...(errorMsg ? { error: errorMsg } : {}),
         };
         await learnStore.appendRun(runSummary);

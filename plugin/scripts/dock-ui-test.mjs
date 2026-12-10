@@ -654,7 +654,7 @@ async function main() {
             ...s,
             settings: {
               ...s.settings,
-              learn: { enabled: false, frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 4000, monthlyCap: 2000000 },
+              learn: { enabled: false, frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 16000, monthlyCap: 2000000 },
             },
             capabilities: { ...s.capabilities, learnLlm: true, mem0ExcludesSlate: true },
             learnSummary: {
@@ -719,6 +719,129 @@ async function main() {
       await shootSettings(page, sp, join(SHOTS_DIR, 'settings-remind-unloaded-en-light.png'), '[data-slate-remind]');
       await page.context().close();
       note('M11: capabilities.remind false → editable card with the "not loaded" note');
+    }
+
+    // ================================================================ Learn UI: i18n errorCode + learned-only scope + 16k default cap
+    {
+      const page = await newPage({ fakeSse: true, locale: 'zh', height: 2400 });
+      let rulesFixture = [
+        { id: 'r.user00000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['docs/**'] }, effect: { class: 'non-code' }, source: { kind: 'user' } },
+        { id: 'r.repo00000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['notes/**'] }, effect: { class: 'non-code' }, source: { kind: 'repo' } },
+      ];
+      await page.route('**/api/dsh-slate/rpc', async (route) => {
+        const body = route.request().postDataJSON?.() || {};
+        if (body.endpoint === 'getLearnState') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              value: {
+                summary: {
+                  model: { provider: 'mock', model: 'reasoning-model' },
+                  monthTokens: 9747,
+                  monthlyCap: 2000000,
+                  appliedCount: 0,
+                  suggestionCount: 0,
+                  watchingCount: 0,
+                  bugCount: 0,
+                  lastRun: { runId: 'run-1', at: new Date().toISOString(), status: 'error', inputTokens: 9747, outputTokens: 4000, errorCode: 'MAX_TOKENS', error: 'model answer was cut off (max tokens)' },
+                  running: false,
+                },
+                runs: [],
+                bugs: [],
+              },
+            }),
+          });
+        }
+        if (body.endpoint === 'getRules') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              value: { rules: rulesFixture, suggestions: [], watching: [], bugs: [] },
+            }),
+          });
+        }
+        if (body.endpoint === 'learnNow') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              value: {
+                runId: 'run-max',
+                status: 'error',
+                applied: 0,
+                suggestions: 0,
+                watching: 0,
+                inputTokens: 9747,
+                outputTokens: 4000,
+                errorCode: 'MAX_TOKENS',
+                error: 'model answer was cut off (max tokens)',
+              },
+            }),
+          });
+        }
+        return route.continue();
+      });
+
+      const sp = await openSettings(page);
+      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
+        ...s,
+        settings: {
+          ...s.settings,
+          learn: { enabled: true, frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 16000, monthlyCap: 2000000 },
+        },
+        capabilities: { ...s.capabilities, learnLlm: true, mem0ExcludesSlate: true },
+        learnSummary: {
+          model: { provider: 'mock', model: 'reasoning-model' },
+          monthTokens: 9747,
+          monthlyCap: 2000000,
+          appliedCount: 0,
+          suggestionCount: 0,
+          watchingCount: 0,
+          bugCount: 0,
+          lastRun: null,
+          running: false,
+        },
+      })));
+
+      const learnCard = sp.locator('[data-slate-learn]');
+      await learnCard.locator('[data-slate-learn-model]').waitFor({ timeout: 5000 });
+      const cardText = await learnCard.innerText();
+      assert.match(cardText, /16k\s*输出/, 'default output cap shows 16k');
+      assert.match(cardText, /已生效\s*0/, 'manual/repo rules do not inflate 已生效 count');
+
+      // 1. Trigger learnNow -> MAX_TOKENS shows localized Chinese copy, never raw English
+      await learnCard.locator('[data-slate-learn-run]').click();
+      const errAlert = learnCard.locator('.slate-error[role="alert"]');
+      await errAlert.waitFor({ state: 'visible', timeout: 5000 });
+      const errText = await errAlert.innerText();
+      assert.match(errText, /深度思考|推理模型/, `MAX_TOKENS must show Chinese reasoning hint (got: ${errText})`);
+      assert.doesNotMatch(errText, /model answer was cut off/i, 'must not expose raw English error text');
+
+      // 2. Expand 「Slate 学到了什么」 with only manual/repo rules -> empty state, 0 items
+      await learnCard.locator('[data-slate-learned-toggle]').click();
+      const learnedBody = learnCard.locator('[data-slate-learned]');
+      await learnedBody.waitFor({ state: 'visible', timeout: 5000 });
+      await learnedBody.getByText('还没有学到的规则').waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await learnedBody.locator('.slate-learn-item').count(), 0, 'manual/repo rules must not appear in learned list');
+
+      // 3. Add 1 learned rule alongside manual/repo rules -> only the 1 learned rule renders
+      rulesFixture = [
+        ...rulesFixture,
+        { id: 'r.lrn000000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['scripts/tmp/**'] }, effect: { class: 'non-code' }, source: { kind: 'learned' } },
+      ];
+      await learnCard.locator('[data-slate-learned-toggle]').click();
+      await learnCard.locator('[data-slate-learned-toggle]').click();
+      await learnedBody.locator('.slate-learn-item').first().waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await learnedBody.locator('.slate-learn-item').count(), 1, 'only learned rule renders, manual/repo filtered out');
+      assert.match(await learnedBody.locator('.slate-learn-item').first().innerText(), /scripts\/tmp\/\*\*/);
+
+      await page.context().close();
+      note('Learn UI: 16k default cap, MAX_TOKENS zh i18n copy, and learned-only list scope verified');
     }
 
     // ================================================================ Dock (fixture-driven)
