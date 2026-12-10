@@ -15,10 +15,18 @@ import { searchMem0Recall } from '../interop.js';
 import { learnedRuleId, ruleDedupeKey, validateRule } from '../rules/schema.js';
 import { buildLearningPrompt, extractAnchors } from './extract.js';
 import { completeLearningJson, defaultModel, totalInputTokens } from './llm.js';
-import { candidateDedupeKey, evaluateCandidate, validateModelOutput } from './replay.js';
+import {
+  candidateDedupeKey,
+  dedupeSubsumedCandidates,
+  evaluateCandidate,
+  isBuiltinRedundantCandidate,
+  ruleSubsumes,
+  validateModelOutput,
+} from './replay.js';
 
-export const MAX_ANCHORS_PER_BATCH = 8;
+export const MAX_ANCHORS_PER_BATCH = 5;
 export const MAX_BATCHES_PER_RUN = 5;
+export const MIN_BATCH_OUTPUT_BUDGET = 4000;
 export const IDLE_MIN_MS = 5 * 60 * 1000;
 export const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
 export const FREQUENCY_INTERVAL_MS = Object.freeze({
@@ -226,6 +234,7 @@ export function createLearnRunner(deps) {
             watching: Number(latest.watching) || 0,
             inputTokens: Number(latest.inputTokens) || 0,
             outputTokens: Number(latest.outputTokens) || 0,
+            batchesDone: Number(latest.batchesDone) || 0,
             ...(latest.errorCode ? { errorCode: String(latest.errorCode) } : {}),
             ...(latest.error ? { error: String(latest.error) } : {}),
           }
@@ -390,8 +399,16 @@ export function createLearnRunner(deps) {
       createdAt: prev?.createdAt || t,
       updatedAt: t,
     };
-    const next = existing.slice();
-    if (idx >= 0) next[idx] = entry;
+    const nextRuleShape = { ...rule, scope: entry.scope, projectId };
+    // Prune older pending suggestions/watching items that are subsumed by this broader candidate.
+    const next = existing.filter((c, i) => {
+      if (i === idx) return true;
+      if (c.status !== 'suggestion' && c.status !== 'watching') return true;
+      const otherShape = { ...(c.rule || c), scope: c.scope === 'global' ? 'global' : 'project', projectId: c.projectId || projectId };
+      return !ruleSubsumes(nextRuleShape, otherShape);
+    });
+    const nextIdx = next.findIndex((c) => c.id === id);
+    if (nextIdx >= 0) next[nextIdx] = entry;
     else next.push(entry);
     await learnStore.saveCandidates(projectId, next);
     return true;
@@ -416,6 +433,7 @@ export function createLearnRunner(deps) {
         watching: 0,
         inputTokens: 0,
         outputTokens: 0,
+        batchesDone: 0,
       };
     }
 
@@ -433,6 +451,7 @@ export function createLearnRunner(deps) {
             watching: 0,
             inputTokens: 0,
             outputTokens: 0,
+            batchesDone: 0,
             errorCode: 'NO_SERVICE',
             error: 'LLM service is unavailable',
           };
@@ -447,6 +466,7 @@ export function createLearnRunner(deps) {
             watching: 0,
             inputTokens: 0,
             outputTokens: 0,
+            batchesDone: 0,
             errorCode: 'NO_MODEL',
             error: 'Default model is unavailable',
           };
@@ -470,6 +490,7 @@ export function createLearnRunner(deps) {
             watching: 0,
             inputTokens: 0,
             outputTokens: 0,
+            batchesDone: 0,
             errorCode: 'MONTHLY_CAP',
             error: 'monthly-cap-reached',
           };
@@ -580,14 +601,18 @@ export function createLearnRunner(deps) {
 
             const estInput = built.estimatedInputTokens + Math.ceil(memoryItems.length * 40);
             const hitsMonthly = monthUsed + runInputTokens + runOutputTokens + estInput > monthlyCap;
+            const minBatchOut = Math.min(MIN_BATCH_OUTPUT_BUDGET, runOutputCap);
+            const remainingOut = runOutputCap - runOutputTokens;
+            const lowRemainingOut = batchesDone > 0 && remainingOut < minBatchOut;
             if (
               runInputTokens >= runInputCap ||
               runOutputTokens >= runOutputCap ||
               runInputTokens + estInput > runInputCap ||
-              hitsMonthly
+              hitsMonthly ||
+              lowRemainingOut
             ) {
               status = 'budget-cap';
-              errorCode = hitsMonthly && runInputTokens < runInputCap && runOutputTokens < runOutputCap && runInputTokens + estInput <= runInputCap
+              errorCode = hitsMonthly && runInputTokens < runInputCap && runOutputTokens < runOutputCap && runInputTokens + estInput <= runInputCap && !lowRemainingOut
                 ? 'MONTHLY_CAP'
                 : 'TOKEN_CAP';
               errorMsg = errorCode === 'MONTHLY_CAP' ? 'monthly-cap-reached' : 'token-cap-reached';
@@ -647,9 +672,23 @@ export function createLearnRunner(deps) {
             const projectDoc = await rulesStore.readProject(pid);
             const userKeys = new Set([...globalUserKeys, ...collectUserRuleKeys(projectDoc.rules)]);
             const revokedKeys = await collectRevokedKeys(pid);
+            const existingPending = await learnStore.readCandidates(pid);
+            const existingEffectiveRules = [
+              ...(globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null })),
+              ...(projectDoc.rules || []).map((r) => ({ ...r, scope: 'project', projectId: pid })),
+              ...existingPending
+                .filter((c) => c && (c.status === 'suggestion' || c.status === 'watching'))
+                .map((c) => ({ ...(c.rule || c), scope: c.scope === 'global' ? 'global' : 'project', projectId: c.projectId || pid })),
+            ];
+            const filteredCandidates = dedupeSubsumedCandidates(
+              validated.candidates
+                .filter((cand) => !isBuiltinRedundantCandidate(cand))
+                .map((cand) => ({ ...cand, projectId: cand.scope === 'global' ? null : pid })),
+              existingEffectiveRules,
+            );
 
             let rulesChanged = false;
-            for (const cand of validated.candidates) {
+            for (const cand of filteredCandidates) {
               // Enforce both ruleDedupeKey and candidateDedupeKey lookup in evaluateCandidate.
               const ruleShape = buildRuleFromCandidate(cand, runId);
               const enriched = {
@@ -783,6 +822,7 @@ export function createLearnRunner(deps) {
           watching: totalWatching,
           inputTokens: runInputTokens,
           outputTokens: runOutputTokens,
+          batchesDone,
           ...(errorCode ? { errorCode } : {}),
           ...(errorMsg ? { error: errorMsg } : {}),
         };
@@ -805,6 +845,7 @@ export function createLearnRunner(deps) {
         watching: 0,
         inputTokens: 0,
         outputTokens: 0,
+        batchesDone: 0,
       };
     }
     return lockResult;

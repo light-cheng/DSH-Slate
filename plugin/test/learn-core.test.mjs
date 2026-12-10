@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import {
   addUsage,
   completeLearningJson,
+  DEFAULT_LEARN_TIMEOUT_MS,
   defaultModel,
   DshLlmError,
   LEARN_PURPOSE,
@@ -27,8 +28,12 @@ import {
 } from '../src/learn/extract.js';
 import {
   candidateDedupeKey,
+  dedupeSubsumedCandidates,
   evaluateCandidate,
+  globSubsumes,
+  isBuiltinRedundantCandidate,
   labelReminderEntry,
+  ruleSubsumes,
   validateModelOutput,
 } from '../src/learn/replay.js';
 
@@ -810,5 +815,155 @@ describe('learn/* static guardrails (X22 / X2)', () => {
         assert.equal(/\.stream\(/.test(text), false, `${file} must not call .stream( (X22)`);
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. Timeout 120s, AbortError mapping, builtin commonsense filter & subsumption
+// ---------------------------------------------------------------------------
+
+describe('learn timeout 120s, AbortError mapping, builtin filter & subsumption', () => {
+  it('uses 120s default timeout and maps timeout vs manual AbortError accurately', async () => {
+    assert.equal(DEFAULT_LEARN_TIMEOUT_MS, 120_000);
+
+    // 1. Timeout during stream that throws DOMException/AbortError -> TIMEOUT
+    const timeoutServices = {
+      agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+      llm: {
+        stream: ({ signal }) => (async function* () {
+          await new Promise((_, reject) => {
+            signal.addEventListener('abort', () => {
+              const err = new Error('The operation was aborted');
+              err.name = 'AbortError';
+              reject(err);
+            }, { once: true });
+          });
+        })(),
+      },
+    };
+    await assert.rejects(
+      () => completeLearningJson(timeoutServices, { prompt: 'x', timeoutMs: 25 }),
+      (err) => err instanceof DshLlmError && err.code === 'TIMEOUT',
+    );
+
+    // 2. External manual abort during prepareCall -> ABORTED
+    const ext = new AbortController();
+    const abortPrepServices = {
+      agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+      llm: {
+        prepareCall: (_cfg, signal) => new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            const err = new Error('aborted by caller');
+            err.name = 'AbortError';
+            reject(err);
+          }, { once: true });
+          setTimeout(() => ext.abort(new Error('user-cancel')), 15);
+        }),
+        stream: () => (async function* () {})(),
+      },
+    };
+    await assert.rejects(
+      () => completeLearningJson(abortPrepServices, { prompt: 'x', timeoutMs: 5000, signal: ext.signal }),
+      (err) => err instanceof DshLlmError && err.code === 'ABORTED',
+    );
+
+    // 3. Stream finishes with finish.kind === 'error' carrying AbortError -> ABORTED
+    const finishAbortServices = {
+      agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+      llm: {
+        stream: () => (async function* () {
+          yield { type: 'finish', reason: { kind: 'error', failure: { name: 'AbortError', message: 'AbortError: cancelled' } } };
+        })(),
+      },
+    };
+    await assert.rejects(
+      () => completeLearningJson(finishAbortServices, { prompt: 'x', timeoutMs: 5000 }),
+      (err) => err instanceof DshLlmError && err.code === 'ABORTED',
+    );
+  });
+
+  it('filters built-in commonsense rules (mkdir/ls/cd/echo, .pdf/.pptx/.png/.md, built-in probes) and keeps real overrides', () => {
+    // Non-check basic commands -> redundant when tier === 'none'
+    for (const exe of ['mkdir', 'ls', 'cd', 'echo', 'cat', 'pwd']) {
+      assert.equal(
+        isBuiltinRedundantCandidate({ type: 'verifyCommand', match: { exe }, effect: { tier: 'none' } }),
+        true,
+        `${exe} tier:none must be filtered as builtin redundant`,
+      );
+    }
+    // Genuine check command overridden to tier:none -> NOT redundant
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'verifyCommand', match: { exe: 'python', args: ['-m', 'py_compile'] }, effect: { tier: 'none' } }),
+      false,
+    );
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'verifyCommand', match: { exe: 'npm', args: ['test'] }, effect: { tier: 'none' } }),
+      false,
+    );
+
+    // Builtin non-code / doc extensions -> redundant when class is doc/ignore
+    for (const glob of [['**/*.pdf'], ['**/*.pptx'], ['out/*.png'], ['**/*.md'], ['docs/**'], ['**/*.{pdf,png}']]) {
+      assert.equal(
+        isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob }, effect: { class: 'ignore' } }),
+        true,
+        `${glob.join(',')} must be filtered as builtin redundant`,
+      );
+    }
+    // Real custom paths -> NOT redundant
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob: ['tmp/**'] }, effect: { class: 'ignore' } }),
+      false,
+    );
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'pathClass', match: { glob: ['**/*.dat'] }, effect: { class: 'doc' } }),
+      false,
+    );
+
+    // Builtin read-only probes -> redundant
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'probeCommand', match: { exe: 'rg' }, effect: { probe: true } }),
+      true,
+    );
+    assert.equal(
+      isBuiltinRedundantCandidate({ type: 'probeCommand', match: { exe: 'my-custom-probe' }, effect: { probe: true } }),
+      false,
+    );
+
+    // Prompt reminds the model not to emit built-in commonsense rules
+    const { system } = buildLearningPrompt({ projectName: 'demo' });
+    assert.match(system, /built-in defaults/i);
+  });
+
+  it('deduplicates subsumed globs and commands within the same scope', () => {
+    assert.equal(globSubsumes('tmp/**', 'tmp/*.ps1'), true);
+    assert.equal(globSubsumes('tmp/**', 'tmp/*.py'), true);
+    assert.equal(globSubsumes('tmp/**', 'tmp/sub/a.js'), true);
+    assert.equal(globSubsumes('tmp/*.ps1', 'tmp/**'), false);
+
+    const broad = { scope: 'project', projectId: 'p1', type: 'pathClass', match: { glob: ['tmp/**'] }, effect: { class: 'ignore' } };
+    const narrow1 = { scope: 'project', projectId: 'p1', type: 'pathClass', match: { glob: ['tmp/*.ps1'] }, effect: { class: 'ignore' } };
+    const narrow2 = { scope: 'project', projectId: 'p1', type: 'pathClass', match: { glob: ['tmp/*.py'] }, effect: { class: 'ignore' } };
+    const otherScope = { scope: 'project', projectId: 'p2', type: 'pathClass', match: { glob: ['tmp/*.py'] }, effect: { class: 'ignore' } };
+    const diffEffect = { scope: 'project', projectId: 'p1', type: 'pathClass', match: { glob: ['tmp/*.py'] }, effect: { class: 'code' } };
+
+    assert.equal(ruleSubsumes(broad, narrow1), true);
+    assert.equal(ruleSubsumes(broad, otherScope), false);
+    assert.equal(ruleSubsumes(broad, diffEffect), false);
+
+    // Order-independent in-batch subsumption: narrow before broad still keeps only broad
+    const keptBatch = dedupeSubsumedCandidates([narrow1, broad, narrow2, diffEffect]);
+    assert.equal(keptBatch.length, 2);
+    assert.deepEqual(keptBatch[0].match.glob, ['tmp/**']);
+    assert.equal(keptBatch[1].effect.class, 'code');
+
+    // Against existing active rules
+    const keptExisting = dedupeSubsumedCandidates([narrow1, narrow2], [broad]);
+    assert.equal(keptExisting.length, 0);
+
+    // Command subsumption
+    const cmdBroad = { scope: 'project', projectId: 'p1', type: 'verifyCommand', match: { exe: 'python', args: ['-m', 'py_compile'] }, effect: { tier: 'none' } };
+    const cmdNarrow = { scope: 'project', projectId: 'p1', type: 'verifyCommand', match: { exe: 'python', args: ['-m', 'py_compile', 'a.py'] }, effect: { tier: 'none' } };
+    assert.equal(ruleSubsumes(cmdBroad, cmdNarrow), true);
+    assert.equal(dedupeSubsumedCandidates([cmdNarrow], [cmdBroad]).length, 0);
   });
 });

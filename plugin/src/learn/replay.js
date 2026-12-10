@@ -8,7 +8,8 @@
  *   on false alarms where the model simply complied and reran a passing check.
  */
 
-import { cleanRel } from '../files.js';
+import { classifyPath, cleanRel } from '../files.js';
+import { isPureInspectionCommand, shellCheckTier } from '../observer.js';
 import { verifyMissEvidence } from './extract.js';
 
 export const ALLOWED_RULE_TYPES = Object.freeze([
@@ -805,4 +806,244 @@ export function evaluateCandidate({
   }
 
   return { verdict: 'watch', reason: 'no-replay-match', replay };
+}
+
+function expandSimpleBraces(pattern) {
+  const raw = String(pattern || '').trim();
+  if (!raw) return [];
+  const open = raw.indexOf('{');
+  if (open < 0) return [raw];
+  const close = raw.indexOf('}', open + 1);
+  if (close < 0) return [raw];
+  const prefix = raw.slice(0, open);
+  const suffix = raw.slice(close + 1);
+  const alts = raw.slice(open + 1, close).split(',').map((s) => s.trim()).filter(Boolean);
+  if (alts.length === 0) return [raw];
+  return alts.map((alt) => `${prefix}${alt}${suffix}`);
+}
+
+function isBuiltinNonCodeGlob(pattern) {
+  const branches = expandSimpleBraces(pattern);
+  if (branches.length === 0) return false;
+  return branches.every((branch) => {
+    const clean = cleanRel(branch);
+    if (!clean) return false;
+    const segs = clean.split('/');
+    if (segs.includes('node_modules') || segs.includes('.git')) return true;
+    if (segs[0] === 'docs') return true;
+    const leaf = segs[segs.length - 1] || '';
+    const extMatch = leaf.match(/\.([A-Za-z0-9]+)$/);
+    if (extMatch && !/[*?{}]/.test(extMatch[1])) {
+      return classifyPath(`sample.${extMatch[1]}`) !== 'code';
+    }
+    return false;
+  });
+}
+
+function representativeCommand(match) {
+  if (!match || typeof match !== 'object') return '';
+  const exe = typeof match.exe === 'string' ? match.exe.trim() : '';
+  const args = Array.isArray(match.args)
+    ? match.args.map((a) => String(a || '').trim()).filter(Boolean).join(' ')
+    : (typeof match.args === 'string' ? match.args.trim() : '');
+  const script = typeof match.script === 'string' ? match.script.trim() : '';
+  const path = typeof match.path === 'string' ? match.path.trim() : '';
+  return [exe, args, script, path].filter(Boolean).join(' ').trim();
+}
+
+/**
+ * Filter out redundant commonsense rules already covered by built-in defaults:
+ * - `verifyCommand` with `tier: 'none'` when `shellCheckTier` does not treat it as a check (e.g. `mkdir`, `ls`, `cd`, `echo`);
+ * - `pathClass` with `class: 'doc' | 'ignore'` when built-in `classifyPath` already classifies every glob as non-code/ignored (e.g. `.pdf`, `.pptx`, `.png`, `.md`);
+ * - `probeCommand` when the command is already in built-in read-only probes (`INSPECTION_COMMANDS`).
+ *
+ * @param {object} candidate
+ * @returns {boolean}
+ */
+export function isBuiltinRedundantCandidate(candidate) {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const type = candidate.type;
+  const match = candidate.match && typeof candidate.match === 'object' ? candidate.match : {};
+  const effect = candidate.effect && typeof candidate.effect === 'object' ? candidate.effect : {};
+
+  if (type === 'verifyCommand' && effect.tier === 'none') {
+    const exe = typeof match.exe === 'string' ? match.exe.trim() : '';
+    const script = typeof match.script === 'string' ? match.script.trim() : '';
+    const path = typeof match.path === 'string' ? match.path.trim() : '';
+    if (exe) {
+      const cmd = representativeCommand(match);
+      return shellCheckTier(cmd) === '';
+    }
+    if (script) {
+      return shellCheckTier(`npm run ${script}`) === '';
+    }
+    if (path) {
+      const probe = path.includes('/') || path.includes('\\') ? path : `./${path}`;
+      return shellCheckTier(probe) === '';
+    }
+    return false;
+  }
+
+  if (type === 'pathClass' && (effect.class === 'doc' || effect.class === 'ignore')) {
+    return Array.isArray(match.glob) && match.glob.length > 0 && match.glob.every(isBuiltinNonCodeGlob);
+  }
+
+  if (type === 'probeCommand' && effect.probe === true) {
+    const cmd = representativeCommand(match);
+    return Boolean(cmd) && isPureInspectionCommand(cmd);
+  }
+
+  return false;
+}
+
+function singleGlobSubsumes(broader, narrower) {
+  const b = cleanRel(broader);
+  const n = cleanRel(narrower);
+  if (!b || !n) return false;
+  if (b === n) return true;
+
+  // `dir/**` subsumes anything under `dir/` (e.g. `tmp/**` subsumes `tmp/*.ps1`, `tmp/a/b.py`).
+  if (b.endsWith('/**')) {
+    const prefix = b.slice(0, -2); // includes trailing `/`
+    if (n.startsWith(prefix)) return true;
+  }
+
+  // `dir/*` subsumes any single-segment entry under `dir/` without nested `/` or `**`.
+  if (b.endsWith('/*')) {
+    const prefix = b.slice(0, -1); // includes trailing `/`
+    if (n.startsWith(prefix)) {
+      const rest = n.slice(prefix.length);
+      if (rest && !rest.includes('/') && !rest.includes('**')) return true;
+    }
+  }
+
+  // `**/tail` subsumes `tail`, `dir/tail`, and for `**/*.ext` any path ending in `.ext`.
+  if (b.startsWith('**/')) {
+    const tail = b.slice(3);
+    if (n === tail || n.endsWith(`/${tail}`)) return true;
+    if (tail.startsWith('*.') && !tail.includes('/')) {
+      const ext = tail.slice(1); // `.ext`
+      if (n.endsWith(ext) && !ext.includes('*') && !ext.includes('?')) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Whether glob `broader` safely subsumes every path matched by glob `narrower`.
+ * @param {string} broader
+ * @param {string} narrower
+ * @returns {boolean}
+ */
+export function globSubsumes(broader, narrower) {
+  const bBranches = expandSimpleBraces(broader);
+  const nBranches = expandSimpleBraces(narrower);
+  if (bBranches.length === 0 || nBranches.length === 0) return false;
+  return nBranches.every((nb) => bBranches.some((bb) => singleGlobSubsumes(bb, nb)));
+}
+
+function normalizeArgsList(args) {
+  if (Array.isArray(args)) return args.map((a) => String(a || '').trim()).filter(Boolean);
+  if (typeof args === 'string' && args.trim()) return args.trim().split(/\s+/).filter(Boolean);
+  return [];
+}
+
+/**
+ * Whether `broader` rule/candidate safely subsumes `narrower` within the same (or wider) scope.
+ * @param {object} broader
+ * @param {object} narrower
+ * @returns {boolean}
+ */
+export function ruleSubsumes(broader, narrower) {
+  if (!broader || !narrower || typeof broader !== 'object' || typeof narrower !== 'object') return false;
+  if (broader.type !== narrower.type) return false;
+
+  const bScope = broader.scope === 'global' ? 'global' : 'project';
+  const nScope = narrower.scope === 'global' ? 'global' : 'project';
+  if (bScope === 'project' && nScope === 'global') return false;
+  if (bScope === 'project' && nScope === 'project' && broader.projectId && narrower.projectId && broader.projectId !== narrower.projectId) {
+    return false;
+  }
+
+  const bm = broader.match && typeof broader.match === 'object' ? broader.match : {};
+  const nm = narrower.match && typeof narrower.match === 'object' ? narrower.match : {};
+  const be = broader.effect && typeof broader.effect === 'object' ? broader.effect : {};
+  const ne = narrower.effect && typeof narrower.effect === 'object' ? narrower.effect : {};
+
+  if (broader.type === 'pathClass') {
+    if (be.class !== ne.class) return false;
+    const bGlobs = Array.isArray(bm.glob) ? bm.glob : [];
+    const nGlobs = Array.isArray(nm.glob) ? nm.glob : [];
+    if (bGlobs.length === 0 || nGlobs.length === 0) return false;
+    return nGlobs.every((ng) => bGlobs.some((bg) => globSubsumes(bg, ng)));
+  }
+
+  if (broader.type === 'verifyCommand') {
+    if (be.tier !== ne.tier) return false;
+    const bExe = typeof bm.exe === 'string' ? bm.exe.trim().toLowerCase() : '';
+    const nExe = typeof nm.exe === 'string' ? nm.exe.trim().toLowerCase() : '';
+    if (bExe && bExe !== nExe) return false;
+    const bArgs = normalizeArgsList(bm.args);
+    const nArgs = normalizeArgsList(nm.args);
+    if (bArgs.length > 0 && !bArgs.every((a) => nArgs.includes(a))) return false;
+    const bScript = typeof bm.script === 'string' ? bm.script.trim() : '';
+    const nScript = typeof nm.script === 'string' ? nm.script.trim() : '';
+    if (bScript && bScript !== nScript) return false;
+    const bPath = typeof bm.path === 'string' ? bm.path.trim() : '';
+    const nPath = typeof nm.path === 'string' ? nm.path.trim() : '';
+    if (bPath && nPath !== bPath) return false;
+    return Boolean(bExe || bArgs.length || bScript || bPath);
+  }
+
+  if (broader.type === 'probeCommand') {
+    if (be.probe !== true || ne.probe !== true) return false;
+    const bExe = typeof bm.exe === 'string' ? bm.exe.trim().toLowerCase() : '';
+    const nExe = typeof nm.exe === 'string' ? nm.exe.trim().toLowerCase() : '';
+    if (bExe && bExe !== nExe) return false;
+    const bPath = typeof bm.path === 'string' ? bm.path.trim() : '';
+    const nPath = typeof nm.path === 'string' ? nm.path.trim() : '';
+    if (bPath && nPath !== bPath) return false;
+    return Boolean(bExe || bPath);
+  }
+
+  if (broader.type === 'projectMode') {
+    return be.mode === ne.mode;
+  }
+
+  return candidateDedupeKey(broader) === candidateDedupeKey(narrower)
+    && JSON.stringify(be) === JSON.stringify(ne);
+}
+
+/**
+ * Filter out candidates subsumed by `existingRules` or by a broader candidate in the same batch.
+ * @param {object[]} candidates
+ * @param {object[]} [existingRules]
+ * @returns {object[]}
+ */
+export function dedupeSubsumedCandidates(candidates, existingRules = []) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  const activeExisting = (Array.isArray(existingRules) ? existingRules : []).filter((r) => r && r.enabled !== false);
+
+  const notCoveredByExisting = list.filter(
+    (cand) => !activeExisting.some((existing) => ruleSubsumes(existing, cand)),
+  );
+
+  const kept = [];
+  for (let i = 0; i < notCoveredByExisting.length; i += 1) {
+    const cand = notCoveredByExisting[i];
+    let dropped = false;
+    for (let j = 0; j < notCoveredByExisting.length; j += 1) {
+      if (i === j) continue;
+      const other = notCoveredByExisting[j];
+      if (!ruleSubsumes(other, cand)) continue;
+      const mutual = ruleSubsumes(cand, other);
+      if (!mutual || j < i) {
+        dropped = true;
+        break;
+      }
+    }
+    if (!dropped) kept.push(cand);
+  }
+  return kept;
 }

@@ -1207,14 +1207,18 @@ export function sbRuleSummaryText(rule, t) {
   const effect = rule.effect && typeof rule.effect === 'object' ? rule.effect : {};
   if (type === 'pathClass') {
     const glob = Array.isArray(match.glob) ? match.glob.join(', ') : '';
-    const clsKey = effect.class === 'code' || effect.class === 'doc' || effect.class === 'ignore' ? `project.rules.class.${effect.class}` : '';
-    const cls = clsKey ? tr(clsKey) : String(effect.class || '');
+    if (effect.class === 'ignore' || effect.class === 'doc' || effect.class === 'code') {
+      return tr(`project.rules.type.pathClass.${effect.class}`, { glob });
+    }
+    const cls = String(effect.class || '');
     return tr('project.rules.type.pathClass', { glob, cls });
   }
   if (type === 'verifyCommand') {
     const cmd = sbFormatCommandMatch(match);
-    const tierKey = effect.tier === 'A' || effect.tier === 'B' || effect.tier === 'none' ? `project.rules.tier.${effect.tier}` : '';
-    const tier = tierKey ? tr(tierKey) : String(effect.tier || '');
+    if (effect.tier === 'A' || effect.tier === 'B' || effect.tier === 'none') {
+      return tr(`project.rules.type.verifyCommand.${effect.tier}`, { cmd });
+    }
+    const tier = String(effect.tier || '');
     return tr('project.rules.type.verifyCommand', { cmd, tier });
   }
   if (type === 'probeCommand') {
@@ -1231,8 +1235,124 @@ export function sbRuleSummaryText(rule, t) {
     return tr('project.rules.type.fileDependency', { from, readBy });
   }
   if (type === 'projectMode') {
+    if (effect.mode === 'general' || effect.mode === 'code') {
+      return tr(`project.rules.type.projectMode.${effect.mode}`);
+    }
     const mode = effect.mode === 'general' ? tr('project.mode.general') : tr('project.mode.code');
     return tr('project.rules.type.projectMode', { mode });
   }
   return String(rule.label || rule.note || rule.id || '');
+}
+
+// Turn a glob list into a plain, wildcard-free target phrase for humans (v2 learn UI).
+// Examples:
+// - `['tmp/**']` -> zh: `tmp 文件夹`, en: `the tmp folder`
+// - `['**/*.dat']` -> zh: `.dat 文件`, en: `.dat files`
+// - `['tmp/*.ps1']` -> zh: `tmp 里的 .ps1 文件`, en: `.ps1 files in tmp`
+export function sbHumanGlobTarget(globs, t) {
+  const tr = typeof t === 'function' ? t : (k) => k;
+  const list = Array.isArray(globs) ? globs.map((g) => String(g || '').trim()).filter(Boolean) : [];
+  if (!list.length) return tr('settings.learn.target.files');
+  const formatOne = (raw) => {
+    const g = raw.replace(/^\.\//, '');
+    if (g.endsWith('/**') && !g.slice(0, -3).includes('*')) {
+      return tr('settings.learn.target.folder', { name: g.slice(0, -3) });
+    }
+    if (g.endsWith('/*') && !g.slice(0, -2).includes('*')) {
+      return tr('settings.learn.target.folder', { name: g.slice(0, -2) });
+    }
+    const extOnly = g.match(/^(?:\*\*\/)?\*(\.[A-Za-z0-9_-]+)$/);
+    if (extOnly) {
+      return tr('settings.learn.target.ext', { ext: extOnly[1] });
+    }
+    const dirExt = g.match(/^([^*?{}]+)\/\*(\.[A-Za-z0-9_-]+)$/);
+    if (dirExt) {
+      return tr('settings.learn.target.dirExt', { dir: dirExt[1], ext: dirExt[2] });
+    }
+    return g.replace(/\/\*\*$/, '').replace(/\/\*$/, '');
+  };
+  return list.map(formatOne).join(tr('settings.typesJoin'));
+}
+
+/**
+ * Compact technical expression for the collapsible "Technical details" panel.
+ */
+export function sbRuleTechDetail(rule) {
+  if (!rule || typeof rule !== 'object') return '';
+  const type = rule.type || '';
+  const match = rule.match && typeof rule.match === 'object' ? rule.match : {};
+  const effect = rule.effect && typeof rule.effect === 'object' ? rule.effect : {};
+  if (type === 'pathClass') {
+    const globs = Array.isArray(match.glob) ? match.glob.join(', ') : '';
+    return `pathClass(${globs}) → ${effect.class || ''}`;
+  }
+  if (type === 'verifyCommand') {
+    return `verifyCommand(${sbFormatCommandMatch(match)}) → ${effect.tier || ''}`;
+  }
+  if (type === 'probeCommand') {
+    return `probeCommand(${sbFormatCommandMatch(match)}) → probe`;
+  }
+  if (type === 'runnerCoverage') {
+    const covers = Array.isArray(effect.covers) ? effect.covers.join(', ') : '';
+    return `runnerCoverage(${match.runner || ''}) → ${covers}`;
+  }
+  if (type === 'fileDependency') {
+    const from = Array.isArray(match.from) ? match.from.join(', ') : '';
+    const readBy = Array.isArray(effect.readBy) ? effect.readBy.join(', ') : '';
+    return `fileDependency(${from}) → ${readBy}`;
+  }
+  if (type === 'projectMode') {
+    return `projectMode → ${effect.mode || ''}`;
+  }
+  return String(rule.id || '');
+}
+
+/**
+ * v2 plain-language headline for "What Slate learned" (zero jargon, no raw glob wildcards).
+ * Incorporates project scope ("in <project>" / "in any project") directly into the sentence.
+ */
+export function sbLearnPlainText(item, t) {
+  if (!item || typeof item !== 'object') return '';
+  const tr = typeof t === 'function' ? t : (k) => k;
+  const rule = item.rule && typeof item.rule === 'object' ? item.rule : item;
+  const isGlobal = item.scope === 'global' || rule.scope === 'global';
+  const scopeName = isGlobal
+    ? ''
+    : (typeof item.projectName === 'string' && item.projectName.trim()
+        ? item.projectName.trim()
+        : (typeof item.projectId === 'string' && item.projectId.trim() ? item.projectId.trim() : tr('sidebar.project.unassigned')));
+  const scopeKey = isGlobal ? 'global' : 'project';
+  const type = rule.type;
+  const match = rule.match && typeof rule.match === 'object' ? rule.match : {};
+  const effect = rule.effect && typeof rule.effect === 'object' ? rule.effect : {};
+
+  if (type === 'pathClass') {
+    const target = sbHumanGlobTarget(match.glob, tr);
+    const cls = effect.class === 'ignore' || effect.class === 'doc' || effect.class === 'code' ? effect.class : 'ignore';
+    return tr(`settings.learn.plain.pathClass.${cls}.${scopeKey}`, { scope: scopeName, target });
+  }
+  if (type === 'verifyCommand') {
+    const cmd = sbFormatCommandMatch(match);
+    const tier = effect.tier === 'A' || effect.tier === 'B' || effect.tier === 'none' ? effect.tier : 'none';
+    return tr(`settings.learn.plain.verifyCommand.${tier}.${scopeKey}`, { scope: scopeName, cmd });
+  }
+  if (type === 'probeCommand') {
+    const cmd = sbFormatCommandMatch(match);
+    return tr(`settings.learn.plain.probeCommand.${scopeKey}`, { scope: scopeName, cmd });
+  }
+  if (type === 'runnerCoverage') {
+    const runner = typeof match.runner === 'string' ? match.runner : '';
+    const target = sbHumanGlobTarget(effect.covers, tr);
+    return tr(`settings.learn.plain.runnerCoverage.${scopeKey}`, { scope: scopeName, runner, target });
+  }
+  if (type === 'fileDependency') {
+    const target = sbHumanGlobTarget(match.from, tr);
+    const readBy = Array.isArray(effect.readBy) ? effect.readBy.join(', ') : '';
+    return tr(`settings.learn.plain.fileDependency.${scopeKey}`, { scope: scopeName, target, readBy });
+  }
+  if (type === 'projectMode') {
+    const mode = effect.mode === 'general' ? 'general' : 'code';
+    return tr(`settings.learn.plain.projectMode.${mode}`, { scope: scopeName });
+  }
+  return sbRuleSummaryText(rule, tr);
 }
