@@ -55,7 +55,9 @@
 
 ![项目模式切换、规则抽屉与「这条不对」快捷规则，中文浅色](assets/screenshots/10-rules-wrong-zh-light.png)
 
-![设置页「规则学习」卡片（默认关闭），中文浅色](assets/screenshots/11-settings-learn-zh-light.png)
+![设置页「规则学习」卡片：决策模型选择与人话版「Slate 学到了什么」，中文浅色](assets/screenshots/11-settings-learn-zh-light.png)
+
+![「让 DSH 帮我配决策模型」确认弹窗：选工作区、选模型与提示词预览，中文浅色](assets/screenshots/13-settings-learn-assist-zh-light.png)
 
 更多截图（底部栏和设置页的深色、清单的三种提示）见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图数据来自测试夹具。
 

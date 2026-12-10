@@ -161,9 +161,13 @@ The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and 
 
 ![Settings page, Remind the model card in English dark mode: the Off / Light / Standard / Active reminder level bar, Standard by default](plugin/assets/screenshots/09-settings-strength-en-dark.png)
 
-![Settings page, Rule learning card in English light mode: off by default with 0 tokens used, frequency picker, token caps, pause switch and expanded What Slate learned section](plugin/assets/screenshots/11-settings-learn-en-light.png)
+![Settings page, Rule learning card in English light mode: 3-state decision model selector (auto-detected decision model vs DSH default), frequency picker, and expanded What Slate learned section with plain-language headlines and collapsible technical details](plugin/assets/screenshots/11-settings-learn-en-light.png)
 
-![Settings page, Rule learning card in English dark mode: off by default with 0 tokens used, frequency picker, token caps, pause switch and expanded What Slate learned section](plugin/assets/screenshots/12-settings-learn-en-dark.png)
+![Settings page, Rule learning card in English dark mode: 3-state decision model selector (auto-detected decision model vs DSH default), frequency picker, and expanded What Slate learned section with plain-language headlines and collapsible technical details](plugin/assets/screenshots/12-settings-learn-en-dark.png)
+
+![Decision-model setup dialog in English light mode: workspace selector, grouped model selector with current default, and setup prompt preview](plugin/assets/screenshots/13-settings-learn-assist-en-light.png)
+
+![Decision-model setup dialog in English dark mode: workspace selector, grouped model selector with current default, and setup prompt preview](plugin/assets/screenshots/14-settings-learn-assist-en-dark.png)
 
 In DSH, **Plugins → Slate**:
 

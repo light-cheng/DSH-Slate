@@ -20,6 +20,7 @@ import {
   inspectLearnModelEnvironment,
   isDecisionModelDescriptor,
   isDisableReasoningEffort,
+  listRegisteredModelCatalog,
   parseDecisionResult,
   resolveDecisionApiKey,
   testDecisionEndpoint,
@@ -36,7 +37,11 @@ import { createLearnRunner } from '../src/learn/runner.js';
 import { createLearnStore } from '../src/learn/store.js';
 import { createRulesStore } from '../src/rules/store.js';
 import { createRuleCompiler } from '../src/rules/compiler.js';
-import { buildDecisionSetupPrompt } from '../src/dispatch.js';
+import {
+  buildDecisionSetupPrompt,
+  listAssistWorkspaces,
+  triggerDecisionSetupSession,
+} from '../src/dispatch.js';
 import { createEngineEndpoints } from '../src/rpc.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -689,8 +694,221 @@ describe('Phase 2: runner decision path, fallback to default LLM, RPC & UI', () 
     }
 
     const clientSrc = await readFile(join(ROOT, 'src', 'client.js'), 'utf8');
-    for (const fn of ['detectLearnModels', 'testDecisionModel', 'assistDecisionModelSetup']) {
+    for (const fn of ['detectLearnModels', 'testDecisionModel', 'prepareDecisionAssist', 'assistDecisionModelSetup']) {
       assert.ok(clientSrc.includes(`${fn}:`), `client.js missing ${fn}`);
     }
+    for (const marker of [
+      'data-slate-assist-dialog',
+      'data-slate-assist-workspace',
+      'data-slate-assist-model',
+      'data-slate-assist-prompt',
+      'data-slate-assist-start',
+      'data-slate-assist-copy',
+      'data-slate-assist-close',
+      'visibilitychange',
+    ]) {
+      assert.ok(pageSrc.includes(marker), `settings-page.js missing ${marker}`);
+    }
+  });
+
+  it('lists grouped model catalog with async listModels(provider) and defaultKey', async () => {
+    const calledProviders = [];
+    const llm = {
+      listProviders: async () => [
+        { id: 'deepseek', name: 'DeepSeek' },
+        { id: 'openai', name: 'OpenAI' },
+        { id: 'broken', name: 'Broken' },
+      ],
+      listModels: async (provider) => {
+        if (!provider) throw new Error('provider is required');
+        calledProviders.push(provider);
+        if (provider === 'deepseek') {
+          return [
+            { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+            { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+          ];
+        }
+        if (provider === 'openai') {
+          return [{ id: 'gpt-4o-mini', name: 'GPT-4o mini' }];
+        }
+        throw new Error('provider offline');
+      },
+    };
+    const agentDefaultModel = {
+      currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+    };
+
+    const catalog = await listRegisteredModelCatalog({ llm, agentDefaultModel });
+    assert.deepEqual(calledProviders, ['deepseek', 'openai', 'broken']);
+    assert.equal(catalog.defaultKey, 'deepseek/deepseek-chat');
+    assert.deepEqual(catalog.defaultModel, { provider: 'deepseek', model: 'deepseek-chat' });
+    assert.equal(catalog.groups.length, 2);
+    assert.equal(catalog.groups[0].name, 'DeepSeek');
+    assert.equal(catalog.groups[1].name, 'OpenAI');
+    assert.equal(catalog.options.length, 3);
+    assert.deepEqual(catalog.options[2].selection, { provider: 'openai', model: 'gpt-4o-mini' });
+  });
+
+  it('assist dialog dispatch uses chosen workspace & model while restoring default model', async () => {
+    const calls = [];
+    let currentDefault = { provider: 'deepseek', model: 'deepseek-chat' };
+    const savedHistory = [];
+
+    const makeCtx = ({ failSelect = false } = {}) => ({
+      get(name) {
+        if (name === 'workspaceRegistry') {
+          return {
+            list: () => [
+              { workspaceId: 'ws-alpha', title: 'Alpha', path: '/tmp/ws-alpha' },
+              { workspaceId: 'ws-beta', title: 'Beta', path: '/tmp/ws-beta' },
+            ],
+          };
+        }
+        if (name === 'agentDefaultModel') {
+          return {
+            currentSelection: () => ({ ...currentDefault }),
+            saveSelection: async (sel) => {
+              savedHistory.push({ ...sel });
+              currentDefault = { ...sel };
+            },
+          };
+        }
+        if (name === 'typertGateway') {
+          return {
+            invoke: async ({ namespace, method, args }) => {
+              calls.push({ namespace, method, request: args?.request });
+              if (namespace === 'session' && method === 'create') {
+                return { sessionId: `ses-${args.request.workspaceId}` };
+              }
+              if (namespace === 'session' && method === 'selectModel') {
+                // Simulate DSH side-effect: selectModel overwrites global default.
+                currentDefault = { provider: args.request.provider, model: args.request.model };
+                if (failSelect) return { ok: false, error: 'model rejected' };
+                return { ok: true };
+              }
+              if (namespace === 'session' && method === 'prompt') return { ok: true };
+              if (namespace === 'session' && method === 'rename') return { ok: true };
+              return { ok: true };
+            },
+          };
+        }
+        return null;
+      },
+    });
+
+    const ctx = makeCtx();
+    const listed = listAssistWorkspaces(ctx);
+    assert.equal(listed.defaultWorkspaceId, 'ws-alpha');
+    assert.equal(listed.workspaces.length, 2);
+
+    // 1. Choose 2nd workspace and non-default model -> creates in ws-beta, selects model, restores default.
+    const res = await triggerDecisionSetupSession(ctx, {
+      workspaceId: 'ws-beta',
+      lang: 'en',
+      model: { provider: 'openai', model: 'gpt-4o-mini' },
+    });
+    assert.equal(res.sessionId, 'ses-ws-beta');
+    assert.equal(res.workspaceId, 'ws-beta');
+    assert.equal(res.modelApplied, true);
+    assert.deepEqual(
+      calls.map((c) => `${c.namespace}/${c.method}`),
+      ['session/create', 'session/selectModel', 'session/prompt', 'session/rename'],
+    );
+    assert.equal(calls[0].request.workspaceId, 'ws-beta');
+    assert.deepEqual(calls[1].request, { sessionId: 'ses-ws-beta', provider: 'openai', model: 'gpt-4o-mini' });
+    assert.deepEqual(currentDefault, { provider: 'deepseek', model: 'deepseek-chat' }, 'DSH default model restored');
+    assert.equal(savedHistory.length, 1);
+
+    // 2. When chosen model equals current default -> skips selectModel.
+    calls.length = 0;
+    const resDefault = await triggerDecisionSetupSession(ctx, {
+      workspaceId: 'ws-alpha',
+      lang: 'zh',
+      model: { provider: 'deepseek', model: 'deepseek-chat' },
+    });
+    assert.equal(resDefault.sessionId, 'ses-ws-alpha');
+    assert.equal(resDefault.modelApplied, true);
+    assert.deepEqual(
+      calls.map((c) => `${c.namespace}/${c.method}`),
+      ['session/create', 'session/prompt', 'session/rename'],
+    );
+
+    // 3. When selectModel fails -> still restores default model and throws.
+    calls.length = 0;
+    savedHistory.length = 0;
+    await assert.rejects(
+      () => triggerDecisionSetupSession(makeCtx({ failSelect: true }), {
+        workspaceId: 'ws-beta',
+        lang: 'zh',
+        model: { provider: 'openai', model: 'bad-model' },
+      }),
+      /model rejected/,
+    );
+    assert.deepEqual(currentDefault, { provider: 'deepseek', model: 'deepseek-chat' }, 'default model restored even on failure');
+    assert.equal(savedHistory.length, 1);
+  });
+
+  it('RPC prepareDecisionAssist and assistDecisionModelSetup forward workspace & model', async () => {
+    let forwarded = null;
+    const endpoints = createEngineEndpoints({
+      ctx: {
+        get(name) {
+          if (name === 'workspaceRegistry') {
+            return { list: () => [{ workspaceId: 'ws-1', title: 'Demo App', path: '/tmp/demo' }] };
+          }
+          if (name === 'typertGateway') {
+            return { invoke: async () => ({}) };
+          }
+          return null;
+        },
+      },
+      store: {},
+      index: new Map(),
+      outputs: {},
+      coldlog: {},
+      projects: new Map(),
+      hub: { markDirty() {}, flushNow() {} },
+      presence: {},
+      refreshNow: async () => {},
+      getSettings: () => resolveSettings({ learnEnabled: true }),
+      learnRunner: {
+        listModelCatalog: async () => ({
+          defaultKey: 'deepseek/deepseek-chat',
+          defaultModel: { provider: 'deepseek', model: 'deepseek-chat' },
+          groups: [{ id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat', provider: 'deepseek', value: 'deepseek/deepseek-chat' }] }],
+          options: [{ value: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', group: 'DeepSeek', groupId: 'deepseek', selection: { provider: 'deepseek', model: 'deepseek-chat' } }],
+        }),
+      },
+      dispatch: {
+        listAssistWorkspaces: (c) => listAssistWorkspaces(c),
+        buildDecisionSetupPrompt: (lang) => buildDecisionSetupPrompt(lang),
+        triggerDecisionSetupSession: async (_ctx, opts) => {
+          forwarded = opts;
+          return { sessionId: 'ses-picked', renamed: true, workspaceId: opts.workspaceId, modelApplied: true };
+        },
+      },
+      redact: (x) => x,
+      redactBlock: (x) => ({ content: x, bytes: x.length, truncated: false }),
+      effectiveState: () => 'idle',
+    });
+
+    const prep = await endpoints.prepareDecisionAssist({ locale: 'en' });
+    assert.equal(prep.canDispatch, true);
+    assert.equal(prep.defaultWorkspaceId, 'ws-1');
+    assert.equal(prep.workspaces[0].title, 'Demo App');
+    assert.equal(prep.models.defaultKey, 'deepseek/deepseek-chat');
+    assert.ok(prep.prompt.includes('NEVER read'));
+
+    const sent = await endpoints.assistDecisionModelSetup({
+      locale: 'en',
+      workspaceId: 'ws-1',
+      model: { provider: 'deepseek', model: 'deepseek-chat' },
+    });
+    assert.equal(sent.sessionId, 'ses-picked');
+    assert.deepEqual(forwarded, {
+      lang: 'en',
+      workspaceId: 'ws-1',
+      model: { provider: 'deepseek', model: 'deepseek-chat' },
+    });
   });
 });

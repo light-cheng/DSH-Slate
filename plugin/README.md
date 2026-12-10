@@ -55,7 +55,9 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 
 ![Project mode switcher, project rules and This is wrong quick rules, English, light](assets/screenshots/10-rules-wrong-en-light.png)
 
-![Settings page Rule learning card (off by default), English, light](assets/screenshots/11-settings-learn-en-light.png)
+![Settings page Rule learning card with decision model selector and plain-language What Slate learned, English, light](assets/screenshots/11-settings-learn-en-light.png)
+
+![Decision-model setup dialog with workspace selector, grouped model picker and prompt preview, English, light](assets/screenshots/13-settings-learn-assist-en-light.png)
 
 More screenshots (dark mode for the status bar and settings, the three checklist hints) are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data comes from test fixtures.
 

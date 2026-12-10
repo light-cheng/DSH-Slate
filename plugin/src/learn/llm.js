@@ -244,6 +244,109 @@ export async function refreshRegisteredModels(llm) {
 }
 
 /**
+ * Build a grouped model catalog from DSH's LLM registry and default model service
+ * for the decision-model assist dialog. Handles async `llm.listModels(provider)` cleanly.
+ * Never returns raw API keys or credentials.
+ * @param {{ llm?: object, agentDefaultModel?: object } | null | undefined} services
+ * @returns {Promise<{
+ *   defaultKey: string,
+ *   defaultModel: { provider: string, model: string } | null,
+ *   groups: Array<{ id: string, name: string, models: Array<{ id: string, name: string, provider: string, value: string }> }>,
+ *   options: Array<{ value: string, label: string, group: string, groupId: string, selection: { provider: string, model: string } }>,
+ * } | null>}
+ */
+export async function listRegisteredModelCatalog(services) {
+  const llm = services?.llm;
+  const def = defaultModel(services?.agentDefaultModel);
+  const providerNames = new Map();
+  if (llm && typeof llm.listProviders === 'function') {
+    try {
+      const providers = await llm.listProviders();
+      if (Array.isArray(providers)) {
+        for (const p of providers) {
+          const pid = typeof p === 'string' ? p.trim() : String(p?.id ?? p?.provider ?? '').trim();
+          const pname = typeof p === 'object' && p ? String(p.name ?? p.displayName ?? p.label ?? pid).trim() : pid;
+          if (pid) providerNames.set(pid, pname || pid);
+        }
+      }
+    } catch {
+      // Ignore provider listing errors.
+    }
+  }
+
+  let registered = [];
+  if (llm) {
+    try {
+      const refreshed = await refreshRegisteredModels(llm);
+      if (Array.isArray(refreshed) && refreshed.length > 0) {
+        registered = refreshed.map((item) => ({
+          provider: item.provider,
+          model: item.model,
+          name: typeof item.meta?.name === 'string' && item.meta.name.trim()
+            ? item.meta.name.trim()
+            : (typeof item.meta?.displayName === 'string' && item.meta.displayName.trim() ? item.meta.displayName.trim() : item.model),
+        }));
+      }
+    } catch {
+      // Fallback to synchronous collector.
+    }
+    if (registered.length === 0) {
+      registered = collectRegisteredModels(llm).map((item) => ({
+        provider: item.provider,
+        model: item.model,
+        name: item.name || item.model,
+      }));
+    }
+  }
+
+  if (def && def.provider && def.model) {
+    const hasDef = registered.some((item) => item.provider === def.provider && item.model === def.model);
+    if (!hasDef) {
+      registered.unshift({ provider: def.provider, model: def.model, name: def.model });
+    }
+  }
+
+  if (registered.length === 0) return null;
+
+  const groupMap = new Map();
+  const options = [];
+  const seen = new Set();
+  for (const item of registered) {
+    const provider = String(item.provider || '').trim();
+    const model = String(item.model || '').trim();
+    if (!provider || !model) continue;
+    const value = `${provider}/${model}`;
+    if (seen.has(value)) continue;
+    seen.add(value);
+    const label = String(item.name || model).trim() || model;
+    const groupName = providerNames.get(provider) || provider;
+    let group = groupMap.get(provider);
+    if (!group) {
+      group = { id: provider, name: groupName, models: [] };
+      groupMap.set(provider, group);
+    }
+    group.models.push({ id: model, name: label, provider, value });
+    options.push({
+      value,
+      label,
+      group: groupName,
+      groupId: provider,
+      selection: { provider, model },
+    });
+  }
+
+  if (options.length === 0) return null;
+  const rawDefaultKey = def?.provider && def?.model ? `${def.provider}/${def.model}` : '';
+  const defaultKey = options.some((opt) => opt.value === rawDefaultKey) ? rawDefaultKey : '';
+  return {
+    defaultKey,
+    defaultModel: defaultKey ? { provider: def.provider, model: def.model } : null,
+    groups: [...groupMap.values()],
+    options,
+  };
+}
+
+/**
  * Scan the Host LLM service for any registered decision/classifier models.
  * @param {object | null | undefined} llm
  * @returns {{ detected: boolean, models: Array<{ provider: string, model: string, name: string }>, primary: { provider: string, model: string, name: string } | null }}

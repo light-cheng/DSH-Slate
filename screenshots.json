@@ -22,7 +22,7 @@
     },
     {
       "path": "plugin/assets/screenshots/11-settings-learn-en-light.png",
-      "alt": "Settings page Rule learning card in English light mode: off by default, 0 tokens used, frequency picker, token caps, pause switch and expanded What Slate learned section"
+      "alt": "Settings page Rule learning card in English light mode: decision model selector (detected decision model vs DSH default), frequency picker, pause switch, and expanded What Slate learned with plain-language headlines and collapsible technical details"
     }
   ]
 }

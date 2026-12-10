@@ -533,7 +533,330 @@ function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLeve
 }
 
 /** "Rule learning" card (0.2.x, FR-38): opt-in, default off, 3-state decision model selector. */
-function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }) {
+const SETTINGS_ASSIST_RECHECK_COOLDOWN_MS = 2500;
+const SETTINGS_ASSIST_RECHECK_TTL_MS = 30 * 60 * 1000;
+
+function settingsAssistModelKey(selection) {
+  const provider = typeof selection?.provider === 'string' ? selection.provider.trim() : '';
+  const model = typeof selection?.model === 'string' ? selection.model.trim() : '';
+  return provider && model ? `${provider}/${model}` : '';
+}
+
+function settingsAssistFallbackPrompt(locale) {
+  if (locale === 'en') {
+    return [
+      'Please help me configure a dedicated decision model (for fast closed-set classification) in DSH so DSH-Slate rule learning can auto-detect and use it.',
+      '',
+      'Guidelines:',
+      '1. Check what OpenAI-compatible decision model providers or model entries are currently registered in DSH (read-only check; NEVER read, print, or echo any raw API key or secret value).',
+      '2. Guide me step-by-step to add a decision model entry (for example with a model ID containing `decision` or `jev`, or declared decision capability) and reference my API key via a DSH credential or environment variable name rather than pasting secrets into chat.',
+      '3. Once configured, let me know so I can return to DSH-Slate settings and click "Re-detect".',
+    ].join('\n');
+  }
+  return [
+    '请帮我在 DSH 中接入一个决策模型（用于毫秒级闭合分类），让 DSH-Slate 的「规则学习」能够自动感知并启用它。',
+    '',
+    '要求：',
+    '1. 先帮我检查当前 DSH 里已有哪些模型配置方向（严格遵守安全边界：绝不读取、打印或要求我发送任何 API Key / 密钥原文）。',
+    '2. 一步步引导我添加一个 OpenAI 兼容的决策模型配置（例如模型 ID 包含 `decision` 或 `jev`，或声明决策能力），并通过环境变量名 / DSH 本地凭证库引用密钥。',
+    '3. 配好后告诉我，我回到 DSH-Slate 设置页点「重新检测」即可自动识别并切换。',
+  ].join('\n');
+}
+
+function settingsAssistWorkspaceOptions(ctx, prepared, fallbackLabel) {
+  const out = [];
+  const seen = new Set();
+  const push = (raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const id = typeof raw.workspaceId === 'string' ? raw.workspaceId.trim() : '';
+    const path = typeof raw.path === 'string' ? raw.path.trim() : '';
+    if (!id && !path) return;
+    const key = id || path;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const tail = path ? path.split(/[\\/]/).filter(Boolean).pop() || '' : '';
+    const label = (typeof raw.title === 'string' && raw.title.trim()) || tail || id || fallbackLabel;
+    out.push({ value: id || path, workspaceId: id, path, label });
+  };
+  for (const item of Array.isArray(prepared?.workspaces) ? prepared.workspaces : []) push(item);
+  try {
+    const clientItems = ctx?.workspaces?.list?.getSnapshot?.()?.items;
+    for (const item of Array.isArray(clientItems) ? clientItems : []) push(item);
+  } catch {
+    // Optional client workspace list.
+  }
+  if (out.length === 0) {
+    out.push({ value: '__default__', workspaceId: '', path: '', label: fallbackLabel });
+  }
+  return out;
+}
+
+function settingsNormalizeModelCatalog(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const groups = [];
+  const options = [];
+  const seen = new Set();
+  const rawGroups = Array.isArray(raw.groups) ? raw.groups : [];
+  for (const g of rawGroups) {
+    const gid = typeof g?.id === 'string' ? g.id.trim() : '';
+    const gname = typeof g?.name === 'string' && g.name.trim() ? g.name.trim() : gid;
+    const gModels = [];
+    for (const m of Array.isArray(g?.models) ? g.models : []) {
+      const mid = typeof m?.id === 'string' ? m.id.trim() : (typeof m?.model === 'string' ? m.model.trim() : '');
+      const prov = typeof m?.provider === 'string' && m.provider.trim() ? m.provider.trim() : gid;
+      if (!prov || !mid) continue;
+      const value = `${prov}/${mid}`;
+      if (seen.has(value)) continue;
+      seen.add(value);
+      const label = (typeof m?.name === 'string' && m.name.trim()) || mid;
+      const selection = { provider: prov, model: mid };
+      gModels.push({ id: mid, name: label, provider: prov, value });
+      options.push({ value, label, group: gname || prov, groupId: prov, selection });
+    }
+    if (gModels.length > 0) {
+      groups.push({ id: gid || gModels[0].provider, name: gname || gModels[0].provider, models: gModels });
+    }
+  }
+  if (options.length === 0 && Array.isArray(raw.options)) {
+    const byGroup = new Map();
+    for (const opt of raw.options) {
+      const sel = opt?.selection;
+      const value = settingsAssistModelKey(sel) || (typeof opt?.value === 'string' ? opt.value.trim() : '');
+      if (!value || seen.has(value)) continue;
+      const [fallbackProv, ...rest] = value.split('/');
+      const provider = sel?.provider || fallbackProv || '';
+      const model = sel?.model || rest.join('/') || '';
+      if (!provider || !model) continue;
+      seen.add(value);
+      const label = (typeof opt?.label === 'string' && opt.label.trim()) || model;
+      const groupName = (typeof opt?.group === 'string' && opt.group.trim()) || provider;
+      const selection = { provider, model };
+      options.push({ value, label, group: groupName, groupId: provider, selection });
+      let grp = byGroup.get(provider);
+      if (!grp) {
+        grp = { id: provider, name: groupName, models: [] };
+        byGroup.set(provider, grp);
+      }
+      grp.models.push({ id: model, name: label, provider, value });
+    }
+    groups.push(...byGroup.values());
+  }
+  if (options.length === 0) return null;
+  const candidateDefault = (typeof raw.defaultKey === 'string' && raw.defaultKey.trim())
+    || settingsAssistModelKey(raw.defaultModel || raw.default);
+  const defaultKey = options.some((o) => o.value === candidateDefault) ? candidateDefault : '';
+  return { defaultKey, groups, options };
+}
+
+async function settingsAssistModelOptions(ctx, prepared) {
+  const fromHost = settingsNormalizeModelCatalog(prepared?.models);
+  if (fromHost) return fromHost;
+  try {
+    const read = ctx?.remote?.session?.modelCatalog;
+    if (typeof read !== 'function') return null;
+    const result = await read.call(ctx.remote.session);
+    const catalog = result?.ok === false ? null : (result?.value ?? result);
+    return settingsNormalizeModelCatalog(catalog);
+  } catch {
+    return null;
+  }
+}
+
+function settingsAssistDialogState({ ctx, prepared, models, locale, fallbackWorkspaceLabel }) {
+  const workspaces = settingsAssistWorkspaceOptions(ctx, prepared, fallbackWorkspaceLabel);
+  const preferredWs = typeof prepared?.defaultWorkspaceId === 'string' ? prepared.defaultWorkspaceId.trim() : '';
+  const defaultWorkspace = (preferredWs && workspaces.some((w) => w.value === preferredWs))
+    ? preferredWs
+    : (workspaces[0]?.value || '__default__');
+  const defaultModel = models?.defaultKey || models?.options?.[0]?.value || '';
+  const prompt = (typeof prepared?.prompt === 'string' && prepared.prompt.trim())
+    ? prepared.prompt.trim()
+    : settingsAssistFallbackPrompt(locale);
+  const canDispatch = prepared?.canDispatch !== false;
+  return {
+    view: 'form',
+    phase: 'idle',
+    message: '',
+    canDispatch,
+    workspaces,
+    defaultWorkspace,
+    workspace: defaultWorkspace,
+    models,
+    model: defaultModel,
+    prompt,
+  };
+}
+
+function SlateAssistDialog({ t, dialog, on }) {
+  React.useEffect(() => {
+    if (!dialog || typeof document === 'undefined') return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') on.close();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [dialog]);
+
+  if (!dialog) return null;
+  const opening = dialog.phase === 'opening';
+  const showCopy = dialog.phase === 'error' || dialog.canDispatch === false;
+
+  let body;
+  if (dialog.view === 'loading') {
+    body = [h('p', { key: 'l', className: 'slate-hint', 'data-slate-assist-loading': 'true' }, t('settings.learn.assist.loading'))];
+  } else {
+    const models = dialog.models;
+    const useGroups = Array.isArray(models?.groups) && models.groups.length > 1;
+    body = [
+      h(
+        'label',
+        { key: 'w', className: 'slate-modal-field' },
+        h('span', { className: 'slate-label' }, t('settings.learn.assist.workspace')),
+        h(
+          'select',
+          {
+            className: 'slate-select',
+            'data-slate-assist-workspace': 'true',
+            value: dialog.workspace,
+            disabled: opening || dialog.canDispatch === false,
+            onChange: (event) => on.set({ workspace: event.target.value }),
+          },
+          (dialog.workspaces || []).map((option) =>
+            h(
+              'option',
+              { key: option.value, value: option.value },
+              option.value === dialog.defaultWorkspace && option.value !== '__default__'
+                ? t('settings.learn.assist.workspaceDefault', { name: option.label })
+                : option.label
+            )
+          )
+        )
+      ),
+      models
+        ? h(
+            'label',
+            { key: 'm', className: 'slate-modal-field' },
+            h('span', { className: 'slate-label' }, t('settings.learn.assist.model')),
+            h(
+              'select',
+              {
+                className: 'slate-select',
+                'data-slate-assist-model': 'true',
+                value: dialog.model,
+                disabled: opening || dialog.canDispatch === false,
+                onChange: (event) => on.set({ model: event.target.value }),
+              },
+              useGroups
+                ? models.groups.map((group) =>
+                    h(
+                      'optgroup',
+                      { key: group.id, label: group.name },
+                      group.models.map((item) =>
+                        h(
+                          'option',
+                          { key: item.value, value: item.value },
+                          item.value === models.defaultKey
+                            ? t('settings.learn.assist.modelDefault', { name: item.name })
+                            : item.name
+                        )
+                      )
+                    )
+                  )
+                : models.options.map((option) =>
+                    h(
+                      'option',
+                      { key: option.value, value: option.value },
+                      option.value === models.defaultKey
+                        ? t('settings.learn.assist.modelDefault', { name: option.label })
+                        : `${option.label} · ${option.group}`
+                    )
+                  )
+            )
+          )
+        : null,
+      h(
+        'div',
+        { key: 'p', className: 'slate-modal-field' },
+        h('span', { className: 'slate-label' }, t('settings.learn.assist.promptLabel')),
+        h('pre', { className: 'slate-assist-prompt', 'data-slate-assist-prompt': 'true' }, dialog.prompt)
+      ),
+      dialog.canDispatch === false
+        ? h('p', { key: 'u', className: 'slate-error', role: 'status', 'data-slate-assist-error': 'true' }, t('settings.learn.assist.unavailable'))
+        : null,
+      dialog.phase === 'error' && dialog.message
+        ? h('p', { key: 'e', className: 'slate-error', role: 'status', 'data-slate-assist-error': 'true' }, dialog.message)
+        : null,
+      h(
+        'div',
+        { key: 'a', className: 'slate-modal-actions' },
+        showCopy && dialog.prompt
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'slate-secondary',
+                'data-slate-assist-copy': 'true',
+                disabled: opening,
+                onClick: on.copy,
+              },
+              t('settings.learn.assist.copy')
+            )
+          : null,
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'slate-secondary',
+            'data-slate-assist-close': 'true',
+            disabled: opening,
+            onClick: on.close,
+          },
+          t('settings.learn.assist.close')
+        ),
+        dialog.canDispatch !== false
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'slate-primary',
+                'data-slate-assist-start': 'true',
+                disabled: opening,
+                autoFocus: true,
+                onClick: on.start,
+              },
+              opening ? t('settings.learn.assist.opening') : t('settings.learn.assist.start')
+            )
+          : null
+      ),
+    ];
+  }
+
+  return h(
+    'div',
+    {
+      className: 'slate-modal-bg',
+      'data-slate-assist-backdrop': 'true',
+      onClick: (event) => {
+        if (event.target === event.currentTarget && !opening) on.close();
+      },
+    },
+    h(
+      'div',
+      {
+        className: 'slate-modal',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': 'slate-assist-title',
+        'data-slate-assist-dialog': 'true',
+      },
+      h('h3', { id: 'slate-assist-title', className: 'slate-modal-title' }, t('settings.learn.assist.title')),
+      h('p', { className: 'slate-modal-intro' }, t('settings.learn.assist.intro')),
+      ...body
+    )
+  );
+}
+
+function SlateLearnCard({ t, locale, ctx, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }) {
   const rpc = api || {
     getLearnState: (p) => callRpc('getLearnState', p || {}),
     getRules: (p) => callRpc('getRules', p || {}),
@@ -544,6 +867,7 @@ function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps,
     dismissSuggestion: (p) => callRpc('dismissSuggestion', p),
     detectLearnModels: (p) => callRpc('detectLearnModels', p || {}),
     testDecisionModel: (p) => callRpc('testDecisionModel', p || {}),
+    prepareDecisionAssist: (p) => callRpc('prepareDecisionAssist', p || {}),
     assistDecisionModelSetup: (p) => callRpc('assistDecisionModelSetup', p || {}),
   };
   const [live, setLive] = React.useState(null);
@@ -564,6 +888,11 @@ function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps,
   const [rescanMsg, setRescanMsg] = React.useState('');
   const [scannedEnv, setScannedEnv] = React.useState(null);
   const [assistState, setAssistState] = React.useState({ shown: false, tone: '', text: '' });
+  const [assistDialog, setAssistDialog] = React.useState(null);
+  const assistBusyRef = React.useRef(false);
+  const rescanningRef = React.useRef(false);
+  const lastAutoRecheckRef = React.useRef(0);
+  const assistArmedUntilRef = React.useRef(0);
   const toggleDetail = (key) => setExpandedDetails((prev) => ({ ...prev, [key]: !prev[key] }));
 
   React.useEffect(() => {
@@ -654,10 +983,11 @@ function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps,
         : (forcedThinking ? 'settings.learn.pill.forced' : 'settings.learn.pill.default'));
   const pillTone = usingDecision ? 'success' : (forcedThinking ? 'warn' : 'neutral');
 
-  const rescanModels = async () => {
-    if (rescanning) return;
+  const rescanModels = React.useCallback(async ({ silent = false } = {}) => {
+    if (rescanningRef.current) return null;
+    rescanningRef.current = true;
     setRescanning(true);
-    setRescanMsg('');
+    if (!silent) setRescanMsg('');
     try {
       const fn = typeof rpc.detectLearnModels === 'function'
         ? rpc.detectLearnModels
@@ -672,30 +1002,154 @@ function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps,
         }));
       }
       if (nextEnv?.detectedDecision?.model) {
+        assistArmedUntilRef.current = 0;
         setRescanMsg(t('settings.learn.rescanFound', { model: nextEnv.detectedDecision.model }));
-      } else {
+      } else if (!silent) {
         setRescanMsg(t('settings.learn.rescanNone'));
       }
+      return nextEnv;
     } catch {
-      loadState();
+      if (!silent) loadState();
+      return null;
     } finally {
+      rescanningRef.current = false;
       setRescanning(false);
+    }
+  }, [rpc, callRpc, t, loadState, summary]);
+
+  // Auto-recheck when returning to the settings page (focus / visibilitychange),
+  // debounced & deduped so back-to-back events only trigger one detectLearnModels RPC.
+  React.useEffect(() => {
+    if (typeof window === 'undefined' && typeof document === 'undefined') return undefined;
+    const triggerAutoRecheck = () => {
+      const nowMs = Date.now();
+      if (rescanningRef.current) return;
+      if (nowMs - lastAutoRecheckRef.current < SETTINGS_ASSIST_RECHECK_COOLDOWN_MS) return;
+      lastAutoRecheckRef.current = nowMs;
+      const armed = assistArmedUntilRef.current > nowMs;
+      void rescanModels({ silent: !armed });
+    };
+    const onFocus = () => triggerAutoRecheck();
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        triggerAutoRecheck();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', onFocus);
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+    return () => {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', onFocus);
+      }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+    };
+  }, [rescanModels]);
+
+  const patchAssistDialog = (next) => {
+    setAssistDialog((prev) => (prev ? { ...prev, ...next } : prev));
+  };
+
+  const copyAssistPrompt = async (promptText) => {
+    const text = typeof promptText === 'string' ? promptText.trim() : '';
+    try {
+      if (!text || !navigator?.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(text);
+      assistArmedUntilRef.current = Date.now() + SETTINGS_ASSIST_RECHECK_TTL_MS;
+      setAssistDialog(null);
+      setAssistState({ shown: true, tone: 'info', text: t('settings.learn.assist.copied') });
+    } catch {
+      patchAssistDialog({ phase: 'error', message: t('settings.learn.assist.copyFailed') });
     }
   };
 
-  const askDshToSetup = async () => {
-    setAssistState({ shown: true, tone: 'info', text: t('settings.learn.askDshHint') });
+  const openAssistDialog = async () => {
+    if (assistBusyRef.current) return;
+    setAssistState({ shown: false, tone: '', text: '' });
+    setAssistDialog({ view: 'loading', phase: 'idle', message: '', canDispatch: true });
+    let prepared = null;
     try {
+      const fn = typeof rpc.prepareDecisionAssist === 'function'
+        ? rpc.prepareDecisionAssist
+        : (p) => callRpc('prepareDecisionAssist', p || {});
+      prepared = await fn({ locale });
+    } catch {
+      prepared = {
+        canDispatch: caps?.dispatch !== false,
+        workspaces: [],
+        defaultWorkspaceId: '',
+        models: null,
+        prompt: settingsAssistFallbackPrompt(locale),
+      };
+    }
+    const models = await settingsAssistModelOptions(ctx, prepared);
+    setAssistDialog(
+      settingsAssistDialogState({
+        ctx,
+        prepared,
+        models,
+        locale,
+        fallbackWorkspaceLabel: t('settings.learn.assist.workspaceFallback'),
+      })
+    );
+  };
+
+  const startAssistSession = async () => {
+    if (!assistDialog || assistDialog.view !== 'form' || assistBusyRef.current) return;
+    assistBusyRef.current = true;
+    patchAssistDialog({ phase: 'opening', message: '' });
+    try {
+      const pickedWs = (assistDialog.workspaces || []).find((w) => w.value === assistDialog.workspace) || null;
+      const pickedModel = assistDialog.models?.options?.find((opt) => opt.value === assistDialog.model)?.selection || null;
       const fn = typeof rpc.assistDecisionModelSetup === 'function'
         ? rpc.assistDecisionModelSetup
         : (p) => callRpc('assistDecisionModelSetup', p || {});
-      const res = await fn({ locale });
-      if (res?.sessionId && typeof openSession === 'function') {
+      const res = await fn({
+        locale,
+        ...(pickedWs?.workspaceId ? { workspaceId: pickedWs.workspaceId } : {}),
+        ...(pickedWs?.path ? { workspacePath: pickedWs.path } : {}),
+        ...(pickedModel ? { model: pickedModel } : {}),
+      });
+      if (!res?.sessionId) {
+        throw new Error(t('settings.learn.askDshUnavailable'));
+      }
+      assistArmedUntilRef.current = Date.now() + SETTINGS_ASSIST_RECHECK_TTL_MS;
+      setAssistDialog(null);
+      setAssistState({ shown: true, tone: 'info', text: t('settings.learn.askDshHint') });
+      if (typeof openSession === 'function') {
         openSession(res.sessionId);
       }
-    } catch {
-      setAssistState({ shown: true, tone: 'warn', text: t('settings.learn.askDshUnavailable') });
+      try {
+        ctx?.layout?.selectPanel?.(null);
+      } catch {
+        // Optional layout panel close.
+      }
+    } catch (err) {
+      const reason = (err && typeof err.message === 'string' && err.message.trim()) || t('sidebar.error.generic');
+      patchAssistDialog({
+        phase: 'error',
+        message: t('settings.learn.assist.failed', { reason }),
+      });
+    } finally {
+      assistBusyRef.current = false;
     }
+  };
+
+  const assistDialogHandlers = {
+    set: patchAssistDialog,
+    close: () => {
+      if (!assistBusyRef.current) setAssistDialog(null);
+    },
+    start: () => void startAssistSession(),
+    copy: () => {
+      if (!assistDialog) return;
+      void copyAssistPrompt(assistDialog.prompt);
+    },
   };
 
   const runManualTest = async (enableOnSuccess) => {
@@ -1083,7 +1537,7 @@ function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps,
                   type: 'button',
                   className: 'slate-primary slate-learn-btn-sm',
                   'data-slate-learn-ask-dsh': 'true',
-                  onClick: () => void askDshToSetup(),
+                  onClick: () => void openAssistDialog(),
                 },
                 t('settings.learn.askDsh')
               ),
@@ -1117,6 +1571,7 @@ function SlateLearnCard({ t, locale, ldraft, setL, writable, hostSettings, caps,
             manualFormNode
           )
     ),
+    h(SlateAssistDialog, { t, dialog: assistDialog, on: assistDialogHandlers }),
     h(SlateSegments, {
       label: t('settings.learn.frequency'),
       value: ldraft.learnFrequency,
@@ -1619,7 +2074,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     header,
     // Card order (§4.9.2 + FR-38): remind → rule learning → board → refresh → status bar → works with.
     h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
-    h(SlateLearnCard, { t, locale, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }),
+    h(SlateLearnCard, { t, locale, ctx, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }),
     h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
     h(
       'section',

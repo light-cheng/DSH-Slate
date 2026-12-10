@@ -22,6 +22,7 @@ import {
   completeLearningJson,
   defaultModel,
   inspectLearnModelEnvironment,
+  listRegisteredModelCatalog,
   refreshRegisteredModels,
   testDecisionEndpoint,
   totalInputTokens,
@@ -238,6 +239,11 @@ export function createLearnRunner(deps) {
     const svc = resolveLlmServices();
     await refreshRegisteredModels(svc?.llm);
     return inspectLearnModelEnvironment(svc, getSettings?.() || {}, deps.env);
+  }
+
+  async function listModelCatalog() {
+    const svc = resolveLlmServices();
+    return listRegisteredModelCatalog(svc);
   }
 
   function hasLlm() {
@@ -1133,6 +1139,7 @@ export function createLearnRunner(deps) {
     getSummary,
     getModelEnv,
     refreshModelEnv,
+    listModelCatalog,
     testDecisionModel,
     refreshCache,
     suggestionsCountFor,
