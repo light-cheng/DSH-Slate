@@ -2160,7 +2160,13 @@ async function main() {
               await page.screenshot({ path: join(shotsTo, `${combo}-savebar.png`) });
             }
             const end = await read('end');
-            if (shotsTo && w === 400) await page.screenshot({ path: join(shotsTo, `${combo}-savebar-narrow.png`) });
+            if (shotsTo && w === 400) {
+              // Crop to the last card, the Reset row and the bar: the host's plugin-detail sections
+              // below .slate-page show a real local source path and must not be in the image.
+              const top = Math.max(0, end.card.top - 16);
+              const bottom = Math.min(end.vh, end.page.bottom, end.bar.bottom + 16);
+              await page.screenshot({ path: join(shotsTo, `${combo}-savebar-narrow.png`), clip: { x: 0, y: top, width: end.vw, height: bottom - top } });
+            }
             assert.ok(end.bar.left >= Math.max(0, end.page.left - 1) && end.bar.right <= Math.min(end.vw, end.page.right + 1) && end.inner <= 1, `${label}: no overflow ${JSON.stringify(end)}`);
             assert.ok(end.actions.bottom <= end.bar.top && end.card.bottom <= end.actions.top, `${label}: covers neither the last card nor Reset ${JSON.stringify(end)}`);
             assert.equal(end.resetHit, true, `${label}: Reset reachable`);
