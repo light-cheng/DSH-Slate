@@ -2152,7 +2152,15 @@ async function main() {
               }
               assert.equal(at.buttonsHit, true, `${label}: buttons clickable at the ${block} of the page`);
             }
+            // SAVEBAR_SHOTS_DIR (optional): the bar floating mid-page at 1600 px (the loop above ends
+            // in the middle of the page), and below the Reset row at 400 px.
+            const shotsTo = process.env.SAVEBAR_SHOTS_DIR;
+            if (shotsTo && w === 1600) {
+              await mkdir(shotsTo, { recursive: true });
+              await page.screenshot({ path: join(shotsTo, `${combo}-savebar.png`) });
+            }
             const end = await read('end');
+            if (shotsTo && w === 400) await page.screenshot({ path: join(shotsTo, `${combo}-savebar-narrow.png`) });
             assert.ok(end.bar.left >= Math.max(0, end.page.left - 1) && end.bar.right <= Math.min(end.vw, end.page.right + 1) && end.inner <= 1, `${label}: no overflow ${JSON.stringify(end)}`);
             assert.ok(end.actions.bottom <= end.bar.top && end.card.bottom <= end.actions.top, `${label}: covers neither the last card nor Reset ${JSON.stringify(end)}`);
             assert.equal(end.resetHit, true, `${label}: Reset reachable`);
