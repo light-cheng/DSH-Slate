@@ -45,7 +45,16 @@ function sbReadCollapsed() {
   }
 }
 
+const SB_ERROR_KEYS = {
+  'slate/state-unreadable': 'sidebar.error.stateUnreadable',
+  'slate/state-newer': 'sidebar.error.stateNewer',
+  'slate/rules-file-unreadable': 'sidebar.error.rulesUnreadable',
+  'slate/history-incomplete': 'sidebar.error.historyIncomplete',
+};
+
 function sbErrorMessage(t, err) {
+  const key = err && typeof err.code === 'string' ? SB_ERROR_KEYS[err.code] : '';
+  if (key) return t(key);
   const msg = err && typeof err.message === 'string' ? err.message.trim() : '';
   return msg || t('sidebar.error.generic');
 }
