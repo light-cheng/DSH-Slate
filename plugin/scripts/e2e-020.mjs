@@ -764,8 +764,8 @@ try {
       const sp = P.page.locator('[data-slate-settings]');
       await sp.waitFor({ timeout: 15_000 });
       await sp.getByRole('radio', { name: label }).click();
-      if (!(await sp.locator('[data-slate-save]').isDisabled())) await sp.locator('[data-slate-save]').click();
-      await sp.locator('.slate-ok').waitFor({ timeout: 5000 }).catch(() => {});
+      if (await sp.locator('[data-slate-save]').count()) await sp.locator('[data-slate-save]').click();
+      await sp.locator('[data-slate-savebar=ok]').waitFor({ timeout: 5000 }).catch(() => {});
     };
     await setRefresh('Manual');
     const tSaved = Date.now();

@@ -78,7 +78,7 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## Settings
 
-In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Rule learning* (off by default, schedule, token caps, **Run now**, pause learned rules, and **What Slate learned**), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with* (status only, no switches: Linked, Installed or Not installed for DSH-Strata and DSH-Mem0, with one sentence on what linking adds or why it is not linked). Changes apply after **Save**, without a restart.
+In DSH, **Plugins → Slate**: *Remind the model* (switch, reminder level, custom, when another session has a problem), *Rule learning* (off by default, schedule, token caps, **Run now**, pause learned rules, and **What Slate learned**), *Board* (come-back summary, chosen checklist files, restore checklist hints), *Refresh*, *Status bar* and *Works with* (status only, no switches: Linked, Installed or Not installed for DSH-Strata and DSH-Mem0, with one sentence on what linking adds or why it is not linked). Changes apply after **Save settings**, without a restart.
 
 ## Upgrading from 0.1.x
 

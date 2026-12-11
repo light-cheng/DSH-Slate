@@ -2090,6 +2090,57 @@ async function main() {
         assert.equal(emptyAll.emptyText, t('没有进行中的会话', 'Nothing running'));
         pass(`${combo}: X12 degraded variants; empty All`);
 
+        // ---- settings page: floating save bar (§4.9.1)
+        {
+          await page.getByRole('button', { name: 'Plugins' }).first().click();
+          await page.waitForTimeout(600);
+          await page.getByText(/^Slate( Projects)?$/).first().click();
+          const sp = page.locator('[data-slate-settings]');
+          await sp.locator('.slate-segment').first().waitFor({ timeout: 15_000 });
+          const bar = sp.locator('.slate-savebar');
+          assert.equal(await bar.count(), 0, `[${combo}] no save bar without changes`);
+          const seconds = sp.locator('[data-slate-refresh] [role=radio]');
+          for (const [w, hgt] of [[1600, 1000], [800, 800], [400, 800], [360, 800]]) {
+            await page.setViewportSize({ width: w, height: hgt });
+            await page.waitForTimeout(400);
+            await seconds.first().click();
+            await bar.waitFor({ timeout: 3000 });
+            assert.equal(await bar.locator('.slate-savebar-text').innerText(), t('有未保存的修改', 'Unsaved changes'));
+            assert.deepEqual(await bar.locator('button').allInnerTexts(), [t('放弃', 'Discard'), t('保存设置', 'Save settings')]);
+            // At the top of the page it floats inside the window; at the end it covers nothing.
+            const read = (block) => sp.evaluate(async (el, block) => {
+              (block === 'top' ? el.firstElementChild : el.lastElementChild).scrollIntoView({ block: block === 'top' ? 'start' : 'end' });
+              let s = el.parentElement;
+              while (s && !(s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+              if (s) s.scrollTop = block === 'top' ? 0 : s.scrollHeight;
+              await new Promise((r) => setTimeout(r, 150));
+              const rect = (x) => { const r = x.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+              const b = el.querySelector('.slate-savebar');
+              const hit = (x) => { const r = x.getBoundingClientRect(); return x.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
+              const cards = el.querySelectorAll('.slate-card');
+              return {
+                bar: rect(b), page: rect(el), card: rect(cards[cards.length - 1]), actions: rect(el.querySelector('.slate-actions')),
+                resetHit: hit(el.querySelector('[data-slate-reset]')), buttonsHit: [...b.querySelectorAll('button')].every(hit),
+                inner: b.scrollWidth - b.clientWidth, pad: getComputedStyle(b).position, vh: innerHeight, vw: innerWidth,
+              };
+            }, block);
+            const top = await read('top');
+            const label = `[${combo}] save bar at ${w}px`;
+            assert.equal(top.pad, 'sticky');
+            assert.ok(top.bar.top >= 0 && top.bar.bottom <= top.vh, `${label}: in the window while the page is at the top ${JSON.stringify(top.bar)}`);
+            assert.equal(top.buttonsHit, true, `${label}: buttons clickable`);
+            const end = await read('end');
+            assert.ok(end.bar.left >= Math.max(0, end.page.left - 1) && end.bar.right <= Math.min(end.vw, end.page.right + 1) && end.inner <= 1, `${label}: no overflow ${JSON.stringify(end)}`);
+            assert.ok(end.actions.bottom <= end.bar.top && end.card.bottom <= end.actions.top, `${label}: covers neither the last card nor Reset ${JSON.stringify(end)}`);
+            assert.equal(end.resetHit, true, `${label}: Reset reachable`);
+            assert.equal(end.buttonsHit, true, `${label}: buttons clickable at the end`);
+            await bar.locator('[data-slate-discard]').click();
+            await bar.waitFor({ state: 'detached', timeout: 3000 });
+            assert.equal(await seconds.nth(2).getAttribute('aria-checked'), 'true', `${label}: Discard restores 60 s`);
+          }
+          pass(`${combo}: save bar appears on a change, covers nothing at 1600 / 800 / 400 / 360 px, gone after Discard`);
+        }
+
         await context.close();
       }
     }

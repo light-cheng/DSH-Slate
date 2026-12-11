@@ -3,7 +3,7 @@
  * Client-only script fragment, bundled after src/client.js together with
  * src/settings.js (defaults, resolveSettings, save ops), src/dock-model.js and src/dock.js (see scripts/build.mjs). Layout and save
  * semantics follow DSH-Strata's settings page: changes are written only on
- * "Save", through `form.mutate(ops, snapshot.revision)`; a field equal to its
+ * "Save settings" in the floating save bar (same bar as DSH-Mem0), through `form.mutate(ops, snapshot.revision)`; a field equal to its
  * default is sent as `unset`, anything else as `set`.
  *
  * The "Works with" card only shows the family status the Host reports in the
@@ -1944,6 +1944,29 @@ function SlateFamilyRows({ t, caps }) {
   );
 }
 
+/**
+ * Floating save bar (§4.9.1), same as DSH-Mem0's SaveBar: only while something is unsaved, and
+ * right after a save (saved / error). Last in the page's flow, so at the end of the page it
+ * sits under the Reset row instead of over it.
+ */
+function SlateSaveBar({ t, writable, dirty, state, onSave, onDiscard, disabled }) {
+  if (!writable) return null;
+  const { phase, message } = state;
+  if (!dirty && phase !== 'saved' && phase !== 'error') return null;
+  const tone = phase === 'error' ? 'error' : dirty ? 'warn' : 'ok';
+  const busy = disabled || phase === 'saving';
+  return h(
+    'div',
+    { className: 'slate-savebar', role: 'status', 'data-slate-savebar': tone },
+    h('span', { className: 'slate-savebar-dot', 'data-tone': tone, 'aria-hidden': 'true' }),
+    h('span', { className: tone === 'error' ? 'slate-savebar-text slate-error' : 'slate-savebar-text' }, tone === 'warn' ? t('settings.unsaved') : message),
+    dirty ? h('button', { type: 'button', className: 'slate-secondary slate-sm', 'data-slate-discard': 'true', disabled: busy, onClick: onDiscard }, t('settings.discard')) : null,
+    dirty
+      ? h('button', { type: 'button', className: 'slate-primary slate-sm', 'data-slate-save': 'true', disabled: busy, onClick: onSave }, phase === 'saving' ? t('settings.saving') : t('settings.save'))
+      : null
+  );
+}
+
 function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, subscribeLocale }) {
   const locale = useDockLocale(getLocale, subscribeLocale);
   const t = React.useMemo(() => SLATE_I18N.createTranslator(locale), [locale]);
@@ -1958,6 +1981,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   const [draft, setDraft] = React.useState(null);
   const [initial, setInitial] = React.useState(null);
   const [state, setState] = React.useState({ phase: 'idle', message: '' });
+  const [resetState, setResetState] = React.useState({ phase: 'idle', message: '' });
   const [confirmReset, setConfirmReset] = React.useState(false);
   const [capabilities, setCapabilities] = React.useState(() => feed.getState().snapshot?.capabilities || null);
   // M10: reminder / board keys (§4.9.2), kept apart from the M4 keys in src/settings.js.
@@ -2004,6 +2028,13 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     });
   }, [snapshot]);
 
+  // As in DSH-Mem0: the saved message goes away by itself.
+  React.useEffect(() => {
+    if (state.phase !== 'saved') return undefined;
+    const timer = setTimeout(() => setState((current) => (current.phase === 'saved' ? { phase: 'idle', message: '' } : current)), 2600);
+    return () => clearTimeout(timer);
+  }, [state]);
+
   const header = h('div', null, h('h3', { className: 'slate-title' }, t('settings.title')), h('p', { className: 'slate-sub' }, t('settings.subtitle')));
   if (!form || !draft || !initial || !rdraft || !rinitial || !ldraft || !linitial) {
     return h('div', { className: 'slate-page', 'data-slate-settings': 'true', lang: locale }, header, h('p', { className: 'slate-sub' }, t('settings.loading')));
@@ -2011,23 +2042,34 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
 
   const writable = snapshot.writable !== false;
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || remindSaveOps(rdraft, rinitial).length > 0 || settingsLearnSaveOps(ldraft, linitial).length > 0;
+  const clearStatus = () => {
+    setState({ phase: 'idle', message: '' });
+    setResetState({ phase: 'idle', message: '' });
+  };
   const set = (key) => (value) => {
     setDraft({ ...draft, [key]: value });
-    setState({ phase: 'idle', message: '' });
+    clearStatus();
   };
   const setR = (next) => {
     setRdraft(next);
-    setState({ phase: 'idle', message: '' });
+    clearStatus();
   };
   const setL = (next) => {
     setLdraft(next);
-    setState({ phase: 'idle', message: '' });
+    clearStatus();
+  };
+  const discard = () => {
+    setDraft(initial);
+    setRdraft(rinitial);
+    setLdraft(linitial);
+    clearStatus();
   };
 
   const save = async () => {
     const baseOps = [...settingsSaveOps(draft, initial), ...remindSaveOps(rdraft, rinitial)];
     const ops = settingsDedupeOps([...baseOps, ...settingsLearnSaveOps(ldraft, linitial)]);
     if (!ops.length) return;
+    setResetState({ phase: 'idle', message: '' });
     setState({ phase: 'saving', message: '' });
     try {
       const accepted = await form.mutate(ops, snapshot.revision);
@@ -2036,7 +2078,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
         setRinitial(normalizeRemindDraft(rdraft));
         setLinitial({ ...ldraft });
       }
-      setState(accepted ? { phase: 'saved', message: t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
+      setState(accepted ? { phase: 'saved', message: SETTINGS_NEEDS_RESTART ? `${t('settings.saved')} · ${t('settings.restartHint')}` : t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
       setState({ phase: 'error', message: t('settings.saveFailed') });
     }
@@ -2048,7 +2090,8 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
       return;
     }
     setConfirmReset(false);
-    setState({ phase: 'saving', message: '' });
+    setState({ phase: 'idle', message: '' });
+    setResetState({ phase: 'saving', message: '' });
     try {
       const accepted = await form.mutate(settingsDedupeOps([...settingsResetOps(), ...remindResetOps(), ...settingsLearnResetOps()]), snapshot.revision);
       if (accepted) {
@@ -2059,9 +2102,9 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
         setLdraft({ ...SETTINGS_LEARN_DEFAULTS });
         setLinitial({ ...SETTINGS_LEARN_DEFAULTS });
       }
-      setState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
+      setResetState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
-      setState({ phase: 'error', message: t('settings.saveFailed') });
+      setResetState({ phase: 'error', message: t('settings.saveFailed') });
     }
   };
 
@@ -2112,25 +2155,21 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
       { className: 'slate-actions' },
       h(
         'button',
-        { type: 'button', className: 'slate-primary', 'data-slate-save': 'true', disabled: !writable || !dirty || state.phase === 'saving', onClick: () => void save() },
-        state.phase === 'saving' ? t('settings.saving') : t('settings.save')
-      ),
-      h(
-        'button',
         {
           type: 'button',
           className: 'slate-secondary',
           'data-slate-reset': 'true',
-          disabled: !writable || state.phase === 'saving',
+          disabled: !writable || state.phase === 'saving' || resetState.phase === 'saving',
           onClick: () => void reset(),
           onBlur: () => setConfirmReset(false),
         },
         confirmReset ? t('settings.resetConfirm') : t('settings.reset')
       ),
-      state.phase === 'saved' ? h('span', { className: 'slate-ok', role: 'status' }, SETTINGS_NEEDS_RESTART ? `${state.message} · ${t('settings.restartHint')}` : state.message) : null,
-      state.phase === 'error' ? h('span', { className: 'slate-error', role: 'alert' }, state.message) : null
+      resetState.phase === 'saved' ? h('span', { className: 'slate-ok', role: 'status' }, SETTINGS_NEEDS_RESTART ? `${resetState.message} · ${t('settings.restartHint')}` : resetState.message) : null,
+      resetState.phase === 'error' ? h('span', { className: 'slate-error', role: 'alert' }, resetState.message) : null
     ),
-    !writable ? h('p', { className: 'slate-error' }, t('settings.readOnly')) : null
+    !writable ? h('p', { className: 'slate-error' }, t('settings.readOnly')) : null,
+    h(SlateSaveBar, { t, writable, dirty, state, onSave: () => void save(), onDiscard: discard, disabled: resetState.phase === 'saving' })
   );
 }
 
