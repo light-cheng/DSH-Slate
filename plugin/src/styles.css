@@ -2884,3 +2884,21 @@ body[data-ds-dark-theme] .sl-tab-icon-dark {
   gap: 8px;
   margin-top: 2px;
 }
+
+/* Settings page: dot of the floating save bar (layout in dock.css), colours as DSH-Mem0's .mem0-dot. */
+.slate-savebar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dsw-alias-state-success-primary);
+  box-shadow: 0 0 0 3px var(--dsw-alias-state-success-tertiary);
+}
+.slate-savebar-dot[data-tone="warn"] {
+  background: var(--dsw-alias-state-warn-primary);
+  box-shadow: 0 0 0 3px var(--dsw-alias-state-warn-tertiary);
+}
+.slate-savebar-dot[data-tone="error"] {
+  background: var(--dsw-alias-state-error-primary);
+  box-shadow: 0 0 0 3px var(--dsw-alias-state-warn-tertiary);
+}

@@ -2090,6 +2090,94 @@ async function main() {
         assert.equal(emptyAll.emptyText, t('没有进行中的会话', 'Nothing running'));
         pass(`${combo}: X12 degraded variants; empty All`);
 
+        // ---- settings page: floating save bar (§4.9.1)
+        {
+          await page.getByRole('button', { name: 'Plugins' }).first().click();
+          await page.waitForTimeout(600);
+          await page.getByText(/^Slate( Projects)?$/).first().click();
+          const sp = page.locator('[data-slate-settings]');
+          await sp.locator('.slate-segment').first().waitFor({ timeout: 15_000 });
+          const bar = sp.locator('.slate-savebar');
+          assert.equal(await bar.count(), 0, `[${combo}] no save bar without changes`);
+          const seconds = sp.locator('[data-slate-refresh] [role=radio]');
+          for (const [w, hgt] of [[1600, 1000], [800, 800], [400, 800], [360, 800]]) {
+            await page.setViewportSize({ width: w, height: hgt });
+            await page.waitForTimeout(400);
+            await seconds.first().click();
+            await bar.waitFor({ timeout: 3000 });
+            assert.equal(await bar.locator('.slate-savebar-text').innerText(), t('有未保存的修改', 'Unsaved changes'));
+            assert.deepEqual(await bar.locator('button').allInnerTexts(), [t('放弃', 'Discard'), t('保存设置', 'Save settings')]);
+            // At the top and in the middle of the Slate page it floats inside the window; at the end
+            // it covers nothing. Other host sections come before the Slate page in the same scroller,
+            // and a sticky bar floats only while its own page is on screen, so scroll to the page
+            // itself rather than to the scroller's top.
+            const read = (block) => sp.evaluate(async (el, block) => {
+              let s = el.parentElement;
+              while (s && !(s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+              const port = () => {
+                if (!s || s === document.scrollingElement) return { top: 0, bottom: innerHeight, pad: 0 };
+                const r = s.getBoundingClientRect();
+                return { top: Math.max(0, r.top), bottom: Math.min(innerHeight, r.bottom), pad: parseFloat(getComputedStyle(s).paddingBottom) || 0 };
+              };
+              if (block === 'end') {
+                el.lastElementChild.scrollIntoView({ block: 'end' });
+                if (s) s.scrollTop = s.scrollHeight;
+              } else {
+                const r = el.getBoundingClientRect();
+                const p = port();
+                const by = block === 'top' ? r.top - p.top : (r.top + r.bottom) / 2 - (p.top + p.bottom) / 2;
+                (s || document.scrollingElement).scrollBy({ top: by, behavior: 'instant' });
+              }
+              await new Promise((r) => setTimeout(r, 150));
+              const rect = (x) => { const r = x.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+              const b = el.querySelector('.slate-savebar');
+              const hit = (x) => { const r = x.getBoundingClientRect(); return x.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
+              const cards = el.querySelectorAll('.slate-card');
+              return {
+                bar: rect(b), page: rect(el), port: port(), card: rect(cards[cards.length - 1]), actions: rect(el.querySelector('.slate-actions')),
+                resetHit: hit(el.querySelector('[data-slate-reset]')), buttonsHit: [...b.querySelectorAll('button')].every(hit),
+                inner: b.scrollWidth - b.clientWidth, pad: getComputedStyle(b).position, vh: innerHeight, vw: innerWidth,
+              };
+            }, block);
+            const label = `[${combo}] save bar at ${w}px`;
+            for (const block of ['top', 'middle']) {
+              const at = await read(block);
+              assert.equal(at.pad, 'sticky');
+              assert.ok(at.bar.top >= 0 && at.bar.bottom <= at.vh, `${label}: in the window at the ${block} of the page ${JSON.stringify(at)}`);
+              // Page taller than the visible area: the bar floats at the bottom (12px plus the
+              // scroller's own padding, with some slack), not at its place at the end of the page.
+              if (at.page.bottom - at.page.top > at.port.bottom - at.port.top) {
+                const gap = at.port.bottom - at.bar.bottom;
+                assert.ok(gap >= 0 && gap <= 40 + at.port.pad, `${label}: floats near the bottom of the window at the ${block} of the page ${JSON.stringify(at)}`);
+              }
+              assert.equal(at.buttonsHit, true, `${label}: buttons clickable at the ${block} of the page`);
+            }
+            // SAVEBAR_SHOTS_DIR (optional): the bar floating mid-page at 1600 px (the loop above ends
+            // in the middle of the page), and below the Reset row at 400 px.
+            const shotsTo = process.env.SAVEBAR_SHOTS_DIR;
+            if (shotsTo && w === 1600) {
+              await mkdir(shotsTo, { recursive: true });
+              await page.screenshot({ path: join(shotsTo, `${combo}-savebar.png`) });
+            }
+            const end = await read('end');
+            if (shotsTo && w === 400) {
+              // Crop to the last card, the Reset row and the bar: the host's plugin-detail sections
+              // below .slate-page show a real local source path and must not be in the image.
+              const top = Math.max(0, end.card.top - 16);
+              const bottom = Math.min(end.vh, end.page.bottom, end.bar.bottom + 16);
+              await page.screenshot({ path: join(shotsTo, `${combo}-savebar-narrow.png`), clip: { x: 0, y: top, width: end.vw, height: bottom - top } });
+            }
+            assert.ok(end.bar.left >= Math.max(0, end.page.left - 1) && end.bar.right <= Math.min(end.vw, end.page.right + 1) && end.inner <= 1, `${label}: no overflow ${JSON.stringify(end)}`);
+            assert.ok(end.actions.bottom <= end.bar.top && end.card.bottom <= end.actions.top, `${label}: covers neither the last card nor Reset ${JSON.stringify(end)}`);
+            assert.equal(end.resetHit, true, `${label}: Reset reachable`);
+            assert.equal(end.buttonsHit, true, `${label}: buttons clickable at the end`);
+            await bar.locator('[data-slate-discard]').click();
+            await bar.waitFor({ state: 'detached', timeout: 3000 });
+            assert.equal(await seconds.nth(2).getAttribute('aria-checked'), 'true', `${label}: Discard restores 60 s`);
+          }
+          pass(`${combo}: save bar appears on a change, covers nothing at 1600 / 800 / 400 / 360 px, gone after Discard`);
+        }
+
         await context.close();
       }
     }

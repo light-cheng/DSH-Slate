@@ -187,7 +187,7 @@ In DSH, **Plugins → Slate**:
 | | Show details in the status bar | on / off | off |
 | Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, no switches: **Linked**, Installed or Not installed, plus one sentence. Linked says what it adds (with Strata version 2, also hand-off reminders); Installed says why it is not linked: the plugin is older or newer than this Slate can read, Mem0 is off or not on per-project local storage, or it could not be read this time. Linked automatically when detected | — |
 
-Under the level bar, one line says what the chosen level does. Changes apply after **Save**, without a restart. **Restore defaults** asks once more before it resets.
+Under the level bar, one line says what the chosen level does. Changes apply after **Save settings**, without a restart. **Restore defaults** asks once more before it resets.
 
 ## Works with DSH-Strata and DSH-Mem0
 

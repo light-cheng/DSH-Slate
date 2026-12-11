@@ -307,7 +307,7 @@ async function main() {
       // Back to Standard so the save checks below start from the defaults.
       await sp.locator('.slate-step[data-level=standard]').click();
       await page.waitForFunction(() => document.querySelector('.slate-step[data-level=standard]')?.dataset.st === 'current');
-      assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'back at the defaults: nothing to save');
+      assert.equal(await sp.locator('.slate-savebar').count(), 0, 'back at the defaults: no save bar');
       note('AC-18 custom: per-kind switches, Custom (from …) line, back to the preset clears it');
       const text = await sp.innerText();
       // Works with (user 2026-12-01): status only, read from the real Host loader.
@@ -320,7 +320,7 @@ async function main() {
       assert.ok(!/not detected/i.test(text), 'interop: never "not detected"');
       note('Works with (user 2026-12-01): live Host loader tells Mem0 installed (stand-in, no mem0Context) from Strata not installed; status rows, no switches');
       assert.ok(text.includes('On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.'));
-      assert.equal(await sp.locator('[data-slate-save]').isDisabled(), true, 'Save disabled without changes');
+      assert.equal(await sp.locator('.slate-savebar, [data-slate-save]').count(), 0, 'no save bar without changes');
       // X11 runtime: header is two lines of text, no hero / gradient / icon / key names / version / width
       const x11 = await sp.evaluate((root) => {
         const header = root.firstElementChild;
@@ -367,8 +367,8 @@ async function main() {
       const hotTotal = hotMs === null ? null : Date.now() - tSave;
       assert.notEqual(hotMs, null, 'saved settings never reached the Host snapshot');
       assert.ok(hotTotal <= 1000, `hot reload took ${hotTotal} ms (> 1 s)`);
-      await sp.locator('.slate-ok').waitFor();
-      assert.equal(await sp.locator('.slate-ok').innerText(), 'Saved');
+      await sp.locator('[data-slate-savebar=ok]').waitFor();
+      assert.equal(await sp.locator('[data-slate-savebar=ok]').innerText(), 'Saved');
       let patch = await readFile(patchPath, 'utf8');
       assert.match(patch, /refreshSeconds: 10/);
       assert.match(patch, /dockDetails: true/);
@@ -408,7 +408,7 @@ async function main() {
           const total = ms === null ? null : Date.now() - t0;
           assert.notEqual(ms, null, `${label}: never reached the Host snapshot (${JSON.stringify((await rpc(page, 'getSnapshot')).value.settings)})`);
           assert.ok(total <= 1000, `${label}: took ${total} ms (> 1 s)`);
-          await sp.locator('.slate-ok').waitFor();
+          await sp.locator('[data-slate-savebar=ok]').waitFor();
           return total;
         };
         const hot = {};
