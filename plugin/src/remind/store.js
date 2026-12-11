@@ -54,12 +54,16 @@ export function mergePending(a, b) {
       const prev = byId.get(e.id);
       if (!prev || (e.updatedAt || 0) >= (prev.updatedAt || 0)) byId.set(e.id, e);
     }
-    // one live entry per cause and session: the newest
+    // one entry per cause and session: the one updated last. A queued entry left on disk
+    // must not bring back a reminder that was delivered or expired after it; only on an
+    // equal time does the live (queued / injected) entry win.
     const byCause = new Map();
+    const live = (x) => x.state === 'queued' || x.state === 'injected';
     for (const e of byId.values()) {
       const prev = byCause.get(e.causeId);
-      const live = (x) => x.state === 'queued' || x.state === 'injected';
-      if (!prev || (live(e) && !live(prev)) || (live(e) === live(prev) && (e.updatedAt || 0) >= (prev.updatedAt || 0))) byCause.set(e.causeId, e);
+      const te = e.updatedAt || 0;
+      const tp = prev ? prev.updatedAt || 0 : 0;
+      if (!prev || te > tp || (te === tp && (live(e) || !live(prev)))) byCause.set(e.causeId, e);
     }
     const list = [...byCause.values()].sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
     if (list.length) out[sid] = list;

@@ -14,6 +14,7 @@ import { classifyExecution, shellCheckTierWithRules } from '../src/observer.js';
 import { mem0RecallCapabilities, searchMem0Recall } from '../src/interop.js';
 import { checkRemindGates, LEARN_STORE_FILE, LLM_FILE, RULES_STORE_FILE } from '../scripts/remind-gates.mjs';
 import { remindHost, PROJECT } from './helpers/remind-host.mjs';
+import { keepAlive } from './helpers/keep-alive.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
 // Split fake secret so source never holds a raw token literal.
@@ -654,7 +655,7 @@ test('SPEC §6 mem0Recall: capability check, slate-origin filtering, redaction, 
       }),
     } : undefined),
   };
-  const timedOut = await searchMem0Recall(slowCtx, { projectId: PROJECT, timeoutMs: 30 });
+  const timedOut = await keepAlive(searchMem0Recall(slowCtx, { projectId: PROJECT, timeoutMs: 30 }));
   assert.equal(timedOut.available, false);
   assert.equal(timedOut.reason, 'timeout');
 });

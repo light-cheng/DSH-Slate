@@ -180,6 +180,21 @@ test('dispatchFixInPlace preview: the prompt as it would be sent, nothing sent',
   }
 });
 
+test('dispatchFixInPlace: two clicks at once send one prompt (review item 7)', async () => {
+  const h = await remindHost({ settings: { remindLevel: 'off' } });
+  try {
+    const rpc = h.engine.endpoints;
+    const s = h.session('session-a');
+    await turn(h, s, { user: 'fix the cart', actions: [failTest(s)] });
+    const before = h.calls.gateway.length;
+    const [a, b] = await Promise.all([rpc.dispatchFixInPlace({ sessionId: s.id }), rpc.dispatchFixInPlace({ sessionId: s.id })]);
+    assert.deepEqual(a, b, 'the second click gets the first result');
+    assert.equal(h.calls.gateway.length - before, 1, 'one prompt went out');
+  } finally {
+    await h.close();
+  }
+});
+
 test('在原会话处理 on an escalated stale: the handle-here prompt names the command; the cause closes as replied', async () => {
   const h = await remindHost({ settings: { remindLevel: 'standard', remindMaxRepeats: 1 } });
   try {
