@@ -179,7 +179,11 @@ async function main() {
     note('isolated DSH started', `DSH 0.2.2-rc.5 web profile, ${server.url.replace(/\?.*$/, '')}`);
 
     const { chromium } = await loadPlaywright();
-    browser = await chromium.launch({ headless: true, ...(chromiumPath ? { executablePath: chromiumPath } : {}) });
+    browser = await chromium.launch({
+      headless: true,
+      args: ['--use-mock-keychain', '--password-store=basic'],
+      ...(chromiumPath ? { executablePath: chromiumPath } : {}),
+    });
     const consoleErrors = [];
     const newPage = async ({ colorScheme = 'light', locale = 'en', fakeSse = false, reducedMotion = 'no-preference', width = 1400, height = 900, deviceScaleFactor = 1, initScript = null } = {}) => {
       const context = await browser.newContext({ viewport: { width, height }, colorScheme, reducedMotion, deviceScaleFactor });
@@ -1105,6 +1109,52 @@ async function main() {
               height: Math.min(vp.height - Math.max(0, box.y - pad), box.height + pad * 2),
             },
           });
+          await page.context().close();
+        }
+      }
+      // Floating save bar active state + Works with card + Restore defaults (zh / en × light / dark).
+      for (const locale of ['zh', 'en']) {
+        for (const colorScheme of ['light', 'dark']) {
+          const page = await newPage({ colorScheme, locale, fakeSse: true, height: 1200, deviceScaleFactor: 2 });
+          const sp = await openSettings(page);
+          await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
+            ...s,
+            capabilities: {
+              ...s.capabilities,
+              strata: true,
+              strataLines: true,
+              mem0Context: true,
+              family: { strata: 'linked', strataDetail: 'v2', mem0: 'linked', mem0Detail: 'v1' },
+            },
+          })));
+          await sp.locator('[data-slate-interop]').waitFor({ state: 'visible', timeout: 5000 });
+          const dockSwitches = sp.locator('[data-slate-dock] button[role="switch"]');
+          await dockSwitches.nth(1).click();
+          const bar = sp.locator('.slate-savebar');
+          await bar.waitFor({ state: 'visible', timeout: 3000 });
+          await sp.evaluate((el) => {
+            let s = el.parentElement;
+            while (s && s !== document.scrollingElement) {
+              const oy = getComputedStyle(s).overflowY;
+              if ((oy === 'auto' || oy === 'scroll') && s.scrollHeight > s.clientHeight + 4) break;
+              s = s.parentElement;
+            }
+            el.lastElementChild?.scrollIntoView({ block: 'end' });
+            if (s) s.scrollTop = s.scrollHeight;
+          });
+          await page.waitForTimeout(300);
+          const clip = await sp.evaluate((el) => {
+            const dock = el.querySelector('[data-slate-dock]').getBoundingClientRect();
+            const barRect = el.querySelector('.slate-savebar').getBoundingClientRect();
+            const pageRect = el.getBoundingClientRect();
+            const pad = 16;
+            const x = Math.max(0, pageRect.left - pad);
+            const y = Math.max(0, dock.top - pad);
+            const right = Math.min(window.innerWidth, pageRect.right + pad);
+            const bottom = Math.min(window.innerHeight, pageRect.bottom + 8, barRect.bottom + pad);
+            return { x, y, width: right - x, height: bottom - y };
+          });
+          await page.screenshot({ path: join(dir, `settings-savebar-${locale}-${colorScheme}.png`), clip });
           await page.context().close();
         }
       }

@@ -169,6 +169,10 @@ The glyph is three tracks and a node, in the same colour family as DSH-Mem0 and 
 
 ![Decision-model setup dialog in English dark mode: workspace selector, grouped model selector with current default, and setup prompt preview](plugin/assets/screenshots/14-settings-learn-assist-en-dark.png)
 
+![Settings page in English light mode: Status bar and Works with cards, Restore defaults button, and the floating save bar that appears on unsaved changes with Discard and Save settings](plugin/assets/screenshots/15-settings-savebar-en-light.png)
+
+![Settings page in English dark mode: Status bar and Works with cards, Restore defaults button, and the floating save bar that appears on unsaved changes with Discard and Save settings](plugin/assets/screenshots/16-settings-savebar-en-dark.png)
+
 In DSH, **Plugins → Slate**:
 
 | Card | Setting | Values | Default |

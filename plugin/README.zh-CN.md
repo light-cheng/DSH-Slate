@@ -59,6 +59,8 @@
 
 ![「让 DSH 帮我配决策模型」确认弹窗：选工作区、选模型与提示词预览，中文浅色](assets/screenshots/13-settings-learn-assist-zh-light.png)
 
+![设置页底部栏与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条，中文浅色](assets/screenshots/15-settings-savebar-zh-light.png)
+
 更多截图（底部栏和设置页的深色、清单的三种提示）见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图数据来自测试夹具。
 
 ## 与 DSH-Strata、DSH-Mem0 联动

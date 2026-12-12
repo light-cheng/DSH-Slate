@@ -169,6 +169,10 @@ DSH 既用于软件开发，也用于报告、硬件测试、数据分析等通�
 
 ![「让 DSH 帮我配决策模型」确认弹窗（中文深色）：支持选择新建会话工作区、按分组切换可用模型并预览将发送的配置提示词](plugin/assets/screenshots/14-settings-learn-assist-zh-dark.png)
 
+![设置页底部与悬浮保存条（中文浅色）：底部栏与联动卡片、恢复默认按钮，以及修改设置后浮现的悬浮保存条（有未保存的修改、放弃、保存设置）](plugin/assets/screenshots/15-settings-savebar-zh-light.png)
+
+![设置页底部与悬浮保存条（中文深色）：底部栏与联动卡片、恢复默认按钮，以及修改设置后浮现的悬浮保存条（有未保存的修改、放弃、保存设置）](plugin/assets/screenshots/16-settings-savebar-zh-dark.png)
+
 在 DSH 里打开 **插件 → Slate**：
 
 | 卡片 | 设置 | 取值 | 默认 |
