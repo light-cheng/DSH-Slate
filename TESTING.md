@@ -10,6 +10,12 @@
 - **测试辅助插件**：`plugin/scripts/e2e-helper/`（不随包发布），只装进临时 Profile，提供鉴权路由转发 `typertGateway`（建工作区、建会话、投递、取消、归档）和 `strata/fold-landed` 记录；不注册工具、提示词或界面。AC-01 的有/无 Slate 两个 Profile 都装了它。
 - **零污染**：每个脚本开始与结束都对 `~/.dsh/profiles/{desktop,web}/package.json` 取 SHA-256；本轮全部一致（desktop `994aa3d0…`，web `57ab3190…`）。结束后停服务、删除临时目录。
 
+## 三件套升大版本后照常联动（用户 2026-12-12，分支 feat/family-forward-compat）
+
+- 单测：`npm run verify`，Node 24 下 615 项，613 过、2 跳过（基线 609 / 607 / 2）。新增 `test/trio-contract.test.mjs`：用 DSH-Strata 的真实 `strataBudget` 和 DSH-Mem0 的真实 `mem0Context`、`mem0Recall`，在同一个宿主上下文里让三个插件的读法互相读，检查今天三边都是已联动、Strata v3 只增时照常联动、Strata v3 声明 `compat: 3` 时 Slate 和 Mem0 显示需要更新并停止读取、Mem0 v2 只增时照常联动，以及三份 `family.js` 逐字相同。
+- 本地有 `../DSH-Strata`、`../DSH-Mem0`（或用 `TRIO_STRATA_DIR`、`TRIO_MEM0_DIR` 指定）时这个测试才跑，否则跳过；CI 另有 `trio-contract` 任务，拉两个兄弟仓库同名分支（没有就用 main）后必跑。
+- 实机三件套联测没有重跑：这次只改版本判定，现有版本的读法和数据不变。
+
 ## 设置页悬浮保存条（用户 2026-12-11，分支 claude/floating-save-bar）
 
 | 命令 | 结果 |

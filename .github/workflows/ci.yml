@@ -32,6 +32,38 @@ jobs:
       - run: npm run verify
       - run: npm pack --dry-run
 
+  # SPEC §3.1 rules 3 and 5: the real services of DSH-Strata and DSH-Mem0 read by all three
+  # plugins' reader tables, and the three copies of family.js identical. Siblings come from the
+  # branch with this PR's head name when they have one (a change made in all three repos), else main.
+  trio-contract:
+    name: trio contract (Slate × Strata × Mem0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check out DSH-Strata and DSH-Mem0
+        env:
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          for repo in DSH-Strata DSH-Mem0; do
+            url="https://github.com/light-cheng/$repo.git"
+            if git ls-remote --exit-code --heads "$url" "$REF" >/dev/null 2>&1; then
+              git clone --quiet --depth 1 --branch "$REF" "$url" "../$repo"
+            else
+              git clone --quiet --depth 1 "$url" "../$repo"
+            fi
+            echo "$repo @ $(git -C "../$repo" rev-parse --abbrev-ref HEAD) $(git -C "../$repo" rev-parse --short HEAD)"
+          done
+      - name: Contract test
+        working-directory: plugin
+        env:
+          TRIO_REQUIRED: '1'
+          TRIO_STRATA_DIR: ${{ github.workspace }}/../DSH-Strata
+          TRIO_MEM0_DIR: ${{ github.workspace }}/../DSH-Mem0
+        run: node --test test/trio-contract.test.mjs
+
   test-summary:
     name: test
     needs: test

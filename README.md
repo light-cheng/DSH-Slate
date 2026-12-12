@@ -185,7 +185,7 @@ In DSH, **Plugins → Slate**:
 | | Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
-| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, no switches: **Linked**, Installed or Not installed, plus one sentence. Linked says what it adds (with Strata version 2, also hand-off reminders); Installed says why it is not linked: the plugin is older or newer than this Slate can read, Mem0 is off or not on per-project local storage, or it could not be read this time. Linked automatically when detected | — |
+| Works with | One status line each for DSH-Strata and DSH-Mem0 | status only, no switches: **Linked**, Installed or Not installed, plus one sentence. Linked says what it adds (with Strata version 2 or later, also hand-off reminders); Installed says why it is not linked: the plugin is older than this Slate can read or a newer one says it no longer works with it, Mem0 is off or not on per-project local storage, or it could not be read this time. Linked automatically when detected | — |
 
 Under the level bar, one line says what the chosen level does. Changes apply after **Save settings**, without a restart. **Restore defaults** asks once more before it resets.
 

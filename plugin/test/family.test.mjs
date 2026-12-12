@@ -25,7 +25,7 @@ test('siblingInstalled: name or scoped name, on; turned off, missing or throwing
 const consumer = { service: 'svc', versions: [1, 2], shapeOk: (s) => typeof s.read === 'function', available: (s) => s.available() };
 const read = () => 1;
 
-test('checkContract (consumer side): six outcomes', () => {
+test('checkContract (consumer side): linked, old, new, off, error', () => {
   const check = (svc) => checkContract(ctxWith({ svc }), consumer);
   assert.deepEqual({ ...check({ version: 2, read, available: () => true }), svc: undefined }, { ok: true, version: 2, svc: undefined });
   assert.deepEqual(check(undefined), { ok: false, why: 'old' }, 'missing');
@@ -33,7 +33,15 @@ test('checkContract (consumer side): six outcomes', () => {
   assert.deepEqual(check({ version: 0, read, available: () => true }), { ok: false, why: 'old' }, 'older');
   assert.deepEqual(check({ read, available: () => true }), { ok: false, why: 'old' }, 'no version');
   assert.deepEqual(check({ version: '3', read, available: () => true }), { ok: false, why: 'old' }, 'a non-number version is not "newer"');
-  assert.deepEqual(check({ version: 3, read, available: () => true }), { ok: false, why: 'new' }, 'newer');
+  // newer (user 2026-12-12): links while it still serves readers of the highest known version
+  assert.deepEqual({ ...check({ version: 3, read, available: () => true }), svc: undefined }, { ok: true, version: 3, svc: undefined }, 'newer, no compat (= 1)');
+  assert.equal(check({ version: 7, compat: 2, read, available: () => true }).ok, true, 'newer, compat 2 serves a reader of v2');
+  assert.deepEqual(check({ version: 3, compat: 3, read, available: () => true }), { ok: false, why: 'new' }, 'newer, compat above what I know');
+  assert.deepEqual(check({ version: 3, available: () => true }), { ok: false, why: 'new' }, 'newer without the method I need');
+  for (const compat of [0, 1.5, '1', null]) assert.deepEqual(check({ version: 3, compat, read, available: () => true }), { ok: false, why: 'new' }, `bad compat ${compat}`);
+  assert.deepEqual(check({ version: 3, get compat() { throw new Error('x'); }, read, available: () => true }), { ok: false, why: 'new' }, 'compat getter throws');
+  assert.deepEqual(check({ version: 2.5, read, available: () => true }), { ok: false, why: 'old' }, 'a fraction is not a version');
+  assert.deepEqual(check({ version: 3, read, available: () => false }), { ok: false, why: 'off' }, 'newer still honours available()');
   assert.deepEqual(check({ version: 1, available: () => true }), { ok: false, why: 'old' }, 'bad shape');
   assert.deepEqual(check({ version: 1, read, available: () => false }), { ok: false, why: 'off' });
   assert.deepEqual(check({ version: 1, read, available() { throw new Error('x'); } }), { ok: false, why: 'error' });

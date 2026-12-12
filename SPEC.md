@@ -812,16 +812,20 @@ ${DSH_HOME}/storages/dsh-slate/
 
 1. 全部依赖都是可选的：服务每次使用时用 `ctx.get?.(name)` 取（对方可能后加载），事件用 `ctx.on(name, …)`。不放进 `inject`。
 2. 只读、同步、不做 I/O、不抛错。凡是放在渲染或对账路径上的调用，都按这个标准要求对方；Slate 自己调用时仍包一层 `try/catch`。
-3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片：它只显示家族状态（§4.9.2），Strata、Mem0 各一行「未安装 / 已安装 / 已联动」加一句用途，没有开关；检测到就自动联动，没装也不影响单独使用。是否安装看宿主 `loader` 服务的插件条目（包名 `dsh-strata` / `dsh-mem0`，含 `@scope/` 前缀；在 DSH 里停用的算没装，读不到 `loader` 也算没装），是否已联动看契约服务（`strataBudget` v1/v2、`mem0Context` v1）。所以 Mem0 装了但没有 `mem0Context` v1（Mem0 0.5.0）时写「已安装 · 项目背景等 Mem0 更新后自动显示」，不会被读成没装；任何情况下都不写「未检测到」（**已确认（用户 2026-12-01）**）。卡片另带一个内部细分 `detail`，只用来挑后半句，不另起状态词（三边联动规格 §1，**已确认（用户 2026-12-03）**）：已联动带契约版本 `v1` / `v2`；已安装带原因 `old`（没有契约服务或版本低于认的范围）、`new`（版本高于认的范围，要更新的是 Slate）、`off`（`mem0Context.available()` 不为真）、`error`（`ctx.get` 或 `available()` 抛错）；未安装没有 `detail`。判定写在 `plugin/src/family.js`，Strata、Mem0 整份拷贝，改动三边同步。看板仍按第 5 条：`new` 也不读。
+3. 对方不存在时整块隐藏，不显示 `0`、`—` 或「未安装」占位。唯一例外是设置页「联动」卡片：它只显示家族状态（§4.9.2），Strata、Mem0 各一行「未安装 / 已安装 / 已联动」加一句用途，没有开关；检测到就自动联动，没装也不影响单独使用。是否安装看宿主 `loader` 服务的插件条目（包名 `dsh-strata` / `dsh-mem0`，含 `@scope/` 前缀；在 DSH 里停用的算没装，读不到 `loader` 也算没装），是否已联动看契约服务（`strataBudget` v1 起、`mem0Context` v1 起，更新的版本按第 5 条照常联动）。所以 Mem0 装了但没有 `mem0Context` v1（Mem0 0.5.0）时写「已安装 · 项目背景等 Mem0 更新后自动显示」，不会被读成没装；任何情况下都不写「未检测到」（**已确认（用户 2026-12-01）**）。卡片另带一个内部细分 `detail`，只用来挑后半句，不另起状态词（三边联动规格 §1，**已确认（用户 2026-12-03）**）：已联动带契约版本 `v1` / `v2` / `v3` …；已安装带原因 `old`（没有契约服务或版本低于认的范围）、`new`（对方版本更新，但声明不再兼容这个 Slate，或少了 Slate 要用的方法，要更新的是 Slate；第 5 条）、`off`（`mem0Context.available()` 不为真）、`error`（`ctx.get` 或 `available()` 抛错）；未安装没有 `detail`。判定写在 `plugin/src/family.js`，Strata、Mem0 整份拷贝，改动三边同步。看板仍按第 5 条：`new` 也不读。
 4. 不转述对方的业务数字（Strata 的「已省」、Mem0 的召回数等）。
-5. 版本守卫：服务对象的 `version` 不在约定范围内时，按「不存在」处理。`strataBudget` 的约定范围是 `version ∈ {1, 2}`（v2 只增不改，§3.2.1）；`mem0Context` 为 `version === 1`。
+5. 版本守卫（**已确认（用户 2026-12-12）**：Strata 或 Mem0 升大版本后三件套照常联动，不再只提示「需要更新 Slate」；取代 2026-12-03 的「高于认的范围就停」）：`version` 表示服务提供到哪一级，不是上限。规则写在 `plugin/src/family.js`，三边共用：
+   - 新版本只增不改：老版本有的方法、字段和含义在新版本里照旧可用。
+   - 真要破坏老读者时，提供方在服务对象上加 `compat`：它仍完整服务的最老读者版本（不写 = 1，即 v1 起都照旧可用）。破坏到 `compat` 也说不清的改动，换一个服务名。
+   - 读方认得 `versions`（`strataBudget` 认 1、2；`mem0Context`、`mem0Recall` 认 1）。对方版本在其中：照常。对方版本更高：`compat` 不高于读方认得的最高版本、且形状检查通过时照常联动，卡片写 `已联动`、`detail` 为对方的版本（如 `v3`）；否则按「不存在」处理，卡片写 `new`。对方版本更低、缺失或不是整数：按「不存在」处理，卡片写 `old`。
+   - 可选功能看能力，不看具体版本：例如 `version ≥ 2` 且有 `lines()` 才启用该写交接了（§3.2.1）。
 6. 宿主自带的服务（`typertGateway`、`workspaceRegistry`、`workspaceChanges` 等）同样可能晚于插件 `apply` 就绪（§2.3），一律在使用时再取。
 
 ### 3.2 Phase 1（只改 Slate，Strata 与 Mem0 零改动）
 
 | 能力 | 接口 | 用法 |
 |---|---|---|
-| 上下文水位 | `ctx.get('strataBudget')?.pressure(session)`，要求 `version` 为 1 或 2 | 只对 `ctx.sessions.get(id)` 拿得到的活跃会话调用；只在 `turn/end` 和对账时采样，缓存 `{ ratio, at }`，渲染时不调用。有 v2 `lines()` 时同一次采样一并读该会话的折叠线，作为看板门槛；门槛规则与退路见 §4.6。**不使用 `stage`**：它只按比例算，不考虑窗口大小（小窗口的折叠线会被压低），也跟随 Strata 的可调设置 |
+| 上下文水位 | `ctx.get('strataBudget')?.pressure(session)`，要求 `version` ≥ 1 且仍兼容（§3.1 第 5 条） | 只对 `ctx.sessions.get(id)` 拿得到的活跃会话调用；只在 `turn/end` 和对账时采样，缓存 `{ ratio, at }`，渲染时不调用。有 v2 `lines()` 时同一次采样一并读该会话的折叠线，作为看板门槛；门槛规则与退路见 §4.6。**不使用 `stage`**：它只按比例算，不考虑窗口大小（小窗口的折叠线会被压低），也跟随 Strata 的可调设置 |
 | 阶段里程碑 | `ctx.on('strata/fold-landed', p)`，载荷 `{ sessionId, foldId, tier, topic, summary, range: { start, end, seqs }, auto? }` | 先校验 `sessionId` 和 `foldId` 是字符串、会话在索引里。只存 `topic`（≤60，脱敏）、`tier`、`at`。`summary` 不存储、不显示。`auto` 字段可能缺失 |
 | 项目身份 | vendor 的 `project-scope.js` | §2.6 |
 | 项目背景、存入记忆 | — | Phase 1 **隐藏** |
@@ -849,7 +853,7 @@ v1 的 `pressure()` 只给 `tight`（≥ `l1StopRatio` 0.65）和 `critical`（�
 
 - **字段名照提案**（Strata 主控 2026-12-03 确认）：沿用 Strata 内部 `foldLines(agent)` 的返回值，即上面的 `autoFoldPct`、`autoFoldForcePct`、`forcePct`、`nudgeStage`、`clamped`。
 - **交接线 = `max(0, autoFoldPct − 0.05)`**，由 Strata 主控 2026-12-03 定下（代码常量 `plugin/src/interop.js` `RELAY_LEAD = 0.05`）。理由：`autoFoldPct` 是该会话最早可能被折叠的线；提前 0.05 是为了应对一回合内的用量上涨，与 Strata 内部 `MIN_STAGE_GAP` 一致。`autoFoldPct` 已按窗口压低，与 `pressure(session).ratio` 同一分母。
-- 版本守卫：`version` 为 1 或 2 时用 `pressure`；`version === 2` 且有 `lines` 时才启用该写交接了。v1 消费方（Mem0）不受影响。`lines()` 返回 `null`、抛错或形状不对时，该会话本次不判定（§3.4）。
+- 版本守卫：`version` 为 1、2 或更高且仍兼容（§3.1 第 5 条）时用 `pressure`；`version ≥ 2` 且有 `lines` 时才启用该写交接了（2026-12-12 起不再要求正好是 2）。v1 消费方（Mem0）不受影响。`lines()` 返回 `null`、抛错或形状不对时，该会话本次不判定（§3.4）。
 - 看板的上下文用量门槛同样取自 `lines()`（§4.6）。
 - Strata v2 尚未发版：Strata 不为它单独出 0.5.3，和别的改动一起发。在那之前 Slate 用模拟的 v2 测试（AC-35、T13），实际环境里该写交接了保持隐藏。
 
@@ -912,7 +916,7 @@ ctx.emit('slate/milestone-accepted', {
 | 环境 | 水位 | 阶段里程碑 | 项目背景 | 存入记忆 | 项目身份与显示名 |
 |---|---|---|---|---|---|
 | 只装 Slate | 隐藏 | 无 | 隐藏 | 隐藏 | 内置规则 |
-| Strata 早于 0.4.1，或 `strataBudget.version` 不是 1 或 2 | 隐藏 | 无（没有事件） | — | — | — |
+| Strata 早于 0.4.1，`strataBudget.version` 低于 1，或更新的版本声明不再兼容（`compat` > 2）| 隐藏 | 无（没有事件） | — | — | — |
 | Strata 已装，但会话不在本进程内存中 | 该行隐藏 | 照常 | — | — | — |
 | 当前会话（自己那一行） | 不显示 | 照常 | — | — | — |
 | Mem0 未装，或为没有 `mem0Context` 的旧版 | — | — | 隐藏 | 隐藏 | 内置规则 |
@@ -927,7 +931,7 @@ ctx.emit('slate/milestone-accepted', {
 |---|---|---|---|
 | 只装 Slate | 隐藏、不可开启 | 不需要 | `ceil(字符数 / 3)` |
 | Strata 只有 `strataBudget` v1 | 隐藏、不可开启 | 照常（不依赖服务） | `countTokens` |
-| Strata 提供 v2 `lines` | 按档可用 | 照常 | `countTokens` |
+| Strata 提供 v2 起的 `lines` | 按档可用 | 照常 | `countTokens` |
 | `lines()` 返回 `null` 或抛错 | 该会话本次不判定 | 照常 | `countTokens` |
 
 ### 3.5 `diagnosis-format-1` 只读状态块：放到 Phase 2 之后，0.2.0 不做
@@ -1378,7 +1382,7 @@ html:not([data-theme=dark]) .slate-glyph.is-success { color:#38bdf8; filter:drop
 | 底部栏 | 开关 | 在底部栏显示 / Show in status bar | `dockEnabled` | bool | `true` |
 | 底部栏 | 开关 | 底部栏显示详情 / Show details in the status bar | `dockDetails` | bool | `false` |
 | 底部栏 | 说明（`dockDetails` 开关下方，与 Strata、Mem0 逐字相同） | zh：打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。<br>en（同 Strata）：On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately. | — | — | — |
-| 联动 | 只读状态行（DSH-Strata，没有开关，**已确认（用户 2026-12-01）**） | 状态取自快照 `capabilities.family.strata`，格式「状态 · 用途」：<br>未安装 · 安装后显示每个会话的上下文用量 / Not installed · install it to show each session's context usage<br>已安装 · 上下文用量等 Strata 更新后自动显示 / Installed · context usage appears once Strata is updated<br>已联动 · 看板显示每个会话的上下文用量 / Linked · the board shows each session's context usage<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已联动 v2 · 看板显示每个会话的上下文用量，快到折叠线时提醒写交接 / Linked · the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold<br>已安装 new · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Strata; update Slate to show context usage<br>已安装 error · 暂时读不到 Strata，下次刷新再试 / Installed · Strata could not be read; it is checked again on the next refresh | — | — | — |
+| 联动 | 只读状态行（DSH-Strata，没有开关，**已确认（用户 2026-12-01）**） | 状态取自快照 `capabilities.family.strata`，格式「状态 · 用途」：<br>未安装 · 安装后显示每个会话的上下文用量 / Not installed · install it to show each session's context usage<br>已安装 · 上下文用量等 Strata 更新后自动显示 / Installed · context usage appears once Strata is updated<br>已联动 · 看板显示每个会话的上下文用量 / Linked · the board shows each session's context usage<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已联动 v2（v3 起同样） · 看板显示每个会话的上下文用量，快到折叠线时提醒写交接 / Linked · the board shows each session's context usage, and sessions are reminded to write a hand-off before they fold<br>已安装 new · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Strata; update Slate to show context usage<br>已安装 error · 暂时读不到 Strata，下次刷新再试 / Installed · Strata could not be read; it is checked again on the next refresh | — | — | — |
 | 联动 | 只读状态行（DSH-Mem0，没有开关，**已确认（用户 2026-12-01）**） | 状态取自 `capabilities.family.mem0`：<br>未安装 · 安装后显示项目背景 / Not installed · install it to show the project background<br>已安装 · 项目背景等 Mem0 更新后自动显示 / Installed · the project background appears once Mem0 is updated<br>已联动 · 看板显示项目背景 / Linked · the board shows the project background<br>按 `detail` 另挑的句子（**已确认（用户 2026-12-03）**）：<br>已安装 off · Mem0 关着或不是按项目分区的本地存储，不显示项目背景 / Installed · Mem0 is off or not on per-project local storage, so no project background<br>已安装 new · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示 / Installed · this Slate can't read the newer Mem0; update Slate to show the project background<br>已安装 error · 暂时读不到 Mem0，下次刷新再试 / Installed · Mem0 could not be read; it is checked again on the next refresh<br>「存入记忆」接上（Phase 2）后再加已联动的第二句，现在不加 | — | — | — |
 | （不上界面） | — | 允许把完成的会话存入记忆 | `offerSaveToMemory` | bool | `true` |
 
@@ -1390,7 +1394,7 @@ DSH-Strata   已联动 · 看板显示每个会话的上下文用量
 DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 ```
 
-`family` 每项只有三种取值（**已确认（用户 2026-12-01）**）：`absent`（未安装：`loader` 里没有这个包、在 DSH 里停用了，或读不到 `loader`）、`installed`（已安装：`loader` 里有且没停用，但还没有契约服务，比如 Mem0 0.5.0 没有 `mem0Context` v1）、`linked`（已联动：契约服务在，`strataBudget` v1/v2 或 `mem0Context` v1）。看板只看是否已联动：`capabilities.strata` 为真就显示上下文用量，`mem0Context` 为真就显示项目背景。原来的 `showContextLevel`、`showProjectBackground` 两个设置项已删除（**已确认（用户 2026-12-01）**）。`mem0Milestone`（存入记忆）本阶段恒为 `false`，不加行；以后接上时扩展 DSH-Mem0 那一行的用途说明，不加开关。
+`family` 每项只有三种取值（**已确认（用户 2026-12-01）**）：`absent`（未安装：`loader` 里没有这个包、在 DSH 里停用了，或读不到 `loader`）、`installed`（已安装：`loader` 里有且没停用，但还没有契约服务，比如 Mem0 0.5.0 没有 `mem0Context` v1）、`linked`（已联动：契约服务在，`strataBudget` v1 起或 `mem0Context` v1 起，更新的版本按 §3.1 第 5 条）。看板只看是否已联动：`capabilities.strata` 为真就显示上下文用量，`mem0Context` 为真就显示项目背景。原来的 `showContextLevel`、`showProjectBackground` 两个设置项已删除（**已确认（用户 2026-12-01）**）。`mem0Milestone`（存入记忆）本阶段恒为 `false`，不加行；以后接上时扩展 DSH-Mem0 那一行的用途说明，不加开关。
 
 快照里每项是 `{ state, detail }`（三边联动规格 §1、§5，**已确认（用户 2026-12-03）**）：`state` 是上面三种取值；`detail` 在 `linked` 时是契约版本 `v1` / `v2`，在 `installed` 时是 `old` / `new` / `off` / `error`（含义见 §3.1 第 3 条），`absent` 没有。界面上状态词不变，只按 `state` + `detail` 换后半句；表里没列的组合用该状态的基本句（已联动 v1、已安装 old、未安装）。设置页也认旧宿主发来的纯字符串（`'linked'` 等），按基本句显示。Strata v1 时不加「更新后还能提醒写交接」之类的尾巴；Slate 这次不加「复制诊断」，`detail` 先算好留着。状态词靠字重区分：「已联动」`label-primary` 600，「已安装」「未安装」`label-secondary` 500，不用颜色。
 
@@ -1906,5 +1910,6 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 15. **已确认（用户 2026-11-29）** · **旧目标的去处**：不在项目板显示（§2.9.6）。2026-11-30 起也不再导出，见 #17。
 16. **已确认（用户 2026-11-29）** · **强度档的英文名**：`Off / Light / Standard / Active`（§4.9.4）。
 17. **已确认（用户 2026-11-30）** · **「旧版记录」卡片**：去掉。设置页不再列出、导出 0.1.x 旧记录，连同导出代码、RPC、i18n、样式一并删除；旧文件保留在 `~/.dsh/storages/dsh-slate/projects/`，不删不改；迁移不变（§2.9.4、§2.9.6、§4.9.2）。
+18. **已确认（用户 2026-12-12）** · **Strata（或 Mem0）升大版本后三件套是否继续联动**：继续联动，取代 2026-12-03 的「只提示需要更新 Slate」。做法：`version` 只表示提供到哪一级，新版本只增不改；真要破坏老读者时提供方用 `compat` 声明，读方据此判断（§3.1 第 5 条，`plugin/src/family.js` 三边同步）。
 
 另有需要兄弟插件回答的事项（不由用户定），2026-12-03 已全部答复，状态与退路见 §3.6.1：Strata S1 已定、等实现（v2 `lines()`，交接线 `max(0, autoFoldPct − 0.05)`），S2、S3 已确认；Mem0 M1、M3 已确认，M2 方案已定、等实现。

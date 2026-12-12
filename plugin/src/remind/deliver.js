@@ -18,6 +18,7 @@
  */
 
 import { tokenCounter } from './text.js';
+import { strataBudget } from '../interop.js';
 
 function sessionIdOf(agentLike) {
   const id = agentLike?.session?.id ?? agentLike?.id;
@@ -208,8 +209,8 @@ export function createDeliverer(ctx, { setTimer = setTimeout, clearTimer = clear
     get countTokens() {
       let count = null;
       try {
-        const svc = ctx.get?.('strataBudget');
-        if (svc && (svc.version === 1 || svc.version === 2) && typeof svc.countTokens === 'function') count = (t) => svc.countTokens(t);
+        const svc = strataBudget(ctx);
+        if (svc && typeof svc.countTokens === 'function') count = (t) => svc.countTokens(t);
       } catch {
         count = null;
       }
