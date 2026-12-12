@@ -10,6 +10,7 @@
 
 import { checklistTextHash, itemOrdinal, normalizeSectionTitle, resolveManualFile, CHECKLIST_SECTION_MAX } from './checklist.js';
 import { getLiveSession } from './discovery.js';
+import { createSingleFlight } from './single-flight.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 
 export const CHECKLIST_TITLE_MAX = 40;
@@ -62,6 +63,7 @@ function rpcError(code, message) {
  * @param {Record<string, Function>} base the engine endpoints from `rpc.js`
  */
 export function createChecklistEndpoints(engine, base = {}) {
+  const flight = createSingleFlight();
   function requireProject(projectId) {
     if (typeof projectId !== 'string' || !/^p[0-9a-f]{16}$/.test(projectId)) throw rpcError('slate/invalid-project', 'Unknown project');
     let seen = false;
@@ -239,47 +241,50 @@ export function createChecklistEndpoints(engine, base = {}) {
     },
 
     async askChecklist(payload) {
-      requireProject(payload.projectId);
-      if (!ASK_KINDS.includes(payload.kind)) throw rpcError('slate/invalid-params', 'Unknown kind');
-      const d = engine.dispatch;
-      if (!d) throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
-      const { rec, cwd } = await requireProjectSession(payload.projectId, payload.sessionId);
-      let file = '';
-      if (payload.kind === 'organize') {
-        const result = await resultFor(payload.projectId);
-        if (!result?.file || result.status !== 'nobox') throw rpcError('slate/checklist-changed', 'The checklist changed; refresh and try again');
-        file = result.file;
-      }
-      const text = askText(payload.kind, sessionLanguage(rec, payload.locale), file);
-      const hintKind = payload.kind === 'create' ? 'nofile' : 'nobox';
-      const markShown = async () => {
-        try {
-          remember(payload.projectId, await engine.store.setChecklistHint(payload.projectId, hintKind, 'shown'));
-        } catch {
-          // The hint simply shows again; the request itself went out.
+      // A double click sends the ask once: the second call gets the first call's result.
+      return flight.run(`ask|${payload?.projectId}|${payload?.sessionId}|${payload?.kind}`, async () => {
+        requireProject(payload.projectId);
+        if (!ASK_KINDS.includes(payload.kind)) throw rpcError('slate/invalid-params', 'Unknown kind');
+        const d = engine.dispatch;
+        if (!d) throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+        const { rec, cwd } = await requireProjectSession(payload.projectId, payload.sessionId);
+        let file = '';
+        if (payload.kind === 'organize') {
+          const result = await resultFor(payload.projectId);
+          if (!result?.file || result.status !== 'nobox') throw rpcError('slate/checklist-changed', 'The checklist changed; refresh and try again');
+          file = result.file;
         }
-        engine.hub.markDirty();
-      };
-      const busy = rec ? BUSY_STATES.has(engine.effectiveState(rec)) : false;
-      if (!busy) {
-        const res = await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text, targetSessionId: payload.sessionId });
+        const text = askText(payload.kind, sessionLanguage(rec, payload.locale), file);
+        const hintKind = payload.kind === 'create' ? 'nofile' : 'nobox';
+        const markShown = async () => {
+          try {
+            remember(payload.projectId, await engine.store.setChecklistHint(payload.projectId, hintKind, 'shown'));
+          } catch {
+            // The hint simply shows again; the request itself went out.
+          }
+          engine.hub.markDirty();
+        };
+        const busy = rec ? BUSY_STATES.has(engine.effectiveState(rec)) : false;
+        if (!busy) {
+          const res = await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text, targetSessionId: payload.sessionId });
+          await markShown();
+          return { delivery: 'prompted', sessionId: res.sessionId };
+        }
+        // Busy: follow "When another session has a problem" (§2.11.5 / §2.12.5).
+        const action = engine.getSettings()?.otherSessionAction;
+        if (action === 'board') return { delivery: 'board' };
+        if (action === 'spawn') {
+          const res = await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text });
+          await markShown();
+          return { delivery: 'spawned', sessionId: res.sessionId };
+        }
+        // `send` (default): queue for the session. M8's queue (`inject`) when present,
+        // otherwise a queued prompt that the session takes after its current turn.
+        const queued = typeof engine.remind?.queueText === 'function' ? await engine.remind.queueText(payload.sessionId, text) : false;
+        if (!queued) await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text, targetSessionId: payload.sessionId });
         await markShown();
-        return { delivery: 'prompted', sessionId: res.sessionId };
-      }
-      // Busy: follow "When another session has a problem" (§2.11.5 / §2.12.5).
-      const action = engine.getSettings()?.otherSessionAction;
-      if (action === 'board') return { delivery: 'board' };
-      if (action === 'spawn') {
-        const res = await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text });
-        await markShown();
-        return { delivery: 'spawned', sessionId: res.sessionId };
-      }
-      // `send` (default): queue for the session. M8's queue (`inject`) when present,
-      // otherwise a queued prompt that the session takes after its current turn.
-      const queued = typeof engine.remind?.queueText === 'function' ? await engine.remind.queueText(payload.sessionId, text) : false;
-      if (!queued) await d.triggerTaskSession(engine.ctx, { workspacePath: cwd, sessionId: payload.sessionId, prompt: text, targetSessionId: payload.sessionId });
-      await markShown();
-      return { delivery: 'queued', sessionId: payload.sessionId };
+        return { delivery: 'queued', sessionId: payload.sessionId };
+      });
     },
 
     /** §2.12.4: `checklistItem: { file, index, textHash }` dispatches one item to a new session. */
@@ -298,27 +303,30 @@ export function createChecklistEndpoints(engine, base = {}) {
         throw rpcError('slate/checklist-changed', 'The checklist changed; refresh and try again');
       }
       const { checklistItem, targetSessionId, ...rest } = payload;
-      const out = await base.dispatchSession(rest);
-      const title = Array.from(target.text).slice(0, CHECKLIST_TITLE_MAX).join('');
-      try {
-        await engine.dispatch?.renameChecklistSession?.(engine.ctx, out.sessionId, title);
-      } catch {
-        // Rename is cosmetic; the dispatch already happened.
-      }
-      try {
-        // M8's remind/store.js is the one writer of lineage.json (`{ version: 1, edges }`).
-        await engine.remindStore.addLineage({
-          child: out.sessionId,
-          parent: null,
-          kind: 'checklist',
-          checklist: { projectId: payload.projectId, file: result.file, index: target.index, textHash: item.textHash, ordinal: itemOrdinal(result.items, target.index) },
-        });
-        await engine.reloadLineage?.();
-      } catch {
-        // Without a lineage record the "dispatched" tag is simply not shown.
-      }
-      engine.hub.markDirty();
-      return out;
+      // One new session per checklist item at a time: a second click gets the same session.
+      return flight.run(`item|${payload.projectId}|${result.file.toLowerCase()}|${target.index}|${item.textHash}`, async () => {
+        const out = await base.dispatchSession(rest);
+        const title = Array.from(target.text).slice(0, CHECKLIST_TITLE_MAX).join('');
+        try {
+          await engine.dispatch?.renameChecklistSession?.(engine.ctx, out.sessionId, title);
+        } catch {
+          // Rename is cosmetic; the dispatch already happened.
+        }
+        try {
+          // M8's remind/store.js is the one writer of lineage.json (`{ version: 1, edges }`).
+          await engine.remindStore.addLineage({
+            child: out.sessionId,
+            parent: null,
+            kind: 'checklist',
+            checklist: { projectId: payload.projectId, file: result.file, index: target.index, textHash: item.textHash, ordinal: itemOrdinal(result.items, target.index) },
+          });
+          await engine.reloadLineage?.();
+        } catch {
+          // Without a lineage record the "dispatched" tag is simply not shown.
+        }
+        engine.hub.markDirty();
+        return out;
+      });
     },
 
     /** Wraps the base handler to remember a blank draft's cwd for checklist roots. */

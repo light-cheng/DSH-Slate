@@ -12,6 +12,7 @@
  * (`getState`, `updateGoal`, `createTask`, …), returns `slate/unknown-endpoint`.
  */
 
+import { createSingleFlight } from './single-flight.js';
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
 import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
@@ -380,6 +381,101 @@ export function createEngineEndpoints(engine) {
     throw rpcError('slate/evidence-not-found', 'Unknown check for this session');
   }
 
+
+  const fixFlight = createSingleFlight();
+  const takeoverFlight = createSingleFlight();
+
+  /** 「在原会话修复」: the body of `dispatchFixInPlace` (one run per session and cause). */
+  async function fixInPlace(payload) {
+    const rec = requireSession(payload.sessionId);
+    const d = engine.dispatch;
+    if (!d || typeof d.triggerPromptInSession !== 'function' || typeof d.buildFixInPlacePrompt !== 'function') throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+    const hasCause = payload.causeId !== undefined && payload.causeId !== null && payload.causeId !== '';
+    if (hasCause && (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId))) {
+      throw rpcError('slate/invalid-params', 'causeId is invalid');
+    }
+    // 0.2.2: `preview: true` returns the prompt without sending it (the hover preview).
+    const preview = payload.preview === true;
+    const r = engine.reminders;
+    const state = engine.effectiveState(rec);
+    let cause = null;
+    if (hasCause) {
+      if (!r) throw rpcError('slate/unavailable', 'Reminders are not available');
+      // A failing cause is fixed; any other escalated kind is 「在原会话处理」 (NOTES 「要你看」).
+      cause = typeof r.handleHereCause === 'function' ? r.handleHereCause(rec, payload.causeId) : r.fixInPlaceCause(rec, payload.causeId);
+    } else if (state !== 'error' && !(state === 'failing' && (!r?.failingOwned?.(rec) || r?.escalated?.(rec)))) {
+      throw rpcError('slate/cause-not-found', 'Nothing to fix in this session');
+    }
+    if (!preview) {
+      if (rec.turnOpen || state === 'running' || state === 'approval' || state === 'question') throw rpcError('slate/session-busy', 'The session is running');
+      if (rec.runningElsewhere === true && !rec.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
+    }
+    const workspacePath = rec.workspacePath || rec.cwd;
+    if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
+    const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
+    // 「未通过 + 要你看」 (NOTES last part): a failing fix also settles an escalated gap / stale
+    // (its prompt names them). An error fix handles the error only: its prompt does not.
+    const errorFix = !cause && state === 'error';
+    const others = (cause && cause.kind !== 'failing') || errorFix
+      ? []
+      : (typeof r?.escalatedCauses === 'function' ? r.escalatedCauses(rec) : []).filter((c) => c.kind === 'gap' || c.kind === 'stale');
+    const also = others.length ? { files: others[0].params?.files || [], reminded: others[0].attempts } : null;
+    let prompt;
+    if (cause && cause.kind !== 'failing') {
+      const p = cause.params || {};
+      prompt = d.buildFixInPlacePrompt({
+        kind: 'remind',
+        lang,
+        remind: {
+          kind: cause.kind,
+          reminded: cause.attempts,
+          files: Array.isArray(p.files) ? p.files : [],
+          cmd: p.cmd || '',
+          runner: p.runner || cause.key || '',
+          file: p.file || '',
+          other: p.other || '',
+          prior: cause.kind === 'gap' && typeof r.lastCheckCommand === 'function' ? r.lastCheckCommand(rec) : '',
+          afterCheck: p.afterCheck === true,
+        },
+      });
+    } else if (errorFix) {
+      const err = rec.error || {};
+      prompt = d.buildFixInPlacePrompt({ kind: 'error', lang, errorText: engine.redact(err.message || err.code || ''), at: rec.stateAt, now: now() });
+    } else {
+      const sig = cause ? (cause.runner || cause.params?.runner || cause.key || '') : '';
+      const failed = rec.evidence.filter((e) => e.status === 'failed' && e.interesting !== false && e.tier !== 'B');
+      const ev = [...failed].reverse().find((e) => !sig || runnerSigOf(e.command) === sig) || null;
+      let output = '';
+      if (ev) {
+        try {
+          output = (await outputOf(rec, ev)).content;
+        } catch {
+          output = ev.summary || '';
+        }
+      }
+      const runner = sig || (ev ? runnerSigOf(ev.command) : '');
+      prompt = d.buildFixInPlacePrompt({
+        kind: 'failing',
+        lang,
+        command: ev?.command || cause?.params?.cmd || runner,
+        exitCode: Number.isInteger(ev?.exitCode) ? ev.exitCode : (Number.isInteger(cause?.params?.code) ? cause.params.code : null),
+        at: ev?.at || cause?.params?.time || 0,
+        nth: runner && r?.turnFailCount ? r.turnFailCount(rec, runner) : 0,
+        output: d.outputTail(engine.redact(output)),
+        reminded: cause ? cause.attempts : 0,
+        now: now(),
+        also,
+      });
+    }
+    if (preview) return { sessionId: rec.id, prompt: engine.redact(prompt) };
+    const result = await d.triggerPromptInSession(engine.ctx, { workspacePath, targetSessionId: rec.id, prompt: engine.redact(prompt) });
+    let escalated = Boolean(rec.escalated);
+    if (cause) escalated = r.closeCause(rec, cause.causeId, 'replied').escalated;
+    for (const c of others) escalated = r.closeCause(rec, c.causeId, 'replied').escalated;
+    engine.hub.markDirty();
+    engine.hub.flushNow?.();
+    return { sessionId: result.sessionId, replied: Boolean(cause) || others.length > 0, escalated };
+}
   return {
     getSnapshot: () => engine.hub.current(),
 
@@ -606,7 +702,8 @@ export function createEngineEndpoints(engine) {
       if (!getLiveSession(engine.ctx, rec.id) && !engine.ctx.get?.('agents')?.get?.(rec.id)) {
         throw rpcError('slate/session-not-live', 'Only a session open in this window can be handed over');
       }
-      const result = await engine.reminders.spawnTakeover(rec, payload.causeId);
+      // One hand-over per session and cause at a time: a second click gets the same new session.
+      const result = await takeoverFlight.run(`${rec.id}|${payload.causeId}`, () => engine.reminders.spawnTakeover(rec, payload.causeId));
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return result;
@@ -621,94 +718,10 @@ export function createEngineEndpoints(engine) {
      * click is the user's answer: the cause closes as `replied`.
      */
     async dispatchFixInPlace(payload) {
-      const rec = requireSession(payload.sessionId);
-      const d = engine.dispatch;
-      if (!d || typeof d.triggerPromptInSession !== 'function' || typeof d.buildFixInPlacePrompt !== 'function') throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
-      const hasCause = payload.causeId !== undefined && payload.causeId !== null && payload.causeId !== '';
-      if (hasCause && (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId))) {
-        throw rpcError('slate/invalid-params', 'causeId is invalid');
-      }
-      // 0.2.2: `preview: true` returns the prompt without sending it (the hover preview).
-      const preview = payload.preview === true;
-      const r = engine.reminders;
-      const state = engine.effectiveState(rec);
-      let cause = null;
-      if (hasCause) {
-        if (!r) throw rpcError('slate/unavailable', 'Reminders are not available');
-        // A failing cause is fixed; any other escalated kind is 「在原会话处理」 (NOTES 「要你看」).
-        cause = typeof r.handleHereCause === 'function' ? r.handleHereCause(rec, payload.causeId) : r.fixInPlaceCause(rec, payload.causeId);
-      } else if (state !== 'error' && !(state === 'failing' && (!r?.failingOwned?.(rec) || r?.escalated?.(rec)))) {
-        throw rpcError('slate/cause-not-found', 'Nothing to fix in this session');
-      }
-      if (!preview) {
-        if (rec.turnOpen || state === 'running' || state === 'approval' || state === 'question') throw rpcError('slate/session-busy', 'The session is running');
-        if (rec.runningElsewhere === true && !rec.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
-      }
-      const workspacePath = rec.workspacePath || rec.cwd;
-      if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
-      const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
-      // 「未通过 + 要你看」 (NOTES last part): a failing fix also settles an escalated gap / stale
-      // (its prompt names them). An error fix handles the error only: its prompt does not.
-      const errorFix = !cause && state === 'error';
-      const others = (cause && cause.kind !== 'failing') || errorFix
-        ? []
-        : (typeof r?.escalatedCauses === 'function' ? r.escalatedCauses(rec) : []).filter((c) => c.kind === 'gap' || c.kind === 'stale');
-      const also = others.length ? { files: others[0].params?.files || [], reminded: others[0].attempts } : null;
-      let prompt;
-      if (cause && cause.kind !== 'failing') {
-        const p = cause.params || {};
-        prompt = d.buildFixInPlacePrompt({
-          kind: 'remind',
-          lang,
-          remind: {
-            kind: cause.kind,
-            reminded: cause.attempts,
-            files: Array.isArray(p.files) ? p.files : [],
-            cmd: p.cmd || '',
-            runner: p.runner || cause.key || '',
-            file: p.file || '',
-            other: p.other || '',
-            prior: cause.kind === 'gap' && typeof r.lastCheckCommand === 'function' ? r.lastCheckCommand(rec) : '',
-            afterCheck: p.afterCheck === true,
-          },
-        });
-      } else if (errorFix) {
-        const err = rec.error || {};
-        prompt = d.buildFixInPlacePrompt({ kind: 'error', lang, errorText: engine.redact(err.message || err.code || ''), at: rec.stateAt, now: now() });
-      } else {
-        const sig = cause ? (cause.runner || cause.params?.runner || cause.key || '') : '';
-        const failed = rec.evidence.filter((e) => e.status === 'failed' && e.interesting !== false && e.tier !== 'B');
-        const ev = [...failed].reverse().find((e) => !sig || runnerSigOf(e.command) === sig) || null;
-        let output = '';
-        if (ev) {
-          try {
-            output = (await outputOf(rec, ev)).content;
-          } catch {
-            output = ev.summary || '';
-          }
-        }
-        const runner = sig || (ev ? runnerSigOf(ev.command) : '');
-        prompt = d.buildFixInPlacePrompt({
-          kind: 'failing',
-          lang,
-          command: ev?.command || cause?.params?.cmd || runner,
-          exitCode: Number.isInteger(ev?.exitCode) ? ev.exitCode : (Number.isInteger(cause?.params?.code) ? cause.params.code : null),
-          at: ev?.at || cause?.params?.time || 0,
-          nth: runner && r?.turnFailCount ? r.turnFailCount(rec, runner) : 0,
-          output: d.outputTail(engine.redact(output)),
-          reminded: cause ? cause.attempts : 0,
-          now: now(),
-          also,
-        });
-      }
-      if (preview) return { sessionId: rec.id, prompt: engine.redact(prompt) };
-      const result = await d.triggerPromptInSession(engine.ctx, { workspacePath, targetSessionId: rec.id, prompt: engine.redact(prompt) });
-      let escalated = Boolean(rec.escalated);
-      if (cause) escalated = r.closeCause(rec, cause.causeId, 'replied').escalated;
-      for (const c of others) escalated = r.closeCause(rec, c.causeId, 'replied').escalated;
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return { sessionId: result.sessionId, replied: Boolean(cause) || others.length > 0, escalated };
+      // A second click while the first fix is on its way gets the first result (no second prompt).
+      if (payload?.preview === true) return fixInPlace(payload);
+      const key = `${payload?.sessionId}|${payload?.causeId || ''}`;
+      return fixFlight.run(key, () => fixInPlace(payload));
     },
 
     /**
