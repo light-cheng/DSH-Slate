@@ -9,9 +9,11 @@ const session = { id: 'session-1' };
 
 test('strataBudget: missing, wrong version, throwing or bad shapes count as absent', () => {
   assert.equal(strataBudget(ctxWith({})), null);
-  // v2 only adds lines() (§3.1 rule 5): it is accepted like v1; v3 is not.
+  // v2 only adds lines() (§3.1 rule 5): it is accepted like v1. A later version is accepted too
+  // while it still serves this Slate (compat ≤ 2, user 2026-12-12); compat 3 is not.
   assert.notEqual(strataBudget(ctxWith({ strataBudget: { version: 2, pressure: () => ({ ratio: 0.7 }) } })), null);
-  assert.equal(strataBudget(ctxWith({ strataBudget: { version: 3, pressure: () => ({ ratio: 0.7 }) } })), null);
+  assert.notEqual(strataBudget(ctxWith({ strataBudget: { version: 3, pressure: () => ({ ratio: 0.7 }) } })), null);
+  assert.equal(strataBudget(ctxWith({ strataBudget: { version: 3, compat: 3, pressure: () => ({ ratio: 0.7 }) } })), null);
   assert.equal(strataBudget(ctxWith({ strataBudget: { version: 1 } })), null);
   assert.equal(strataBudget({ get() { throw new Error('boom'); } }), null);
   assert.equal(samplePressure(ctxWith({ strataBudget: { version: 1, pressure() { throw new Error('x'); } } }), session), null);
@@ -160,11 +162,18 @@ test('capabilities.family details: v2, old, new, off, error; linked without a lo
   assert.deepEqual(caps({ strataBudget: { version: 0, pressure: () => ({}) } }).family.strata, { state: 'installed', detail: 'old' });
   assert.deepEqual(caps({ strataBudget: { version: 1 } }).family.strata, { state: 'installed', detail: 'old' }, 'no pressure() → old');
   assert.deepEqual(caps({ mem0Context: { version: 0, available: () => true } }).family.mem0, { state: 'installed', detail: 'old' });
-  // new: newer than this Slate accepts (used to read as missing)
-  c = caps({ strataBudget: { version: 3, pressure: () => ({}) }, mem0Context: { version: 2, available: () => true } });
+  // newer and still serving this Slate (no compat, or compat ≤ the known versions): linked as usual
+  c = caps({ strataBudget: { version: 3, pressure: () => ({}), lines: () => LINES }, mem0Context: { version: 2, compat: 1, available: () => true } });
+  assert.deepEqual(c.family, { strata: { state: 'linked', detail: 'v3' }, mem0: { state: 'linked', detail: 'v2' } });
+  assert.equal(c.strata, true, 'v3 drives the board');
+  assert.equal(c.strataLines, true, 'v3 keeps lines()');
+  assert.equal(c.mem0Context, true);
+  // new: newer and no longer serving this Slate (compat above what it knows, or a method gone)
+  c = caps({ strataBudget: { version: 3, compat: 3, pressure: () => ({}) }, mem0Context: { version: 2, compat: 2, available: () => true } });
   assert.deepEqual(c.family, { strata: { state: 'installed', detail: 'new' }, mem0: { state: 'installed', detail: 'new' } });
-  assert.equal(c.strata, false, 'v3 still does not drive the board');
+  assert.equal(c.strata, false, 'a breaking v3 does not drive the board');
   assert.equal(c.mem0Context, false);
+  assert.deepEqual(caps({ strataBudget: { version: 3 } }).family.strata, { state: 'installed', detail: 'new' }, 'newer without pressure() → new');
   // off: mem0Context present but not available
   c = caps({ mem0Context: { version: 1, available: () => false } });
   assert.deepEqual(c.family.mem0, { state: 'installed', detail: 'off' });
@@ -190,8 +199,12 @@ test('strataBudget / strataLines / mem0ContextAvailable keep their outward behav
   assert.equal(strataBudget(ctxWith({ strataBudget: s2 })), s2, 'returns the service itself');
   assert.equal(strataLines(ctxWith({ strataBudget: s2 })), s2);
   assert.equal(strataLines(ctxWith({ strataBudget: strataV1 })), null);
-  assert.equal(strataLines(ctxWith({ strataBudget: { version: 3, pressure: () => ({}), lines: () => LINES } })), null);
-  assert.deepEqual(strataBudgetCheck(ctxWith({ strataBudget: { version: 3, pressure: () => ({}) } })), { ok: false, why: 'new' });
+  const s3 = { version: 3, pressure: () => ({}), lines: () => LINES };
+  assert.equal(strataLines(ctxWith({ strataBudget: s3 })), s3, 'lines() is used on any version from 2 on');
+  assert.equal(strataLines(ctxWith({ strataBudget: { version: 3, pressure: () => ({}) } })), null, 'v3 without lines()');
+  assert.equal(strataLines(ctxWith({ strataBudget: { ...s3, compat: 3 } })), null);
+  assert.deepEqual(strataBudgetCheck(ctxWith({ strataBudget: { version: 3, compat: 3, pressure: () => ({}) } })), { ok: false, why: 'new' });
   assert.deepEqual(mem0ContextCheck(ctxWith({})), { ok: false, why: 'old' });
-  assert.equal(mem0ContextAvailable(ctxWith({ mem0Context: { version: 2, available: () => true } })), false, 'newer mem0Context is not read');
+  assert.equal(mem0ContextAvailable(ctxWith({ mem0Context: { version: 2, available: () => true } })), true, 'a newer mem0Context that still serves v1 readers is read');
+  assert.equal(mem0ContextAvailable(ctxWith({ mem0Context: { version: 2, compat: 2, available: () => true } })), false, 'one that does not is not');
 });

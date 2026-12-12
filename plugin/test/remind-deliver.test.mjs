@@ -781,3 +781,16 @@ test('T12 (standard): Strata speaks in the step after the tool result → Slate 
     await h.close();
   }
 });
+
+test('deliverer.countTokens: Strata\'s counter on v1, v2 and a later version that still serves Slate; the estimate otherwise', async () => {
+  const { createDeliverer } = await import('../src/remind/deliver.js');
+  const count = (svc) => createDeliverer({ get: (n) => (n === 'strataBudget' ? svc : undefined), on() {} }).countTokens('abcdef');
+  const strata = (extra) => ({ pressure: () => ({ ratio: 0 }), countTokens: () => 42, ...extra });
+  assert.equal(count(strata({ version: 1 })), 42);
+  assert.equal(count(strata({ version: 2 })), 42);
+  assert.equal(count(strata({ version: 3 })), 42, 'a newer Strata keeps counting (user 2026-12-12)');
+  const fallback = count(undefined);
+  assert.notEqual(fallback, 42);
+  assert.equal(count(strata({ version: 3, compat: 3 })), fallback, 'one that no longer serves this Slate is not used');
+  assert.equal(count(strata({ version: 0 })), fallback);
+});

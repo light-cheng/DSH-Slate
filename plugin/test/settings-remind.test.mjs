@@ -157,6 +157,7 @@ test('works-with card details (family spec §2.2): sentences by state + detail; 
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   // The page picks these variants by `${state}.${detail}`; any other detail keeps the base sentence.
   assert.match(page, /strata: Object\.freeze\(\{ 'linked\.v2': 'linkedV2', 'installed\.new': 'installedNew', 'installed\.error': 'installedError' \}\)/);
+  assert.match(page, /Number\(detail\.slice\(1\)\) >= 2\) detail = 'v2'/, 'Strata linked v3 or later reads like v2 (user 2026-12-12)');
   assert.match(page, /mem0: Object\.freeze\(\{ 'installed\.off': 'installedOff', 'installed\.new': 'installedNew', 'installed\.error': 'installedError' \}\)/);
   assert.match(page, /typeof reported === 'string' \? reported : reported\?\.state/, 'older bare-string family entries still read');
   const pick = (tr, key, variant) => tr(`settings.family.${key}.${variant}`);

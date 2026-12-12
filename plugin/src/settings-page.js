@@ -1897,8 +1897,8 @@ const SETTINGS_FAMILY = Object.freeze([
 const SETTINGS_FAMILY_STATES = Object.freeze(['linked', 'installed', 'absent']);
 
 /**
- * Sentences that depend on `detail` (family spec §2.2, Slate's page). Any other detail uses the
- * state's base sentence: linked v1, installed old, absent. Strata never reports `off`.
+ * Sentences that depend on `detail` (family spec §2.2, Slate's page). Strata linked v3 or later
+ * reads like v2. Any other detail uses the state's base sentence: linked v1, installed old, absent. Strata never reports `off`.
  * "linked v1 + save to memory" waits for Phase 2.
  */
 const SETTINGS_FAMILY_DETAIL_KEYS = Object.freeze({
@@ -1919,6 +1919,8 @@ function settingsFamilyState(caps, key) {
 }
 
 function settingsFamilyTextKey(key, state, detail) {
+  // Strata v2 and every later version that links offer lines() (user 2026-12-12, SPEC §3.1 rule 5).
+  if (key === 'strata' && state === 'linked' && /^v\d+$/.test(detail || '') && Number(detail.slice(1)) >= 2) detail = 'v2';
   const variant = detail ? SETTINGS_FAMILY_DETAIL_KEYS[key]?.[`${state}.${detail}`] : null;
   return `settings.family.${key}.${variant || state}`;
 }

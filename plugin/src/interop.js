@@ -1,9 +1,9 @@
 /**
  * Optional sibling-plugin contracts (SPEC §3, FR-18), Phase 1.
  *
- * - `strataBudget.pressure(session)` (version 1 or 2): sampled only at `turn/end` and during
+ * - `strataBudget.pressure(session)` (version 1 or later, §3.1 rule 5): sampled only at `turn/end` and during
  *   reconcile, for sessions this process holds; cached as `{ ratio, at }`. `stage` is
- *   never read (it ignores the window size). With v2, the same sample also reads
+ *   never read (it ignores the window size). From v2 on, the same sample also reads
  *   `lines(session)` for the board thresholds `{ showMin, redMin }` (S5, §4.6).
  * - `strata/fold-landed`: validated, then only `{ foldId, tier, topic ≤60 redacted, at }`
  *   is kept. `summary` is never stored.
@@ -11,8 +11,11 @@
  *   background, no milestone.
  *
  * Every service is looked up at use time (`ctx.get?.(name)`), every call is wrapped in
- * try/catch, and a wrong `version` or shape counts as "not installed" for the board (§3.1,
- * §3.4); the settings card tells the reasons apart (`src/family.js`).
+ * try/catch, and an older `version`, a newer one that no longer serves this Slate (`compat`)
+ * or a wrong shape counts as "not installed" for the board (§3.1, §3.4); a newer version that
+ * still serves it links as usual. The settings card tells the reasons apart (`src/family.js`).
+ * Optional features go by what the service offers (`version >= 2` and a `lines` function),
+ * never by an exact version.
  */
 
 import { redactBlock, redactLine } from './redact.js';
@@ -20,7 +23,10 @@ import { checkContract, familyFromChecks, siblingInstalled } from './family.js';
 
 export { siblingInstalled };
 
-/** Accepted `strataBudget` versions (§3.1 rule 5): v2 only adds `lines()`. */
+/**
+ * `strataBudget` versions this Slate knows (§3.1 rule 5): v2 only adds `lines()`. A later
+ * version links too while its `compat` is at most 2 (src/family.js).
+ */
 export const STRATA_BUDGET_VERSIONS = Object.freeze([1, 2]);
 export const MEM0_CONTEXT_VERSION = 1;
 export const MEM0_RECALL_VERSION = 1;
@@ -32,8 +38,9 @@ export const RATIO_SHOW_MIN = 0.65;
 
 /**
  * Slate's contract table (family spec §1.3 ① ②). `checkContract` tells why a contract does not
- * hold: missing or older than accepted → old, newer than accepted → new, `available()` false →
- * off, `ctx.get` / `available()` throwing → error.
+ * hold: missing or older than accepted → old, newer and no longer serving this Slate (`compat`
+ * above the known versions, or a missing method) → new, `available()` false → off, `ctx.get` /
+ * `available()` throwing → error. Newer and still serving → linked at that version.
  */
 export const STRATA_CONTRACT = Object.freeze({
   service: 'strataBudget',
@@ -46,6 +53,11 @@ export const MEM0_CONTRACT = Object.freeze({
   shapeOk: (svc) => typeof svc.available === 'function',
   available: (svc) => svc.available(),
 });
+export const MEM0_RECALL_CONTRACT = Object.freeze({
+  service: 'mem0Recall',
+  versions: Object.freeze([MEM0_RECALL_VERSION]),
+  shapeOk: (svc) => typeof svc.capabilities === 'function' && typeof svc.search === 'function',
+});
 
 /** `strataBudget` with its reason: `{ ok: true, version, svc }` or `{ ok: false, why }`. */
 export function strataBudgetCheck(ctx) {
@@ -57,20 +69,29 @@ export function mem0ContextCheck(ctx) {
   return checkContract(ctx, MEM0_CONTRACT);
 }
 
-/** The Strata budget service when it is present and speaks version 1 or 2, else null. */
+/** The Strata budget service when it is present and serves this Slate (v1, v2 or a later compatible one), else null. */
 export function strataBudget(ctx) {
   const r = strataBudgetCheck(ctx);
   return r.ok ? r.svc : null;
 }
 
+/** Whether a `strataBudget` that already serves this Slate offers `lines()` (v2 or later). */
+function hasLines(svc) {
+  try {
+    return Number.isInteger(svc?.version) && svc.version >= 2 && typeof svc.lines === 'function';
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The v2 service when it offers per-session fold lines (`lines(session)`, §3.2.1, agreed
- * with Strata 2026-12-03, S1), else null. Without it the hand-off reminder is hidden and cannot be
+ * The service when it is v2 or later and offers per-session fold lines (`lines(session)`,
+ * §3.2.1, agreed with Strata 2026-12-03, S1), else null. Without it the hand-off reminder is hidden and cannot be
  * turned on. Slate never reads Strata's internal services for these lines (gate X20).
  */
 export function strataLines(ctx) {
   const svc = strataBudget(ctx);
-  return svc && svc.version === 2 && typeof svc.lines === 'function' ? svc : null;
+  return svc && hasLines(svc) ? svc : null;
 }
 
 /**
@@ -140,7 +161,7 @@ export function samplePressure(ctx, session, now = Date.now()) {
   } catch {
     return null;
   }
-  if (svc.version === 2 && typeof svc.lines === 'function') {
+  if (hasLines(svc)) {
     try {
       const th = ratioLinesOf(svc.lines(session));
       if (th) Object.assign(sample, th);
@@ -175,14 +196,8 @@ const SLATE_PURPOSE_PREFIX = 'dsh-slate/';
 const SLATE_ORIGINS = new Set(['slate', 'slate-learning']);
 
 function mem0RecallService(ctx) {
-  try {
-    const svc = ctx?.get?.('mem0Recall');
-    if (!svc || svc.version !== MEM0_RECALL_VERSION) return null;
-    if (typeof svc.capabilities !== 'function' || typeof svc.search !== 'function') return null;
-    return svc;
-  } catch {
-    return null;
-  }
+  const r = checkContract(ctx, MEM0_RECALL_CONTRACT);
+  return r.ok ? r.svc : null;
 }
 
 /**
@@ -316,7 +331,7 @@ export const SIBLING_PACKAGES = Object.freeze({ strata: 'dsh-strata', mem0: 'dsh
 /**
  * Snapshot capability flags for the sibling plugins (Phase 1: milestone is always false).
  * `family` drives the read-only "Works with" card (family spec §1, `src/family.js`): each
- * sibling is `{ state, detail }`. linked carries the contract version (`v1` / `v2`), installed
+ * sibling is `{ state, detail }`. linked carries the contract version (`v1` / `v2` / `v3` …), installed
  * the reason (`old` / `new` / `off` / `error`), absent no detail. A sibling turned off in DSH
  * counts as absent (user 2026-12-01). `strata` / `mem0Context` drive the board. Each contract
  * is checked once per call.
@@ -328,7 +343,7 @@ export function interopCapabilities(ctx) {
   const strata = strataCheck.ok;
   return {
     strata,
-    strataLines: strata && strataCheck.svc.version === 2 && typeof strataCheck.svc.lines === 'function',
+    strataLines: strata && hasLines(strataCheck.svc),
     mem0Context: mem0Check.ok,
     mem0Milestone: false,
     family: {
