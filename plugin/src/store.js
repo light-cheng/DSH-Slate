@@ -103,7 +103,8 @@ function sleep(ms) {
   return new Promise((done) => setTimeout(done, ms));
 }
 
-function isProcessAlive(pid) {
+/** `true` when a process with this pid exists (EPERM counts as alive). */
+export function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -370,7 +371,8 @@ export async function acquireFileLock(lockPath, options = {}) {
   }
 }
 
-async function readJsonOrNull(filePath) {
+/** A JSON object from `filePath`; null when the file is missing, unreadable JSON or not an object. */
+export async function readJsonOrNull(filePath) {
   let text;
   try {
     text = await readFile(filePath, 'utf8');

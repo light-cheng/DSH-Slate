@@ -14,7 +14,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { acquireFileLock, resolveStorageRoot, writeAtomicJson } from '../store.js';
+import { acquireFileLock, isProcessAlive, readJsonOrNull, resolveStorageRoot, writeAtomicJson } from '../store.js';
 
 export const FEEDBACK_MAX_ENTRIES = 500;
 export const FEEDBACK_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
@@ -26,16 +26,6 @@ export const BUGS_MAX_ENTRIES = 100;
 export const RUN_LOCK_STALE_MS = 15 * 60 * 1000;
 
 const CANDIDATE_STATUS_SET = new Set(CANDIDATE_STATUSES);
-
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code !== 'ESRCH';
-  }
-}
 
 function monthKey(ms) {
   const d = new Date(Number.isFinite(ms) ? ms : Date.now());
@@ -57,22 +47,6 @@ function parseJsonl(text) {
     }
   }
   return out;
-}
-
-async function readJsonOrNull(filePath) {
-  let text;
-  try {
-    text = await readFile(filePath, 'utf8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  }
-  try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 function normalizeFeedbackEntry(raw, fallbackAt) {
