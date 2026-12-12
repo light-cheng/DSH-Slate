@@ -59,6 +59,8 @@ Work status across your DSH sessions, grouped by project: which sessions need yo
 
 ![Decision-model setup dialog with workspace selector, grouped model picker and prompt preview, English, light](assets/screenshots/13-settings-learn-assist-en-light.png)
 
+![Settings page Status bar and Works with cards, Restore defaults and the floating save bar on unsaved changes, English, light](assets/screenshots/15-settings-savebar-en-light.png)
+
 More screenshots (dark mode for the status bar and settings, the three checklist hints) are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data comes from test fixtures.
 
 ## Works with DSH-Strata and DSH-Mem0

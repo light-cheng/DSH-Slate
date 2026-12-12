@@ -900,7 +900,11 @@ async function main() {
 
     const { chromium } = await loadPlaywright();
     const executablePath = resolveChromiumExecutable();
-    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    browser = await chromium.launch({
+      headless: true,
+      args: ['--use-mock-keychain', '--password-store=basic'],
+      ...(executablePath ? { executablePath } : {}),
+    });
 
     for (const theme of ['light', 'dark']) {
       for (const locale of ['zh', 'en']) {

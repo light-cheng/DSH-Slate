@@ -39,5 +39,9 @@ for L in ['zh','en']:
         copy(f'{R}/settings-learn-assist-{L}-light.png', f'{R}/13-settings-learn-assist-{L}-light.png')
     if os.path.exists(f'{R}/settings-learn-assist-{L}-dark.png'):
         copy(f'{R}/settings-learn-assist-{L}-dark.png', f'{R}/14-settings-learn-assist-{L}-dark.png')
+    if os.path.exists(f'{R}/settings-savebar-{L}-light.png'):
+        copy(f'{R}/settings-savebar-{L}-light.png', f'{R}/15-settings-savebar-{L}-light.png')
+    if os.path.exists(f'{R}/settings-savebar-{L}-dark.png'):
+        copy(f'{R}/settings-savebar-{L}-dark.png', f'{R}/16-settings-savebar-{L}-dark.png')
 for f in sorted(os.listdir(R)):
     if f[:2].isdigit(): print(f, Image.open(f'{R}/{f}').size, os.path.getsize(f'{R}/{f}')//1024,'KB')
