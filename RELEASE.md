@@ -8,6 +8,30 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.2.9 — 2026-12-12
+
+Adds the floating settings save bar (aligned across the DSH trio), hardens data safety and runtime robustness, removes dead observer code, upgrades sibling-plugin forward compatibility (`family.js` + `compat`), and adds bilingual light/dark screenshots of the floating save bar.
+
+#### Upgrading from 0.2.8
+
+1. **Installed from the plugin marketplace:** the update shows up within a day (the marketplace syncs from npm nightly). To get it right away, uninstall DSH-Slate and install it again. For other installs, update the package as usual and restart DSH if prompted.
+2. **No migration required.** Existing rules, project state, and learning settings continue to work; custom decision-model URLs using plain `http://` now work only for loopback addresses (`localhost`, `127.0.0.0/8`, `[::1]`).
+
+#### What changes for you
+
+- **Floating settings save bar & screenshots (PR #42, #47).** Unsaved changes in **Plugins → Slate** now surface a sticky bottom bar (**Unsaved changes · Discard · Save settings**) consistent with DSH-Strata and DSH-Mem0, accompanied by new English and Chinese light/dark screenshots.
+- **Data safety & redaction hardening (PR #43).** Unreadable rules or project state files are never overwritten (writes refuse with a clear error and preserve unknown fields from newer versions); rule history trimming writes per-scope checkpoints so `revertTo` stays exact and 30-day revocations survive trimming; secret redaction expands to cover quoted keys/values, common vendor prefixes, Basic auth, cookies, `curl -u`, `mysql -p`, and Azure keys; custom decision-model endpoints require `https://` except for local loopback hosts.
+- **Reminder & learning runtime robustness (PR #44).** Failed reminder disk writes retry with exponential backoff (1s–60s) without losing newer updates; queue merges keep the latest entry per cause; fix-in-place, take-over, and checklist actions use single-flight guards against double-clicks; fix prompts use dynamic backtick fences and explicit data markers; the learning lock heartbeats during long runs and uses an atomic eviction lock; CI tests both Node 22 and Node 24 across all three OSes.
+- **Cleanup & forward-compatible sibling linking (PR #45, #46).** Removes 245 lines of unused legacy passive-observer code and harmonizes DSH version wording across docs; updates shared `family.js` so Slate keeps linking when DSH-Strata or DSH-Mem0 ships a newer compatible version (`compat` check + capability detection), backed by a new cross-repo `trio-contract` CI job.
+
+#### How it was checked
+
+- `npm run verify` in `plugin/`: 626 pass / 0 fail (53 suites, 621 bilingual i18n keys aligned, all static anti-regression gates pass), plus cross-repo `trio-contract` CI across DSH-Slate × DSH-Strata × DSH-Mem0.
+
+#### Included PRs
+
+#42 floating settings save bar · #43 data-safety hardening, checkpointed rule revert, wider redaction & HTTPS-only remote decision URLs · #44 reminder persist retries, single-flight guards, dynamic code fences, learning lock heartbeat & Node 22/24 CI · #45 remove dead observer code & doc cleanup · #46 forward-compatible family contracts (`family.js` + `compat` + `trio-contract`) · #47 floating save bar bilingual light/dark screenshots
+
 ### v0.2.8 — 2026-12-10
 
 Upgrades the **Let DSH help set up a decision model** flow in settings with a full confirmation dialog (workspace picker, provider-grouped model selector, prompt preview, **Copy prompt** fallback, and focus-triggered auto re-detection) and refreshes bilingual light/dark settings screenshots across README and plugin docs.
@@ -342,6 +366,30 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.2.9 — 2026-12-12
+
+新增设置页悬浮保存栏（与 DSH 三件套统一），全面加固数据安全与运行期健壮性，清理旧被动观察器死代码，升级跨插件前向兼容契约（`family.js` + `compat`），并补充悬浮保存栏中英 × 浅深色 README 截图。
+
+#### 从 0.2.8 升级
+
+1. **从插件市场安装：** 插件市场每晚从 npm 同步，更新会在一天内出现。想立即更新，可以卸载 DSH-Slate 后重新安装。其他安装方式照常更新，DSH 提示重启时再重启。
+2. **无需手动迁移。** 现有规则、项目状态与学习配置照常生效；自定义决策模型地址若使用明文 `http://`，现在仅允许本机回环地址（`localhost` / `127.0.0.0/8` / `[::1]`），远程地址须使用 `https://`。
+
+#### 你能看到的变化
+
+- **设置页悬浮保存栏与新截图（PR #42、#47）。** 在 **插件 → Slate** 中修改配置时，底部浮出居中操作条（`有未保存的修改 · 放弃 · 保存设置`），与 DSH-Strata、DSH-Mem0 保持一致；同步补充中英 × 浅深色悬浮保存栏截图。
+- **数据安全与脱敏加固（PR #43）。** 规则文件或项目状态文件不可读时拒绝覆盖并给出清晰提示（同时保留新版写入的未知字段）；规则历史超过 2000 行裁剪时生成按作用域聚合的 `checkpoint`，确保版本回滚精确且 30 天撤销窗不丢失；脱敏规则扩大覆盖引号键值、常见厂商密钥前缀、Basic Auth、Cookie、`curl -u`、`mysql -p` 与 Azure 密钥；自定义决策模型地址限制非本机必须走 `https://`。
+- **提醒写入、派发与学习锁健壮性（PR #44）。** 提醒写盘失败后自动指数退避重试（1s–60s）且不丢失期间新数据；队列合并按最新更新时间胜出；原会话修复、接手与清单派发增加单飞防连点锁；修复提示词改用动态反引号围栏并标明输出仅为数据；学习锁增加长任务心跳与原子过期驱逐；CI 扩展为三平台 × Node 22/24 矩阵。
+- **死代码清理与跨插件前向兼容（PR #45、#46）。** 移除 245 行不再使用的旧被动观察器代码并统一各 README 的 DSH 版本范围说明；升级三仓共享 `family.js`，DSH-Strata 或 DSH-Mem0 升大版本后只要兼容（`compat`）且具备对应能力即照常联动，并新增跨三仓 `trio-contract` CI 门禁。
+
+#### 怎么验证的
+
+- `plugin/` 下 `npm run verify`：626 项通过、0 失败（53 个套件、621 条双语词条对齐、全套静态反回归门禁通过），并经 DSH-Slate × DSH-Strata × DSH-Mem0 跨仓 `trio-contract` CI 验证。
+
+#### 包含的 PR
+
+#42 设置页悬浮保存栏 · #43 不可读文件防覆盖、规则历史 checkpoint 精确回滚、脱敏扩大与非本机 http 拦截 · #44 提醒写盘重试、防连点单飞锁、动态代码围栏、学习锁心跳与 Node 22/24 CI · #45 移除旧观察器死代码与文档整理 · #46 跨三件套前向兼容契约（`family.js` + `compat` + `trio-contract`） · #47 悬浮保存栏中英浅深色截图
 
 ### v0.2.8 — 2026-12-10
 

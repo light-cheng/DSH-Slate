@@ -8,6 +8,22 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.2.9 — 2026-12-12
+
+Adds the floating settings save bar (with bilingual light/dark screenshots), hardens data safety and runtime robustness, removes dead observer code, and upgrades sibling-plugin forward compatibility (`family.js` + `compat`). Nothing to migrate when upgrading from 0.2.8; plain `http://` custom decision URLs now apply only to loopback hosts.
+
+#### What changes for you
+
+- **Floating settings save bar & screenshots (PR #42, #47).** Sticky bottom save bar (**Unsaved changes · Discard · Save settings**) aligned with DSH-Strata and DSH-Mem0, plus bilingual light/dark screenshots.
+- **Data safety & redaction hardening (PR #43).** Never overwrites unreadable rules/project files, checkpoints trimmed rule history for exact revert and 30-day revocations, widens secret redaction, and restricts plain `http://` decision URLs to loopback.
+- **Runtime robustness & Node 22/24 CI (PR #44).** Exponential-backoff retry for failed reminder writes, single-flight click guards, dynamic prompt code fences, learning lock heartbeat/atomic eviction, and Node 22 + 24 CI matrix.
+- **Cleanup & forward-compatible family contracts (PR #45, #46).** Removes unused legacy passive-observer code, aligns README DSH range wording, and keeps linking with newer compatible Strata/Mem0 versions via `family.js` `compat` + `trio-contract` CI.
+- **Checked by** `npm run verify` (626 pass / 0 fail across 53 suites, 621 bilingual i18n keys aligned) and cross-repo `trio-contract` CI.
+
+#### Included PRs
+
+#42 floating settings save bar · #43 data-safety hardening & wider redaction · #44 reminder persist retries, single-flight guards, lock heartbeat & Node 22/24 CI · #45 dead observer cleanup · #46 forward-compatible family contracts · #47 floating save bar screenshots
+
 ### v0.2.8 — 2026-12-10
 
 Upgrades the **Let DSH help set up a decision model** settings flow with a confirmation dialog (workspace/model picker, prompt preview, **Copy prompt** fallback, and focus-triggered auto re-detection) and refreshes bilingual light/dark settings screenshots across README and plugin docs. Nothing to migrate when upgrading from 0.2.7; rule learning remains off by default.
@@ -231,6 +247,22 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.2.9 — 2026-12-12
+
+新增设置页悬浮保存栏（附中英 × 浅深色截图），加固数据安全与运行期健壮性，移除旧观察器死代码，并升级跨插件前向兼容契约（`family.js` + `compat`）。从 0.2.8 升级无需手动迁移；自定义决策模型地址仅本机回环允许明文 `http://`。
+
+#### 你能看到的变化
+
+- **设置页悬浮保存栏与截图（PR #42、#47）。** 修改设置时底部浮出居中保存条（与 DSH-Strata / DSH-Mem0 一致），并补充中英 × 浅深色截图。
+- **数据安全与脱敏加固（PR #43）。** 不可读规则/项目文件拒覆盖、规则历史裁剪生成 `checkpoint` 保住精确回滚与 30 天撤销窗、脱敏规则扩大、非本机自定义决策地址禁用 `http://`。
+- **运行期健壮性与 Node 22/24 CI（PR #44）。** 提醒写盘退避重试、防连点单飞锁、动态反引号围栏、学习锁心跳与原子驱逐，CI 覆盖 Node 22/24。
+- **清理与跨插件前向兼容（PR #45、#46）。** 移除旧被动观察器死代码并统一文档版本说明；`family.js` 升级 `compat` 前向兼容判定与跨三仓 `trio-contract` CI。
+- **验证：** `npm run verify` 626 项通过（53 套件、621 条双语词条对齐）及跨仓 `trio-contract` CI 全绿。
+
+#### 包含的 PR
+
+#42 设置页悬浮保存栏 · #43 数据安全与脱敏加固 · #44 提醒写盘重试、单飞锁、学习锁心跳与 Node 22/24 CI · #45 死代码清理 · #46 跨三件套前向兼容契约 · #47 悬浮保存栏截图
 
 ### v0.2.8 — 2026-12-10
 
