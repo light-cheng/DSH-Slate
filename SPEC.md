@@ -126,7 +126,7 @@
 | `plugin/index.js` | **改造** | 只在 `ctx.inject(['connection'], …)` 内挂载全部能力；Headless（无 `connection`）时什么都不做。接收 `config` 参数，并监听 `loader/volatile-update` 热更新 |
 | `src/tool.js` | **删除** | — |
 | `src/prompt.js` | **删除** | — |
-| `src/observer.js` | **保留并改造** | 保留 `SHELL_TOOL_NAMES`、`isInterestingShellCommand`、`isPureInspectionCommand`、分段与分词逻辑，以及 `pendingCalls` 上限 200 的 LRU 和 `session/disposed` 清理。`createPassiveObserver` 改造成实时轨的 shell 子处理器（§2.4.1），不再每条事件落盘 |
+| `src/observer.js` | **保留并改造** | 保留 `SHELL_TOOL_NAMES`、`isInterestingShellCommand`、`isPureInspectionCommand`、分段与分词逻辑，以及 `pendingCalls` 上限 200 的 LRU 和 `session/disposed` 清理。实时轨的 shell 子处理器是 `createShellPairer`（§2.4.1），不再每条事件落盘；旧的 `createPassiveObserver` 已删除 |
 | `src/evidence.js` | **保留并裁剪** | 保留 `analyzeShellCommand`、`parseShellOutputStatus`（含 `masked` 判定）、`hasMaskedExitCode`、`summarizeOutput`、`runnerSignature`。`extractShellExecutions` 改造成纯函数 `extractShellPairs(events)`，供冷日志复用；它不能再读 `session.events` |
 | `src/store.js` | **保留并改造** | 保留 `canonicalizeWorkspacePath`、`workspaceKey`（迁移时要算旧键）、`writeAtomicJson`、`acquireFileLock`、进程内队列 `enqueueInProcess`、`mutate`。存储根改为 `v3/`（§2.9）。删除 `readSync`、`observedExecutions` 和输出产物写入 |
 | `src/domain.js` | **拆分** | `normalizeProject`（v1/v2 读取）、`normalizeAcceptanceCriteria`、`shortHash`、`sessionLabel`、`compactCommandTitle` 迁入 `src/legacy.js`；其余删除 |

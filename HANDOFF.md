@@ -1,7 +1,7 @@
 # DSH-Slate · 实施交接
 
-更新时间：2026-12-06
-当前阶段：**线上最新发布版本是 `0.2.3`（2026-12-06，PR #27、#28）。** `plugin/package.json` 是 `0.2.3`，npm 的 `latest` 是 `0.2.3`，tag `v0.2.3` 指向 main `1f8f34f`，GitHub Release v0.2.3 是 Latest。main 上没有未发版的功能改动。发布说明见 [RELEASE.md](RELEASE.md)。下一版（规则自学习）的计划在本地分支 `claude/next-plan`，还没合并。
+更新时间：2026-12-12
+当前阶段：**线上最新发布版本是 `0.2.8`（2026-12-10，PR #40、#41）。** `plugin/package.json` 是 `0.2.8`，npm 的 `latest` 是 `0.2.8`，tag `v0.2.8` 指向 main `7470b53`，GitHub Release v0.2.8 是 Latest。main 上已合入、还没发版的改动：设置页浮动保存栏（PR #42）。发布说明见 [RELEASE.md](RELEASE.md)。
 
 ## 分支与 PR 规矩
 
@@ -22,7 +22,7 @@ node scripts/dock-ui-test.mjs
 npm pack --dry-run
 ```
 
-- `npm run verify`（`scripts/verify.mjs`）：构建、静态门禁（含提醒引擎门禁 `scripts/remind-gates.mjs`、README 截图语言门禁 `scripts/readme-shots-lang.mjs`、文档与 i18n 检查）和全部单测。0.2.3 发版时 520 项全过。
+- `npm run verify`（`scripts/verify.mjs`）：构建、静态门禁（含提醒引擎门禁 `scripts/remind-gates.mjs`、README 截图语言门禁 `scripts/readme-shots-lang.mjs`、文档与 i18n 检查）和全部单测。2026-12-12 在 main 上（Node 24）全过；各版发版时的数字见 [RELEASE.md](RELEASE.md) 的「怎么验证的」。
 - `npm run test:ui-stress`（`scripts/ui-stress-test.mjs`）：侧栏 UI 压测，0.2.3 时 72/72。首次运行前要先配好 `workspace-controller.documentsDirectory`，否则不挂载。
 - `node scripts/dock-ui-test.mjs`：Dock 与设置页，0.2.3 时 32/32；旧版 0.1.x 记录的夹具在 `scripts/legacy-fixture.mjs`。
 
@@ -116,23 +116,25 @@ Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示�
 
 ## 已知问题
 
-- **AC-08**：会话里其实已经通过的检查，Slate 仍可能记成失败，因为退出码只看输出的最后一行。要单独修，等用户定。
 - AC-16（截断）实机只到 PARTIAL，以单测为准（bash 工具结果在宿主侧被限制在约 49 KB，64 KiB 截断实机触发不到）。
 - AC-22：全量跑时触发判定的单次最大耗时偶尔超过 SPEC 的 0.5 ms（0.548 / 0.842 ms），单独复测都在 0.4 ms 以下；测试只断言 p50。
 - `HOME` 放在 `/private/tmp` 下时，`test/redact.test.mjs` 有两项会挂（`HOME` 被当成临时路径），属测试环境问题。
-- SPEC 的 AC 编号：0.2.3 加了 AC-38、AC-39，`claude/next-plan` 里的新 AC 合并前要从 AC-40 起重排。
 
 ## 之后
 
-1. 下一版：规则自学习（M13–M18），计划在 `claude/next-plan`。
-2. AC-08 退出码解析，单独修。
-3. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。（2026-12-05 时的状态，本次没有复核）
-4. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。（2026-12-05 时的状态，本次没有复核）
-5. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
+1. 发版浮动保存栏（PR #42），等用户下令。
+2. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。（2026-12-05 时的状态，本次没有复核）
+3. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。（2026-12-05 时的状态，本次没有复核）
+4. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
 
 ## 历史版本
 
-- `v0.2.3`（线上 `latest`，2026-12-06）：隐去宿主临时路径；提醒记录里可「查看输出」，早几轮和 DSH 重启后也能看（PR #27、#28）。
+- `v0.2.8`（线上 `latest`，2026-12-10）：「让 DSH 帮我配决策模型」弹窗升级，刷新设置页截图（PR #40、#41）。
+- `v0.2.7`（2026-12-10）：规则学习 120s 超时与预算收尾、「Slate 学到了什么」改版；内置文件分类与工具链补齐；可选决策模型分类引擎（PR #36–#39）。
+- `v0.2.6`（2026-12-10）：规则学习适配推理模型、错误码双语提示；Windows CI 冷启动预算（PR #33–#35）。
+- `v0.2.5`（2026-12-08）：通用任务模式、声明式规则层与可选规则自学习（PR #32）。
+- `v0.2.4`（2026-12-06）：读出后面跟着 npm 提示的回显退出码，修 AC-08（PR #29–#31）。
+- `v0.2.3`（2026-12-06）：隐去宿主临时路径；提醒记录里可「查看输出」，早几轮和 DSH 重启后也能看（PR #27、#28）。
 - `v0.2.2`（2026-12-05）：测试未通过先当轮提醒模型，仍未解决才转给你；「在原会话修复」；命令识别修复（PR #23–#26）。
 - `v0.2.1`（2026-12-04）：「知道了」、三层提醒记录、种类改名、重启后恢复提醒（PR #21、#22）。
 - `v0.2.0`（2026-12-04）：整体重写为宿主侧监控与短提醒（PR #1–#20）。
