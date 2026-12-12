@@ -237,6 +237,10 @@ export const en = {
   'sidebar.nav.failed': 'Could not open this session',
   'sidebar.project.unassigned': 'No project',
   'sidebar.error.generic': 'Try again later',
+  'sidebar.error.stateUnreadable': 'This project\'s data file can\'t be read; nothing was saved so it isn\'t overwritten',
+  'sidebar.error.stateNewer': 'This project\'s data was saved by a newer version of this plugin; update it first. Nothing was saved',
+  'sidebar.error.rulesUnreadable': 'The rules file has an error; rules stay unchanged until it\'s fixed',
+  'sidebar.error.historyIncomplete': 'The rules history no longer reaches that version, so it can\'t be restored',
 
   // M5: shared fallback for a session the Host knows no title for (title === '').
   'session.untitled': 'Session {id}',
@@ -483,7 +487,7 @@ export const en = {
   'project.rules.source.user': 'Manual',
   'project.rules.source.learned': 'Learned',
   'project.rules.source.repo': 'Repo',
-  'project.rules.fileError': 'The project rules file has an error; using the previous version',
+  'project.rules.fileError': 'The project rules file has an error; using the previous version. Rules stay unchanged until the file is fixed',
   'project.rules.type.pathClass': 'Treat {glob} as {cls}',
   'project.rules.type.pathClass.ignore': 'Edits to {glob} won\'t trigger test reminders',
   'project.rules.type.pathClass.doc': 'Treat {glob} as docs/non-code (no test reminders)',
@@ -598,6 +602,7 @@ export const en = {
   'settings.learn.err.NO_SERVICE': 'Model service is unavailable; check your DSH model settings',
   'settings.learn.err.MONTHLY_CAP': 'Monthly learning limit reached',
   'settings.learn.err.TOKEN_CAP': 'Per-run learning limit reached',
+  'settings.learn.err.INSECURE_URL': 'The decision model address must start with https (plain http only works for this computer)',
   'settings.learn.err.LLM_FAILED': 'Model call failed; check your model setup or network and try again',
   'settings.learn.disableApplied': 'Pause learned rules for now (kept)',
   'settings.learn.learnedHeader': 'What Slate learned',

@@ -617,6 +617,10 @@ export function createLearnRunner(deps) {
         for (const pid of projectIds) {
           if (batchesDone >= MAX_BATCHES_PER_RUN) break;
           if (!/^p[0-9a-f]{16}$/.test(pid)) continue;
+          // A rules file that cannot be read is never written over (that would wipe the
+          // user's rules); learning for that scope waits until the file is fixed.
+          if (globalDoc.fileError) break;
+          if ((await rulesStore.readProject(pid)).fileError) continue;
 
           const sessions = [...index.values()].filter((r) => !r.hidden && !r.subagent && r.projectId === pid);
           const rawLog = typeof reminders?.rawProjectLog === 'function'

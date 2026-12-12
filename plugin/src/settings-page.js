@@ -135,6 +135,7 @@ const SETTINGS_LEARN_ERROR_CODES = new Set([
   'MONTHLY_CAP',
   'TOKEN_CAP',
   'LLM_FAILED',
+  'INSECURE_URL',
 ]);
 
 function settingsFormatLearnError(t, errorCode, fallbackMessage) {
@@ -1183,7 +1184,7 @@ function SlateLearnCard({ t, locale, ctx, ldraft, setL, writable, hostSettings, 
       } else {
         setManualMsg({
           tone: 'error',
-          text: t('settings.learn.manual.testFail', { message: res?.error || res?.errorCode || t('settings.learn.err.LLM_FAILED') }),
+          text: t('settings.learn.manual.testFail', { message: res?.errorCode === 'INSECURE_URL' ? t('settings.learn.err.INSECURE_URL') : (res?.error || res?.errorCode || t('settings.learn.err.LLM_FAILED')) }),
         });
       }
     } catch (err) {

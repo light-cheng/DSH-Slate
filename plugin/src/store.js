@@ -103,7 +103,8 @@ function sleep(ms) {
   return new Promise((done) => setTimeout(done, ms));
 }
 
-function isProcessAlive(pid) {
+/** `true` when a process with this pid exists (EPERM counts as alive). */
+export function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -370,7 +371,8 @@ export async function acquireFileLock(lockPath, options = {}) {
   }
 }
 
-async function readJsonOrNull(filePath) {
+/** A JSON object from `filePath`; null when the file is missing, unreadable JSON or not an object. */
+export async function readJsonOrNull(filePath) {
   let text;
   try {
     text = await readFile(filePath, 'utf8');
@@ -384,6 +386,56 @@ async function readJsonOrNull(filePath) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Read a v3 state file before a write. Missing -> null. A file that exists but is not
+ * a v3 JSON object is never written over: unreadable JSON or a foreign shape throws
+ * `slate/state-unreadable`, a higher `schemaVersion` (written by a newer Slate) throws
+ * `slate/state-newer`. Writing an empty document over either would lose the user's data.
+ * @param {string} filePath
+ * @param {(raw: object) => boolean} [belongs] extra identity check (e.g. projectId)
+ * @returns {Promise<object | null>}
+ */
+async function readStateForWrite(filePath, belongs) {
+  let text;
+  try {
+    text = await readFile(filePath, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw createStoreError('slate/state-unreadable', `State file is not valid JSON; not overwriting ${filePath}`, { filePath });
+  }
+  const version = Number(parsed.schemaVersion);
+  if (Number.isFinite(version) && version > STATE_SCHEMA_VERSION) {
+    throw createStoreError(
+      'slate/state-newer',
+      `State file was written by a newer Slate (schemaVersion ${version}); not overwriting ${filePath}`,
+      { filePath, schemaVersion: version }
+    );
+  }
+  if (version !== STATE_SCHEMA_VERSION || (belongs && !belongs(parsed))) {
+    throw createStoreError('slate/state-unreadable', `State file has an unexpected shape; not overwriting ${filePath}`, { filePath });
+  }
+  return parsed;
+}
+
+/** Top-level fields of `raw` that `normalized` does not know (kept on rewrite). */
+function unknownFields(raw, normalized) {
+  const extras = {};
+  if (!raw || typeof raw !== 'object') return extras;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.prototype.hasOwnProperty.call(normalized, key)) extras[key] = value;
+  }
+  return extras;
 }
 
 function clampText(value, max) {
@@ -606,11 +658,17 @@ export function createSlateStore(options = {}) {
    */
   async function mutateProject(projectId, updater, opts = {}) {
     const { filePath, lockPath } = projectPaths(projectId);
+    let extras = {};
     const outcome = await mutate(
       `project:${projectId}`,
       filePath,
       lockPath,
-      () => readProject(projectId),
+      async () => {
+        const raw = await readStateForWrite(filePath, (r) => r.projectId === projectId);
+        const state = raw ? normalizeProjectState(raw, projectId) : null;
+        extras = state ? unknownFields(raw, state) : {};
+        return state;
+      },
       async (current, helpers) => {
         const currentRevision = current?.revision ?? 0;
         assertRevision(opts.expectedRevision, currentRevision);
@@ -618,6 +676,7 @@ export function createSlateStore(options = {}) {
         if (skipWrite || !next || typeof next !== 'object') return { skipWrite: true, result };
         const base = current || createEmptyProjectState(projectId);
         const project = {
+          ...extras,
           ...base,
           ...next,
           schemaVersion: STATE_SCHEMA_VERSION,
@@ -762,21 +821,32 @@ export function createSlateStore(options = {}) {
    * @param {{ expectedRevision?: number }} [opts]
    */
   async function mutateKnownProjects(updater, opts = {}) {
+    let raw = null;
     const outcome = await mutate(
       'known-projects',
       paths.knownProjectsPath,
       paths.knownProjectsLockPath,
-      readKnownProjects,
+      async () => {
+        raw = await readStateForWrite(paths.knownProjectsPath);
+        return normalizeKnownProjects(raw);
+      },
       async (current, helpers) => {
         assertRevision(opts.expectedRevision, current.revision);
         const { next, result, skipWrite } = unpackOutcome(await updater(current, helpers));
         if (skipWrite || !next || typeof next !== 'object') return { skipWrite: true, result };
-        const value = normalizeKnownProjects({
+        const normalized = normalizeKnownProjects({
           ...next,
           schemaVersion: STATE_SCHEMA_VERSION,
           revision: current.revision + 1,
           updatedAt: helpers.now,
         });
+        // Keep fields this version does not know (top level and per project).
+        const rawProjects = raw?.projects && typeof raw.projects === 'object' && !Array.isArray(raw.projects) ? raw.projects : {};
+        const projects = {};
+        for (const [id, entry] of Object.entries(normalized.projects)) {
+          projects[id] = { ...unknownFields(rawProjects[id], entry), ...entry };
+        }
+        const value = { ...unknownFields(raw, normalized), ...normalized, projects };
         return { value, result };
       }
     );

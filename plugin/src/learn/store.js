@@ -12,9 +12,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { appendFile, mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { acquireFileLock, resolveStorageRoot, writeAtomicJson } from '../store.js';
+import { acquireFileLock, isProcessAlive, readJsonOrNull, resolveStorageRoot, writeAtomicJson } from '../store.js';
 
 export const FEEDBACK_MAX_ENTRIES = 500;
 export const FEEDBACK_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
@@ -26,16 +26,6 @@ export const BUGS_MAX_ENTRIES = 100;
 export const RUN_LOCK_STALE_MS = 15 * 60 * 1000;
 
 const CANDIDATE_STATUS_SET = new Set(CANDIDATE_STATUSES);
-
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code !== 'ESRCH';
-  }
-}
 
 function monthKey(ms) {
   const d = new Date(Number.isFinite(ms) ? ms : Date.now());
@@ -57,22 +47,6 @@ function parseJsonl(text) {
     }
   }
   return out;
-}
-
-async function readJsonOrNull(filePath) {
-  let text;
-  try {
-    text = await readFile(filePath, 'utf8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  }
-  try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 function normalizeFeedbackEntry(raw, fallbackAt) {
@@ -465,10 +439,47 @@ export function createLearnStore(options = {}) {
       } catch {
         info = null;
       }
-      return { exists: true, info, mtimeMs: st.mtimeMs };
+      return { exists: true, info, raw, mtimeMs: st.mtimeMs };
     } catch (error) {
-      if (error?.code === 'ENOENT') return { exists: false, info: null, mtimeMs: 0 };
-      return { exists: true, info: null, mtimeMs: now() };
+      if (error?.code === 'ENOENT') return { exists: false, info: null, raw: null, mtimeMs: 0 };
+      return { exists: true, info: null, raw: null, mtimeMs: now() };
+    }
+  }
+
+  /**
+   * Remove the lock only if it is still the stale one we looked at. Two hosts may find the
+   * same stale lock: the first removes it and takes a new lock, and the second must not then
+   * remove that new lock. Removal happens under a short second lock (`run.lock.evict`), and
+   * the lock is read again under it and removed only if it has not changed.
+   */
+  async function evictStaleRunLock(seenRaw) {
+    if (seenRaw === null) return;
+    const evictPath = `${paths.runLock}.evict`;
+    let handle;
+    try {
+      handle = await open(evictPath, 'wx', 0o600);
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return;
+      // An eviction lock left by a host that stopped half way is removed after 30 s.
+      try {
+        const st = await stat(evictPath);
+        if (now() - st.mtimeMs > 30_000 && Date.now() - st.mtimeMs > 30_000) await rm(evictPath, { force: true });
+      } catch {
+        // gone already
+      }
+      return;
+    }
+    try {
+      await handle.close();
+      let raw = null;
+      try {
+        raw = await readFile(paths.runLock, 'utf8');
+      } catch {
+        raw = null;
+      }
+      if (raw === seenRaw) await rm(paths.runLock, { force: true });
+    } finally {
+      await rm(evictPath, { force: true }).catch(() => {});
     }
   }
 
@@ -492,7 +503,7 @@ export function createLearnStore(options = {}) {
           stale = true;
         }
         if (stale && attempt === 0) {
-          await rm(paths.runLock, { force: true }).catch(() => {});
+          await evictStaleRunLock(lock.raw);
           continue;
         }
         return null;
@@ -503,7 +514,14 @@ export function createLearnStore(options = {}) {
       } finally {
         await handle.close();
       }
+      // Keep the lock fresh while the run goes on, so a long run is not taken for stale.
+      const beatMs = Math.max(1_000, Math.floor(staleMs / 3));
+      const heartbeat = setInterval(() => {
+        refreshRunLock(token).catch(() => {});
+      }, beatMs);
+      heartbeat.unref?.();
       return async () => {
+        clearInterval(heartbeat);
         try {
           const raw = await readFile(paths.runLock, 'utf8');
           const info = JSON.parse(raw);
@@ -515,6 +533,21 @@ export function createLearnStore(options = {}) {
       };
     }
     return null;
+  }
+
+  /** Write a new timestamp into our own lock; a lock that is no longer ours is left alone. */
+  async function refreshRunLock(token) {
+    let info;
+    try {
+      info = JSON.parse(await readFile(paths.runLock, 'utf8'));
+    } catch {
+      return false;
+    }
+    if (info?.token !== token) return false;
+    const tmp = `${paths.runLock}.${token}.tmp`;
+    await writeFile(tmp, JSON.stringify({ ...info, ts: now() }), { encoding: 'utf8', mode: 0o600 });
+    await rename(tmp, paths.runLock);
+    return true;
   }
 
   /**

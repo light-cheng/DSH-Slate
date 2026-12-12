@@ -152,7 +152,34 @@ function pickCustomDecision(input) {
 }
 
 /**
+ * True for `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`.
+ * @param {string} hostname as parsed by `URL` (IPv6 in brackets)
+ */
+export function isLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (h === '[::1]' || h === '::1') return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+/**
+ * True when `raw` is a plain-http URL to another machine (refused as a decision model address).
+ * @param {unknown} raw
+ */
+export function isInsecureDecisionBaseUrl(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return false;
+  try {
+    const u = new URL(text);
+    return u.protocol === 'http:' && !isLoopbackHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Strip userinfo/query/hash from a custom base URL before exposing it in snapshots or UI.
+ * Plain http is accepted only for this machine (loopback); anything else returns ''.
  * @param {unknown} raw
  * @returns {string}
  */
@@ -162,6 +189,8 @@ export function sanitizeDecisionBaseUrl(raw) {
   try {
     const u = new URL(text);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    // The API key and project text travel to this address: plain http only to this machine.
+    if (u.protocol === 'http:' && !isLoopbackHost(u.hostname)) return '';
     u.username = '';
     u.password = '';
     u.search = '';
