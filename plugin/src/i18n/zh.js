@@ -237,6 +237,10 @@ export const zh = {
   'sidebar.nav.failed': '没能打开这个会话',
   'sidebar.project.unassigned': '未归属项目',
   'sidebar.error.generic': '请稍后再试',
+  'sidebar.error.stateUnreadable': '这个项目的数据文件读不出来，为避免覆盖，改动没有保存',
+  'sidebar.error.stateNewer': '这个项目的数据由更新版本的插件写入，请先升级插件，改动没有保存',
+  'sidebar.error.rulesUnreadable': '规则文件有误，修好文件前不会改动规则',
+  'sidebar.error.historyIncomplete': '规则历史已不完整，无法回到这个版本',
 
   // M5: shared fallback for a session the Host knows no title for (title === '').
   'session.untitled': '会话 {id}',
@@ -485,7 +489,7 @@ export const zh = {
   'project.rules.source.user': '手动',
   'project.rules.source.learned': '学到',
   'project.rules.source.repo': '仓库',
-  'project.rules.fileError': '项目规则文件有误，正在用上一版',
+  'project.rules.fileError': '项目规则文件有误，正在用上一版；修好文件前不会改动规则',
   'project.rules.type.pathClass': '改 {glob} 按{cls}处理',
   'project.rules.type.pathClass.ignore': '改 {glob} 不再提醒跑测试',
   'project.rules.type.pathClass.doc': '改 {glob} 按文档处理（不提醒跑测试）',
@@ -600,6 +604,7 @@ export const zh = {
   'settings.learn.err.NO_SERVICE': '模型服务当前不可用，请检查 DSH 模型配置',
   'settings.learn.err.MONTHLY_CAP': '已达到本月整理上限',
   'settings.learn.err.TOKEN_CAP': '已达到单次整理上限',
+  'settings.learn.err.INSECURE_URL': '决策模型地址必须以 https 开头（http 只允许本机地址）',
   'settings.learn.err.LLM_FAILED': '模型调用失败，请检查模型配置或网络后重试',
   'settings.learn.disableApplied': '先不用学到的规则（保留，不删除）',
   'settings.learn.learnedHeader': 'Slate 学到了什么',

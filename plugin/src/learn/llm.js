@@ -10,7 +10,7 @@
  * - Callers MUST redact all prompts before invoking `completeLearningJson`.
  */
 
-import { LEARN_MODEL_MODES, sanitizeDecisionBaseUrl } from '../settings.js';
+import { isInsecureDecisionBaseUrl, LEARN_MODEL_MODES, sanitizeDecisionBaseUrl } from '../settings.js';
 
 export const LEARN_PURPOSE = 'dsh-slate/rule-learning';
 export const DEFAULT_LEARN_TIMEOUT_MS = 120_000;
@@ -1118,6 +1118,9 @@ async function callOpenAiCompatibleDecision({
   env = process.env,
   fetchImpl = globalThis.fetch,
 }) {
+  if (isInsecureDecisionBaseUrl(baseUrl)) {
+    throw new DshLlmError('Custom decision model Base URL must use https (plain http only for localhost)', { code: 'INSECURE_URL' });
+  }
   const cleanBase = sanitizeDecisionBaseUrl(baseUrl);
   if (!cleanBase) throw new DshLlmError('Invalid custom decision model Base URL', { code: 'INVALID_CONFIG' });
   const cleanModel = typeof model === 'string' ? model.trim() : '';
@@ -1347,6 +1350,16 @@ export async function completeDecisionChoice(services, req) {
  * @param {{ timeoutMs?: number, env?: Record<string, string | undefined>, fetchImpl?: typeof fetch }} [opts]
  */
 export async function testDecisionEndpoint(config, opts = {}) {
+  if (isInsecureDecisionBaseUrl(config?.baseUrl)) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      model: typeof config?.model === 'string' ? config.model.trim() : '',
+      supportsProbabilities: false,
+      errorCode: 'INSECURE_URL',
+      error: 'Base URL must use https (plain http only for localhost)',
+    };
+  }
   const cleanBase = sanitizeDecisionBaseUrl(config?.baseUrl);
   const cleanModel = typeof config?.model === 'string' ? config.model.trim() : '';
   if (!cleanBase || !cleanModel) {
