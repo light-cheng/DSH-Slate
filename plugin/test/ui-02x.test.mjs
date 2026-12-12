@@ -438,7 +438,7 @@ test('Static gates X4, X5, X6, X7, X11 and M5 pass across all T-E UI files', asy
 });
 
 test('Learn error codes have bilingual zh/en copy and settings-page filters learned rules strictly', async () => {
-  const codes = ['MAX_TOKENS', 'TIMEOUT', 'BAD_JSON', 'ABORTED', 'NO_MODEL', 'NO_SERVICE', 'MONTHLY_CAP', 'TOKEN_CAP', 'LLM_FAILED'];
+  const codes = ['MAX_TOKENS', 'TIMEOUT', 'BAD_JSON', 'ABORTED', 'NO_MODEL', 'NO_SERVICE', 'MONTHLY_CAP', 'TOKEN_CAP', 'LLM_FAILED', 'INSECURE_URL'];
   for (const code of codes) {
     const key = `settings.learn.err.${code}`;
     assert.equal(typeof zh[key], 'string', `missing zh key ${key}`);

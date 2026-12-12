@@ -17,6 +17,7 @@ import {
   waitForProvider,
 } from '../src/learn/llm.js';
 import { createLearnStore } from '../src/learn/store.js';
+import { keepAlive } from './helpers/keep-alive.mjs';
 import {
   buildLearningPrompt,
   extractAnchors,
@@ -163,7 +164,7 @@ describe('learn/llm.js', () => {
       },
     };
     await assert.rejects(
-      () => completeLearningJson(slowServices, { prompt: 'x', timeoutMs: 30 }),
+      () => keepAlive(completeLearningJson(slowServices, { prompt: 'x', timeoutMs: 30 })),
       (err) => err instanceof DshLlmError && err.code === 'TIMEOUT',
     );
 
@@ -842,7 +843,7 @@ describe('learn timeout 120s, AbortError mapping, builtin filter & subsumption',
       },
     };
     await assert.rejects(
-      () => completeLearningJson(timeoutServices, { prompt: 'x', timeoutMs: 25 }),
+      () => keepAlive(completeLearningJson(timeoutServices, { prompt: 'x', timeoutMs: 25 })),
       (err) => err instanceof DshLlmError && err.code === 'TIMEOUT',
     );
 

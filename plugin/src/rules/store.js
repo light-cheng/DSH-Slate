@@ -4,12 +4,13 @@
  * Storage layout (strictly under `${DSH_HOME}/storages/dsh-slate/v3/rules/`):
  *   global.json               global user + learned rules
  *   projects/<projectId>.json per-project user + learned rules
- *   history.jsonl             append-only audit & revert log (capped at 2000 lines)
+ *   history.jsonl             append-only audit & revert log (capped at 2000 lines; trimmed
+ *                             lines become one `checkpoint` line per scope)
  *
  * Repository rules (`<projectRoot>/.dsh/slate-rules.json`) are strictly read-only.
  */
 
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { acquireFileLock, resolveStorageRoot, writeAtomicJson } from '../store.js';
 import {
@@ -68,6 +69,155 @@ function cloneDoc(doc, extra = {}) {
     fileError: false,
     ...extra,
   };
+}
+
+function historyScopeKey(entry) {
+  return entry.scope === 'global' ? 'global' : `project:${entry.projectId || ''}`;
+}
+
+function isSnapshotEntry(entry) {
+  return (entry.action === 'revert-to' || entry.action === 'checkpoint') && Array.isArray(entry.learnedRules);
+}
+
+/**
+ * Replay one scope's history entries (file order) into the learned-rule map.
+ * `revert-to` and `checkpoint` entries carry a full learned-rule snapshot and reset the map.
+ * @param {object[]} entries
+ * @returns {Map<string, object>}
+ */
+function replayLearned(entries) {
+  let learnedMap = new Map();
+  for (const ev of entries) {
+    if (ev.action === 'add' || ev.action === 'replace') {
+      if (ev.rule && typeof ev.rule === 'object') {
+        if (ev.rule.source?.kind === 'learned') {
+          learnedMap.set(ev.rule.id, structuredClone(ev.rule));
+        } else {
+          learnedMap.delete(ev.rule.id);
+        }
+      }
+    } else if (ev.action === 'disable') {
+      const existing = learnedMap.get(ev.ruleId);
+      if (existing) {
+        existing.enabled = false;
+        existing.source = {
+          ...(existing.source || {}),
+          updatedAt: ev.at || existing.source?.updatedAt,
+          ...(ev.by === 'user' && ev.at ? { revokedAt: ev.at } : {}),
+        };
+      }
+    } else if (ev.action === 'enable') {
+      const existing = learnedMap.get(ev.ruleId);
+      if (existing) {
+        existing.enabled = true;
+        if (existing.source) {
+          const { revokedAt: _drop, ...rest } = existing.source;
+          existing.source = { ...rest, updatedAt: ev.at || rest.updatedAt };
+        }
+      }
+    } else if (isSnapshotEntry(ev)) {
+      learnedMap = new Map();
+      for (const lr of ev.learnedRules) {
+        if (lr && typeof lr.id === 'string') {
+          learnedMap.set(lr.id, structuredClone(lr));
+        }
+      }
+    }
+  }
+  return learnedMap;
+}
+
+/**
+ * True when one scope's entries can rebuild the learned rules at `targetVersion`:
+ * from the newest complete snapshot at or below it (or from version 0), every
+ * version up to the target must have its own entry. A gap means older lines were
+ * trimmed or a write never reached the log, so a replay would silently drop rules.
+ * @param {object[]} entries one scope's entries, file order
+ * @param {number} targetVersion
+ */
+function historyCovers(entries, targetVersion) {
+  if (targetVersion === 0) return true;
+  const upTo = entries.filter((e) => typeof e.version === 'number' && e.version <= targetVersion);
+  let base = null;
+  for (const e of upTo) {
+    if (isSnapshotEntry(e) && (base === null || e.version >= base.version)) base = e;
+  }
+  if (base && base.action === 'checkpoint' && base.complete === false) return false;
+  const from = base ? base.version : 0;
+  const seen = new Set(upTo.map((e) => e.version));
+  for (let v = from + 1; v <= targetVersion; v++) {
+    if (!seen.has(v)) return false;
+  }
+  return true;
+}
+
+/**
+ * User revocations still active at the end of one scope's entries (for checkpoints).
+ * @param {object[]} entries
+ * @returns {Array<{ dedupeKey: string, ts: number }>}
+ */
+function activeRevocations(entries) {
+  const active = new Map();
+  for (const ev of entries) {
+    if (ev.action === 'checkpoint' && Array.isArray(ev.revoked)) {
+      for (const r of ev.revoked) {
+        if (r && typeof r.dedupeKey === 'string' && typeof r.ts === 'number') active.set(r.dedupeKey, r.ts);
+      }
+      continue;
+    }
+    if (!ev.dedupeKey || typeof ev.ts !== 'number' || ev.by !== 'user') continue;
+    if (ev.action === 'disable') active.set(ev.dedupeKey, ev.ts);
+    else if (ev.action === 'enable') active.delete(ev.dedupeKey);
+    else if ((ev.action === 'add' || ev.action === 'replace') && ev.rule?.enabled !== false) active.delete(ev.dedupeKey);
+  }
+  return [...active].map(([dedupeKey, ts]) => ({ dedupeKey, ts }));
+}
+
+/**
+ * Trim history lines to `max`, replacing each scope's dropped lines with one
+ * `checkpoint` line (learned-rule snapshot + active user revocations) so revert and
+ * the 30-day revoke window keep working after old lines roll off.
+ * @param {string[]} lines
+ * @param {number} max
+ * @param {number} ts
+ * @returns {string[]}
+ */
+export function trimHistoryLines(lines, max, ts) {
+  if (lines.length <= max) return lines;
+  let dropCount = lines.length - max;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const dropped = parseJsonlLines(lines.slice(0, dropCount).join('\n'));
+    const kept = lines.slice(dropCount);
+    const groups = new Map();
+    for (const e of dropped) {
+      if (e.scope !== 'global' && e.scope !== 'project') continue;
+      const key = historyScopeKey(e);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    const checkpoints = [];
+    for (const entries of groups.values()) {
+      const versions = entries.map((e) => e.version).filter((v) => typeof v === 'number');
+      if (versions.length === 0) continue;
+      const version = Math.max(...versions);
+      const first = entries[0];
+      checkpoints.push(JSON.stringify({
+        ts,
+        at: new Date(ts).toISOString(),
+        scope: first.scope,
+        projectId: first.scope === 'project' ? first.projectId : null,
+        action: 'checkpoint',
+        version,
+        complete: historyCovers(entries, version),
+        learnedRules: [...replayLearned(entries).values()],
+        revoked: activeRevocations(entries),
+      }));
+    }
+    const next = [...checkpoints, ...kept];
+    if (next.length <= max || dropCount >= lines.length) return next;
+    dropCount = Math.min(lines.length, dropCount + (next.length - max));
+  }
+  return lines.slice(-max);
 }
 
 function parseJsonlLines(text) {
@@ -282,8 +432,7 @@ export function createRulesStore(options = {}) {
     if (existingLines.length + 1 <= HISTORY_MAX_LINES) {
       await appendFile(historyPath, `${serialized}\n`, 'utf8');
     } else {
-      const kept = existingLines.slice(-(HISTORY_MAX_LINES - 1));
-      kept.push(serialized);
+      const kept = trimHistoryLines([...existingLines, serialized], HISTORY_MAX_LINES, nowFn());
       await writeAtomicJson(historyPath, null, { payload: `${kept.join('\n')}\n` });
     }
   }
@@ -328,6 +477,51 @@ export function createRulesStore(options = {}) {
   }
 
   /**
+   * Read the current document for a write. A file that exists but cannot be read
+   * (corrupt JSON, unknown schema, oversized, I/O error) is never written over: the
+   * in-memory fallback may be empty or stale, and writing it back would wipe rules.
+   */
+  async function readForWrite(target) {
+    const current = await readScoped(target.scope, target.projectId);
+    if (current.fileError) {
+      throw makeError(
+        'slate/rules-file-unreadable',
+        `Rules file cannot be read (${current.error || 'unknown error'}); fix or remove ${target.filePath} before changing rules`
+      );
+    }
+    return current;
+  }
+
+  /**
+   * Write the rules file, then its history line. When the history line cannot be
+   * written, the file goes back to its previous content so the log and the file
+   * never disagree (a missing version would break revert).
+   */
+  async function commitDoc(target, nextDoc, historyEntry) {
+    let previousPayload = null;
+    try {
+      previousPayload = await readFile(target.filePath, 'utf8');
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+    const previousGood = lastGood.get(target.cacheKey);
+    await persistDoc(target, nextDoc);
+    try {
+      await appendHistory(historyEntry);
+    } catch (err) {
+      try {
+        if (previousPayload === null) await rm(target.filePath, { force: true });
+        else await writeAtomicJson(target.filePath, null, { payload: previousPayload });
+        if (previousGood) lastGood.set(target.cacheKey, previousGood);
+        else lastGood.delete(target.cacheKey);
+      } catch {
+        // Rollback failed too: the history coverage check keeps revert from guessing.
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Add or replace a rule in global or project rules file.
    */
   async function writeRule(scope, projectId, rule, meta = {}) {
@@ -343,7 +537,7 @@ export function createRulesStore(options = {}) {
     return enqueue(target.cacheKey, async () => {
       const release = await acquireFileLock(target.lockPath);
       try {
-        const current = await readScoped(target.scope, target.projectId);
+        const current = await readForWrite(target);
         const ts = nowFn();
         const iso = new Date(ts).toISOString();
 
@@ -376,9 +570,7 @@ export function createRulesStore(options = {}) {
           updatedAt: iso,
           rules,
         };
-        await persistDoc(target, nextDoc);
-
-        await appendHistory({
+        await commitDoc(target, nextDoc, {
           ts,
           at: iso,
           scope: target.scope,
@@ -411,7 +603,7 @@ export function createRulesStore(options = {}) {
     return enqueue(target.cacheKey, async () => {
       const release = await acquireFileLock(target.lockPath);
       try {
-        const current = await readScoped(target.scope, target.projectId);
+        const current = await readForWrite(target);
         const ts = nowFn();
         const iso = new Date(ts).toISOString();
 
@@ -455,9 +647,7 @@ export function createRulesStore(options = {}) {
           updatedAt: iso,
           rules,
         };
-        await persistDoc(target, nextDoc);
-
-        await appendHistory({
+        await commitDoc(target, nextDoc, {
           ts,
           at: iso,
           scope: target.scope,
@@ -487,7 +677,7 @@ export function createRulesStore(options = {}) {
     return enqueue(target.cacheKey, async () => {
       const release = await acquireFileLock(target.lockPath);
       try {
-        const current = await readScoped(target.scope, target.projectId);
+        const current = await readForWrite(target);
         const ts = nowFn();
         const iso = new Date(ts).toISOString();
 
@@ -524,9 +714,7 @@ export function createRulesStore(options = {}) {
           updatedAt: iso,
           rules,
         };
-        await persistDoc(target, nextDoc);
-
-        await appendHistory({
+        await commitDoc(target, nextDoc, {
           ts,
           at: iso,
           scope: target.scope,
@@ -559,7 +747,7 @@ export function createRulesStore(options = {}) {
     return enqueue(target.cacheKey, async () => {
       const release = await acquireFileLock(target.lockPath);
       try {
-        const current = await readScoped(target.scope, target.projectId);
+        const current = await readForWrite(target);
         if (targetVersion > (current.version || 0)) {
           throw makeError(
             'slate/invalid-version',
@@ -568,52 +756,19 @@ export function createRulesStore(options = {}) {
         }
 
         const allHistory = await readAllHistory();
-        const matching = allHistory.filter(
+        const scoped = allHistory.filter(
           (e) =>
             e.scope === target.scope &&
             (target.scope === 'global' ? !e.projectId : e.projectId === target.projectId) &&
-            typeof e.version === 'number' &&
-            e.version <= targetVersion
+            typeof e.version === 'number'
         );
-
-        let learnedMap = new Map();
-        for (const ev of matching) {
-          if (ev.action === 'add' || ev.action === 'replace') {
-            if (ev.rule && typeof ev.rule === 'object') {
-              if (ev.rule.source?.kind === 'learned') {
-                learnedMap.set(ev.rule.id, structuredClone(ev.rule));
-              } else {
-                learnedMap.delete(ev.rule.id);
-              }
-            }
-          } else if (ev.action === 'disable') {
-            const existing = learnedMap.get(ev.ruleId);
-            if (existing) {
-              existing.enabled = false;
-              existing.source = {
-                ...(existing.source || {}),
-                updatedAt: ev.at || existing.source?.updatedAt,
-                ...(ev.by === 'user' && ev.at ? { revokedAt: ev.at } : {}),
-              };
-            }
-          } else if (ev.action === 'enable') {
-            const existing = learnedMap.get(ev.ruleId);
-            if (existing) {
-              existing.enabled = true;
-              if (existing.source) {
-                const { revokedAt: _drop, ...rest } = existing.source;
-                existing.source = { ...rest, updatedAt: ev.at || rest.updatedAt };
-              }
-            }
-          } else if (ev.action === 'revert-to' && Array.isArray(ev.learnedRules)) {
-            learnedMap = new Map();
-            for (const lr of ev.learnedRules) {
-              if (lr && typeof lr.id === 'string') {
-                learnedMap.set(lr.id, structuredClone(lr));
-              }
-            }
-          }
+        if (!historyCovers(scoped, targetVersion)) {
+          throw makeError(
+            'slate/history-incomplete',
+            `Rule history no longer covers version ${targetVersion}; cannot revert without losing rules`
+          );
         }
+        const learnedMap = replayLearned(scoped.filter((e) => e.version <= targetVersion));
 
         // Preserve all current user rules untouched.
         const currentUserRules = (current.rules || []).filter((r) => r.source?.kind !== 'learned');
@@ -629,9 +784,7 @@ export function createRulesStore(options = {}) {
           updatedAt: iso,
           rules: nextRules,
         };
-        await persistDoc(target, nextDoc);
-
-        await appendHistory({
+        await commitDoc(target, nextDoc, {
           ts,
           at: iso,
           scope: target.scope,
@@ -691,7 +844,16 @@ export function createRulesStore(options = {}) {
       const matchesScope =
         ev.scope === 'global' ||
         (projectId && ev.scope === 'project' && ev.projectId === projectId);
-      if (!matchesScope || !ev.dedupeKey) continue;
+      if (!matchesScope) continue;
+      if (ev.action === 'checkpoint' && Array.isArray(ev.revoked)) {
+        // Revocations carried over from trimmed history lines.
+        for (const r of ev.revoked) {
+          if (!r || typeof r.dedupeKey !== 'string' || typeof r.ts !== 'number') continue;
+          if (r.ts >= cutoff && r.ts <= now + 60_000) active.set(r.dedupeKey, r.ts);
+        }
+        continue;
+      }
+      if (!ev.dedupeKey) continue;
       if (typeof ev.ts !== 'number') continue;
 
       if (ev.action === 'disable' && ev.by === 'user') {

@@ -5,7 +5,9 @@
  * DSH-Mem0 `lib/redact.js` (`redactSecrets`), commit 945584923dd143380b83a8c4ad6246fe4247a0e7,
  * file sha256 9bd6eb9bf0e350918033279f3a37f72a6d29c3a357a1a1cebad8f97cd62f3d9c.
  * Slate adds the §5.6 shapes Mem0 does not cover (`--password=` / `--token=` flags,
- * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`), after the copied block.
+ * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`, quoted keys and values,
+ * vendor prefixes such as `sk_live_` / `glpat-` / `npm_` / `hf_` / `gho_`, Basic auth,
+ * cookies, `curl -u`, `mysql -p`, Azure keys), after the copied block.
  */
 
 import os from 'node:os';
@@ -34,6 +36,28 @@ const SLATE_SECRET_PATTERNS = [
   // `NPM_TOKEN=x`, `OPENAI_API_KEY=x`, `AWS_SECRET=x`, `export GH_TOKEN="x"`
   [/(\b[A-Za-z][A-Za-z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(?!\[REDACTED\])("[^"]*"|'[^']*'|[^\s"'`]+)/g, '$1[REDACTED]'],
   [/\bxoxa-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]'],
+  // Quoted keys or values (JSON, YAML, .env, code): `"password": "x"`, `'api_key':'x'`, `token = "x"`.
+  [
+    /((?<![A-Za-z0-9_-])(["']?)(?:api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?)\2\s*[:=]\s*)(["'])(?!\[REDACTED\])((?:(?!\3)[^\\\r\n]|\\.)+)\3/gi,
+    '$1$3[REDACTED]$3',
+  ],
+  // Vendor token prefixes: Stripe, GitLab, npm, Hugging Face, GitHub OAuth / app / user / refresh.
+  [/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g, '[REDACTED]'],
+  [/\bwhsec_[A-Za-z0-9]{16,}\b/g, '[REDACTED]'],
+  [/\bglpat-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED]'],
+  [/\bnpm_[A-Za-z0-9]{30,}\b/g, '[REDACTED]'],
+  [/\bhf_[A-Za-z0-9]{30,}\b/g, '[REDACTED]'],
+  [/\bgh[osur]_[A-Za-z0-9]{20,}\b/g, '[REDACTED]'],
+  // `Authorization: Basic x` (Mem0's copy covers Bearer / Token only).
+  [/(\b(?:proxy-)?authorization\s*[:=]\s*(?:basic|digest|negotiate|ntlm)\s+)[^\s"']+/gi, '$1[REDACTED]'],
+  // `Cookie: a=b; c=d` / `Set-Cookie: ...`: the whole header value.
+  [/(\b(?:set-)?cookie\s*:\s*)(?!\[REDACTED\])[^\r\n"']+/gi, '$1[REDACTED]'],
+  // `curl -u user:pass`, `--user=user:pass`: the user stays, the password goes.
+  [/(\b(?:curl|wget)\b[^\r\n]*?\s(?:-u|--user|--http-user)(?:\s+|=)(["']?)[^\s:"']+:)(?!\[REDACTED\])[^\s"']+/g, '$1[REDACTED]'],
+  // `mysql -pPass` (a bare `-p` prompts and is left alone).
+  [/(\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\r\n]*?\s-p)(?!\[REDACTED\])([^\s"']+)/g, '$1[REDACTED]'],
+  // Azure connection strings.
+  [/(\b(?:AccountKey|SharedAccessKey)=)(?!\[REDACTED\])[^;\s"']+/g, '$1[REDACTED]'],
 ];
 
 export const SECRET_PATTERNS = Object.freeze([...MEM0_SECRET_PATTERNS, ...SLATE_SECRET_PATTERNS]);
