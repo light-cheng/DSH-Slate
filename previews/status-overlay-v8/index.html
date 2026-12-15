@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slate 状态栏浮窗 · 第 8 版原型</title>
+<style>
+/* 宿主变量的近似值，只为原型取色；真实插件一律读 --dsw-* */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --bg-base: #f4f4f5;
+  --bg-1: #ffffff;
+  --bg-2: #f4f4f5;
+  --bg-3: #e8e8ec;
+  --label-1: #18181b;
+  --label-2: #52525b;
+  --label-3: #71717a;
+  --label-4: #a1a1aa;
+  --border-1: #e8e8ec;
+  --border-2: #dcdce1;
+  --border-3: #c8c8d0;
+  --hover: #f7f7f9;
+  --shadow: 0 14px 36px rgba(0,0,0,.12), 0 2px 8px rgba(0,0,0,.06);
+  --warning: #9a6700;
+  --warning-bg: rgba(154,103,0,.10);
+  --danger: #b42318;
+  --danger-bg: rgba(180,35,24,.09);
+  --ok: #157347;
+  --ok-bg: rgba(21,115,71,.10);
+  --badge-bg: #f1f1f4;
+}
+html[data-theme="dark"] {
+  --bg-base: #111113;
+  --bg-1: #1e1e22;
+  --bg-2: #161619;
+  --bg-3: #2a2a30;
+  --label-1: #ededf0;
+  --label-2: #b4b4bc;
+  --label-3: #8a8a93;
+  --label-4: #5c5c64;
+  --border-1: #2a2a30;
+  --border-2: #34343b;
+  --border-3: #45454e;
+  --hover: #25252a;
+  --shadow: 0 16px 40px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.35);
+  --warning: #e0a43a;
+  --warning-bg: rgba(224,164,58,.14);
+  --danger: #f07167;
+  --danger-bg: rgba(240,113,103,.14);
+  --ok: #57c288;
+  --ok-bg: rgba(87,194,136,.13);
+  --badge-bg: #29292f;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: var(--font); background: var(--bg-base); color: var(--label-1); font-size: 13px; line-height: 1.5; }
+button, input { font: inherit; color: inherit; }
+code { font-family: var(--mono); font-size: 11.5px; background: var(--bg-2); border: 1px solid var(--border-1); border-radius: 4px; padding: 0 4px; }
+
+/* ---------- 原型控制条（不属于插件设计） ---------- */
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 16px; font-size: 12px; color: var(--label-3); border-bottom: 1px solid var(--border-1); background: var(--bg-1); }
+.controls b { color: var(--label-1); font-weight: 600; }
+.ctrl-item { display: inline-flex; align-items: center; gap: 6px; }
+.seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: 6px; overflow: hidden; background: var(--bg-2); }
+.seg button { border: 0; background: transparent; padding: 3px 8px; cursor: pointer; color: var(--label-2); font-size: 11.5px; white-space: nowrap; }
+.seg button:hover { color: var(--label-1); }
+.seg button.on { background: var(--bg-1); color: var(--label-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.ctrl-reset { margin-left: auto; border: 1px solid var(--border-2); background: var(--bg-1); border-radius: 6px; padding: 3px 10px; font-size: 11.5px; cursor: pointer; color: var(--label-2); }
+.ctrl-reset:hover { border-color: var(--border-3); color: var(--label-1); }
+
+/* ---------- 宿主窗口外壳 ---------- */
+.win { position: relative; margin: 14px 16px 16px; height: 760px; min-width: 1040px; border: 1px solid var(--border-2); border-radius: 12px; overflow: hidden; background: var(--bg-1); display: grid; grid-template-columns: 230px 1fr; grid-template-rows: 1fr 30px; box-shadow: 0 4px 18px rgba(0,0,0,.05); }
+.side { background: var(--bg-2); border-right: 1px solid var(--border-1); padding: 16px 10px; font-size: 12.5px; color: var(--label-2); overflow: auto; }
+.side h6 { margin: 14px 8px 5px; font-size: 11px; color: var(--label-3); font-weight: 600; display: flex; align-items: center; justify-content: space-between; }
+.side h6:first-child { margin-top: 2px; }
+.side .mode-tag { font-size: 10px; font-weight: 500; padding: 1px 5px; border-radius: 4px; background: var(--bg-3); color: var(--label-3); }
+.side div.s { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.side div.s:hover { background: var(--bg-3); }
+.side div.s.cur { background: var(--bg-3); color: var(--label-1); font-weight: 500; }
+.side .s-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); flex: none; }
+
+.main { padding: 16px 26px 96px; overflow: auto; position: relative; background: var(--bg-1); }
+.main .t { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.main .t span.proj { font-weight: 400; color: var(--label-3); font-size: 12.5px; }
+.main .t span.pill { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 99px; background: var(--bg-2); border: 1px solid var(--border-2); color: var(--label-2); }
+.quiet-inject-bar { margin-top: 10px; padding: 7px 11px; border-radius: 8px; border: 1px dashed var(--border-2); background: var(--bg-2); font-size: 12px; color: var(--label-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 640px; }
+.quiet-inject-bar b { color: var(--label-1); font-weight: 500; }
+.bubble { margin: 18px 0 14px; width: fit-content; max-width: 54%; background: var(--bg-2); padding: 10px 14px; border-radius: 14px; }
+.tool { border-left: 2px solid var(--border-2); padding-left: 10px; color: var(--label-3); font-size: 12px; margin: 10px 0; max-width: 56%; }
+.say { color: var(--label-1); line-height: 1.65; max-width: 56%; margin-bottom: 10px; }
+.composer { position: absolute; left: 254px; right: 24px; bottom: 44px; height: 58px; border: 1px solid var(--border-2); background: var(--bg-1); border-radius: 12px; padding: 10px 14px; color: var(--label-3); display: flex; align-items: center; justify-content: space-between; }
+.composer small { font-size: 11px; color: var(--label-4); }
+
+/* ---------- 底部状态栏 ---------- */
+.status { grid-column: 1 / -1; border-top: 1px solid var(--border-1); background: var(--bg-2); display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 11.5px; color: var(--label-3); z-index: 5; }
+.status .sp { flex: 1; }
+.status-eco { display: inline-flex; align-items: center; gap: 6px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--border-1); background: var(--bg-1); color: var(--label-2); font-size: 11px; }
+.status-eco i { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); display: inline-block; }
+.glyph { position: relative; width: 28px; height: 22px; border-radius: 5px; display: grid; place-items: center; color: var(--label-2); border: 1px solid transparent; cursor: pointer; background: transparent; padding: 0; }
+.glyph:hover { background: var(--bg-3); color: var(--label-1); }
+.glyph.open { border-color: var(--border-3); background: var(--bg-1); color: var(--label-1); }
+.glyph .dot { position: absolute; top: 2px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--label-1); box-shadow: 0 0 0 1.5px var(--bg-2); }
+.glyph .dot.warn { background: var(--warning); }
+
+.flash { display: none; align-items: center; gap: 6px; color: var(--label-1); font-size: 11.5px; background: var(--bg-1); border: 1px solid var(--border-2); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+.flash.show { display: inline-flex; animation: flashIn 4s ease forwards; }
+.flash.hold { animation: none; }
+.flash::before { content: "✓"; color: var(--ok); font-weight: 700; }
+@keyframes flashIn { 0% { opacity: 0; transform: translateY(4px); } 10%, 82% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+/* ---------- 主浮窗（440px · 卡片底面分层） ---------- */
+.card { position: absolute; right: 12px; bottom: 38px; width: 440px; max-height: 680px; background: var(--bg-2); border: 1px solid var(--border-2); border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; z-index: 20; display: flex; flex-direction: column; overflow: hidden; }
+.card.hidden { display: none; }
+
+/* 顶部固定区：第 1 层摘要 + 第 2 层 4 个模块页签 */
+.card-top { background: var(--bg-1); border-bottom: 1px solid var(--border-1); padding: 12px 14px 10px; flex: none; }
+.head-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.head-meta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--label-2); }
+.head-meta strong { color: var(--label-1); font-weight: 600; }
+.head-right { display: flex; align-items: center; gap: 8px; }
+.head-title { font-size: 15px; font-weight: 600; color: var(--label-1); line-height: 1.35; }
+.head-title.calm { font-weight: 500; }
+
+.tab-bar { display: flex; gap: 4px; padding: 6px 14px 8px; background: var(--bg-1); border-bottom: 1px solid var(--border-1); flex: none; }
+.tab-btn { flex: 1; border: 1px solid transparent; background: transparent; border-radius: 7px; padding: 5px 8px; font-size: 12px; color: var(--label-2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-weight: 500; }
+.tab-btn:hover { background: var(--bg-2); color: var(--label-1); }
+.tab-btn.on { background: var(--bg-2); border-color: var(--border-2); color: var(--label-1); font-weight: 600; }
+.tab-cnt { font-size: 10.5px; padding: 0 5px; border-radius: 99px; background: var(--bg-3); color: var(--label-2); line-height: 1.5; font-weight: 500; }
+.tab-btn.on .tab-cnt { background: var(--label-1); color: var(--bg-1); }
+
+/* 浅灰滚动底面 + 白底圆角模块卡 */
+.card-body { flex: 1; overflow: auto; padding: 11px 12px; display: flex; flex-direction: column; gap: 10px; background: var(--bg-2); }
+.mod-card { background: var(--bg-1); border: 1px solid var(--border-1); border-radius: 10px; overflow: hidden; flex: none; }
+.mod-head { padding: 9px 13px; border-bottom: 1px solid var(--border-1); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mod-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--label-1); }
+.mod-ico { width: 7px; height: 7px; border-radius: 50%; background: var(--label-3); flex: none; }
+.mod-ico.warn { background: var(--warning); }
+.mod-ico.ok { background: var(--ok); }
+.mod-ico.sq { border-radius: 2px; }
+.mod-stat { font-size: 11px; color: var(--label-3); }
+
+/* 徽标与文字 */
+.badge { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: var(--badge-bg); color: var(--label-2); border: 1px solid var(--border-1); font-weight: 500; white-space: nowrap; }
+.badge.warn { color: var(--warning); background: var(--warning-bg); border-color: transparent; }
+.badge.danger { color: var(--danger); background: var(--danger-bg); border-color: transparent; }
+.badge.ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+
+/* 行样式（控制留白与按钮数量） */
+.row { padding: 10px 13px; border-bottom: 1px solid var(--border-1); display: grid; gap: 5px; }
+.row:last-child { border-bottom: 0; }
+.row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.row-title { color: var(--label-1); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.row-sub { font-size: 11.5px; color: var(--label-3); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acts { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-top: 3px; }
+.btn { border: 1px solid var(--border-3); background: var(--bg-1); border-radius: 6px; padding: 3px 10px; font-size: 11.5px; cursor: pointer; color: var(--label-1); }
+.btn:hover { border-color: var(--label-2); background: var(--hover); }
+.btn.pri { background: var(--label-1); color: var(--bg-1); border-color: var(--label-1); }
+.btn.pri:hover { opacity: .9; }
+.btn.danger { border-color: var(--danger); color: var(--danger); }
+.btn[disabled] { opacity: .5; cursor: default; }
+.link { color: var(--label-2); cursor: pointer; background: none; border: 0; padding: 0; font-size: 11.5px; text-decoration: none; }
+.link:hover { color: var(--label-1); text-decoration: underline; text-underline-offset: 2px; }
+
+/* 平静卡 */
+.calm-card { padding: 14px 13px; display: flex; align-items: center; gap: 10px; }
+.calm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+.calm-title { font-weight: 600; color: var(--label-1); }
+.calm-sub { font-size: 11.5px; color: var(--label-3); margin-top: 1px; }
+
+/* 交接卡 */
+.hand-list { padding: 10px 13px; display: grid; gap: 7px; }
+.hand-row { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
+.hand-row b { flex: none; width: 4.5em; font-weight: 500; color: var(--label-3); font-size: 11.5px; }
+.hand-row span.v { flex: 1; color: var(--label-1); min-width: 0; }
+.hand-row .src { flex: none; font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--bg-2); color: var(--label-3); }
+.hand-row .src.backfill { color: var(--warning); background: var(--warning-bg); }
+.mod-foot { padding: 9px 13px; border-top: 1px solid var(--border-1); background: var(--hover); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* 总览页 3 行模块导航 */
+.nav-row { width: 100%; border: 0; border-bottom: 1px solid var(--border-1); background: transparent; padding: 10px 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; text-align: left; }
+.nav-row:last-child { border-bottom: 0; }
+.nav-row:hover { background: var(--hover); }
+.nav-k { font-weight: 600; color: var(--label-1); font-size: 12px; flex: none; width: 6.5em; }
+.nav-v { flex: 1; color: var(--label-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-arr { color: var(--label-3); font-size: 14px; flex: none; }
+
+/* Diff、引用与冲突保护 */
+.detail-box { margin-top: 6px; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--border-2); background: var(--bg-2); font-size: 11.5px; display: grid; gap: 5px; }
+.diff-line { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; }
+.diff-del { background: var(--danger-bg); color: var(--danger); }
+.diff-add { background: var(--ok-bg); color: var(--ok); }
+.quote-box { padding: 6px 8px; border-left: 2px solid var(--border-3); color: var(--label-2); font-size: 11.5px; background: var(--bg-1); border-radius: 0 4px 4px 0; }
+.conflict-box { margin-top: 6px; padding: 9px 11px; border-radius: 7px; border: 1px solid var(--warning); background: var(--warning-bg); color: var(--label-1); font-size: 11.5px; display: grid; gap: 7px; }
+
+/* 规则与联动行 */
+.rule-row { padding: 9px 13px; border-bottom: 1px solid var(--border-1); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rule-row.off { opacity: .55; }
+.add-rule-form { padding: 10px 13px; display: flex; gap: 6px; background: var(--hover); }
+.add-rule-form input { flex: 1; min-width: 0; border: 1px solid var(--border-2); background: var(--bg-1); border-radius: 6px; padding: 5px 9px; font-size: 12px; }
+.add-rule-form input:focus { outline: 1px solid var(--label-2); }
+
+.eco-item { padding: 10px 13px; border-bottom: 1px solid var(--border-1); display: flex; align-items: flex-start; gap: 10px; }
+.eco-item:last-child { border-bottom: 0; }
+.eco-k { flex: none; width: 5.2em; font-size: 11px; font-weight: 600; color: var(--label-3); padding-top: 2px; }
+.eco-v { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.eco-txt { color: var(--label-1); font-size: 12px; line-height: 1.45; }
+
+/* 浮窗底栏 */
+.foot { flex: none; border-top: 1px solid var(--border-1); padding: 9px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg-1); }
+
+/* ---------- 大窗口弹层 & Strata 存档抽屉 ---------- */
+.modal-backdrop { position: absolute; inset: 0 0 30px 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; z-index: 40; padding: 24px; }
+.modal-backdrop.open { display: flex; }
+.modal { width: min(760px, 100%); max-height: 100%; background: var(--bg-1); border: 1px solid var(--border-2); border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+.modal-head { padding: 13px 18px; border-bottom: 1px solid var(--border-1); display: flex; align-items: center; justify-content: space-between; }
+.modal-head h3 { margin: 0; font-size: 14.5px; }
+.modal-body { padding: 16px 18px; overflow: auto; flex: 1; display: grid; gap: 12px; }
+.modal-foot { padding: 11px 18px; border-top: 1px solid var(--border-1); display: flex; justify-content: flex-end; gap: 8px; background: var(--bg-2); }
+
+.steps { display: flex; gap: 6px; flex-wrap: wrap; }
+.step-pill { font-size: 11.5px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--border-2); color: var(--label-3); background: var(--bg-2); cursor: pointer; }
+.step-pill.cur { background: var(--label-1); color: var(--bg-1); border-color: var(--label-1); font-weight: 600; }
+.step-pill.done { color: var(--ok); border-color: var(--ok); background: var(--ok-bg); }
+.doc-preview { border: 1px solid var(--border-2); border-radius: 8px; background: var(--bg-2); padding: 10px 12px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; line-height: 1.55; color: var(--label-1); }
+
+/* Strata 存档侧滑抽屉 */
+.drawer { position: absolute; top: 0; right: 0; bottom: 30px; width: 420px; background: var(--bg-1); border-left: 1px solid var(--border-2); box-shadow: -8px 0 28px rgba(0,0,0,.18); z-index: 45; display: none; flex-direction: column; }
+.drawer.open { display: flex; }
+.drawer-head { padding: 13px 16px; border-bottom: 1px solid var(--border-1); display: flex; align-items: center; justify-content: space-between; }
+.drawer-body { padding: 14px 16px; overflow: auto; flex: 1; display: grid; gap: 10px; align-content: start; }
+.raw-log { font-family: var(--mono); font-size: 11px; background: var(--bg-2); border: 1px solid var(--border-2); border-radius: 8px; padding: 10px; white-space: pre-wrap; line-height: 1.5; color: var(--label-2); }
+
+/* Toast 提示 */
+.toast { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); background: var(--label-1); color: var(--bg-1); padding: 6px 14px; border-radius: 8px; font-size: 12px; z-index: 60; opacity: 0; pointer-events: none; transition: opacity .15s; box-shadow: var(--shadow); }
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="controls" id="controls">
+  <b>原型控制（v8）</b>
+  <span class="ctrl-item">主题 <span class="seg" data-k="theme"><button data-v="light">浅色</button><button data-v="dark">深色</button></span></span>
+  <span class="ctrl-item">状态 <span class="seg" data-k="state"><button data-v="busy">有事要你看</button><button data-v="calm">都按计划</button></span></span>
+  <span class="ctrl-item">项目模式 <span class="seg" data-k="mode"><button data-v="docs">工程项目(docs/)</button><button data-v="managed">托管项目(不建文件)</button><button data-v="uninit">还没建文档</button></span></span>
+  <span class="ctrl-item">交接 <span class="seg" data-k="hand"><button data-v="ok">正常交接</button><button data-v="flash">状态栏闪一下</button><button data-v="stale">文档旧了·自动补齐</button></span></span>
+  <span class="ctrl-item">自主度 <span class="seg" data-k="autonomy"><button data-v="default">默认</button><button data-v="auto">全自动</button><button data-v="confirm">每次都确认</button></span></span>
+  <span class="ctrl-item">插件 <span class="seg" data-k="eco"><button data-v="trio">Mem0 + Strata 都有</button><button data-v="solo">只装了 Slate</button></span></span>
+  <span class="ctrl-item">浮窗页签 <span class="seg" data-k="tab" id="tabCtrl"><button data-v="overview">总览</button><button data-v="docs">文档</button><button data-v="rules">规则</button><button data-v="eco">联动</button></span></span>
+  <button class="ctrl-reset" id="resetBtn">重置示例</button>
+</div>
+
+<div class="win">
+  <aside class="side" id="sidebar"></aside>
+  <section class="main" id="mainPane"></section>
+
+  <footer class="status">
+    <span>v4.1 flash</span>
+    <span id="statusProject">acme-api · main</span>
+    <span class="sp"></span>
+    <button class="flash" id="flashPill" title="点击查看交接内容"></button>
+    <span class="status-eco" id="ecoMem0"><i></i>Mem0</span>
+    <span class="status-eco" id="ecoStrata"><i></i>Strata</span>
+    <button class="glyph open" id="slateGlyph" title="Slate 项目文档与提醒" aria-label="Slate">
+      <svg width="16" height="14" viewBox="0 0 16 14" fill="currentColor" aria-hidden="true">
+        <rect x="1" y="2" width="9" height="1.6" rx=".8" opacity=".45"/>
+        <rect x="1" y="6.2" width="11" height="1.6" rx=".8" opacity=".7"/>
+        <rect x="1" y="10.4" width="7" height="1.6" rx=".8"/>
+        <circle cx="13.6" cy="11.2" r="1.6"/>
+      </svg>
+      <i class="dot" id="glyphDot"></i>
+    </button>
+  </footer>
+
+  <!-- 440px 状态栏浮窗 -->
+  <div class="card" id="card" role="dialog" aria-label="Slate 状态栏浮窗"></div>
+
+  <!-- 大窗口弹层（建文档向导 / 完整文档查看） -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal" id="modalContent" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Strata 原始输出侧滑抽屉 -->
+  <aside class="drawer" id="l3Drawer" aria-label="Strata 原始存档"></aside>
+
+  <div class="toast" id="toast" role="status"></div>
+</div>
+
+<script>
+const DEFAULT_SETTINGS = {
+  theme: 'light',
+  state: 'busy',
+  mode: 'docs',
+  hand: 'ok',
+  autonomy: 'default',
+  eco: 'trio',
+  tab: 'overview'
+};
+
+function createInitialData() {
+  return {
+    cardOpen: true,
+    expandedDiffIds: new Set(),
+    expandedInjectIds: new Set(),
+    conflictResolved: null,
+    showConflictNotice: false,
+    bypassResolved: null,
+    showBypassDiff: false,
+    staleSynced: false,
+    pendingApprovals: [
+      {
+        id: 'app-1',
+        file: 'docs/CONTEXT.md',
+        summary: '把测试通过数从 58 改成 64',
+        source: '刚跑的 npm test（退出码 0，#418）',
+        del: '- 上次记录：58 个测试通过（npm test）',
+        add: '+ 本次记录：64 个测试通过（npm test，新加了 6 个 cursor 测试）',
+        status: 'pending'
+      },
+      {
+        id: 'app-2',
+        file: 'docs/PROGRESS.md',
+        summary: '记一笔：第 2 阶段分页接口改完了',
+        source: 'commit a1b2c3 · 64 个测试全过',
+        del: '- [ ] 订单列表改成 cursor 分页',
+        add: '- [x] 订单列表改成 cursor 分页（commit a1b2c3 · 64/64）',
+        status: 'pending'
+      }
+    ],
+    truthEdits: [
+      {
+        id: 't1',
+        file: 'docs/SPEC.md',
+        summary: '加了一条要求：旧的 offset 参数先保留一个版本',
+        at: '13:20',
+        sourceKind: '能对上原话',
+        sourceRef: 'msg_8f3c · 会话「分页接口改成 cursor」',
+        quote: '“订单列表的分页改成 cursor，旧的 offset 参数先保留一个版本。”',
+        del: '  旧版 offset 分页直接下线。',
+        add: '+ 过渡期：旧的 offset 参数先保留一个版本，响应头里加弃用提示。',
+        status: 'applied',
+        manuallyEdited: false
+      },
+      {
+        id: 't2',
+        file: 'docs/CONTEXT.md',
+        summary: '统一叫法：用「订单」和「cursor 分页」，不用「单据」',
+        at: '13:22',
+        sourceKind: '代码和对话里的用法',
+        sourceRef: 'src/orders/list.ts · 会话「分页接口改成 cursor」',
+        quote: '代码字段和响应头里用的都是 cursor / next_cursor',
+        del: '- 分页写法：订单/单据分页参数待定',
+        add: '+ 统一叫法：叫「订单」和「cursor 分页」，不要混叫成「单据」。',
+        status: 'applied',
+        manuallyEdited: false
+      },
+      {
+        id: 't3',
+        file: 'docs/PROGRESS.md',
+        summary: '记了一笔：第 1 阶段订单查询测试补齐了',
+        at: '11:05',
+        sourceKind: '测试结果',
+        sourceRef: 'commit 3f8c21 · 58 个测试都过了',
+        quote: 'npx vitest run → 58 passed (exit 0)',
+        del: '- 第 1 阶段：查询接口还缺测试',
+        add: '+ 第 1 阶段：查询接口测试补齐了（58 passed, exit 0）',
+        status: 'applied',
+        manuallyEdited: true,
+        baseHash: '9d4e21a',
+        currentHash: 'c71b08f'
+      }
+    ],
+    injections: [
+      {
+        id: 'inj-1',
+        level: 'hard',
+        title: '没找到用户原话，不让改 SPEC.md',
+        at: '14:18',
+        basis: 'AI 想删掉保留 offset 的那一条，但对话里找不到你这样说过',
+        prompt: '[Slate 直接拦下] 没法修改 docs/SPEC.md：没在对话里找到能对上的用户原话（userMessageId）。请先问用户确认，或者照旧版 SPEC 做。',
+        freq: '直接拦下 · 每次都会拦',
+        feedback: null
+      },
+      {
+        id: 'inj-2',
+        level: 'hard',
+        title: '说做完了，但测试只过了 58 个（上次记录是 64 个）',
+        at: '14:09',
+        basis: '测试输出里只看到 58 passed，比上次记录的 64 个少',
+        prompt: '[Slate 直接拦下] 这次只跑过 58 个测试，比 CONTEXT.md 上次记录的 64 个少，不能算做完；请查一下漏了哪几条再重跑。',
+        freq: '直接拦下 · 数量不够就拦',
+        feedback: null
+      },
+      {
+        id: 'inj-3',
+        level: 'soft',
+        title: '叫法不统一：有的地方写「单据」，有的写「订单」',
+        at: '13:48',
+        basis: 'CONTEXT.md 里 13:22 刚约定统一叫「订单」',
+        prompt: '[Slate 顺手提醒] 项目里统一叫「订单」（不叫「单据」），新写的函数和注释麻烦改一致。',
+        freq: '这个对话只提醒这一次 · 占 62 tokens',
+        feedback: null
+      },
+      {
+        id: 'inj-4',
+        level: 'soft',
+        title: '又在试 offset 分页，12 月 10 日已经决定不用了',
+        at: '14:20',
+        basis: 'docs/adr/0004 里记着「不要这样做：新接口别默认用 offset」',
+        prompt: '[Slate 顺手提醒] adr/0004 已经定过新接口不用 offset 当默认分页；请用 cursor，只按 SPEC 保留旧参数过渡。',
+        freq: '这个对话只提醒这一次 · 占 78 tokens',
+        feedback: null
+      },
+      {
+        id: 'inj-5',
+        level: 'soft',
+        title: '按规则提醒：改了接口返回值，记得同步 OpenAPI 示例',
+        at: '14:26',
+        basis: '之前在 2 个对话里你提醒过 AI 这件事，模型学成了一条规则',
+        prompt: '[Slate 顺手提醒] 你改了 GET /orders 的返回字段，顺便把 openapi/orders.yaml 里的示例也更新一下。',
+        freq: '这个对话只提醒这一次 · 占 68 tokens',
+        feedback: null
+      }
+    ],
+    rules: [
+      { id: 'r-1', text: '没经过你确认，不要直接删掉旧版兼容接口', source: 'model', hits: 3, enabled: true },
+      { id: 'r-2', text: '改了 API 路由和返回字段时，同步更新 OpenAPI 示例', source: 'model', hits: 2, enabled: true },
+      { id: 'r-3', text: '数据库迁移脚本必须顺带写好回滚步骤', source: 'manual', hits: 1, enabled: true }
+    ],
+    mem0Promoted: false,
+    modal: null,
+    drawerL3: null
+  };
+}
+
+let S = { ...DEFAULT_SETTINGS };
+const q = new URLSearchParams(location.search);
+for (const k of Object.keys(S)) if (q.has(k)) S[k] = q.get(k);
+if (q.get('chrome') === '0') document.getElementById('controls').style.display = 'none';
+
+let D = createInitialData();
+if (q.get('diff')) D.expandedDiffIds.add(q.get('diff'));
+if (q.get('modal') === 'init') {
+  D.modal = { kind: 'init', step: Number(q.get('step') || 1), section: q.get('sec') || 'context', written: false };
+}
+
+const PROJECTS = {
+  docs: {
+    name: 'acme-api',
+    branch: 'main',
+    modeLabel: '工程项目 · docs/',
+    sessionTitle: '分页接口改成 cursor',
+    userMsg: '订单列表的分页改成 cursor，旧的 offset 参数先保留一个版本。',
+    toolText: '读取 src/orders/list.ts · 读取 docs/CONTEXT.md · 运行 npm test（64 个都过了）',
+    aiReply: '改好了，GET /orders 已经换成 cursor 和 limit，旧的 offset 参数还留着并在响应头加了弃用提示，64 个测试全部通过。'
+  },
+  managed: {
+    name: 'q4-launch-plan',
+    branch: '托管模式',
+    modeLabel: '托管项目 · 不建文件',
+    sessionTitle: 'Q4 发布节奏与物料核对',
+    userMsg: '发布会定在周四下午三点，别往仓库里新建任何 Markdown 文件，帮我核对一下物料清单。',
+    toolText: '核对发布会时间表 · 检查演示视频和双语 FAQ 链接（项目目录 0 改动）',
+    aiReply: '周四发布物料都核对完了，进度和注意事项我记在 Slate 里面，你的项目文件夹保持干干净净，没有任何多余文件。'
+  },
+  uninit: {
+    name: 'notes-app',
+    branch: 'main',
+    modeLabel: '还没建文档',
+    sessionTitle: '拆分离线同步的重试队列',
+    userMsg: '先把同步队列的重试逻辑拆出来，文档晚点再建。',
+    toolText: '检查目录（还没建 docs/.slate.json） · 编辑 src/sync/queue.ts',
+    aiReply: '重试逻辑拆好了。这个项目还没建过计划文档，想建的时候点右下角 Slate 图标就行。'
+  }
+};
+
+const L3_SAMPLES = {
+  'l3-fold': {
+    id: 'l3-fold',
+    title: 'Strata 原始存档 · 会话「订单导出 CSV」第 1 轮',
+    pointer: 'L3://strata/acme-api/sess-7f2a/turn-14',
+    cmd: 'npm test -- test/orders-export.spec.ts',
+    exit: '退出码 0（64 个测试全过）',
+    log: `[14:11:02] $ npm test -- test/orders-export.spec.ts\n > acme-api@1.4.0 test\n > vitest run test/orders-export.spec.ts\n\n ✓ test/orders-export.spec.ts (12 tests) 142ms\n ✓ test/orders-cursor.spec.ts (6 tests) 98ms\n ✓ test/orders-list.spec.ts (46 tests) 310ms\n\n Test Files  3 passed (3)\n      Tests  64 passed (64)\n   Duration  780ms\n[exit: 0]`
+  },
+  'l3-compress': {
+    id: 'l3-compress',
+    title: 'Strata 原始存档 · 上一轮折叠时整理的那条',
+    pointer: 'L3://strata/acme-api/sess-7f2a/fold-02',
+    cmd: '用户原话 + 测试结果',
+    exit: '折叠时顺手记下了 1 条决定，并挂上这条存档链接',
+    log: `[User msg_8f3c] 订单列表的分页改成 cursor，旧的 offset 参数先保留一个版本。\n[Assistant] 已写进过渡规范，并加上 X-API-Deprecation 响应头。\n[Tool verify] curl -i /orders?offset=10 → Deprecation: true, HTTP 200\n[Strata 折叠摘要] 用了 CONTEXT 里统一的「cursor 分页」叫法，没把过渡期要求漏掉。`
+  }
+};
+
+function syncUrl() {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(S)) {
+    if (v !== DEFAULT_SETTINGS[k]) params.set(k, v);
+  }
+  if (q.get('chrome') === '0') params.set('chrome', '0');
+  const qs = params.toString();
+  try { history.replaceState(null, '', qs ? `?${qs}` : location.pathname); } catch {}
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function activeProject() {
+  return PROJECTS[S.mode] || PROJECTS.docs;
+}
+
+function pendingCount() {
+  let n = 0;
+  if (S.mode === 'uninit') n += 1;
+  if (S.state === 'busy' && S.mode === 'docs') {
+    if (!D.conflictResolved) n += 1;
+    if (!D.bypassResolved) n += 1;
+  }
+  if (S.hand === 'stale' && !D.staleSynced) n += 1;
+  if (S.autonomy === 'confirm') n += D.pendingApprovals.filter(x => x.status === 'pending').length;
+  return n;
+}
+
+function renderSidebar() {
+  const cur = S.mode;
+  document.getElementById('sidebar').innerHTML = `
+    <h6>acme-api <span class="mode-tag">docs/</span></h6>
+    <div class="s ${cur === 'docs' ? 'cur' : ''}" data-set="mode:docs"><span>分页接口改成 cursor</span>${S.state === 'busy' && !D.conflictResolved ? '<i class="s-dot"></i>' : ''}</div>
+    <div class="s" data-set="mode:docs"><span>订单导出 CSV</span></div>
+    <div class="s" data-set="mode:docs"><span>订单详情收尾测试</span></div>
+    <h6>q4-launch-plan <span class="mode-tag">托管</span></h6>
+    <div class="s ${cur === 'managed' ? 'cur' : ''}" data-set="mode:managed"><span>Q4 发布节奏与物料核对</span></div>
+    <h6>notes-app <span class="mode-tag">没建文档</span></h6>
+    <div class="s ${cur === 'uninit' ? 'cur' : ''}" data-set="mode:uninit"><span>拆分离线同步的重试队列</span></div>
+    <h6>blog <span class="mode-tag">${S.hand === 'stale' && !D.staleSynced ? '待同步' : 'docs/'}</span></h6>
+    <div class="s" data-set="hand:stale"><span>改 RSS 输出</span>${S.hand === 'stale' && !D.staleSynced ? '<i class="s-dot"></i>' : ''}</div>
+  `;
+}
+
+function renderMainPane() {
+  const p = activeProject();
+  const handoffTip = S.hand === 'stale' && !D.staleSynced
+    ? `进度文档 3 天没更新了（多了 9 次提交），Slate 已经顺手把新进度补进去再交接，没拦着你发消息`
+    : S.mode === 'uninit'
+      ? `还没建项目文档，现在不会往对话里塞东西；想建时点右下角 Slate 图标就行`
+      : S.mode === 'managed'
+        ? `开场时已经把上次的进度和注意事项顺手交接给新对话（没往项目目录建文件）`
+        : `开场时已经从 docs/ 把阶段、红线和冲突提示悄悄带给新对话${S.eco === 'trio' ? '（和 Mem0 跳过了重复内容）' : ''}`;
+
+  document.getElementById('mainPane').innerHTML = `
+    <div class="t">${p.sessionTitle}<span class="proj">${p.name}</span><span class="pill">${p.modeLabel}</span></div>
+    <div class="quiet-inject-bar">
+      <span class="badge ${S.hand === 'stale' && !D.staleSynced ? 'warn' : 'ok'}">${S.hand === 'stale' && !D.staleSynced ? '自动补齐后交接' : '已自动交接'}</span>
+      <span><b>Slate：</b>${handoffTip}</span>
+    </div>
+    <div class="bubble">${p.userMsg}</div>
+    <div class="tool">${p.toolText}</div>
+    <div class="say">${p.aiReply}</div>
+    <div class="composer">
+      <span>继续聊（哪怕文档旧了，也不会弹框卡住你）…</span>
+      <small>Slate 在后台默默对照项目文档</small>
+    </div>
+  `;
+  document.getElementById('statusProject').textContent = `${p.name} · ${p.branch}`;
+}
+
+/* ---------- 总览页 3 张独立卡片 ---------- */
+function renderAttentionCard() {
+  const rows = [];
+
+  if (S.mode === 'uninit') {
+    rows.push(`
+      <div class="row">
+        <div class="row-top">
+          <div class="row-title">notes-app 还没有计划文档</div>
+          <span class="badge warn">缺 docs/.slate.json</span>
+        </div>
+        <div class="row-sub">扫描仓库后一节一节看过再写入，默认不动 AGENTS.md</div>
+        <div class="acts">
+          <button class="btn pri" data-act="open-init">帮它建一份 docs/</button>
+          <button class="btn" data-act="switch-managed">先用托管模式</button>
+        </div>
+      </div>
+    `);
+  }
+
+  if (S.hand === 'stale' && !D.staleSynced) {
+    rows.push(`
+      <div class="row">
+        <div class="row-top">
+          <div class="row-title">blog 文档 3 天没更新，已顺手补齐再交接</div>
+          <span class="badge warn">未写回文档</span>
+        </div>
+        <div class="row-sub">包含近 3 天 9 次提交，刚才没打断你发消息</div>
+        <div class="acts">
+          <button class="btn pri" data-act="sync-stale">把补齐的内容写回文档</button>
+        </div>
+      </div>
+    `);
+  }
+
+  if (S.state === 'busy' && S.mode === 'docs') {
+    if (!D.conflictResolved) {
+      rows.push(`
+        <div class="row">
+          <div class="row-top">
+            <div class="row-title">两个对话同时在改 <code>orders/list.ts</code></div>
+            <span class="badge ok">已提醒两边</span>
+          </div>
+          <div class="row-sub">
+            <span>「订单详情收尾测试」和「订单导出 CSV」</span>
+            <button class="link" data-act="toggle-conflict-notice">${D.showConflictNotice ? '收起提醒原文' : '看提醒原文'}</button>
+          </div>
+          ${D.showConflictNotice ? `<div class="quote-box">已发给两边 AI：[Slate 顺手提醒] 另一个对话也在改 orders/list.ts，请只改各自负责的部分，别覆盖对面。</div>` : ''}
+          <div class="acts">
+            <button class="btn pri" data-act="pause-conflict">先停「订单导出 CSV」</button>
+            <button class="btn" data-act="continue-conflict">没事，先继续</button>
+          </div>
+        </div>
+      `);
+    }
+
+    if (!D.bypassResolved) {
+      rows.push(`
+        <div class="row">
+          <div class="row-top">
+            <div class="row-title"><code>docs/SPEC.md</code> 没经过 Slate 就被改了</div>
+            <span class="badge danger">未经核对</span>
+          </div>
+          <div class="row-sub">
+            <span>内容和 Slate 上次记下的对不上</span>
+            <button class="link" data-act="toggle-bypass-diff">${D.showBypassDiff ? '收起改动' : '看改了哪几行'}</button>
+          </div>
+          ${D.showBypassDiff ? `
+            <div class="detail-box">
+              <div class="diff-line diff-del">- 过渡期：旧的 offset 参数先保留一个版本，响应头里加弃用提示。</div>
+              <div class="diff-line diff-add">+ 删掉 offset 参数，只留 cursor 分页。</div>
+            </div>` : ''}
+          <div class="acts">
+            <button class="btn" data-act="adopt-bypass">我同意，补记来源</button>
+            <button class="btn danger" data-act="revert-bypass">恢复成原来的</button>
+          </div>
+        </div>
+      `);
+    }
+  }
+
+  if (S.autonomy === 'confirm') {
+    for (const ap of D.pendingApprovals.filter(x => x.status === 'pending')) {
+      rows.push(`
+        <div class="row">
+          <div class="row-top">
+            <div class="row-title">待确认写入 <code>${ap.file}</code>：${ap.summary}</div>
+            <span class="badge warn">等你确认</span>
+          </div>
+          <div class="row-sub">来源：${ap.source}</div>
+          <div class="detail-box">
+            <div class="diff-line diff-del">${ap.del}</div>
+            <div class="diff-line diff-add">${ap.add}</div>
+          </div>
+          <div class="acts">
+            <button class="btn pri" data-act="approve:${ap.id}">同意写入</button>
+            <button class="btn" data-act="reject:${ap.id}">不写</button>
+          </div>
+        </div>
+      `);
+    }
+  }
+
+  if (!rows.length) {
+    return `
+      <div class="mod-card">
+        <div class="calm-card">
+          <i class="calm-dot"></i>
+          <div>
+            <div class="calm-title">都按计划在走</div>
+            <div class="calm-sub">文档和交接都正常，没有要你处理的事</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const n = pendingCount();
+  return `
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico warn"></i>要你看一下</span>
+        <span class="mod-stat">${n} 件事</span>
+      </div>
+      ${rows.join('')}
+    </div>
+  `;
+}
+
+function renderRecentHandoffCard() {
+  const targetName = S.hand === 'stale' ? 'blog ·「改 RSS 输出」' : `${activeProject().name} ·「订单导出 CSV」`;
+  const isStale = S.hand === 'stale' && !D.staleSynced;
+  const statText = isStale ? '临时补齐' : (S.hand === 'stale' && D.staleSynced ? '已写回文档' : '刚才');
+  const stageSrc = isStale ? `<span class="src backfill">临时补齐 · 9 次提交</span>` : `<span class="src">PROGRESS.md</span>`;
+  const issueSrc = isStale ? `<span class="src backfill">临时补齐 · npm test 过了</span>` : `<span class="src">刚发现 · 并行对话</span>`;
+
+  return `
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico ok"></i>最近一次交接</span>
+        <span class="mod-stat">${statText}</span>
+      </div>
+      <div class="hand-list">
+        <div class="row-sub" style="margin-bottom:2px"><span>对象：<b>${targetName}</b></span></div>
+        <div class="hand-row"><b>当前阶段</b><span class="v">${isStale ? 'RSS 摘要改用 Atom 2.0，近 3 天多了 9 次提交' : '第 2 阶段，还差订单详情和导出 CSV'}</span>${stageSrc}</div>
+        <div class="hand-row"><b>不再改</b><span class="v">不用 offset 当默认分页（12 月 10 日定的）</span><span class="src">adr/0004</span></div>
+        <div class="hand-row"><b>没解决</b><span class="v">${isStale ? '最近跑过全量测试，42 个全过了' : '另一个对话也在改 orders/list.ts'}</span>${issueSrc}</div>
+      </div>
+      ${isStale ? `
+        <div class="mod-foot">
+          <span class="mod-stat">交接时没打断发消息，写回后即可同步文档</span>
+          <button class="btn pri" data-act="sync-stale">把补齐的内容写回文档</button>
+        </div>` : ''}
+    </div>
+  `;
+}
+
+function renderOverviewModulesCard() {
+  const conflictEdits = D.truthEdits.filter(x => x.manuallyEdited || x.status === 'conflict').length;
+  const docSummary = `最近改了 ${D.truthEdits.length} 处${conflictEdits ? ` · ${conflictEdits} 处有手改冲突` : ' · 都已保存'}`;
+
+  const hardCnt = D.injections.filter(x => x.level === 'hard').length;
+  const softCnt = D.injections.filter(x => x.level === 'soft').length;
+  const activeRules = D.rules.filter(r => r.enabled).length;
+  const ruleSummary = `拦下 ${hardCnt} 次 · 提醒 ${softCnt} 次 · ${activeRules} 条规则生效`;
+
+  const ecoSummary = D.mem0Promoted
+    ? `2 条存档链接 · Mem0 去重 4 条 · 已设全局偏好`
+    : `2 条存档链接 · Mem0 去重 4 条 · 1 条可设全局`;
+
+  return `
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico sq"></i>各模块概览</span>
+        <span class="mod-stat">点一行进详情</span>
+      </div>
+      <button class="nav-row" data-act="go-tab:docs">
+        <span class="nav-k">文档改动</span>
+        <span class="nav-v">${docSummary}</span>
+        <span class="nav-arr">›</span>
+      </button>
+      <button class="nav-row" data-act="go-tab:rules">
+        <span class="nav-k">提醒与规则</span>
+        <span class="nav-v">${ruleSummary}</span>
+        <span class="nav-arr">›</span>
+      </button>
+      ${S.eco === 'trio' ? `
+        <button class="nav-row" data-act="go-tab:eco">
+          <span class="nav-k">Strata 与 Mem0</span>
+          <span class="nav-v">${ecoSummary}</span>
+          <span class="nav-arr">›</span>
+        </button>` : ''}
+    </div>
+  `;
+}
+
+/* ---------- 文档页 ---------- */
+function renderDocsTab() {
+  const p = activeProject();
+  let storageCard = '';
+  if (S.mode === 'managed') {
+    storageCard = `
+      <div class="mod-card">
+        <div class="mod-head">
+          <span class="mod-title"><i class="mod-ico ok sq"></i>${p.name} · 内部托管模式</span>
+          <span class="badge ok">git status 干净</span>
+        </div>
+        <div class="row">
+          <div class="row-sub">进度和规则记在 Slate 自己库里，不在项目目录里新建任何文件。</div>
+          <div class="acts">
+            <button class="btn" data-act="open-managed">看看里面记了什么</button>
+            <button class="btn pri" data-act="open-init">需要时导出成 docs/</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (S.mode === 'uninit') {
+    storageCard = `
+      <div class="mod-card">
+        <div class="mod-head">
+          <span class="mod-title"><i class="mod-ico warn sq"></i>${p.name} · 还没建文档</span>
+          <span class="badge warn">缺 docs/.slate.json</span>
+        </div>
+        <div class="row">
+          <div class="row-sub">扫描完仓库后按节看过再写进 docs/，默认不动 AGENTS.md，也不自动提交 git。</div>
+          <div class="acts">
+            <button class="btn pri" data-act="open-init">帮它建一份 docs/</button>
+            <button class="btn" data-act="switch-managed">先用托管模式</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    storageCard = `
+      <div class="mod-card">
+        <div class="mod-head">
+          <span class="mod-title"><i class="mod-ico ok sq"></i>${p.name} · 仓库 docs/ 模式</span>
+          <span class="mod-stat">4 份文档已接管</span>
+        </div>
+        <div class="row">
+          <div class="row-sub">通过 Slate 工具排队写入，改动前核对来源，随时可按补丁撤销。</div>
+          <div class="acts">
+            <button class="btn" data-act="open-full">看完整文档</button>
+            <button class="btn" data-act="open-init">重新扫描 docs/</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const editRows = D.truthEdits.map(ed => {
+    const exp = D.expandedDiffIds.has(ed.id);
+    const badge = ed.status === 'undone'
+      ? `<span class="badge">已撤销</span>`
+      : ed.status === 'conflict'
+        ? `<span class="badge warn">有冲突 · 没覆盖</span>`
+        : ed.manuallyEdited
+          ? `<span class="badge warn">这段后来被手改过</span>`
+          : `<span class="badge ok">已写入文件</span>`;
+
+    return `
+      <div class="row">
+        <div class="row-top">
+          <div class="row-title"><code>${ed.file}</code> · ${ed.summary}</div>
+          ${badge}
+        </div>
+        <div class="row-sub" style="justify-content:space-between">
+          <span>${ed.at} · ${ed.sourceKind} · <button class="link" data-act="toggle-diff:${ed.id}">${exp ? '收起改动和来源' : '看改动和来源'}</button></span>
+          <span>
+            ${ed.status === 'applied' ? `<button class="btn" data-act="undo:${ed.id}">撤销</button>` : ''}
+            ${ed.status === 'undone' ? `<button class="btn" data-act="reapply:${ed.id}">恢复这一条</button>` : ''}
+          </span>
+        </div>
+        ${exp ? `
+          <div class="detail-box">
+            <div class="diff-line diff-del">${ed.del}</div>
+            <div class="diff-line diff-add">${ed.add}</div>
+            <div class="quote-box"><b>来源（${ed.sourceRef}）：</b>${ed.quote}</div>
+          </div>` : ''}
+        ${ed.status === 'conflict' ? `
+          <div class="conflict-box">
+            <div><b>这段后来被手改过：</b>写入时哈希 <code>${ed.baseHash}</code>，现在是 <code>${ed.currentHash}</code>。怕把你手改的内容弄丢，Slate 没有硬盖回去。</div>
+            <div class="acts">
+              <button class="btn" data-act="open-full">打开大窗口对比</button>
+              <button class="btn" data-act="keep-manual:${ed.id}">保留我手改的</button>
+            </div>
+          </div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  return `
+    ${storageCard}
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico sq"></i>最近自动改动</span>
+        <span class="mod-stat">${D.truthEdits.length} 条记录</span>
+      </div>
+      ${editRows}
+    </div>
+  `;
+}
+
+/* ---------- 规则页（上下两张独立卡片） ---------- */
+function renderRulesTab() {
+  const injRows = D.injections.map(inj => {
+    const exp = D.expandedInjectIds.has(inj.id);
+    const badge = inj.level === 'hard'
+      ? `<span class="badge danger">直接拦下</span>`
+      : `<span class="badge warn">顺手提醒</span>`;
+    const fb = inj.feedback === 'rule'
+      ? ' · 已存成固定规则'
+      : inj.feedback === 'muted'
+        ? ' · 已设「以后别拦」'
+        : inj.feedback === 'reinjected'
+          ? ' · 下轮再提醒'
+          : '';
+
+    return `
+      <div class="row" style="${inj.feedback === 'muted' ? 'opacity:.55' : ''}">
+        <div class="row-top">
+          <div class="row-title">${inj.title}</div>
+          ${badge}
+        </div>
+        <div class="row-sub" style="justify-content:space-between">
+          <span>${inj.at} · ${inj.freq}${fb}</span>
+          <button class="link" data-act="toggle-inj:${inj.id}">${exp ? '收起' : '展开详情'}</button>
+        </div>
+        ${exp ? `
+          <div class="detail-box">
+            <div><b>为什么提醒：</b>${inj.basis}</div>
+            <div class="quote-box"><b>实际发给 AI 的话：</b>${inj.prompt}</div>
+            <div class="acts">
+              ${inj.feedback !== 'rule' ? `<button class="btn" data-act="promote-inj:${inj.id}">存成固定规则</button>` : ''}
+              <button class="btn" data-act="reinject:${inj.id}">再提醒一次</button>
+              ${inj.feedback !== 'muted' ? `<button class="link" data-act="mute-inj:${inj.id}">以后别拦这条</button>` : ''}
+            </div>
+          </div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  const ruleRows = D.rules.map(r => `
+    <div class="rule-row ${r.enabled ? '' : 'off'}">
+      <div style="flex:1;min-width:0">
+        <div class="row-title" style="font-size:12px">${r.text}</div>
+        <div class="row-sub" style="margin-top:3px">
+          <span class="badge">${r.source === 'model' ? '自动学到的' : '手动加的'}</span>
+          <span>触发 ${r.hits} 次</span>
+          <span>${r.enabled ? '正在用' : '已关掉'}</span>
+        </div>
+      </div>
+      <button class="btn" data-act="toggle-rule:${r.id}">${r.enabled ? '关掉' : '打开'}</button>
+    </div>
+  `).join('');
+
+  return `
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico warn"></i>最近提醒记录</span>
+        <span class="mod-stat">${D.injections.length} 条 · 点展开看详情</span>
+      </div>
+      ${injRows}
+    </div>
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico ok sq"></i>生效中的规则</span>
+        <span class="mod-stat">${D.rules.filter(r => r.enabled).length} 条生效 · 学习可关</span>
+      </div>
+      ${ruleRows}
+      <form class="add-rule-form" id="addRuleForm">
+        <input type="text" id="newRuleInput" placeholder="加一条新规则（回车保存）…">
+        <button type="submit" class="btn pri">+ 加一条</button>
+      </form>
+    </div>
+  `;
+}
+
+/* ---------- 联动页（Strata + Mem0 两张独立卡片） ---------- */
+function renderEcoTab() {
+  return `
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico ok sq"></i>Strata 联动</span>
+        <span class="mod-stat">已连接</span>
+      </div>
+      <div class="eco-item">
+        <span class="eco-k">存档链接</span>
+        <div class="eco-v">
+          <div class="eco-txt">PROGRESS 只存指向 Strata L3 存档的链接，不重复抄大段日志。</div>
+          <div class="acts"><button class="btn" data-act="open-l3:l3-fold">打开 Strata 原文</button></div>
+        </div>
+      </div>
+      <div class="eco-item">
+        <span class="eco-k">折叠整理</span>
+        <div class="eco-v">
+          <div class="eco-txt">上一轮折叠时顺手整理了 1 条决定，并已挂上对应存档链接。</div>
+          <div class="acts"><button class="btn" data-act="open-l3:l3-compress">看折叠整理的那条</button></div>
+        </div>
+      </div>
+      <div class="eco-item">
+        <span class="eco-k">摘要与交接</span>
+        <div class="eco-v">
+          <div class="eco-txt">压缩摘要会带入 12 个 CONTEXT 术语和 4 条规则；长对话占到 68% 时提前备好交接内容。</div>
+          <div><span class="badge ok">运行中 · 错开发送</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mod-card">
+      <div class="mod-head">
+        <span class="mod-title"><i class="mod-ico ok sq"></i>Mem0 联动</span>
+        <span class="mod-stat">已连接</span>
+      </div>
+      <div class="eco-item">
+        <span class="eco-k">存前去重</span>
+        <div class="eco-v">
+          <div class="eco-txt">Mem0 存项目事实前先查 CONTEXT，已经挡掉 4 条重复记忆。</div>
+          <div><span class="badge">已拦截 4 条重复</span></div>
+        </div>
+      </div>
+      <div class="eco-item">
+        <span class="eco-k">过期核对</span>
+        <div class="eco-v">
+          <div class="eco-txt">作废 offset 后，已通知 Mem0 把旧记忆「orders 支持 offset」标成过期。</div>
+          <div><span class="badge ok">已同步标过期</span></div>
+        </div>
+      </div>
+      <div class="eco-item">
+        <span class="eco-k">全局偏好</span>
+        <div class="eco-v">
+          <div class="eco-txt">规则「没确认不要删旧接口」已经在 3 个项目里出现过。</div>
+          <div class="acts">
+            <button class="btn ${D.mem0Promoted ? '' : 'pri'}" data-act="toggle-mem0-promote">${D.mem0Promoted ? '取消全局偏好' : '设为 Mem0 全局偏好'}</button>
+            <span class="badge ${D.mem0Promoted ? 'ok' : 'warn'}">${D.mem0Promoted ? '已设为全局偏好' : '待你确认'}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCard() {
+  if (S.eco === 'solo' && S.tab === 'eco') S.tab = 'overview';
+  const card = document.getElementById('card');
+  const n = pendingCount();
+  const calm = S.state === 'calm' && n === 0;
+  const p = activeProject();
+
+  card.classList.toggle('hidden', !D.cardOpen || S.hand === 'flash');
+  document.getElementById('slateGlyph').classList.toggle('open', D.cardOpen && S.hand !== 'flash');
+  const dot = document.getElementById('glyphDot');
+  dot.style.display = (n > 0 || S.state === 'busy') ? '' : 'none';
+  dot.classList.toggle('warn', n > 0);
+
+  let bodyHtml = '';
+  if (S.tab === 'overview') {
+    bodyHtml = `${renderAttentionCard()}${renderRecentHandoffCard()}${renderOverviewModulesCard()}`;
+  } else if (S.tab === 'docs') {
+    bodyHtml = renderDocsTab();
+  } else if (S.tab === 'rules') {
+    bodyHtml = renderRulesTab();
+  } else if (S.tab === 'eco') {
+    bodyHtml = renderEcoTab();
+  }
+
+  const activeRulesCnt = D.rules.filter(r => r.enabled).length;
+  const tabsHtml = `
+    <button class="tab-btn ${S.tab === 'overview' ? 'on' : ''}" data-act="go-tab:overview">总览${n > 0 ? `<span class="tab-cnt">${n}</span>` : ''}</button>
+    <button class="tab-btn ${S.tab === 'docs' ? 'on' : ''}" data-act="go-tab:docs">文档<span class="tab-cnt">${D.truthEdits.length}</span></button>
+    <button class="tab-btn ${S.tab === 'rules' ? 'on' : ''}" data-act="go-tab:rules">规则<span class="tab-cnt">${activeRulesCnt}</span></button>
+    ${S.eco === 'trio' ? `<button class="tab-btn ${S.tab === 'eco' ? 'on' : ''}" data-act="go-tab:eco">联动</button>` : ''}
+  `;
+
+  const headline = n > 0 ? `有 ${n} 件事要你看一下` : (calm ? '都按计划在走' : '文档和交接都正常');
+  const autoLabel = S.autonomy === 'auto' ? '全自动' : S.autonomy === 'confirm' ? '每次都确认' : '默认';
+
+  card.innerHTML = `
+    <div class="card-top">
+      <div class="head-top">
+        <div class="head-meta"><strong>${p.name}</strong><span>·</span><span>${p.modeLabel}</span></div>
+        <div class="head-right">
+          <span class="badge ${S.autonomy === 'confirm' ? 'warn' : ''}">${autoLabel}</span>
+          <button class="link" data-act="open-full">大窗口 ›</button>
+        </div>
+      </div>
+      <div class="head-title ${calm ? 'calm' : ''}">${headline}</div>
+    </div>
+    <div class="tab-bar">${tabsHtml}</div>
+    <div class="card-body">${bodyHtml}</div>
+    <div class="foot">
+      <button class="link" data-act="open-init">${S.mode === 'docs' ? '重新扫描 / 审阅 docs/' : '帮它建一份 docs/'}</button>
+      <button class="link" data-act="open-full">看完整文档 ›</button>
+    </div>
+  `;
+}
+
+function renderModal() {
+  const back = document.getElementById('modalBackdrop');
+  const box = document.getElementById('modalContent');
+  if (!D.modal) { back.classList.remove('open'); return; }
+  back.classList.add('open');
+
+  if (D.modal.kind === 'init') {
+    const step = D.modal.step || 1;
+    const sec = D.modal.section || 'context';
+    const stepNames = ['1. 扫描项目', '2. 怎么处理旧文件', '3. 花费估算', '4. 按节看过', '5. 写进目录（不提交）'];
+    const secDocs = {
+      context: `# CONTEXT.md（草稿）\n- 统一叫法：用「订单」和「cursor 分页」，不叫「单据」\n- 怎么验证：npm test（上次记的是 64 个全过）\n- 主要模块：src/orders/list.ts、src/sync/queue.ts`,
+      spec: `# SPEC.md（草稿 · 没说过的不瞎编）\n- 已定：cursor 分页过渡期先保留旧的 offset 参数一版（能对上原话 msg_8f3c）\n- [待定] 离线同步最多重试几次还没定，先留白等你拍板`,
+      progress: `# PROGRESS.md（草稿）\n- 现在：第 2 阶段进行中（64 个测试都过了，commit a1b2c3）\n- 下一步：收尾 CSV 导出和离线重试`,
+      adr: `# docs/adr/0004-no-default-offset.md\n- 决定：新接口别再用 offset 当默认分页\n- 来源：12 月 10 日你确认过的方案`
+    };
+    let body = '';
+    if (step === 1) {
+      body = `<div><b>只读扫描了这些地方：</b></div>
+        <div class="doc-preview">• AGENTS.md / CLAUDE.md（里面有 12 条给 AI 的工作规则）\n• README.md、package.json、git log（最近 20 次提交）\n• 采集到的历史对话（3 个活跃会话）${S.eco === 'trio' ? '\n• Strata 存档（4 份）和 Mem0 里的项目记忆（准备跳过重复的）' : ''}</div>`;
+    } else if (step === 2) {
+      body = `<div><b>旧文件处理方案（默认不动 AGENTS.md）：</b></div>
+        <div class="doc-preview">• AGENTS.md：保留给 AI 的工作规则，<b>默认不修改原文件</b>（只建议可以在末尾加一行指路去 docs/CONTEXT.md）\n• README 里的测试命令那段：建议搬到 docs/CONTEXT.md 的「怎么验证」里\n• 根目录旧 PROGRESS.md：想留在原地也行，把路径记进 docs/.slate.json 就好</div>`;
+    } else if (step === 3) {
+      body = `<div><b>起草前先给你看一遍大概花费：</b></div>
+        <div class="doc-preview">• 扫描读取：约 3,420 tokens（已经去掉密钥和本机绝对路径）\n• 预计写草稿：约 1,840 tokens（生成 4 份初稿）\n• 一次性令牌：slate_init_8f3a91（这次用完就作废）</div>`;
+    } else if (step === 4) {
+      body = `<div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn ${sec === 'context' ? 'pri' : ''}" data-act="init-sec:context">CONTEXT.md</button>
+          <button class="btn ${sec === 'spec' ? 'pri' : ''}" data-act="init-sec:spec">SPEC.md</button>
+          <button class="btn ${sec === 'progress' ? 'pri' : ''}" data-act="init-sec:progress">PROGRESS.md</button>
+          <button class="btn ${sec === 'adr' ? 'pri' : ''}" data-act="init-sec:adr">docs/adr/</button>
+        </div>
+        <div class="doc-preview">${secDocs[sec]}</div>`;
+    } else {
+      body = `<div><b>确认写进 docs/（不会帮你 git commit）：</b></div>
+        <div class="doc-preview">准备写入：\n  + docs/.slate.json（记配置和文档语言）\n  + docs/CONTEXT.md\n  + docs/SPEC.md（没定下的地方留作待确认）\n  + docs/PROGRESS.md\n  + docs/adr/0004-no-default-offset.md\n\n状态：${D.modal.written ? '✓ 已经写进本地 docs/（没提交 git，你自己决定什么时候 commit）' : '点下面按钮才会写入'}</div>`;
+    }
+    box.innerHTML = `
+      <div class="modal-head"><h3>帮工程项目建一套 docs/（一步步确认）</h3><button class="btn" data-act="close-modal">关闭</button></div>
+      <div class="modal-body">
+        <div class="steps">${stepNames.map((n, idx) => `<button class="step-pill ${step === idx + 1 ? 'cur' : (step > idx + 1 ? 'done' : '')}" data-act="init-step:${idx + 1}">${n}</button>`).join('')}</div>
+        ${body}
+      </div>
+      <div class="modal-foot">
+        ${step > 1 ? `<button class="btn" data-act="init-step:${step - 1}">上一步</button>` : ''}
+        ${step < 5 ? `<button class="btn pri" data-act="init-step:${step + 1}">下一步</button>` : `<button class="btn pri" data-act="finish-init" ${D.modal.written ? 'disabled' : ''}>${D.modal.written ? '已写进 docs/' : '确认写进 docs/（不提交）'}</button>`}
+      </div>
+    `;
+  } else if (D.modal.kind === 'managed') {
+    box.innerHTML = `
+      <div class="modal-head"><h3>Slate 内部托管记录 · q4-launch-plan（没往项目建文件）</h3><button class="btn" data-act="close-modal">关闭</button></div>
+      <div class="modal-body">
+        <div class="doc-preview"># Slate 内部记的项目信息（不写工作区，git status 干干净净）
+项目：q4-launch-plan · 模式：托管项目
+- 当前进度：周四下午 3 点发布会物料核对中（项目目录 0 改动）
+- 不再改：发布前别往代码仓库新建 Markdown 文件
+- 规则：改了物料链接记得同步更新双语 FAQ</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-act="open-init">需要时导出成 docs/</button>
+        <button class="btn pri" data-act="close-modal">好了</button>
+      </div>
+    `;
+  } else if (D.modal.kind === 'full') {
+    const tab = D.modal.tab || 'context';
+    const contents = {
+      context: `# docs/CONTEXT.md\n\n## 统一叫法\n- 「订单」：统一实体名（不叫「单据」）\n- 「cursor 分页」：列表接口用的分页方式\n\n## 怎么验证\n- 命令：npm test\n- 上次记的通过数：64 个测试`,
+      spec: `# docs/SPEC.md\n\n- [x] GET /orders 改成接收 cursor 和 limit，返回 next_cursor（msg_8f3c）\n- [x] 过渡期保留旧版 offset 参数，响应头加弃用提示（msg_8f3c）\n- [ ] 订单详情页收尾测试和 CSV 导出`,
+      progress: `# docs/PROGRESS.md\n\n## 第 2 阶段\n- cursor 分页改完了（commit a1b2c3 · 64 个全过）\n- 提醒：现在有两个对话同时碰了 orders/list.ts`,
+      adr: `# docs/adr/0004-no-default-offset.md\n\n- 状态：已定（不要这样做：新接口别默认用 offset）\n- 原因：深翻页太慢，12 月 10 日你已经确认不用了`
+    };
+    box.innerHTML = `
+      <div class="modal-head"><h3>大窗口 · 完整项目文档</h3><button class="btn" data-act="close-modal">关闭</button></div>
+      <div class="modal-body">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn ${tab === 'context' ? 'pri' : ''}" data-act="full-tab:context">CONTEXT.md</button>
+          <button class="btn ${tab === 'spec' ? 'pri' : ''}" data-act="full-tab:spec">SPEC.md</button>
+          <button class="btn ${tab === 'progress' ? 'pri' : ''}" data-act="full-tab:progress">PROGRESS.md</button>
+          <button class="btn ${tab === 'adr' ? 'pri' : ''}" data-act="full-tab:adr">docs/adr/</button>
+        </div>
+        <div class="doc-preview">${contents[tab]}</div>
+      </div>
+      <div class="modal-foot"><button class="btn pri" data-act="close-modal">关闭</button></div>
+    `;
+  }
+}
+
+function renderL3Drawer() {
+  const el = document.getElementById('l3Drawer');
+  if (!D.drawerL3) { el.classList.remove('open'); return; }
+  el.classList.add('open');
+  const s = D.drawerL3;
+  el.innerHTML = `
+    <div class="drawer-head">
+      <strong style="font-size:13px">${s.title}</strong>
+      <button class="btn" data-act="close-l3">关闭</button>
+    </div>
+    <div class="drawer-body">
+      <div class="meta" style="display:flex;gap:6px;flex-wrap:wrap">
+        <span class="badge ok">Strata 原文</span>
+        <code>${s.pointer}</code>
+      </div>
+      <div style="font-size:12px;color:var(--label-2)">执行了：<code>${s.cmd}</code> · ${s.exit}（Slate 只存这条链接，不自己重复抄日志）</div>
+      <div class="raw-log">${s.log}</div>
+    </div>
+  `;
+}
+
+function renderFlash() {
+  const fl = document.getElementById('flashPill');
+  const p = activeProject();
+  fl.textContent = `已给 ${p.name} 的新对话交接好了`;
+  fl.classList.remove('show', 'hold');
+  void fl.offsetWidth;
+  if (S.hand === 'flash') {
+    fl.classList.add('show');
+    if (q.get('hold') === '1') fl.classList.add('hold');
+  }
+}
+
+function renderControls() {
+  document.documentElement.dataset.theme = S.theme;
+  const showEco = S.eco === 'trio';
+  const ecoTabBtn = document.querySelector('#tabCtrl button[data-v="eco"]');
+  if (ecoTabBtn) ecoTabBtn.style.display = showEco ? '' : 'none';
+  if (!showEco && S.tab === 'eco') S.tab = 'overview';
+
+  document.querySelectorAll('.seg').forEach(seg => {
+    const k = seg.dataset.k;
+    seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[k] === b.dataset.v));
+  });
+  document.getElementById('ecoMem0').style.display = showEco ? '' : 'none';
+  document.getElementById('ecoStrata').style.display = showEco ? '' : 'none';
+}
+
+function render() {
+  renderControls();
+  renderSidebar();
+  renderMainPane();
+  renderFlash();
+  renderCard();
+  renderModal();
+  renderL3Drawer();
+  syncUrl();
+}
+
+document.addEventListener('click', e => {
+  const segBtn = e.target.closest('.seg button');
+  if (segBtn) {
+    const k = segBtn.parentElement.dataset.k;
+    S[k] = segBtn.dataset.v;
+    if (k === 'hand' && S.hand !== 'flash') D.cardOpen = true;
+    render();
+    return;
+  }
+
+  const setAttr = e.target.closest('[data-set]');
+  if (setAttr) {
+    const [k, v] = setAttr.dataset.set.split(':');
+    S[k] = v;
+    D.cardOpen = true;
+    render();
+    return;
+  }
+
+  if (e.target.closest('#slateGlyph')) {
+    if (S.hand === 'flash') S.hand = 'ok';
+    D.cardOpen = !D.cardOpen;
+    render();
+    return;
+  }
+
+  if (e.target.closest('#flashPill')) {
+    S.hand = 'ok';
+    S.tab = 'overview';
+    D.cardOpen = true;
+    render();
+    return;
+  }
+
+  if (e.target.closest('#resetBtn')) {
+    S = { ...DEFAULT_SETTINGS };
+    D = createInitialData();
+    toast('已经恢复成初始示例');
+    render();
+    return;
+  }
+
+  const actEl = e.target.closest('[data-act]');
+  if (!actEl) return;
+  const act = actEl.dataset.act;
+
+  if (act.startsWith('go-tab:')) {
+    S.tab = act.slice(7);
+  }
+  else if (act === 'toggle-conflict-notice') { D.showConflictNotice = !D.showConflictNotice; }
+  else if (act === 'pause-conflict') { D.conflictResolved = 'paused'; toast('已先停掉「订单导出 CSV」并通知 AI'); }
+  else if (act === 'continue-conflict') { D.conflictResolved = 'continued'; toast('已记下先继续，提醒还留着'); }
+  else if (act === 'toggle-bypass-diff') { D.showBypassDiff = !D.showBypassDiff; }
+  else if (act === 'adopt-bypass') { D.bypassResolved = 'adopted'; toast('已补记来源并保存'); }
+  else if (act === 'revert-bypass') { D.bypassResolved = 'reverted'; toast('已把文档恢复成改之前的样子'); }
+  else if (act === 'sync-stale') { D.staleSynced = true; toast('已把补齐的内容写回 docs/PROGRESS.md'); }
+  else if (act.startsWith('approve:')) {
+    const id = act.slice(8);
+    const ap = D.pendingApprovals.find(x => x.id === id);
+    if (ap) {
+      ap.status = 'approved';
+      D.truthEdits.unshift({
+        id: 't-ap-' + id, file: ap.file, summary: ap.summary, at: '刚才',
+        sourceKind: '你点同意后写入', sourceRef: ap.source, quote: ap.source,
+        del: ap.del, add: ap.add, status: 'applied', manuallyEdited: false
+      });
+      toast(`已同意并写进 ${ap.file}`);
+    }
+  }
+  else if (act.startsWith('reject:')) {
+    const id = act.slice(7);
+    const ap = D.pendingApprovals.find(x => x.id === id);
+    if (ap) { ap.status = 'rejected'; toast(`已取消写入 ${ap.file}`); }
+  }
+  else if (act.startsWith('toggle-diff:')) {
+    const id = act.slice(12);
+    D.expandedDiffIds.has(id) ? D.expandedDiffIds.delete(id) : D.expandedDiffIds.add(id);
+  }
+  else if (act.startsWith('undo:')) {
+    const id = act.slice(5);
+    const ed = D.truthEdits.find(x => x.id === id);
+    if (ed) {
+      if (ed.manuallyEdited) {
+        ed.status = 'conflict';
+        toast('这段后来被手改过，已停下没有覆盖');
+      } else {
+        ed.status = 'undone';
+        toast(`已撤销 ${ed.file} 的这一条改动`);
+      }
+    }
+  }
+  else if (act.startsWith('reapply:') || act.startsWith('keep-manual:')) {
+    const id = act.split(':')[1];
+    const ed = D.truthEdits.find(x => x.id === id);
+    if (ed) { ed.status = 'applied'; ed.manuallyEdited = false; toast('已更新这条记录'); }
+  }
+  else if (act.startsWith('toggle-inj:')) {
+    const id = act.slice(11);
+    D.expandedInjectIds.has(id) ? D.expandedInjectIds.delete(id) : D.expandedInjectIds.add(id);
+  }
+  else if (act.startsWith('promote-inj:')) {
+    const id = act.slice(12);
+    const inj = D.injections.find(x => x.id === id);
+    if (inj) {
+      inj.feedback = 'rule';
+      D.rules.unshift({ id: 'r-' + Date.now(), text: inj.title.replace(/^.*?：/, ''), source: 'manual', hits: 1, enabled: true });
+      toast('已存成固定规则');
+    }
+  }
+  else if (act.startsWith('reinject:')) {
+    const id = act.slice(9);
+    const inj = D.injections.find(x => x.id === id);
+    if (inj) { inj.feedback = 'reinjected'; toast('下一轮会再提醒 AI 一次'); }
+  }
+  else if (act.startsWith('mute-inj:')) {
+    const id = act.slice(9);
+    const inj = D.injections.find(x => x.id === id);
+    if (inj) { inj.feedback = 'muted'; toast('记下了，以后不再拦这条'); }
+  }
+  else if (act.startsWith('toggle-rule:')) {
+    const id = act.slice(12);
+    const r = D.rules.find(x => x.id === id);
+    if (r) { r.enabled = !r.enabled; toast(r.enabled ? '已打开这条规则' : '已关掉这条规则'); }
+  }
+  else if (act === 'toggle-mem0-promote') {
+    D.mem0Promoted = !D.mem0Promoted;
+    toast(D.mem0Promoted ? '已设为 Mem0 全局偏好，所有项目通用' : '已取消 Mem0 全局偏好');
+  }
+  else if (act === 'open-init') { D.modal = { kind: 'init', step: 1, section: 'context', written: false }; }
+  else if (act === 'switch-managed') { S.mode = 'managed'; toast('已切到托管模式，不在项目里建文件'); }
+  else if (act === 'open-managed') { D.modal = { kind: 'managed' }; }
+  else if (act === 'open-full') { D.modal = { kind: 'full', tab: 'context' }; }
+  else if (act === 'close-modal') { D.modal = null; }
+  else if (act.startsWith('init-step:')) { D.modal.step = Number(act.split(':')[1]); }
+  else if (act.startsWith('init-sec:')) { D.modal.section = act.split(':')[1]; }
+  else if (act.startsWith('full-tab:')) { D.modal.tab = act.split(':')[1]; }
+  else if (act === 'finish-init') { D.modal.written = true; S.mode = 'docs'; toast('已经写进 docs/（没帮你提交 git）'); }
+  else if (act.startsWith('open-l3:')) { D.drawerL3 = L3_SAMPLES[act.split(':')[1]] || null; }
+  else if (act === 'close-l3') { D.drawerL3 = null; }
+
+  render();
+});
+
+document.addEventListener('submit', e => {
+  if (e.target.id === 'addRuleForm') {
+    e.preventDefault();
+    const inp = document.getElementById('newRuleInput');
+    const txt = (inp?.value || '').trim();
+    if (!txt) return;
+    D.rules.unshift({ id: 'r-manual-' + Date.now(), text: txt, source: 'manual', hits: 0, enabled: true });
+    toast('新规则加上了，现在就生效');
+    render();
+  }
+});
+
+render();
+</script>
+</body>
+</html>
