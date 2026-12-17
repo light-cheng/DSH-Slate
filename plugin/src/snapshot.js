@@ -254,6 +254,7 @@ export function buildSnapshotBody(input) {
       rulesCount: unassigned ? 0 : (Number.isInteger(pMeta.rulesCount) ? pMeta.rulesCount : 0),
       suggestionsCount: unassigned ? 0 : (Number.isInteger(pMeta.suggestionsCount) ? pMeta.suggestionsCount : 0),
       rulesFileError: unassigned ? false : Boolean(pMeta.rulesFileError),
+      ledgerSeq: unassigned ? 0 : (Number.isInteger(pMeta.ledgerSeq) && pMeta.ledgerSeq > 0 ? pMeta.ledgerSeq : 0),
       ...m9ProjectFields(projectId, unassigned, m9, input),
       counts: c,
       reminderLog: reminders ? reminders.projectLog(projectId) : [],

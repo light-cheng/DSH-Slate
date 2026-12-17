@@ -71,6 +71,7 @@
       "rulesCount": 0,
       "suggestionsCount": 0,
       "rulesFileError": false,
+      "ledgerSeq": 0,
       "counts": {
         "attention": 4,
         "running": 0,
@@ -196,6 +197,7 @@
       "rulesCount": 0,
       "suggestionsCount": 0,
       "rulesFileError": false,
+      "ledgerSeq": 0,
       "counts": {
         "attention": 2,
         "running": 0,
@@ -242,6 +244,7 @@
       "rulesCount": 0,
       "suggestionsCount": 0,
       "rulesFileError": false,
+      "ledgerSeq": 0,
       "counts": {
         "attention": 0,
         "running": 1,

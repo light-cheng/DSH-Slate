@@ -66,6 +66,39 @@ function normalizeTodoItem(raw, nowMs = Date.now()) {
     done: raw.done === true,
     createdAt,
     updatedAt,
+    ...(raw.source === 'auto' ? { source: 'auto' } : {}),
+    ...(raw.doneBy === 'auto' && raw.done === true ? { doneBy: 'auto' } : {}),
+    ...(safeShortId(raw.sessionId, 120) ? { sessionId: safeShortId(raw.sessionId, 120) } : {}),
+  };
+}
+
+function safeShortId(v, max = 80) {
+  return typeof v === 'string' && v.trim() && /^[A-Za-z0-9._:\-]+$/.test(v.trim()) ? v.trim().slice(0, max) : '';
+}
+
+export const LEDGER_ACTIVITY_LIMIT = 20;
+const LEDGER_ACTIVITY_KINDS = new Set(['add_memory', 'replace_memory', 'add_todo', 'done_todo']);
+
+function normalizeLedgerActivity(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const kind = LEDGER_ACTIVITY_KINDS.has(raw.kind) ? raw.kind : '';
+  const id = safeShortId(raw.id, 80);
+  if (!kind || !id) return null;
+  const text = typeof raw.text === 'string' ? raw.text.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  const oldText = typeof raw.oldText === 'string' ? raw.oldText.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  return {
+    id,
+    kind,
+    seq: Number.isInteger(raw.seq) && raw.seq > 0 ? raw.seq : 0,
+    at: typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : 0,
+    ...(safeShortId(raw.targetId, 80) ? { targetId: safeShortId(raw.targetId, 80) } : {}),
+    ...(safeShortId(raw.oldId, 80) ? { oldId: safeShortId(raw.oldId, 80) } : {}),
+    ...(safeShortId(raw.sessionId, 120) ? { sessionId: safeShortId(raw.sessionId, 120) } : {}),
+    ...(text ? { text } : {}),
+    ...(oldText ? { oldText } : {}),
+    ...(raw.mem0Superseded === true ? { mem0Superseded: true } : {}),
+    ...(raw.oldWasPromoted === true ? { oldWasPromoted: true } : {}),
+    ...(raw.undone === true ? { undone: true } : {}),
   };
 }
 
@@ -451,6 +484,8 @@ function normalizeMeta(raw, projectId, nowMs) {
     mutedRules: (Array.isArray(src.mutedRules) ? src.mutedRules.map(normalizeMutedRuleEntry).filter(Boolean) : []).slice(-100),
     trioStats: normalizeTrioStats(src.trioStats),
     promotedMem0Rules: normalizePromotedMem0Rules(src.promotedMem0Rules),
+    ledgerActivity: (Array.isArray(src.ledgerActivity) ? src.ledgerActivity.map(normalizeLedgerActivity).filter(Boolean) : []).slice(-LEDGER_ACTIVITY_LIMIT),
+    ledgerSeq: Number.isInteger(src.ledgerSeq) && src.ledgerSeq >= 0 ? src.ledgerSeq : 0,
     createdAt: typeof src.createdAt === 'number' && Number.isFinite(src.createdAt) ? src.createdAt : nowMs,
     updatedAt: typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt) ? src.updatedAt : nowMs,
   };
@@ -480,6 +515,9 @@ function normalizeRule(raw) {
     ...(updatedAt ? { updatedAt } : {}),
     ...(typeof raw.source === 'string' && raw.source.trim() ? { source: raw.source.trim() } : {}),
     ...(typeof raw.sourceInjectionId === 'string' && raw.sourceInjectionId.trim() ? { sourceInjectionId: raw.sourceInjectionId.trim() } : {}),
+    ...(safeShortId(raw.sessionId, 120) ? { sessionId: safeShortId(raw.sessionId, 120) } : {}),
+    ...(safeShortId(raw.replaces, 80) ? { replaces: safeShortId(raw.replaces, 80) } : {}),
+    ...(safeShortId(raw.replacedBy, 80) ? { replacedBy: safeShortId(raw.replacedBy, 80) } : {}),
   };
 }
 
@@ -997,6 +1035,7 @@ export function createManagedDocStore(options = {}) {
   /** Preload all persisted `v3/docs/` projects into memory with locked tx recovery so `slateContext` reads stay sync. */
   async function preloadAll() {
     globalLoadFailed = false;
+    await readPrefs().catch(() => {});
     let entries;
     try {
       entries = await readdir(docsRoot, { withFileTypes: true });
@@ -3301,11 +3340,11 @@ export function createManagedDocStore(options = {}) {
     });
   }
 
-  async function addTodoItem(projectId, { text, id = '' } = {}) {
+  async function addTodoItem(projectId, { text, id = '', source = '', sessionId = '' } = {}) {
     return withProjectLock(projectId, async (pid, p) => {
       const state = await readStateLocked(pid, p);
       const t = now();
-      const item = normalizeTodoItem({ id, text, done: false, createdAt: t, updatedAt: t }, t);
+      const item = normalizeTodoItem({ id, text, done: false, createdAt: t, updatedAt: t, source, sessionId }, t);
       if (!item) return { ok: false, reason: 'invalid-todo' };
       let nextId = item.id;
       while (state.todos.some((td) => td && td.id === nextId)) {
@@ -3328,13 +3367,17 @@ export function createManagedDocStore(options = {}) {
     });
   }
 
-  async function toggleTodoItem(projectId, todoId, done) {
+  async function toggleTodoItem(projectId, todoId, done, opts = {}) {
     return withProjectLock(projectId, async (pid, p) => {
       const state = await readStateLocked(pid, p);
       const idx = state.todos.findIndex((td) => td && td.id === todoId);
       if (idx < 0) return { ok: false, reason: 'todo-not-found' };
       const t = now();
-      const nextTodos = state.todos.map((td, i) => (i === idx ? { ...td, done: Boolean(done), updatedAt: t } : td));
+      const nextTodos = state.todos.map((td, i) => {
+        if (i !== idx) return td;
+        const { doneBy: _prevDoneBy, ...rest } = td;
+        return { ...rest, done: Boolean(done), ...(done && opts.doneBy === 'auto' ? { doneBy: 'auto' } : {}), updatedAt: t };
+      });
       const meta = { ...state.meta, updatedAt: t };
       await writeCommittedBundle(p, {
         todos: { version: DOCS_SCHEMA_VERSION, items: nextTodos },
@@ -3387,6 +3430,92 @@ export function createManagedDocStore(options = {}) {
       indexEntry(pid, p.dirName, meta, state.doc, state.rules);
       return { ok: true, promotedMem0Rules: nextMap };
     });
+  }
+
+  /** Append one auto-ledger activity (ring buffer) and bump the project's ledger sequence. */
+  async function recordLedgerActivity(projectId, rawEntry = {}) {
+    return withProjectLock(projectId, async (pid, p) => {
+      const state = await readStateLocked(pid, p);
+      const t = now();
+      const seq = (Number(state.meta.ledgerSeq) || 0) + 1;
+      const entry = normalizeLedgerActivity({ ...rawEntry, seq, at: typeof rawEntry.at === 'number' ? rawEntry.at : t });
+      if (!entry) return { ok: false, reason: 'invalid-activity' };
+      const list = [...(state.meta.ledgerActivity || []).filter((a) => a && a.id !== entry.id), entry].slice(-LEDGER_ACTIVITY_LIMIT);
+      const meta = { ...state.meta, ledgerActivity: list, ledgerSeq: seq, updatedAt: t };
+      await writeAtomicJson(p.meta, meta);
+      indexEntry(pid, p.dirName, meta, state.doc, state.rules);
+      return { ok: true, activity: entry, seq };
+    });
+  }
+
+  async function markLedgerActivityUndone(projectId, activityId) {
+    return withProjectLock(projectId, async (pid, p) => {
+      const state = await readStateLocked(pid, p);
+      const list = state.meta.ledgerActivity || [];
+      const idx = list.findIndex((a) => a && a.id === activityId);
+      if (idx < 0) return { ok: false, reason: 'activity-not-found' };
+      if (list[idx].undone) return { ok: false, reason: 'already-undone' };
+      const t = now();
+      const nextList = list.map((a, i) => (i === idx ? { ...a, undone: true } : a));
+      const meta = { ...state.meta, ledgerActivity: nextList, ledgerSeq: (Number(state.meta.ledgerSeq) || 0) + 1, updatedAt: t };
+      await writeAtomicJson(p.meta, meta);
+      indexEntry(pid, p.dirName, meta, state.doc, state.rules);
+      return { ok: true, activity: nextList[idx] };
+    });
+  }
+
+  /** Patch rule fields that are not content (sessionId / replaces / replacedBy) without a repo sync. */
+  async function patchRuleLinks(projectId, ruleId, patch = {}) {
+    return withProjectLock(projectId, async (pid, p) => {
+      const state = await readStateLocked(pid, p);
+      const idx = state.rules.findIndex((r) => r && r.id === ruleId);
+      if (idx < 0) return { ok: false, reason: 'rule-not-found' };
+      const t = now();
+      const nextRules = state.rules.map((r, i) => {
+        if (i !== idx) return r;
+        const next = { ...r };
+        for (const key of ['replaces', 'replacedBy']) {
+          if (patch[key] === null) delete next[key];
+          else if (typeof patch[key] === 'string') next[key] = patch[key];
+        }
+        return normalizeRule(next);
+      });
+      const meta = { ...state.meta, updatedAt: t };
+      await writeCommittedBundle(p, {
+        rules: { version: DOCS_SCHEMA_VERSION, items: nextRules },
+        meta,
+      });
+      indexEntry(pid, p.dirName, meta, state.doc, nextRules);
+      return { ok: true, rule: nextRules[idx] };
+    });
+  }
+
+  // ---- Slate-owned global preferences (not host config; cordis.patch.yml stays untouched) ----
+  const prefsPath = join(root, 'v3', 'prefs.json');
+  let prefsCache = null;
+  function normalizePrefs(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return { autoLedger: src.autoLedger !== false };
+  }
+  async function readPrefs() {
+    if (prefsCache) return prefsCache;
+    try {
+      prefsCache = normalizePrefs(await readJsonOrNull(prefsPath));
+    } catch {
+      prefsCache = normalizePrefs(null);
+    }
+    return prefsCache;
+  }
+  function getPrefsSync() {
+    return prefsCache || normalizePrefs(null);
+  }
+  async function setPrefs(patch = {}) {
+    const prev = await readPrefs();
+    const next = normalizePrefs({ ...prev, ...(typeof patch.autoLedger === 'boolean' ? { autoLedger: patch.autoLedger } : {}) });
+    await ensureStorageDir(root, join(root, 'v3'));
+    await writeAtomicJson(prefsPath, next);
+    prefsCache = next;
+    return next;
   }
 
   async function setDocItemStatus(projectId, section, itemId, status) {
@@ -3449,6 +3578,12 @@ export function createManagedDocStore(options = {}) {
     addTodoItem,
     toggleTodoItem,
     deleteTodoItem,
+    recordLedgerActivity,
+    markLedgerActivityUndone,
+    patchRuleLinks,
+    readPrefs,
+    getPrefsSync,
+    setPrefs,
     setDocItemStatus,
     findRecurringRules,
     findSessionProject,

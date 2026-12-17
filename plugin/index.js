@@ -571,6 +571,8 @@ export function createSlateEngine(ctx, options = {}) {
     }
   }
 
+  /** Filled by createEngineEndpoints: 0.3.2 ④ 边聊边记 runner. */
+  const ledgerHooks = {};
   const tracker = createTracker(ctx, {
     index,
     outputs,
@@ -589,7 +591,13 @@ export function createSlateEngine(ctx, options = {}) {
     onUserMessage: (sessionId, entry) => {
       userMessageCache.record(sessionId, entry);
       const settings = getSettings();
-      if (settings?.learnEnabled === true && entry?.text && looksLikeRuleCorrection(entry.text)) {
+      // 0.3.2 ④: the auto ledger owns project memory while it is on; the older opt-in rule learning
+      // only runs when the user switched 边聊边记 off, so one line never lands twice.
+      const autoLedgerOn = managedStore.getPrefsSync?.().autoLedger !== false;
+      if (autoLedgerOn && entry?.text && typeof ledgerHooks.onUserText === 'function') {
+        ledgerHooks.onUserText(sessionId, entry.text, entry).catch?.(() => {});
+      }
+      if (!autoLedgerOn && settings?.learnEnabled === true && entry?.text && looksLikeRuleCorrection(entry.text)) {
         const pid = resolveSessionManagedProjectId(sessionId);
         if (pid) {
           const snap = managedStore.getSnapshot(pid);
@@ -756,6 +764,7 @@ export function createSlateEngine(ctx, options = {}) {
             persistedName: persistedProjectNames.get(pid) || '',
             name: snap?.meta?.name || '',
             repoRoot,
+            ledgerSeq: Number(snap?.meta?.ledgerSeq) || 0,
           };
         },
         reminders,
@@ -781,6 +790,7 @@ export function createSlateEngine(ctx, options = {}) {
 
   const baseEndpoints = createEngineEndpoints({
     ctx,
+    ledgerHooks,
     store,
     index,
     outputs,
@@ -906,6 +916,7 @@ export function createSlateEngine(ctx, options = {}) {
     getRemind,
     userMessageCache,
     managedStore,
+    ledgerHooks,
     slateContext,
     handleFoldLandedM3,
     relayStager,

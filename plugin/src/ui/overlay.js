@@ -259,6 +259,8 @@ function SlateStatusOverlay({
   const reqSeqRef = React.useRef(0);
   const projectEpochRef = React.useRef(0);
   const wasOpenRef = React.useRef(false);
+  const autoSeqRef = React.useRef(null);
+  const infoTimerRef = React.useRef(null);
   const snapshot = feedState?.snapshot || null;
 
   foldOpenRef.current = Boolean(foldViewRef);
@@ -397,6 +399,31 @@ function SlateStatusOverlay({
     };
   }, [open, onClose, anchorRef]);
 
+  // ④ 边聊边记: a new auto-ledger activity shows the latest-operation revert strip (no popup).
+  const autoInfo = overlayState?.v3Ledger?.autoLedger || null;
+  React.useEffect(() => {
+    if (!open || !autoInfo) return;
+    const seq = Number(autoInfo.seq) || 0;
+    const prevSeq = autoSeqRef.current;
+    autoSeqRef.current = seq;
+    const latest = autoInfo.latest;
+    if (!latest || !latest.id) return;
+    const isNew = prevSeq === null
+      ? Date.now() - (Number(latest.at) || 0) < 10 * 60_000
+      : seq > prevSeq;
+    if (!isNew) return;
+    setUndoBar((cur) => (cur && cur.type !== 'auto' && cur.type !== 'info' ? cur : {
+      type: 'auto',
+      activityId: latest.id,
+      text: ovAutoActivityText(t, latest, Boolean(overlayState?.v3Ledger?.trioActive)),
+      btnLabel: t('ledger.action.recall'),
+    }));
+  }, [open, autoInfo?.seq, overlayState?.projectId]);
+
+  React.useEffect(() => () => {
+    if (infoTimerRef.current) clearTimeout(infoTimerRef.current);
+  }, []);
+
   if (!open) return null;
 
   const activePid = selectedProjectId || overlayState?.projectId || null;
@@ -425,7 +452,55 @@ function SlateStatusOverlay({
     || (memories.length > 0 && !ledger?.hasActiveSession ? t('ledger.recap.emptyWithRules') : t('ledger.recap.emptyNow'));
   const recapNext = ledger?.progressRecap?.next || t('ledger.recap.emptyNext');
 
+  const showInfo = (text) => {
+    if (infoTimerRef.current) clearTimeout(infoTimerRef.current);
+    setUndoBar({ type: 'info', text });
+    infoTimerRef.current = setTimeout(() => {
+      setUndoBar((cur) => (cur && cur.type === 'info' ? null : cur));
+    }, 3000);
+  };
+
+  const handleUndoActivity = async (activityId) => {
+    if (!activePid || !activityId || !api?.undoLedgerActivity || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.undoLedgerActivity({ projectId: activePid, activityId, ...(sessionId ? { sessionId } : {}) });
+      if (res?.overlayState) {
+        autoSeqRef.current = Number(res.overlayState?.v3Ledger?.autoLedger?.seq) || autoSeqRef.current;
+        setOverlayState(res.overlayState);
+      }
+      if (res?.ok) {
+        setLoadErrorKey('');
+        showInfo(ovAutoUndoneText(t, res, Boolean(res.overlayState?.v3Ledger?.trioActive)));
+      } else {
+        setUndoBar(null);
+        setLoadErrorKey('overlay.actionFailed');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleAutoLedger = async () => {
+    if (!api?.setAutoLedger || busy) return;
+    const next = !(ledger?.autoLedger?.enabled !== false);
+    setBusy(true);
+    try {
+      const res = await api.setAutoLedger({ enabled: next });
+      if (res?.ok) {
+        setOverlayState((cur) => (cur?.v3Ledger ? {
+          ...cur,
+          v3Ledger: { ...cur.v3Ledger, autoLedger: { ...(cur.v3Ledger.autoLedger || {}), enabled: res.enabled } },
+        } : cur));
+        showInfo(res.enabled ? t('ledger.auto.switchOn') : t('ledger.auto.switchOff'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleProjectChange = (nextPid) => {
+    autoSeqRef.current = null;
     projectEpochRef.current += 1;
     setSelectedProjectId(nextPid);
     setFoldViewRef(null);
@@ -467,7 +542,7 @@ function SlateStatusOverlay({
         setLoadErrorKey('');
         setUndoBar({
           type: 'delete',
-          text: res?.mem0Superseded === true ? t('ledger.undo.deletedTrio') : t('ledger.undo.deletedSolo'),
+          text: res?.mem0Superseded === true ? t('ledger.undo.deletedTrio', { text: m.text }) : t('ledger.undo.deletedSolo', { text: m.text }),
           btnLabel: t('ledger.action.undo'),
           payload: res.undo,
         });
@@ -511,6 +586,10 @@ function SlateStatusOverlay({
 
   const handleUndo = async () => {
     if (!undoBar || busy) return;
+    if (undoBar.type === 'auto') {
+      handleUndoActivity(undoBar.activityId);
+      return;
+    }
     setBusy(true);
     try {
       let res = null;
@@ -520,7 +599,8 @@ function SlateStatusOverlay({
         res = await api.unpromoteLedgerMemory({ ...undoBar.payload, ...(sessionId ? { sessionId } : {}) });
       }
       if (res?.overlayState) setOverlayState(res.overlayState);
-      setUndoBar(null);
+      if (undoBar.type === 'delete' && res?.ok) showInfo(t('ledger.undo.restoredDelete'));
+      else setUndoBar(null);
     } finally {
       setBusy(false);
     }
@@ -876,9 +956,35 @@ function SlateStatusOverlay({
                     isTrio && m.global
                       ? h('span', { className: 'sl-v3-mem-global-tag' }, t('ledger.memory.globalTag'))
                       : null,
+                    m.activity
+                      ? h(
+                          'span',
+                          {
+                            className: 'sl-v3-auto-tag',
+                            'data-slate-auto-tag': m.activity.kind,
+                            title: m.activity.kind === 'replace_memory' && m.activity.oldText ? t('ledger.tag.replacedTitle', { old: m.activity.oldText }) : '',
+                          },
+                          m.activity.kind === 'replace_memory' ? t('ledger.tag.replaced') : t('ledger.tag.autoAdded')
+                        )
+                      : null,
                     h(
                       'span',
                       { className: 'sl-v3-mem-acts' },
+                      m.activity
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'sl-v3-row-act',
+                              'data-slate-activity-undo': m.activity.id,
+                              onClick: (e) => {
+                                e.stopPropagation();
+                                handleUndoActivity(m.activity.id);
+                              },
+                            },
+                            t('ledger.action.recall')
+                          )
+                        : null,
                       isTrio && (m.strataRef || m.archiveRef)
                         ? h(
                             'button',
@@ -975,7 +1081,30 @@ function SlateStatusOverlay({
                       'data-slate-todo-checkbox': td.id,
                       onChange: () => handleToggleTodo(td),
                     }),
-                    h('span', null, td.text)
+                    h('span', { className: 'sl-v3-todo-text' }, td.text),
+                    td.activity
+                      ? h(
+                          'span',
+                          { className: 'sl-v3-auto-tag', 'data-slate-auto-tag': td.activity.kind },
+                          td.activity.kind === 'done_todo' ? t('ledger.tag.autoDone') : t('ledger.tag.autoAdded')
+                        )
+                      : null,
+                    td.activity
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'sl-v3-row-act',
+                            'data-slate-activity-undo': td.activity.id,
+                            onClick: (e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleUndoActivity(td.activity.id);
+                            },
+                          },
+                          t('ledger.action.recall')
+                        )
+                      : null
                   )
                 ),
             addingTodo
@@ -1028,25 +1157,44 @@ function SlateStatusOverlay({
               'div',
               { key: 'undo', className: 'sl-v3-undo-strip', 'data-slate-undo-bar': 'true' },
               h('span', null, undoBar.text),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'sl-v3-undo-btn',
-                  'data-slate-undo-btn': 'true',
-                  onClick: handleUndo,
-                },
-                undoBar.btnLabel
-              )
+              undoBar.type !== 'info'
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'sl-v3-undo-btn',
+                      'data-slate-undo-btn': 'true',
+                      onClick: handleUndo,
+                    },
+                    undoBar.btnLabel
+                  )
+                : null
             )
           : null,
-        isTrio
-          ? h(
-              'div',
-              { key: 'foot', className: 'sl-v3-pop-foot', 'data-slate-pop-foot': 'true' },
-              h('span', null, t('ledger.footer.trio'))
+        h(
+          'div',
+          { key: 'foot', className: 'sl-v3-pop-foot', 'data-slate-pop-foot': isTrio ? 'trio' : 'solo' },
+          h('span', { className: 'sl-v3-pop-foot-text' }, isTrio ? t('ledger.footer.trio') : t('ledger.footer.solo')),
+          h(
+            'span',
+            { className: 'sl-v3-switch-inline', title: t('ledger.auto.switchTitle') },
+            h('span', null, t('ledger.auto.switch')),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'switch',
+                className: 'sl-v3-toggle-pill',
+                'data-slate-auto-ledger-toggle': 'true',
+                'aria-checked': ledger?.autoLedger?.enabled !== false ? 'true' : 'false',
+                'aria-label': t('ledger.auto.switch'),
+                disabled: busy || !ledger,
+                onClick: handleToggleAutoLedger,
+              },
+              h('span', null)
             )
-          : null
+          )
+        )
         ]
       )
     )

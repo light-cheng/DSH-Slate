@@ -4259,9 +4259,53 @@ body[data-ds-dark-theme] .sl-v3-recap-cap {
   flex: none;
 }
 
-.sl-v3-todo-row.is-done span {
+.sl-v3-todo-row.is-done .sl-v3-todo-text {
   color: var(--sl-text-3);
   text-decoration: line-through;
+}
+
+.sl-v3-todo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ④ 边聊边记: quiet tags on auto-updated rows, footer switch */
+.sl-v3-auto-tag {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: var(--sl-text-2);
+  background: var(--sl-bg-subtle);
+  white-space: nowrap;
+}
+
+.sl-v3-todo-row .sl-v3-row-act {
+  flex: none;
+}
+
+.sl-v3-switch-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--sl-text-2);
+  white-space: nowrap;
+}
+
+.sl-v3-pop-foot-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-v3-toggle-pill:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .sl-v3-todo-add-trigger {
@@ -4316,6 +4360,7 @@ body[data-ds-dark-theme] .sl-v3-recap-cap {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   font-size: 11px;
   color: var(--sl-text-3);
 }

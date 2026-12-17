@@ -520,3 +520,14 @@ export function dockMotionFrame(kind, elapsed, rest, { pop = false } = {}) {
   }
   return f;
 }
+
+/** ④ 边聊边记: ledger sequence of the current session's project (null when unknown). */
+export function dockLedgerSeq(snapshot, currentSessionId) {
+  if (!snapshot || !currentSessionId) return null;
+  const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+  const cur = sessions.find((s) => s && s.id === currentSessionId);
+  if (!cur || !cur.projectId) return null;
+  const projects = Array.isArray(snapshot.projects) ? snapshot.projects : [];
+  const p = projects.find((x) => x && x.projectId === cur.projectId);
+  return p && Number.isInteger(p.ledgerSeq) ? p.ledgerSeq : null;
+}

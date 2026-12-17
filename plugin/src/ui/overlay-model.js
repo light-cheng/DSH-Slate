@@ -527,3 +527,29 @@ export function ovBuildPlainSummaryText(t, { projectName = '', ledger = null } =
   ];
   return lines.join('\n');
 }
+
+/** ④ 边聊边记: text for the latest auto-ledger operation strip. */
+export function ovAutoActivityText(t, activity, trioActive = false) {
+  const a = activity || {};
+  if (a.kind === 'replace_memory') {
+    return a.mem0Superseded && trioActive
+      ? t('ledger.auto.replaceTrio', { old: a.oldText || '' })
+      : t('ledger.auto.replace', { old: a.oldText || '' });
+  }
+  if (a.kind === 'add_todo') return t('ledger.auto.addTodo', { text: a.text || '' });
+  if (a.kind === 'done_todo') return t('ledger.auto.doneTodo', { text: a.text || '' });
+  return t('ledger.auto.addMemory', { text: a.text || '' });
+}
+
+/** ④ 边聊边记: text after an auto-ledger operation was reverted. */
+export function ovAutoUndoneText(t, res, trioActive = false) {
+  const r = res || {};
+  if (r.kind === 'replace_memory') {
+    return r.mem0Restored && trioActive
+      ? t('ledger.undone.replaceTrio', { old: r.oldText || '' })
+      : t('ledger.undone.replace', { old: r.oldText || '' });
+  }
+  if (r.kind === 'add_todo') return t('ledger.undone.addTodo', { text: r.text || '' });
+  if (r.kind === 'done_todo') return t('ledger.undone.doneTodo', { text: r.text || '' });
+  return t('ledger.undone.addMemory', { text: r.text || '' });
+}

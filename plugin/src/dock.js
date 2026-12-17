@@ -228,6 +228,8 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
   const [recapExpanded, setRecapExpanded] = React.useState(false);
   const [recapAwayMinutes, setRecapAwayMinutes] = React.useState(0);
   const [recapData, setRecapData] = React.useState({ now: '', next: '' });
+  const [ledgerPulseUntil, setLedgerPulseUntil] = React.useState(0);
+  const ledgerSeqRef = React.useRef(null);
   const hovered = React.useRef(false);
   const memo = React.useRef(null);
   const seenSnapshot = React.useRef(null);
@@ -338,8 +340,22 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
     };
   }, [loadAndShowRecap]);
 
+  // ④ 边聊边记: the ledger of this session's project changed in the background -> brief "+1" on the icon.
+  const ledgerSeqNow = dockLedgerSeq(feedState.snapshot, sessionId || null);
+  React.useEffect(() => {
+    const prev = ledgerSeqRef.current;
+    ledgerSeqRef.current = ledgerSeqNow;
+    if (prev === null || ledgerSeqNow === null || ledgerSeqNow <= prev) return undefined;
+    const until = Date.now() + 2400;
+    setLedgerPulseUntil(until);
+    const timer = setTimeout(() => setLedgerPulseUntil(0), 2420);
+    return () => clearTimeout(timer);
+  }, [ledgerSeqNow]);
+
   // Another session in this composer: start over silently.
   React.useEffect(() => {
+    ledgerSeqRef.current = null;
+    setLedgerPulseUntil(0);
     memo.current = null;
     seenSnapshot.current = null;
     setDwell(null);
@@ -446,7 +462,10 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
       },
       h(SlateDockGlyph, { tone: view.tone, hollow: view.hollow, sweep: view.sweep, motion, reduced }),
       // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).
-      h('span', { key: view.label, className: 'slate-dock-text', 'aria-hidden': 'true' }, view.label)
+      h('span', { key: view.label, className: 'slate-dock-text', 'aria-hidden': 'true' }, view.label),
+      ledgerPulseUntil > now && !overlayOpen
+        ? h('span', { className: 'slate-dock-plus', 'data-slate-ledger-pulse': 'true', 'aria-hidden': 'true' }, '+1')
+        : null
     ),
     h('span', { className: 'slate-sr', role: 'status', 'aria-live': 'polite' }, announce),
     !overlayOpen && typeof SlateRecapCapsule === 'function'

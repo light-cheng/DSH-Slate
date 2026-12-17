@@ -12,7 +12,6 @@
  * (`getState`, `updateGoal`, `createTask`, …), returns `slate/unknown-endpoint`.
  */
 
-import { createHash } from 'node:crypto';
 import { basename, dirname, posix, win32 } from 'node:path';
 import { createSingleFlight } from './single-flight.js';
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
@@ -33,11 +32,8 @@ import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
+import { applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
 
-function ledgerMemoryId(text) {
-  const norm = String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-  return `u.${createHash('sha256').update(norm).digest('hex').slice(0, 12)}`;
-}
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
 export const SSE_PATH = '/api/dsh-slate/events';
@@ -1248,6 +1244,88 @@ export function createEngineEndpoints(engine) {
     return cleanOverlayText(rec.eventTitle || rec.listTitle || rec.firstUserText || '', 80, privateNames);
   }
 
+  // ---- 0.3.2 ④ 边聊边记 (auto ledger) ----
+  function mem0AvailableNow() {
+    const contracts = safeTrioContracts();
+    return Boolean(
+      (contracts.mem0Sync?.state && contracts.mem0Sync.state !== 'off')
+      || (contracts.mem0Context?.state && contracts.mem0Context.state !== 'off')
+    );
+  }
+
+  const autoLedgerDeps = {
+    isPromoted: (projectId, ruleId) => {
+      const rec = engine.managedStore?.getSnapshot(projectId)?.meta?.promotedMem0Rules?.[ruleId];
+      return Boolean(rec && rec.promoteStatus !== 'queued' && rec.event !== 'QUEUED');
+    },
+    emitSuperseded: (projectId, ruleId, oldText) => {
+      if (!mem0AvailableNow() || !oldText) return false;
+      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: ruleId, oldSummary: oldText, at: now() });
+      if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
+        engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
+      }
+      return Boolean(ok);
+    },
+    repromote: async (projectId, ruleId) => {
+      const stateAfter = await engine.managedStore.readProject(projectId);
+      const rule = (stateAfter.rules || []).find((r) => r && r.id === ruleId);
+      if (!rule?.text) return false;
+      const { allRulePrivateList } = await collectRulePrivacyContext(projectId, stateAfter.meta);
+      const cleanText = cleanOverlayText(rule.text, 500, allRulePrivateList);
+      await engine.managedStore.unmarkRulePromotedToMem0?.(projectId, ruleId);
+      const res = await promoteRuleToMem0Handler({
+        projectId,
+        ruleId,
+        expectedTextDigest: ovTextDigest(cleanText),
+        confirmedByUser: true,
+      }).catch(() => null);
+      return Boolean(res?.ok);
+    },
+  };
+
+  const autoLedgerChains = new Map();
+  const autoLedgerSeen = new Set();
+  /** Called for every user chat line (index.js tracker). Never throws; resolves to the applied activities. */
+  function runAutoLedger(sessionId, text, entry = null) {
+    const store = engine.managedStore;
+    const seenKey = `${sessionId}:${entry?.id || (Number.isFinite(entry?.seq) ? `s${entry.seq}` : '')}:${String(text ?? '').slice(0, 200)}`;
+    if (autoLedgerSeen.has(seenKey)) return Promise.resolve([]);
+    autoLedgerSeen.add(seenKey);
+    while (autoLedgerSeen.size > 500) autoLedgerSeen.delete(autoLedgerSeen.keys().next().value);
+    if (!store || typeof store.recordLedgerActivity !== 'function') return Promise.resolve([]);
+    if (store.getPrefsSync?.().autoLedger === false) return Promise.resolve([]);
+    const rec = typeof sessionId === 'string' && engine.index ? engine.index.get(sessionId) : null;
+    const projectId = rec && !rec.hidden && typeof rec.projectId === 'string' && /^p[0-9a-f]{16}$/.test(rec.projectId) ? rec.projectId : '';
+    if (!projectId || typeof text !== 'string' || !text.trim()) return Promise.resolve([]);
+    const prev = autoLedgerChains.get(projectId) || Promise.resolve();
+    const run = prev.then(async () => {
+      const prefs = await store.readPrefs?.();
+      if (prefs && prefs.autoLedger === false) return [];
+      const pname = projectNameOf(projectId);
+      await store.ensureProject(projectId, pname ? { name: pname } : {});
+      const state = await store.readProject(projectId);
+      const snap = store.getSnapshot(projectId);
+      const memories = snap?.docsDetected && Array.isArray(snap?.rules) ? snap.rules : (state.rules || []);
+      const settings = engine.getSettings ? engine.getSettings() : DEFAULT_SETTINGS;
+      const plan = await planLedgerOps({ ctx: engine.ctx, settings, text, memories, todos: state.todos || [] });
+      if (!plan.ops.length) return [];
+      const activities = await applyLedgerOps({ managedStore: store, projectId, sessionId, ops: plan.ops, deps: autoLedgerDeps });
+      if (activities.length) {
+        engine.hub?.markDirty?.();
+        engine.hub?.flushNow?.();
+      }
+      return activities;
+    }).catch(() => []);
+    autoLedgerChains.set(projectId, run);
+    run.finally(() => {
+      if (autoLedgerChains.get(projectId) === run) autoLedgerChains.delete(projectId);
+    });
+    return run;
+  }
+  if (engine.ledgerHooks && typeof engine.ledgerHooks === 'object') {
+    engine.ledgerHooks.onUserText = runAutoLedger;
+  }
+
   function buildV3Ledger({
     projectId,
     projectName,
@@ -1294,6 +1372,25 @@ export function createEngineEndpoints(engine) {
       context: new Set((Array.isArray(state?.doc?.context) ? state.doc.context : []).map((d) => d?.id).filter(Boolean)),
     };
 
+    const mem0ActiveEarly = Boolean(
+      (trioContracts?.mem0Context?.state && trioContracts.mem0Context.state !== 'off')
+      || (trioContracts?.mem0Sync?.state && trioContracts.mem0Sync.state !== 'off')
+    );
+    const trioActiveEarly = mem0ActiveEarly;
+    const activityList = Array.isArray(state?.meta?.ledgerActivity) ? state.meta.ledgerActivity : [];
+    const liveActivityByTarget = new Map();
+    for (const a of activityList) {
+      if (a && !a.undone && a.targetId) liveActivityByTarget.set(`${a.kind === 'add_todo' || a.kind === 'done_todo' ? 'todo' : 'mem'}:${a.targetId}`, a);
+    }
+    const activityView = (a) => (a ? {
+      id: safeOverlayId(a.id, 80),
+      kind: a.kind,
+      at: a.at || 0,
+      text: cleanOverlayText(a.text || '', 300, allRulePrivateList),
+      ...(a.oldText ? { oldText: cleanOverlayText(a.oldText, 300, allRulePrivateList) } : {}),
+      ...(a.mem0Superseded && trioActiveEarly ? { mem0Superseded: true } : {}),
+      ...(a.sessionId ? { sessionId: safeOverlayId(a.sessionId, 120) } : {}),
+    } : null);
     const memories = [];
     const seenMemoryTexts = new Set();
     for (const r of [...(effectiveRules || [])].reverse()) {
@@ -1316,6 +1413,9 @@ export function createEngineEndpoints(engine) {
         readonlyFromRepoDocs: Boolean(snap?.docsDetected && !localRuleIds.has(r.id)),
         digest: ovTextDigest(text),
         createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
+        ...(r.source === 'auto' ? { auto: true } : {}),
+        ...(r.sessionId ? { sessionId: safeOverlayId(r.sessionId, 120) } : {}),
+        ...(liveActivityByTarget.has(`mem:${r.id}`) ? { activity: activityView(liveActivityByTarget.get(`mem:${r.id}`)) } : {}),
       });
     }
     for (const sec of ['spec', 'decision', 'context']) {
@@ -1356,6 +1456,10 @@ export function createEngineEndpoints(engine) {
         done: Boolean(td.done),
         createdAt: typeof td.createdAt === 'number' ? td.createdAt : 0,
         updatedAt: typeof td.updatedAt === 'number' ? td.updatedAt : 0,
+        ...(td.source === 'auto' ? { auto: true } : {}),
+        ...(td.doneBy === 'auto' && td.done ? { autoDone: true } : {}),
+        ...(td.sessionId ? { sessionId: safeOverlayId(td.sessionId, 120) } : {}),
+        ...(liveActivityByTarget.has(`todo:${td.id}`) ? { activity: activityView(liveActivityByTarget.get(`todo:${td.id}`)) } : {}),
       }))
       .filter((td) => td.text);
 
@@ -1455,6 +1559,11 @@ export function createEngineEndpoints(engine) {
       strataFolds,
       pendingSession,
       trioActive,
+      autoLedger: {
+        enabled: engine.managedStore?.getPrefsSync?.().autoLedger !== false,
+        seq: Number(state?.meta?.ledgerSeq) || 0,
+        latest: activityView([...activityList].reverse().find((a) => a && !a.undone) || null),
+      },
       summaryPlainText: summaryLines.join('\n').trim(),
     };
   }
@@ -3207,6 +3316,35 @@ export function createEngineEndpoints(engine) {
         mem0Superseded,
         overlayState: await getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) }),
       };
+    },
+
+    async undoLedgerActivity(payload) {
+      if (!engine.managedStore) throw rpcError('slate/unavailable', 'Managed store is not available');
+      const body = requirePayloadObject(payload);
+      const projectId = requireM1Project(body.projectId);
+      const activityId = requireNonEmptyString(body.activityId, 'activityId');
+      const res = await undoLedgerActivity({ managedStore: engine.managedStore, projectId, activityId, deps: autoLedgerDeps });
+      if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
+      engine.hub?.markDirty?.();
+      engine.hub?.flushNow?.();
+      return {
+        ok: true,
+        kind: res.activity?.kind || '',
+        text: cleanOverlayText(res.activity?.text || '', 300, []),
+        ...(res.activity?.oldText ? { oldText: cleanOverlayText(res.activity.oldText, 300, []) } : {}),
+        mem0Restored: Boolean(res.mem0Restored),
+        overlayState: await getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) }),
+      };
+    },
+
+    async setAutoLedger(payload) {
+      if (!engine.managedStore?.setPrefs) throw rpcError('slate/unavailable', 'Managed store is not available');
+      const body = requirePayloadObject(payload);
+      if (typeof body.enabled !== 'boolean') throw rpcError('slate/invalid-params', 'enabled must be boolean');
+      const prefs = await engine.managedStore.setPrefs({ autoLedger: body.enabled });
+      engine.hub?.markDirty?.();
+      engine.hub?.flushNow?.();
+      return { ok: true, enabled: prefs.autoLedger !== false };
     },
 
     async addLedgerTodo(payload) {
