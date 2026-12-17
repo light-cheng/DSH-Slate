@@ -536,6 +536,9 @@ function SlateStatusOverlay({
         setUndoBar(null);
         setLoadErrorKey('overlay.actionFailed');
       }
+    } catch {
+      setUndoBar(null);
+      setLoadErrorKey('overlay.actionFailed');
     } finally {
       setBusy(false);
     }
@@ -553,7 +556,11 @@ function SlateStatusOverlay({
           v3Ledger: { ...cur.v3Ledger, autoLedger: { ...(cur.v3Ledger.autoLedger || {}), enabled: res.enabled } },
         } : cur));
         showInfo(res.enabled ? t('ledger.auto.switchOn') : t('ledger.auto.switchOff'));
+      } else {
+        setLoadErrorKey('overlay.actionFailed');
       }
+    } catch {
+      setLoadErrorKey('overlay.actionFailed');
     } finally {
       setBusy(false);
     }
@@ -1118,11 +1125,16 @@ function SlateStatusOverlay({
                     onClick: () => {
                       const text = ovBuildPlainSummaryText(t, { projectName, ledger });
                       if (!text) return;
+                      const copied = () => {
+                        setSummaryCopied(true);
+                        setTimeout(() => setSummaryCopied(false), 1500);
+                      };
                       try {
-                        if (navigator?.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
-                      } catch {}
-                      setSummaryCopied(true);
-                      setTimeout(() => setSummaryCopied(false), 1500);
+                        if (!navigator?.clipboard?.writeText) throw new Error('no clipboard');
+                        navigator.clipboard.writeText(text).then(copied, () => setLoadErrorKey('overlay.actionFailed'));
+                      } catch {
+                        setLoadErrorKey('overlay.actionFailed');
+                      }
                     },
                   },
                   summaryCopied ? t('ledger.summary.copied') : t('ledger.summary.copy')

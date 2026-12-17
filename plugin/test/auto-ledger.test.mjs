@@ -10,10 +10,14 @@ import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import {
+  applyLedgerOps,
   bigramCoverage,
   classifyLedgerCue,
+  ledgerMemoryId,
   planLedgerOps,
   planLedgerOpsDeterministic,
+  replaceMatch,
+  undoLedgerActivity,
   validateLedgerOps,
 } from '../src/ledger/auto-ledger.js';
 
@@ -139,7 +143,8 @@ test('auto-ledger engine: add / replace (Mem0 supersede) / todo / done, per-item
     // Same host entry delivered twice lands once.
     assert.deepEqual(await run('以后都按 cursor 分页', { id: 'm1' }), []);
 
-    // Save to Mem0, then change our mind -> old stopped, replaced, Mem0 told the old one is superseded.
+    // Save to Mem0, then change our mind -> old stopped and replaced. Without a model the fallback
+    // planner made this replace, so Mem0 is not told (a guessed replace must not retire a global entry).
     const prom = await h.engine.endpoints.promoteLedgerMemory({ projectId: pid, memoryId: mem.id, confirmedByUser: true });
     assert.equal(prom.ok, true);
     const before = h.emitted.length;
@@ -147,27 +152,27 @@ test('auto-ledger engine: add / replace (Mem0 supersede) / todo / done, per-item
     await tick();
     assert.equal(repAct.kind, 'replace_memory');
     assert.equal(repAct.oldId, mem.id);
-    assert.equal(repAct.mem0Superseded, true);
+    assert.ok(!repAct.mem0Superseded);
     const sup = h.emitted.slice(before).filter((e) => e.name === 'slate/decision-superseded');
-    assert.equal(sup.length, 1, 'one decision-superseded event for the promoted old memory');
+    assert.equal(sup.length, 0, 'fallback replace sends no decision-superseded event');
     ov = await h.engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
     assert.equal(ov.v3Ledger.memories.some((m) => m.id === mem.id), false, 'old memory no longer listed');
     const repl = ov.v3Ledger.memories.find((m) => m.id === repAct.targetId);
     assert.equal(repl.activity.kind, 'replace_memory');
     assert.equal(repl.activity.oldText, '按 cursor 分页');
-    assert.equal(repl.activity.mem0Superseded, true);
+    assert.ok(!repl.activity.mem0Superseded);
     const stateAfterReplace = await h.engine.managedStore.readProject(pid);
     const oldRule = stateAfterReplace.rules.find((r) => r.id === mem.id);
     assert.equal(oldRule.active, false, 'old memory kept as stopped history');
     assert.equal(oldRule.replacedBy, repAct.targetId);
 
-    // Undo the replacement: new one gone, old one back, Mem0 entry restored.
+    // Undo the replacement: new one gone, old one back; Mem0 was never told, so nothing to restore.
     const promoteBefore = promoteCalls.length;
     const undoRep = await h.engine.endpoints.undoLedgerActivity({ projectId: pid, activityId: repAct.id });
     assert.equal(undoRep.ok, true);
     assert.equal(undoRep.kind, 'replace_memory');
-    assert.equal(undoRep.mem0Restored, true);
-    assert.equal(promoteCalls.length, promoteBefore + 1);
+    assert.equal(undoRep.mem0Restored, false);
+    assert.equal(promoteCalls.length, promoteBefore);
     assert.ok(undoRep.overlayState.v3Ledger.memories.some((m) => m.id === mem.id && m.global === true));
     assert.equal(undoRep.overlayState.v3Ledger.memories.some((m) => m.id === repAct.targetId), false);
     assert.equal((await h.engine.endpoints.undoLedgerActivity({ projectId: pid, activityId: repAct.id })).reason, 'already-undone');
@@ -231,6 +236,77 @@ test('auto-ledger Slate only: replace never emits Mem0 events and the view shows
     const m = ov.v3Ledger.memories.find((x) => x.id === rep.targetId);
     assert.equal(m.activity.mem0Superseded, undefined);
     assert.equal(m.global, false);
+  } finally {
+    h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auto-ledger fallback planner: no sentence-leading cue, no guess; short letter pairs never match a replace', () => {
+  // Whole words, not letter pairs: jest vs vitest share nothing.
+  assert.equal(replaceMatch('用 jest 跑测试', 'vitest').shared, 0);
+  const memories = [{ id: 'u.jest', text: '测试用 jest', active: true }];
+  const plan = (text) => planLedgerOpsDeterministic({ text, cues: classifyLedgerCue(text).cues, memories, todos: [] });
+  assert.deepEqual(plan('把构建工具改成 vite'), [], 'a change cue alone matches no memory');
+  assert.deepEqual(plan('这个页面以后都用 cursor 分页'), [], 'a rule cue mid-sentence is not a new memory');
+  assert.deepEqual(plan('先看下日志，回头再说'), [], 'a todo cue mid-sentence is not a todo');
+  const ops = plan('测试改成用 vitest 跑，不用 jest 了');
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].op, 'replace_memory');
+  assert.equal(ops[0].oldId, 'u.jest');
+});
+
+test('auto-ledger apply: same text as a stopped memory gets a new id, so undo keeps the old history', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-autoledger-id-'));
+  const h = makeHarness(dir);
+  try {
+    const pid = await setupProject(h, dir);
+    const store = h.engine.managedStore;
+    const baseId = ledgerMemoryId('按 cursor 分页');
+    await store.addRule(pid, { id: baseId, text: '按 cursor 分页', active: false, source: 'auto' });
+    const [act] = await applyLedgerOps({ managedStore: store, projectId: pid, sessionId: 'sess-1', ops: [{ op: 'add_memory', text: '按 cursor 分页' }] });
+    assert.equal(act.targetId, `${baseId}.2`);
+    const undo = await undoLedgerActivity({ managedStore: store, projectId: pid, activityId: act.id });
+    assert.equal(undo.ok, true);
+    const rules = (await store.readProject(pid)).rules;
+    assert.ok(rules.some((r) => r.id === baseId), 'old stopped memory still there');
+    assert.equal(rules.some((r) => r.id === `${baseId}.2`), false);
+  } finally {
+    h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auto-ledger apply: a model replace of a Mem0-saved memory tells Mem0, and undo restores it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-autoledger-mem0-'));
+  const h = makeHarness(dir);
+  try {
+    const pid = await setupProject(h, dir);
+    const store = h.engine.managedStore;
+    await store.addRule(pid, { id: 'u.old', text: '按 cursor 分页', active: true, source: 'auto' });
+    const superseded = [];
+    const repromoted = [];
+    const deps = {
+      isPromoted: (_p, id) => id === 'u.old',
+      emitSuperseded: (_p, id) => { superseded.push(id); return true; },
+      repromote: async (_p, id) => { repromoted.push(id); return true; },
+    };
+    // A fallback replace never touches Mem0.
+    const [fb] = await applyLedgerOps({ managedStore: store, projectId: pid, ops: [{ op: 'replace_memory', oldId: 'u.old', text: '按 keyset 分页', fallback: true }], deps });
+    assert.ok(!fb.mem0Superseded);
+    assert.deepEqual(superseded, []);
+    const u1 = await undoLedgerActivity({ managedStore: store, projectId: pid, activityId: fb.id, deps });
+    assert.equal(u1.ok, true);
+    assert.deepEqual(repromoted, [], 'nothing to restore when Mem0 was never told');
+
+    const [act] = await applyLedgerOps({ managedStore: store, projectId: pid, ops: [{ op: 'replace_memory', oldId: 'u.old', text: '按 keyset 分页' }], deps });
+    assert.equal(act.mem0Superseded, true);
+    assert.deepEqual(superseded, ['u.old']);
+    const u2 = await undoLedgerActivity({ managedStore: store, projectId: pid, activityId: act.id, deps });
+    assert.equal(u2.ok, true);
+    assert.deepEqual(repromoted, ['u.old']);
+    const old = (await store.readProject(pid)).rules.find((r) => r.id === 'u.old');
+    assert.equal(old.active, true);
   } finally {
     h.close();
     rmSync(dir, { recursive: true, force: true });

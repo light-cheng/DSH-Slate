@@ -175,3 +175,66 @@ test('handoff brief without a relay pack is unchanged (no relay purpose)', async
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('relay pack goes out even with the automatic handoff switched off', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-relay-off-'));
+  const { engine } = makeHarness(dir, { strata: false });
+  try {
+    const { pid, repo } = await seed(engine, dir);
+    const res = await engine.endpoints.startRelaySession({ sessionId: 'sess-1' });
+    assert.equal(res.ok, true);
+    Object.assign(engine.index.ensure('sess-new'), { projectId: pid, cwd: repo, listTitle: '新对话', turn: 1, live: true });
+    const planner = createHandoffPlanner({
+      managedStore: engine.managedStore,
+      identity: engine.identity,
+      index: engine.index,
+      getSettings: () => ({ handoffEnabled: false }),
+      getRelay: (sid) => engine.relayPacks.pending(sid),
+    });
+    const notice = planner('sess-new', { id: 'sess-new', cwd: repo }, [{ role: 'user', content: [{ type: 'text', text: '继续' }] }]);
+    assert.ok(notice, 'the user asked for it, so it goes');
+    assert.equal(notice.source.purpose, 'relay');
+    // Without a pack the switch still wins.
+    Object.assign(engine.index.ensure('sess-3'), { projectId: pid, cwd: repo, turn: 1, live: true });
+    assert.equal(planner('sess-3', { id: 'sess-3', cwd: repo }, [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]), null);
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('relay pack that cannot be built is dropped, not kept for later', () => {
+  const dropped = [];
+  const pack = { fromSessionId: 'sess-1', projectId: '', stageKind: 'recap', stageText: 'x', memories: [], todos: [] };
+  const planner = createHandoffPlanner({
+    managedStore: { isManaged: () => false, getSnapshot: () => null },
+    identity: null,
+    index: { get: () => ({ id: 'sess-new', turn: 1 }) },
+    getRelay: (sid) => (sid === 'sess-new' ? pack : null),
+    onRelayDropped: (sid) => dropped.push(sid),
+  });
+  assert.equal(planner('sess-new', { id: 'sess-new' }, [{ role: 'user', content: [{ type: 'text', text: '继续' }] }]), null);
+  assert.deepEqual(dropped, ['sess-new']);
+  const store = createRelayPackStore({ now: () => 1_800_000_000_000 });
+  assert.equal(typeof store.drop, 'function');
+});
+
+test('startRelaySession never carries another chat\'s fold summary', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-relay-fold-'));
+  const { engine } = makeHarness(dir, { strata: true });
+  try {
+    const { pid } = await seed(engine, dir);
+    await engine.managedStore.recordStrataFold(pid, {
+      foldId: 'fold-other', sessionId: 'sess-other', topic: '结账页', summary: '别的对话的进展', archiveRef: 'strata://archive/sess-other/a-1', at: 1_799_999_600_000,
+    });
+    const res = await engine.endpoints.startRelaySession({ sessionId: 'sess-1' });
+    assert.equal(res.ok, true);
+    assert.equal(res.stageKind, 'recap', 'falls back to this chat\'s own recap');
+    // The recap is the project's two-line progress recap (same as the capsule), not a fold
+    // labelled as this chat's own.
+    assert.equal(engine.relayPacks.pending('sess-new').stageKind, 'recap');
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

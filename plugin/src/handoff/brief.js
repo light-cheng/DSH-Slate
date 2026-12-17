@@ -263,7 +263,9 @@ export function buildHandoffBrief({
 
   const snap = managedStore?.getSnapshot?.({ projectId, cwd }) || null;
   const managed = Boolean(managedStore?.isManaged?.({ projectId, cwd }));
-  if (!managed) {
+  // A relay pack is what the user asked to carry over, so it goes even when the project has no
+  // Slate docs, memories or todos yet (for example only Strata folds).
+  if (!managed && !relay) {
     return null;
   }
   const doc = snap?.doc || { spec: [], context: [], decision: [], progress: [] };
@@ -602,7 +604,8 @@ export function createHandoffPlanner(deps) {
   return function planStepHandoff(sid, session, messages, stepOpts = {}) {
     if (!sid || settled.has(sid)) return null;
     if (!isReady()) return null;
-    if (getSettings?.()?.handoffEnabled === false) return null;
+    // The user's own "New chat with progress" click outranks the automatic-handoff switch.
+    if (getSettings?.()?.handoffEnabled === false && !getRelay(sid)) return null;
     const rec = index ? index.get(sid) : null;
     const list = Array.isArray(messages) ? messages : [];
     const userTurns = countRealUserTurns(session, list, rec);
@@ -672,7 +675,16 @@ export function createHandoffPlanner(deps) {
       relay,
     });
     markSettled(sid);
-    if (!brief) return null;
+    if (!brief) {
+      if (relay) {
+        try {
+          deps.onRelayDropped?.(sid);
+        } catch {
+          // Never break pre-step delivery.
+        }
+      }
+      return null;
+    }
 
     if (onHandoff) {
       try {

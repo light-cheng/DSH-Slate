@@ -151,3 +151,40 @@ test('cross-sync through the real pre-step hook: gray summary notice, overlay st
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cross-sync planner: a chat first seen later still gets news since start, within the look-back; the handoff counts as delivery', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-xsync-lb-'));
+  const { engine } = makeHarness(dir);
+  try {
+    await seed(engine, dir);
+    const make = (start) => {
+      const clock = { t: start };
+      const planner = createCrossSyncPlanner({ managedStore: engine.managedStore, identity: engine.identity, index: engine.index, now: () => clock.t });
+      return { planner, clock };
+    };
+    const p1 = make(T0 - 60_000);
+    const p2 = make(T0 - 60_000);
+    const p3 = make(T0 - 3 * 60 * 60 * 1000);
+    await engine.ledgerHooks.onUserText('sess-a', '以后都按 cursor 分页', { id: 'a1' });
+    const msgs = [user('先看下结账页'), assistant('好的'), user('接着改按钮')];
+
+    // B never seen before this turn: A's item (made after the planner started) still arrives.
+    p1.clock.t = T0 + 1000;
+    const n = p1.planner('sess-b', null, msgs);
+    assert.ok(n);
+    assert.match(n.content[0].text, /按 cursor 分页/);
+
+    // B's first-turn handoff already carried the ledger: nothing older than that is repeated.
+    p2.clock.t = T0 + 500;
+    p2.planner.noteHandoff('sess-b');
+    p2.clock.t = T0 + 1000;
+    assert.equal(p2.planner('sess-b', null, msgs), null);
+
+    // Older than the look-back: not news any more.
+    p3.clock.t = T0 + 3 * 60 * 60 * 1000;
+    assert.equal(p3.planner('sess-b', null, msgs), null);
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

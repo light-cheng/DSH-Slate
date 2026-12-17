@@ -76,6 +76,10 @@ export function createRelayPackStore({ now = Date.now, ttlMs = RELAY_PACK_TTL_MS
       const p = this.get(sessionId);
       return p && !p.delivered ? p : null;
     },
+    /** Forget a pack that could not be delivered, so the overlay stops promising it. */
+    drop(sessionId) {
+      if (sessionId) packs.delete(sessionId);
+    },
     markDelivered(sessionId) {
       const p = packs.get(sessionId);
       if (p) Object.assign(p, { delivered: true, deliveredAt: now() });

@@ -15,6 +15,8 @@ import { sanitizeExportText } from '../slate-context.js';
 export const CROSS_SYNC_MAX_LINES = 4;
 export const CROSS_SYNC_SESSION_CAP = 500;
 export const CROSS_SYNC_STRIP_MS = 30 * 60 * 1000;
+/** How far back a chat first seen this run looks for news from other chats. */
+export const CROSS_SYNC_LOOKBACK_MS = 2 * 60 * 60 * 1000;
 
 const SYNC_KINDS = new Set(['add_memory', 'replace_memory', 'add_todo', 'done_todo']);
 
@@ -85,18 +87,21 @@ export function createCrossSyncPlanner(deps) {
   const onSynced = typeof deps?.onSynced === 'function' ? deps.onSynced : null;
   /** @type {Map<string, { since: number, sent: Set<string> }>} */
   const bySession = new Map();
+  const startedAt = now();
 
   function stateOf(sid) {
     let st = bySession.get(sid);
     if (!st) {
-      st = { since: now(), sent: new Set() };
+      // A chat seen for the first time (after a restart, or switched to after another chat moved
+      // on) still gets the recent news: anything since this run started, within the look-back.
+      st = { since: Math.max(startedAt, now() - CROSS_SYNC_LOOKBACK_MS), sent: new Set() };
       bySession.set(sid, st);
       while (bySession.size > CROSS_SYNC_SESSION_CAP) bySession.delete(bySession.keys().next().value);
     }
     return st;
   }
 
-  return function planCrossSync(sid, session, messages, stepOpts = {}) {
+  function planCrossSync(sid, session, messages, stepOpts = {}) {
     if (!sid) return null;
     const st = stateOf(sid);
     if (stepOpts?.hasOtherNotice || stepOpts?.hasSlateNotice) return null;
@@ -167,7 +172,12 @@ export function createCrossSyncPlanner(deps) {
         summary,
       },
     };
+  }
+  /** The first-turn handoff just carried the project's state into `sid`: news starts after it. */
+  planCrossSync.noteHandoff = (sid) => {
+    if (sid) stateOf(sid).since = now();
   };
+  return planCrossSync;
 }
 
 /** Latest sync per receiving chat, for the overlay's light strip. */

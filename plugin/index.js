@@ -953,9 +953,11 @@ export function createSlateEngine(ctx, options = {}) {
         isReady: () => preloaded || managedStore.isPreloaded?.(),
         now,
         getRelay: (sid) => relayPacks.pending(sid),
+        onRelayDropped: (sid) => relayPacks.drop(sid),
         onHandoff: (brief) => {
           if (disposed) return;
           if (brief.relayFrom !== undefined) relayPacks.markDelivered(brief.sessionId);
+          crossSyncPlanner.noteHandoff(brief.sessionId);
           latestHandoff = {
             id: brief.id,
             projectId: brief.projectId,

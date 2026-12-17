@@ -94,7 +94,37 @@ function tidy(text, max) {
   return clean.replace(/^[，,、:：\s]+/, '').trim();
 }
 
-/** Deterministic planner used when no model is available (or the model call fails). */
+// Without a model only sentence-leading cues count ("以后都…", "TODO:", "记得…"): wide cues such as
+// 「别动」「一律」「还要」 or "need to" stay with the model, so the fallback misses rather than guesses.
+const STRONG_RULE_START_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:以后|今后|从现在起|约定|from\s+now\s+on|going\s+forward)/i;
+const STRONG_TODO_START_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:待会(?:儿)?|回头|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|remember\s+to)/i;
+
+/** Matching units: CJK character pairs inside CJK runs, and whole Latin / digit words. */
+function matchUnits(text) {
+  const out = new Set();
+  const s = String(text ?? '').toLowerCase();
+  for (const run of s.match(/[\u3400-\u9fff]+/g) || []) {
+    for (let i = 0; i < run.length - 1; i += 1) out.add(run.slice(i, i + 2));
+  }
+  for (const w of s.match(/[a-z0-9_]{2,}/g) || []) out.add(w);
+  return out;
+}
+
+/** How closely a replace clause matches an existing memory: share of units and units in common. */
+export function replaceMatch(memoryText, clause) {
+  const a = matchUnits(memoryText);
+  const b = matchUnits(clause);
+  let shared = 0;
+  for (const u of a) if (b.has(u)) shared += 1;
+  const score = Math.max(a.size ? shared / a.size : 0, b.size ? shared / b.size : 0);
+  return { score, shared };
+}
+
+/**
+ * Deterministic planner used when no model is available (or the model call fails). New memories
+ * and todos need a sentence-leading cue; a replace needs an explicit change cue plus at least two
+ * whole words / CJK pairs in common with one memory, so short letter pairs never match.
+ */
 export function planLedgerOpsDeterministic({ text, cues, memories = [], todos = [] }) {
   const ops = [];
   const activeMemories = memories.filter((m) => m && m.active !== false && m.text);
@@ -103,26 +133,25 @@ export function planLedgerOpsDeterministic({ text, cues, memories = [], todos = 
     let best = null;
     for (const td of openTodos) {
       const score = bigramCoverage(td.text, text);
-      if (score >= 0.5 && (!best || score > best.score)) best = { td, score };
+      if (score >= 0.6 && (!best || score > best.score)) best = { td, score };
     }
     if (best) ops.push({ op: 'done_todo', todoId: best.td.id, confidence: 0.8 });
   }
-  if (cues.rule || cues.replace) {
-    const clause = firstClause(text, cues.replace ? REPLACE_CUE_RE : RULE_CUE_RE);
+  if (cues.replace) {
+    const clause = firstClause(text, REPLACE_CUE_RE);
     const memText = tidy(clause.replace(RULE_PREFIX_RE, ''), 120);
-    if (memText.length >= 4) {
-      let replaceTarget = null;
-      if (cues.replace) {
-        for (const m of activeMemories) {
-          const score = Math.max(bigramCoverage(m.text, clause), bigramCoverage(clause, m.text));
-          if (score >= 0.3 && (!replaceTarget || score > replaceTarget.score)) replaceTarget = { m, score };
-        }
-      }
-      if (replaceTarget) ops.push({ op: 'replace_memory', oldId: replaceTarget.m.id, text: memText, confidence: 0.8 });
-      else if (cues.rule) ops.push({ op: 'add_memory', text: memText, confidence: 0.8 });
+    let best = null;
+    for (const m of activeMemories) {
+      const { score, shared } = replaceMatch(m.text, clause);
+      if (shared >= 2 && score >= 0.3 && (!best || score > best.score)) best = { m, score };
     }
+    if (best && memText.length >= 4) ops.push({ op: 'replace_memory', oldId: best.m.id, text: memText, confidence: 0.8 });
+  } else if (cues.rule && STRONG_RULE_START_RE.test(text)) {
+    const clause = firstClause(text, RULE_CUE_RE);
+    const memText = tidy(clause.replace(RULE_PREFIX_RE, ''), 120);
+    if (memText.length >= 4) ops.push({ op: 'add_memory', text: memText, confidence: 0.8 });
   }
-  if (cues.todo) {
+  if (cues.todo && STRONG_TODO_START_RE.test(text)) {
     const clause = firstClause(text, TODO_CUE_RE);
     const todoText = tidy(clause.replace(TODO_PREFIX_RE, ''), 80);
     if (todoText.length >= 3) ops.push({ op: 'add_todo', text: todoText, confidence: 0.8 });
@@ -246,8 +275,23 @@ export async function planLedgerOps({ ctx = null, settings = {}, text, memories 
       // Fall through to the deterministic planner.
     }
   }
-  const ops = validateLedgerOps(planLedgerOpsDeterministic({ text: cls.text, cues: cls.cues, memories, todos }), { memories, todos });
+  // Fallback ops never reach DSH-Mem0: a guessed replace must not mark a global entry outdated.
+  const ops = validateLedgerOps(planLedgerOpsDeterministic({ text: cls.text, cues: cls.cues, memories, todos }), { memories, todos })
+    .map((o) => ({ ...o, fallback: true }));
   return { ops, llmCalls: target ? 1 : 0, planner: 'rules' };
+}
+
+/**
+ * Memory id for a new automatic entry. When an entry with the same text already exists (a stopped
+ * or replaced one), a fresh id is used, so undo removes only the new entry and the old one keeps
+ * its history.
+ */
+function freshMemoryId(rules, text) {
+  const base = ledgerMemoryId(text);
+  const taken = new Set((rules || []).map((r) => r && r.id).filter(Boolean));
+  if (!taken.has(base)) return base;
+  for (let n = 2; n < 1000; n += 1) if (!taken.has(`${base}.${n}`)) return `${base}.${n}`;
+  return `${base}.${randomBytes(3).toString('hex')}`;
 }
 
 function newActivityId() {
@@ -268,7 +312,8 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
   for (const op of ops) {
     try {
       if (op.op === 'add_memory') {
-        const id = ledgerMemoryId(op.text);
+        const cur = await managedStore.readProject(projectId);
+        const id = freshMemoryId(cur.rules, op.text);
         await managedStore.addRule(projectId, {
           id,
           text: op.text,
@@ -284,22 +329,30 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
         const cur = await managedStore.readProject(projectId);
         const old = (cur.rules || []).find((r) => r && r.id === op.oldId && r.active !== false);
         if (!old) continue;
-        const id = ledgerMemoryId(op.text);
-        await managedStore.addRule(projectId, {
-          id,
-          text: op.text,
-          active: true,
-          veto: detectVetoText(op.text),
-          source: 'auto',
-          replaces: old.id,
-          ...(sessionId ? { sessionId } : {}),
-          ...(latestFold?.foldId ? { foldId: latestFold.foldId } : {}),
-        });
+        const id = freshMemoryId(cur.rules, op.text);
+        // Retire the old entry first: if that fails nothing has changed yet.
         const off = await managedStore.toggleRule(projectId, old.id, false);
         if (!off.ok) continue;
+        try {
+          await managedStore.addRule(projectId, {
+            id,
+            text: op.text,
+            active: true,
+            veto: detectVetoText(op.text),
+            source: 'auto',
+            replaces: old.id,
+            ...(sessionId ? { sessionId } : {}),
+            ...(latestFold?.foldId ? { foldId: latestFold.foldId } : {}),
+          });
+        } catch {}
+        const added = ((await managedStore.readProject(projectId)).rules || []).some((r) => r && r.id === id);
+        if (!added) {
+          await managedStore.toggleRule(projectId, old.id, true);
+          continue;
+        }
         await managedStore.patchRuleLinks(projectId, old.id, { replacedBy: id });
         const oldWasPromoted = Boolean(deps.isPromoted?.(projectId, old.id));
-        const mem0Superseded = oldWasPromoted ? Boolean(deps.emitSuperseded?.(projectId, old.id, old.text)) : false;
+        const mem0Superseded = oldWasPromoted && !op.fallback ? Boolean(deps.emitSuperseded?.(projectId, old.id, old.text)) : false;
         const rec = await managedStore.recordLedgerActivity(projectId, {
           id: newActivityId(),
           kind: 'replace_memory',
@@ -358,7 +411,7 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
       const on = await managedStore.toggleRule(projectId, act.oldId, true);
       if (on.ok) {
         await managedStore.patchRuleLinks(projectId, act.oldId, { replacedBy: null });
-        if (act.oldWasPromoted && typeof deps.repromote === 'function') {
+        if (act.oldWasPromoted && act.mem0Superseded && typeof deps.repromote === 'function') {
           mem0Restored = Boolean(await deps.repromote(projectId, act.oldId).catch(() => false));
         }
       }

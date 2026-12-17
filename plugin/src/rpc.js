@@ -32,7 +32,7 @@ import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
-import { applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
+import { classifyLedgerCue, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
 import { ratioThresholds } from './snapshot.js';
@@ -1300,6 +1300,8 @@ export function createEngineEndpoints(engine) {
     const rec = typeof sessionId === 'string' && engine.index ? engine.index.get(sessionId) : null;
     const projectId = rec && !rec.hidden && typeof rec.projectId === 'string' && /^p[0-9a-f]{16}$/.test(rec.projectId) ? rec.projectId : '';
     if (!projectId || typeof text !== 'string' || !text.trim()) return Promise.resolve([]);
+    // Small talk stops here, before any project folder is created or written.
+    if (classifyLedgerCue(text).skip) return Promise.resolve([]);
     const prev = autoLedgerChains.get(projectId) || Promise.resolve();
     const run = prev.then(async () => {
       const prefs = await store.readPrefs?.();
@@ -3379,7 +3381,8 @@ export function createEngineEndpoints(engine) {
       const ledger = ov?.v3Ledger || {};
       const strataOn = Boolean(ledger.relay?.strataOn);
       const folds = Array.isArray(ledger.strataFolds) ? ledger.strataFolds : [];
-      const fold = folds.find((f) => f.sessionId === rec.id) || folds[0] || null;
+      // Only this chat's own fold: another chat's fold would carry someone else's progress.
+      const fold = folds.find((f) => f.sessionId === rec.id) || null;
       const fromTitle = cleanOverlayText(rec.eventTitle || rec.listTitle || rec.firstUserText || '', 40, [])
         || (body.locale === 'en' ? 'previous chat' : '上一个对话');
       const pack = buildRelayPack({
