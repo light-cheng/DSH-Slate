@@ -34,6 +34,28 @@ function realUserTurns(messages) {
   return messages.filter((m) => m && m.role === 'user' && !(m.source && typeof m.source === 'object' && m.source.form === 'notice')).length;
 }
 
+/**
+ * Which user turn this is. The host hands pre-step only the step's new messages, so the full
+ * history (session.deriveMessages) and the index's turn counter are checked too.
+ */
+function userTurnOf(session, list, rec) {
+  let n = realUserTurns(list);
+  try {
+    const all = typeof session?.deriveMessages === 'function'
+      ? session.deriveMessages()
+      : (Array.isArray(session?.messages) ? session.messages : null);
+    if (Array.isArray(all)) {
+      n = Math.max(n, realUserTurns(all));
+      // An earlier reply means this is not the first turn, whatever the counters say.
+      const lastUser = all.map((m) => m && m.role === 'user' && !(m.source && m.source.form === 'notice')).lastIndexOf(true);
+      if (all.some((m, i) => m && m.role === 'assistant' && i < lastUser)) n = Math.max(n, 2);
+    }
+  } catch {
+    // Counters below still apply.
+  }
+  return Math.max(n, Number(rec?.turn) || 0);
+}
+
 function textOf(m) {
   const c = m?.content;
   if (typeof c === 'string') return c;
@@ -104,17 +126,18 @@ export function createCrossSyncPlanner(deps) {
 
   function planCrossSync(sid, session, messages, stepOpts = {}) {
     if (!sid) return null;
-    const st = stateOf(sid, realUserTurns(Array.isArray(messages) ? messages : []) <= 1);
+    const list = Array.isArray(messages) ? messages : [];
+    const rec = index ? index.get(sid) : null;
+    const turn = userTurnOf(session, list, rec);
+    const st = stateOf(sid, turn <= 1);
     if (stepOpts?.hasOtherNotice || stepOpts?.hasSlateNotice) return null;
     const maxChars = Number.isFinite(stepOpts?.maxChars) ? Math.min(800, stepOpts.maxChars) : 800;
     if (maxChars < 80) return null;
-    const list = Array.isArray(messages) ? messages : [];
     // Only at the start of a user turn, and never on turn 1 (the first-turn handoff owns it).
     const last = lastNonNotice(list);
     if (!last || last.role !== 'user') return null;
-    if (realUserTurns(list) < 2) return null;
+    if (turn < 2) return null;
 
-    const rec = index ? index.get(sid) : null;
     let projectId = rec?.projectId && rec.projectId !== UNASSIGNED_ID ? rec.projectId : '';
     const cwd = rec?.cwd || session?.cwd || '';
     if (!projectId && identity?.peekIdentity) {

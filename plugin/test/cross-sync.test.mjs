@@ -182,6 +182,7 @@ test('cross-sync planner: a chat first seen later still gets news since start, w
 
     // A chat first seen on its own first turn starts from then: older news is not new to it.
     const p4 = make(T0 - 60_000);
+    engine.index.get('sess-b').turn = 1;
     p4.clock.t = T0 + 500;
     assert.equal(p4.planner('sess-b', null, [user('先看下结账页')]), null);
     p4.clock.t = T0 + 1000;
@@ -190,6 +191,32 @@ test('cross-sync planner: a chat first seen later still gets news since start, w
     // Older than the look-back: not news any more.
     p3.clock.t = T0 + 3 * 60 * 60 * 1000;
     assert.equal(p3.planner('sess-b', null, msgs), null);
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cross-sync planner: works when the host passes only the step\'s new messages', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-xsync-delta-'));
+  const { engine } = makeHarness(dir);
+  try {
+    await seed(engine, dir);
+    engine.index.get('sess-b').turn = 1;
+    let t = T0 - 60_000;
+    const planner = createCrossSyncPlanner({ managedStore: engine.managedStore, identity: engine.identity, index: engine.index, now: () => t });
+    const history = [user('先看下结账页'), assistant('好的')];
+    const session = { deriveMessages: () => history };
+    // Turn 1 (delta = the first user message, no reply yet): nothing.
+    assert.equal(planner('sess-b', { deriveMessages: () => [user('先看下结账页')] }, [user('先看下结账页')]), null);
+    await engine.ledgerHooks.onUserText('sess-a', '以后接口错误都返回 problem+json', { id: 'a1' });
+    t = T0 + 1000;
+    history.push(user('接着改按钮'));
+    const n = planner('sess-b', session, [user('接着改按钮')]);
+    assert.ok(n, 'turn 2 with a delta-only list still syncs');
+    assert.match(n.content[0].text, /problem\+json/);
+    // A later step in the same turn (delta = tool output / reply): nothing.
+    assert.equal(planner('sess-b', session, [assistant('改好了')]), null);
   } finally {
     engine.dispose();
     rmSync(dir, { recursive: true, force: true });
