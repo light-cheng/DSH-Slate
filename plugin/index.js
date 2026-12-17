@@ -24,6 +24,7 @@ import { createOutputRing, createSessionIndex, createTracker } from './src/track
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
 import { archivedSessionIds, listWorkspaces, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
+import { createRelayPackStore } from './src/handoff/relay.js';
 import { checklistSnapshot, checklistTextHash, createChecklistService, itemOrdinal } from './src/checklist.js';
 import { createChecklistEndpoints } from './src/checklist-rpc.js';
 import { createUserMessageCache } from './src/docs/user-messages.js';
@@ -573,6 +574,8 @@ export function createSlateEngine(ctx, options = {}) {
 
   /** Filled by createEngineEndpoints: 0.3.2 ④ 边聊边记 runner. */
   const ledgerHooks = {};
+  /** 0.3.2 ① 带着进度开新对话: packs waiting for a new session's first turn. */
+  const relayPacks = createRelayPackStore({ now });
   const tracker = createTracker(ctx, {
     index,
     outputs,
@@ -791,6 +794,7 @@ export function createSlateEngine(ctx, options = {}) {
   const baseEndpoints = createEngineEndpoints({
     ctx,
     ledgerHooks,
+    relayPacks,
     store,
     index,
     outputs,
@@ -917,6 +921,7 @@ export function createSlateEngine(ctx, options = {}) {
     userMessageCache,
     managedStore,
     ledgerHooks,
+    relayPacks,
     slateContext,
     handleFoldLandedM3,
     relayStager,
@@ -942,8 +947,10 @@ export function createSlateEngine(ctx, options = {}) {
         getSettings,
         isReady: () => preloaded || managedStore.isPreloaded?.(),
         now,
+        getRelay: (sid) => relayPacks.pending(sid),
         onHandoff: (brief) => {
           if (disposed) return;
+          if (brief.relayFrom !== undefined) relayPacks.markDelivered(brief.sessionId);
           latestHandoff = {
             id: brief.id,
             projectId: brief.projectId,

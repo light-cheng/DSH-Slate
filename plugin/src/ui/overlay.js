@@ -251,6 +251,7 @@ function SlateStatusOverlay({
   const [searchRes, setSearchRes] = React.useState(null);
   const [searchLoading, setSearchLoading] = React.useState(false);
   const [searchDetail, setSearchDetail] = React.useState(null);
+  const [relayView, setRelayView] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [loadErrorKey, setLoadErrorKey] = React.useState('');
   const [boxStyle, setBoxStyle] = React.useState(null);
@@ -274,7 +275,7 @@ function SlateStatusOverlay({
   const snapshot = feedState?.snapshot || null;
 
   foldOpenRef.current = Boolean(foldViewRef);
-  searchStateRef.current = { open: searchOpen, detail: Boolean(searchDetail) };
+  searchStateRef.current = { open: searchOpen, detail: Boolean(searchDetail), relay: relayView };
 
   const fetchState = React.useCallback(async (explicitPid) => {
     if (!api?.getOverlayState) return;
@@ -312,6 +313,7 @@ function SlateStatusOverlay({
       setSearchTerm('');
       setSearchRes(null);
       setSearchDetail(null);
+      setRelayView(false);
       searchComposingRef.current = false;
       memComposingRef.current = false;
       todoComposingRef.current = false;
@@ -398,6 +400,10 @@ function SlateStatusOverlay({
       if (e.isComposing || e.keyCode === 229 || searchComposingRef.current) return;
       if (foldOpenRef.current) {
         setFoldViewRef(null);
+        return;
+      }
+      if (searchStateRef.current.relay) {
+        setRelayView(false);
         return;
       }
       if (searchStateRef.current.detail) {
@@ -537,6 +543,7 @@ function SlateStatusOverlay({
     setAddingTodo(false);
     setSearchRes(null);
     setSearchDetail(null);
+    setRelayView(false);
     setMemInput('');
     setTodoInput('');
     fetchState(nextPid);
@@ -692,6 +699,25 @@ function SlateStatusOverlay({
     return () => clearTimeout(timer);
   }, [open, searchOpen, searchTerm, activePid, api]);
 
+  const handleStartRelay = async () => {
+    if (!sessionId || !api?.startRelaySession || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.startRelaySession({ sessionId, locale });
+      if (res?.ok && res.sessionId) {
+        setLoadErrorKey('');
+        onClose();
+        onJumpSession?.(res.sessionId);
+      } else {
+        setLoadErrorKey('ledger.relay.failed');
+      }
+    } catch {
+      setLoadErrorKey('ledger.relay.failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const openSearch = () => {
     setSearchOpen(true);
     setSearchDetail(null);
@@ -825,6 +851,94 @@ function SlateStatusOverlay({
     ];
   };
 
+  const relayInfo = ledger?.relay || null;
+  const relayIncoming = relayInfo?.incoming || null;
+
+  const renderRelayCard = () => {
+    if (!relayIncoming) return null;
+    const subKey = relayIncoming.stageKind === 'fold' ? 'ledger.relay.cardSubFold' : 'ledger.relay.cardSubRecap';
+    return h(
+      'div',
+      { key: 'relay-card', className: 'sl-v3-relay-card', 'data-slate-relay-card': relayIncoming.delivered ? 'delivered' : 'pending' },
+      h(
+        'div',
+        { className: 'sl-v3-relay-card-head' },
+        h('span', { className: 'sl-v3-jump-dot', 'aria-hidden': 'true' }),
+        h('span', null, relayIncoming.delivered
+          ? t('ledger.relay.cardDone', { title: relayIncoming.fromTitle })
+          : t('ledger.relay.cardPending', { title: relayIncoming.fromTitle }))
+      ),
+      h('div', { className: 'sl-v3-relay-card-sub' }, t(subKey, { m: relayIncoming.memories.length, t: relayIncoming.todos.length })),
+      h(
+        'div',
+        { className: 'sl-v3-relay-card-acts' },
+        h('button', { type: 'button', className: 'sl-v3-mini-btn', 'data-slate-relay-view': 'true', onClick: () => setRelayView(true) }, t('ledger.relay.view')),
+        relayIncoming.fromSessionId
+          ? h('button', {
+              type: 'button',
+              className: 'sl-v3-mini-btn',
+              'data-slate-relay-source': 'true',
+              onClick: () => {
+                onClose();
+                onJumpSession?.(relayIncoming.fromSessionId);
+              },
+            }, t('ledger.relay.backToSource'))
+          : null
+      )
+    );
+  };
+
+  const renderRelayView = () => {
+    const p = relayIncoming;
+    const list = (items) => h('ul', { className: 'sl-v3-strata-bullets' }, items.length > 0 ? items.map((x, i) => h('li', { key: i }, x)) : h('li', null, t('ledger.relay.none')));
+    return [
+      h(
+        'div',
+        { key: 'relay-body', className: 'sl-v3-pop-body', 'data-slate-relay-page': p.stageKind },
+        h(
+          'div',
+          { className: 'sl-v3-sec-head' },
+          h('span', { className: 'sl-v3-sec-title' }, t('ledger.relay.pageFrom', { title: p.fromTitle })),
+          h('span', { className: 'sl-v3-strata-meta' }, ovFormatTime(p.at))
+        ),
+        h(
+          'div',
+          { className: 'sl-v3-fold-layer' },
+          h('div', { className: 'sl-v3-strata-card-title' }, p.stageKind === 'fold' ? t('ledger.relay.stageFold') : t('ledger.relay.stageRecap')),
+          h('div', { className: 'sl-v3-strata-card' }, p.stageText || t('ledger.relay.none'))
+        ),
+        h(
+          'div',
+          { className: 'sl-v3-fold-layer' },
+          h('div', { className: 'sl-v3-strata-card-title' }, t('ledger.relay.memories', { n: p.memories.length })),
+          list(p.memories)
+        ),
+        h(
+          'div',
+          { className: 'sl-v3-fold-layer' },
+          h('div', { className: 'sl-v3-strata-card-title' }, t('ledger.relay.todos', { n: p.todos.length })),
+          list(p.todos)
+        )
+      ),
+      h(
+        'div',
+        { key: 'relay-foot', className: 'sl-v3-fold-foot' },
+        h('span', null, t('ledger.relay.keep')),
+        p.fromSessionId
+          ? h('button', {
+              type: 'button',
+              className: 'sl-v3-mini-btn is-pri',
+              'data-slate-relay-source-link': 'true',
+              onClick: () => {
+                onClose();
+                onJumpSession?.(p.fromSessionId);
+              },
+            }, t('ledger.relay.backToSourceLink'))
+          : null
+      ),
+    ];
+  };
+
   const renderSearchDetail = () => {
     const r = searchDetail;
     const lines = [];
@@ -907,6 +1021,17 @@ function SlateStatusOverlay({
                 },
                 t('ledger.drawer.back')
               )
+            : relayView
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'sl-v3-back-btn',
+                    'data-slate-relay-back': 'true',
+                    onClick: () => setRelayView(false),
+                  },
+                  t('ledger.drawer.back')
+                )
             : searchDetail
               ? h(
                   'button',
@@ -964,7 +1089,7 @@ function SlateStatusOverlay({
             searchOpen && !searchDetail && !foldViewRef
               ? h('span', { className: 'sl-v3-search-esc', 'data-slate-search-esc': 'true' }, t('ledger.search.esc'))
               : null,
-            !foldViewRef && !searchOpen
+            !foldViewRef && !searchOpen && !relayView
               ? h(
                   'button',
                   {
@@ -979,7 +1104,7 @@ function SlateStatusOverlay({
                   '🔍'
                 )
               : null,
-            !foldViewRef && !searchOpen
+            !foldViewRef && !searchOpen && !relayView
               ? h(
                   'button',
                   {
@@ -1087,11 +1212,14 @@ function SlateStatusOverlay({
                   : null
               ),
             ]
+          : relayView && relayInfo?.incoming
+            ? renderRelayView()
           : searchDetail
             ? renderSearchDetail()
           : searchOpen
             ? renderSearchList()
           : [
+        renderRelayCard(),
         showPendingBar
           ? h(
               'div',
@@ -1165,7 +1293,31 @@ function SlateStatusOverlay({
               { className: 'sl-v3-recap-box' },
               h('div', null, loading && !overlayState ? t('shell.loading') : recapNow),
               h('div', { className: 'sl-v3-recap-muted' }, recapNext)
-            )
+            ),
+            relayInfo?.canStart && sessionId && api?.startRelaySession
+              ? h(
+                  'div',
+                  { className: 'sl-v3-relay-row', 'data-slate-relay-row': relayInfo.contextHigh ? 'high' : (relayInfo.strataOn ? 'trio' : 'solo') },
+                  h(
+                    'span',
+                    { className: `sl-v3-relay-hint${relayInfo.contextHigh ? ' is-accent' : ''}` },
+                    relayInfo.contextHigh
+                      ? t('ledger.relay.hintHigh', { n: relayInfo.turns })
+                      : (relayInfo.strataOn ? t('ledger.relay.hintTrio') : t('ledger.relay.hintSolo'))
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `sl-v3-mini-btn${relayInfo.contextHigh ? ' is-pri' : ''}`,
+                      'data-slate-relay-start': 'true',
+                      disabled: busy,
+                      onClick: handleStartRelay,
+                    },
+                    t('ledger.relay.start')
+                  )
+                )
+              : null
           ),
           h(
             'section',

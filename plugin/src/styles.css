@@ -4688,3 +4688,55 @@ body[data-ds-dark-theme] .sl-v3-recap-cap {
   font-size: 12px;
   color: var(--sl-text-2);
 }
+
+/* ---- 0.3.2 ① New chat with progress ---- */
+
+.sl-v3-relay-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sl-v3-relay-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--sl-text-3);
+}
+
+.sl-v3-relay-hint.is-accent {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.sl-v3-relay-card {
+  flex: none;
+  margin: 10px 14px 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--sl-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--sl-text-1);
+}
+
+.sl-v3-relay-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+
+.sl-v3-relay-card-sub {
+  font-size: 11.5px;
+  color: var(--sl-text-2);
+  line-height: 1.5;
+}
+
+.sl-v3-relay-card-acts {
+  display: flex;
+  gap: 6px;
+}

@@ -27,6 +27,9 @@ body:not([data-ds-dark-theme]) .slate-glyph.is-success { color: #38bdf8; filter:
 /* ④ 边聊边记: background ledger update -> a quiet "+1" next to the icon, no popup. */
 .slate-dock-plus { flex: none; font-size: 10.5px; font-weight: 600; line-height: 1; color: var(--dsw-alias-label-secondary); animation: slate-plus 2.4s ease forwards; }
 @keyframes slate-plus { 0% { opacity: 0; transform: translateY(2px); } 15% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+/* ① 带着进度开新对话: the current chat's context is high (Strata only) -> the icon glows softly. */
+.slate-dock[data-context-high="true"] .slate-glyph { color: var(--dsw-alias-label-primary); animation: slate-soft-glow 2.6s ease-in-out infinite; }
+@keyframes slate-soft-glow { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 /* Reduced motion: colour only. The hollow node and the dashed lanes are static shapes and stay. */
 @media (prefers-reduced-motion: reduce) {
   .slate-dock-text, .slate-dock-plus, .slate-glyph, .slate-glyph *, .slate-glyph.is-sweep .slate-sweep { animation: none; transition: none; }

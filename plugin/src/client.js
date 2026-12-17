@@ -547,6 +547,7 @@ function createSlateApi(callRpc) {
     readStrataFoldDetail: (payload) => callRpc('readStrataFoldDetail', payload),
     undoLedgerActivity: (payload) => callRpc('undoLedgerActivity', payload),
     searchLedger: (payload) => callRpc('searchLedger', payload),
+    startRelaySession: (payload) => callRpc('startRelaySession', payload),
     setAutoLedger: (payload) => callRpc('setAutoLedger', payload),
   };
 }

@@ -34,6 +34,8 @@ import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brie
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
 import { applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
+import { buildRelayPack } from './handoff/relay.js';
+import { ratioThresholds } from './snapshot.js';
 
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -1526,6 +1528,37 @@ export function createEngineEndpoints(engine) {
       }
     }
 
+    // 0.3.2 ① 带着进度开新对话: context pressure of the current chat (Strata only) and the pack
+    // this chat was started with.
+    const strataOn = Boolean(
+      (trioContracts?.strataBudget?.state && trioContracts.strataBudget.state !== 'off')
+      || (trioContracts?.strataArchive?.state && trioContracts.strataArchive.state !== 'off')
+    );
+    const curRec = currentSessionId && activeRec && activeRec.id === currentSessionId ? activeRec : null;
+    const curRatio = curRec?.ratio?.ratio;
+    const contextHigh = Boolean(
+      strataOn && curRec?.live && typeof curRatio === 'number' && curRatio >= ratioThresholds(curRec.ratio).showMin
+    );
+    const incomingPack = currentSessionId ? engine.relayPacks?.get?.(currentSessionId) || null : null;
+    const relay = {
+      strataOn,
+      canStart: Boolean(curRec && typeof engine.dispatch?.triggerRelaySession === 'function'),
+      contextHigh,
+      turns: Number(curRec?.turn) || 0,
+      incoming: incomingPack && incomingPack.projectId === projectId
+        ? {
+            fromSessionId: incomingPack.fromSessionId,
+            fromTitle: cleanOverlayText(incomingPack.fromTitle, 60, privateNames),
+            at: incomingPack.at,
+            stageKind: incomingPack.stageKind,
+            stageText: cleanOverlayText(incomingPack.stageText, 300, privateNames),
+            memories: incomingPack.memories.map((m) => cleanOverlayText(m, 150, allRulePrivateList)).filter(Boolean),
+            todos: incomingPack.todos.map((m) => cleanOverlayText(m, 120, privateNames)).filter(Boolean),
+            delivered: Boolean(incomingPack.delivered),
+          }
+        : null,
+    };
+
     const trioActive = Boolean(
       (trioContracts?.strataBudget?.state && trioContracts.strataBudget.state !== 'off')
       || (trioContracts?.strataArchive?.state && trioContracts.strataArchive.state !== 'off')
@@ -1565,6 +1598,7 @@ export function createEngineEndpoints(engine) {
         seq: Number(state?.meta?.ledgerSeq) || 0,
         latest: activityView([...activityList].reverse().find((a) => a && !a.undone) || null),
       },
+      relay,
       summaryPlainText: summaryLines.join('\n').trim(),
     };
   }
@@ -3316,6 +3350,50 @@ export function createEngineEndpoints(engine) {
         ok: true,
         mem0Superseded,
         overlayState: await getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) }),
+      };
+    },
+
+    /** 0.3.2 ① 带着进度开新对话: a clean new chat in the same workspace, progress staged for its first turn. */
+    async startRelaySession(payload) {
+      if (!engine.managedStore) throw rpcError('slate/unavailable', 'Managed store is not available');
+      const body = requirePayloadObject(payload);
+      const rec = requireSession(body.sessionId);
+      const d = engine.dispatch;
+      if (!d || typeof d.triggerRelaySession !== 'function') throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
+      if (!engine.relayPacks) throw rpcError('slate/unavailable', 'Relay is not available');
+      const projectId = rec.projectId;
+      if (!projectId || !isProjectId(projectId)) throw rpcError('slate/invalid-project', 'This chat has no project');
+      const workspacePath = rec.workspacePath || rec.cwd;
+      if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
+      const ov = await getOverlayStateHandler({ projectId, sessionId: rec.id });
+      const ledger = ov?.v3Ledger || {};
+      const strataOn = Boolean(ledger.relay?.strataOn);
+      const folds = Array.isArray(ledger.strataFolds) ? ledger.strataFolds : [];
+      const fold = folds.find((f) => f.sessionId === rec.id) || folds[0] || null;
+      const fromTitle = cleanOverlayText(rec.eventTitle || rec.listTitle || rec.firstUserText || '', 40, [])
+        || (body.locale === 'en' ? 'previous chat' : '上一个对话');
+      const pack = buildRelayPack({
+        fromSessionId: rec.id,
+        fromTitle,
+        projectId,
+        at: now(),
+        strataOn,
+        fold,
+        recap: ledger.progressRecap || null,
+        memories: Array.isArray(ledger.memories) ? ledger.memories : [],
+        todos: Array.isArray(ledger.todos) ? ledger.todos : [],
+      });
+      const title = body.locale === 'en' ? `New chat · continuing "${fromTitle}"` : `新对话 · 接着「${fromTitle}」`;
+      const created = await d.triggerRelaySession(engine.ctx, { workspacePath, sessionId: rec.id, title });
+      engine.relayPacks.put(created.sessionId, pack);
+      engine.hub?.markDirty?.();
+      return {
+        ok: true,
+        sessionId: created.sessionId,
+        renamed: Boolean(created.renamed),
+        stageKind: pack.stageKind,
+        memoryCount: pack.memories.length,
+        todoCount: pack.todos.length,
       };
     },
 

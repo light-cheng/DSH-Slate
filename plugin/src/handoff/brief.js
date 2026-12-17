@@ -247,6 +247,7 @@ export function buildHandoffBrief({
   projects = null,
   nowMs = Date.now(),
   maxChars = HANDOFF_MAX_CHARS,
+  relay = null,
 }) {
   const effectiveMax = Math.max(0, Math.min(HANDOFF_MAX_CHARS, Math.floor(maxChars)));
   if (effectiveMax < 60) return null;
@@ -296,8 +297,19 @@ export function buildHandoffBrief({
   const latestFoldAt = latestFold ? (latestFold.at || Date.parse(latestFold.createdAt || '') || 0) : 0;
   const newestBackfillAt = backfill.reduce((mx, b) => Math.max(mx, Number(b?.at) || 0), 0);
 
+  // 0.3.2 ①: a relay pack (带着进度开新对话) decides the stage, memory and todos itself.
+  if (relay && relay.stageText) {
+    items.push({
+      section: 'stage',
+      text: sanitizeExportText(relay.stageText, 240),
+      sourceTag: relay.stageKind === 'fold' ? 'strata-fold' : 'slate-recap',
+      isBackfill: false,
+    });
+  }
   // 1. Stage (prefer newer Strata fold summary for cross-session relay, else doc.progress / backfill)
-  if (
+  if (relay) {
+    // Stage already taken from the relay pack.
+  } else if (
     latestFold
     && (latestFold.summary || latestFold.topic)
     && latestFoldAt >= Math.max(latestProg ? progressUpdatedAt : 0, newestBackfillAt)
@@ -358,7 +370,12 @@ export function buildHandoffBrief({
   }
 
   // 2. Project specs, agreed decisions & active rules ("red lines")
-  if (!specUsedAsStage && activeSpecs.length > 0) {
+  if (relay) {
+    for (const text of (Array.isArray(relay.memories) ? relay.memories : [])) {
+      items.push({ section: 'redline', text: sanitizeExportText(text, 140), sourceTag: 'rules', isBackfill: false });
+    }
+  }
+  if (!relay && !specUsedAsStage && activeSpecs.length > 0) {
     for (const sp of activeSpecs.slice(-2)) {
       items.push({
         section: 'redline',
@@ -368,7 +385,7 @@ export function buildHandoffBrief({
       });
     }
   }
-  for (const dec of activeDecisions.slice(-2)) {
+  for (const dec of (relay ? [] : activeDecisions.slice(-2))) {
     items.push({
       section: 'redline',
       text: sanitizeExportText(dec.text, 150),
@@ -376,7 +393,7 @@ export function buildHandoffBrief({
       isBackfill: false,
     });
   }
-  for (const rule of rules.slice(-2)) {
+  for (const rule of (relay ? [] : rules.slice(-2))) {
     items.push({
       section: 'redline',
       text: sanitizeExportText(rule.text, 140),
@@ -406,9 +423,11 @@ export function buildHandoffBrief({
 
   // 4. Incomplete todos (!done, up to 5 most recent; reserved budget so prior rules never crowd them out)
   const todosRaw = Array.isArray(snap?.todos) ? snap.todos : [];
-  const openTodos = todosRaw
-    .filter((td) => td && !td.done && typeof td.text === 'string' && td.text.trim())
-    .slice(-5);
+  const openTodos = relay
+    ? (Array.isArray(relay.todos) ? relay.todos : []).map((text) => ({ text, done: false }))
+    : todosRaw
+      .filter((td) => td && !td.done && typeof td.text === 'string' && td.text.trim())
+      .slice(-5);
   const todoItems = [];
   for (const td of openTodos) {
     const cleanTodo = sanitizeExportText(td.text, 120);
@@ -512,11 +531,13 @@ export function buildHandoffBrief({
     privateNames,
   );
 
+  const relayTitle = relay ? scrubPrivateNames(sanitizeExportText(relay.fromTitle || '', 40), privateNames) : '';
   return {
     id,
     projectId,
     sessionId,
     sessionTitle,
+    ...(relay ? { relayFrom: relay.fromSessionId || '' } : {}),
     at: nowMs,
     backfilled,
     backfillNote: backfilled ? (zh ? '文档落后，已自动附带最近捕捉进度与测试证据' : 'Backfilled from recent captures') : '',
@@ -530,11 +551,13 @@ export function buildHandoffBrief({
       source: {
         kind: NOTICE_SOURCE_KIND,
         form: NOTICE_FORM,
-        purpose: 'handoff',
+        purpose: relay ? 'relay' : 'handoff',
         handoffId: id,
-        summary: zh
-          ? (backfilled ? '新对话首轮交接（含自动补齐）' : '新对话首轮交接')
-          : (backfilled ? 'First-turn project handoff (backfilled)' : 'First-turn project handoff'),
+        summary: relay
+          ? (zh ? `已带上「${relayTitle}」的进度` : `Carried over progress from "${relayTitle}"`)
+          : zh
+            ? (backfilled ? '新对话首轮交接（含自动补齐）' : '新对话首轮交接')
+            : (backfilled ? 'First-turn project handoff (backfilled)' : 'First-turn project handoff'),
       },
     },
   };
@@ -562,6 +585,7 @@ export function createHandoffPlanner(deps) {
   const now = typeof deps.now === 'function' ? deps.now : Date.now;
   const onHandoff = typeof deps.onHandoff === 'function' ? deps.onHandoff : null;
   const isReady = typeof deps.isReady === 'function' ? deps.isReady : () => true;
+  const getRelay = typeof deps.getRelay === 'function' ? deps.getRelay : () => null;
   /** Session ids already settled so later steps cost O(1). */
   const settled = new Set();
   /** Session ids that began turn 1 and yielded for another plugin notice; retried on same user turn. */
@@ -634,15 +658,18 @@ export function createHandoffPlanner(deps) {
       return null;
     }
 
+    const relay = getRelay(sid) || null;
     const brief = buildHandoffBrief({
       sessionId: sid,
       session,
+      ...(relay?.projectId ? { projectId: relay.projectId } : {}),
       managedStore,
       identity,
       index,
       projects,
       nowMs: now(),
       maxChars,
+      relay,
     });
     markSettled(sid);
     if (!brief) return null;

@@ -522,6 +522,18 @@ export function dockMotionFrame(kind, elapsed, rest, { pop = false } = {}) {
 }
 
 /** ④ 边聊边记: ledger sequence of the current session's project (null when unknown). */
+/**
+ * 0.3.2 ① 带着进度开新对话: the current chat's context is high (Strata only). The snapshot
+ * carries `ratio` on a session only when Strata is present, the session is live and the ratio
+ * passed the shown line, so its presence is the whole signal.
+ */
+export function dockContextHigh(snapshot, currentSessionId) {
+  if (!snapshot || !currentSessionId) return false;
+  const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+  const cur = sessions.find((s) => s && s.id === currentSessionId);
+  return Boolean(cur && typeof cur.ratio === 'number' && Number.isFinite(cur.ratio));
+}
+
 export function dockLedgerSeq(snapshot, currentSessionId) {
   if (!snapshot || !currentSessionId) return null;
   const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];

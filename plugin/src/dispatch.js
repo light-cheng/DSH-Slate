@@ -337,6 +337,23 @@ export async function triggerTakeoverSession(ctx, { workspacePath, sessionId = '
 }
 
 /**
+ * 0.3.2 ① 带着进度开新对话: a clean new session in the same workspace, renamed to
+ * `新对话 · 接着「<original title>」`. No prompt is queued: the progress rides along with
+ * the user's own first message as the first-turn handoff.
+ * @param {object} ctx
+ * @param {{ workspacePath: string, sessionId?: string, title: string }} input
+ * @returns {Promise<{ sessionId: string, renamed: boolean }>}
+ */
+export async function triggerRelaySession(ctx, { workspacePath, sessionId = '', title } = {}) {
+  const gateway = requireGateway(ctx);
+  const canonical = canonicalizeWorkspacePath(workspacePath);
+  if (!canonical) throw dispatchError('slate/invalid-workspace', 'Unknown workspace');
+  const created = await createSessionIn(ctx, gateway, canonical, sessionId);
+  const renamed = await renameSession(ctx, gateway, created, title);
+  return { sessionId: created, renamed };
+}
+
+/**
  * Queue a prompt into a new session, or into an existing same-workspace session.
  * @param {object} ctx
  * @param {{ workspacePath: string, sessionId?: string, prompt: string, targetSessionId?: string }} input
