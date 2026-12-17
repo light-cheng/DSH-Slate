@@ -568,6 +568,9 @@ async function main() {
                 strataFolds: [],
                 pendingSession: null,
                 summaryPlainText: 'zero-session-docs',
+                // A project with no chats has nothing to relay and nothing synced into it.
+                relay: { ...(led.relay || {}), canStart: false, contextHigh: false, incoming: null },
+                crossSync: null,
               };
             }
             value = base;
@@ -779,10 +782,9 @@ async function main() {
         await ov.locator('[data-slate-mem-del="mem_1"]').click();
         const undoBar = ov.locator('[data-slate-undo-bar]');
         await undoBar.waitFor({ state: 'visible', timeout: 3000 });
-        assert.match(await undoBar.innerText(), locale === 'zh' ? /禁止删除旧分页参数/ : /Never remove legacy offset params/, `${combo}: delete strip names the memory`);
+        await undoBar.filter({ hasText: locale === 'zh' ? /禁止删除旧分页参数/ : /Never remove legacy offset params/ }).waitFor({ state: 'visible', timeout: 3000 });
         await undoBar.locator('[data-slate-undo-btn]').click();
-        await page.waitForTimeout(150);
-        assert.match(await undoBar.innerText(), locale === 'zh' ? /已撤回删除/ : /Delete reverted/, `${combo}: undo confirms briefly`);
+        await undoBar.filter({ hasText: locale === 'zh' ? /已撤回删除/ : /Delete reverted/ }).waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await undoBar.locator('[data-slate-undo-btn]').count(), 0, `${combo}: confirmation has no button`);
         await undoBar.waitFor({ state: 'detached', timeout: 5000 });
         pass(`${combo}: memory IME / add / promote / delete / bottom undo`);
@@ -829,7 +831,7 @@ async function main() {
         await ov.locator('[data-slate-search-result]').first().waitFor({ state: 'visible', timeout: 3000 });
         const resultCount = await ov.locator('[data-slate-search-result]').count();
         assert.ok(resultCount >= 2, `${combo}: search results (${resultCount})`);
-        assert.match(await ov.locator('[data-slate-search-count]').innerText(), locale === 'zh' ? /条结果，按时间从新到旧/ : /results, newest first/);
+        assert.match(await ov.locator('[data-slate-search-count]').innerText(), locale === 'zh' ? /条结果，按时间从新到旧/ : /Results: \d+, newest first/);
         const searchOverflow = await page.evaluate(() => {
           const card = document.querySelector('[data-slate-overlay]');
           const r = card.getBoundingClientRect();
@@ -848,6 +850,9 @@ async function main() {
         await detail.waitFor({ state: 'visible', timeout: 3000 });
         assert.match(await detail.innerText(), locale === 'zh' ? /在「迁移订单库索引」里记下（自动）/ : /Noted in "Migrate order DB index" \(automatically\)/);
         assert.equal(await ov.locator('[data-slate-search-jump]').count(), 1, `${combo}: jump to source chat`);
+        if (keepShotsDir || readmeDir) {
+          await ov.screenshot({ path: join(shotsDir, `v3-search-detail-${combo}.png`) });
+        }
         await page.keyboard.press('Escape');
         await detail.waitFor({ state: 'detached', timeout: 3000 });
         await searchInput.fill('zzz-none');
@@ -856,6 +861,69 @@ async function main() {
         await searchInput.waitFor({ state: 'detached', timeout: 3000 });
         assert.equal(await ov.locator('[data-slate-copy-summary]').count(), 1, `${combo}: back to main view`);
         pass(`${combo}: 0.3.2 sync strip / relay row / auto-ledger switch / search pages`);
+
+        // 8c. ① the new chat started with progress: card, "what was carried" page, Esc back
+        fx.overlay.v3Ledger.relay = {
+          ...fx.overlay.v3Ledger.relay,
+          contextHigh: false,
+          turns: 1,
+          incoming: {
+            fromSessionId: 'ses_approval_other',
+            fromTitle: t('实现订单列表 cursor 分页', 'Add cursor pagination for orders'),
+            at: Date.now() - 30_000,
+            stageKind: 'fold',
+            stageText: fx.overlay.v3Ledger.strataFolds[0].topic + t('：', ': ') + fx.overlay.v3Ledger.strataFolds[0].summary,
+            memories: fx.overlay.v3Ledger.memories.map((m) => m.text),
+            todos: fx.overlay.v3Ledger.todos.filter((td) => !td.done).map((td) => td.text),
+            delivered: true,
+          },
+        };
+        {
+          const relaySnap = structuredClone(fx.snapshot);
+          relaySnap.revision += 1;
+          await pushSnap(relaySnap);
+          fx.snapshot = relaySnap;
+        }
+        const relayCard = ov.locator('[data-slate-relay-card="delivered"]');
+        await relayCard.waitFor({ state: 'visible', timeout: 3000 });
+        assert.match(await relayCard.innerText(), locale === 'zh' ? /已带上进度，接着「实现订单列表 cursor 分页」[\s\S]*折叠摘要 1 段 · 项目记忆 \d+ 条 · 未完待办 \d+ 条/ : /Progress carried over[\s\S]*Fold summary · project memory: \d+ · open todos: \d+/);
+        if (keepShotsDir || readmeDir) {
+          await ov.screenshot({ path: join(shotsDir, `v3-relay-card-${combo}.png`) });
+        }
+        await relayCard.locator('[data-slate-relay-view]').click();
+        const relayPage = ov.locator('[data-slate-relay-page="fold"]');
+        await relayPage.waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await ov.locator('[data-slate-relay-source-link]').count(), 1);
+        if (keepShotsDir || readmeDir) {
+          await ov.screenshot({ path: join(shotsDir, `v3-relay-page-${combo}.png`) });
+        }
+        await page.keyboard.press('Escape');
+        await relayPage.waitFor({ state: 'detached', timeout: 3000 });
+        fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: null };
+        pass(`${combo}: 0.3.2 relay card and carried-progress page`);
+
+        // 8d. ① Strata says the current chat's context is high -> the dock icon glows, with a hint
+        {
+          const glowSnap = structuredClone(fx.snapshot);
+          glowSnap.revision += 1;
+          const cur = glowSnap.sessions.find((x) => x.id === activeSid);
+          assert.ok(cur, `${combo}: active session in fixture snapshot`);
+          cur.ratio = 0.82;
+          cur.ratioShowMin = 0.65;
+          await pushSnap(glowSnap);
+          const dockBtn = page.locator('.slate-dock[data-context-high="true"]');
+          await dockBtn.waitFor({ state: 'attached', timeout: 3000 });
+          assert.match(await dockBtn.getAttribute('title'), locale === 'zh' ? /上下文偏满，可以带着进度开新对话/ : /context is getting full/);
+          if (keepShotsDir || readmeDir) {
+            await page.locator('.slate-dock-wrap').screenshot({ path: join(shotsDir, `v3-dock-glow-${combo}.png`) });
+          }
+          const plainSnap = structuredClone(glowSnap);
+          plainSnap.revision += 1;
+          delete plainSnap.sessions.find((x) => x.id === activeSid).ratio;
+          await pushSnap(plainSnap);
+          assert.equal(await page.locator('.slate-dock[data-context-high="true"]').count(), 0, `${combo}: glow clears`);
+        }
+        pass(`${combo}: 0.3.2 dock glows when the chat's context is high`);
 
         // 9. Project selector switching (0-session empty project: hides fold button + shows mild empty guide) & stale snapshot revision resistance
         const projSelect = ov.locator('[data-slate-project-select]');
