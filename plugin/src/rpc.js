@@ -33,6 +33,7 @@ import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelPa
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
 import { applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
+import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -3315,6 +3316,97 @@ export function createEngineEndpoints(engine) {
         ok: true,
         mem0Superseded,
         overlayState: await getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) }),
+      };
+    },
+
+    async searchLedger(payload) {
+      if (!engine.managedStore) throw rpcError('slate/unavailable', 'Managed store is not available');
+      const body = requirePayloadObject(payload);
+      const projectId = requireM1Project(body.projectId);
+      const query = typeof body.query === 'string' ? body.query.slice(0, SEARCH_QUERY_MAX) : '';
+      const state = await engine.managedStore.readProject(projectId);
+      const snap = engine.managedStore.getSnapshot(projectId);
+      const { privateNames, allRulePrivateList } = await collectRulePrivacyContext(projectId, state.meta);
+      const contracts = safeTrioContracts();
+      const strataOn = Boolean(
+        (contracts.strataBudget?.state && contracts.strataBudget.state !== 'off')
+        || (contracts.strataArchive?.state && contracts.strataArchive.state !== 'off')
+      );
+      const mem0On = mem0AvailableNow();
+      const promoted = state.meta?.promotedMem0Rules || {};
+      const isPromoted = (rid) => Boolean(promoted[rid] && promoted[rid].promoteStatus !== 'queued' && promoted[rid].event !== 'QUEUED');
+      const titleOf = (sid) => (sid ? resolveFoldSessionTitle(sid, privateNames) : '');
+      const effectiveRules = snap?.docsDetected && Array.isArray(snap?.rules) ? snap.rules : (state.rules || []);
+      const ruleById = new Map();
+      for (const r of [...(state.rules || []), ...effectiveRules]) if (r && r.id) ruleById.set(r.id, r);
+      const memories = [];
+      for (const r of ruleById.values()) {
+        const text = cleanOverlayText(r.text, 300, allRulePrivateList);
+        if (!text) continue;
+        const active = r.active !== false;
+        const sid = safeOverlayId(r.sessionId || '', 120) || '';
+        const replacedBy = r.replacedBy ? ruleById.get(r.replacedBy) : null;
+        const replaces = r.replaces ? ruleById.get(r.replaces) : null;
+        memories.push({
+          id: safeOverlayId(r.id, 80),
+          text,
+          active,
+          at: r.updatedAt || r.createdAt || 0,
+          createdAt: r.createdAt || 0,
+          ...(r.source === 'auto' ? { auto: true } : {}),
+          ...(sid ? { sessionId: sid, sessionTitle: titleOf(sid) } : {}),
+          ...(replacedBy?.text ? { replacedByText: cleanOverlayText(replacedBy.text, 300, allRulePrivateList) } : {}),
+          ...(replaces?.text ? { replacesText: cleanOverlayText(replaces.text, 300, allRulePrivateList) } : {}),
+          ...(active && mem0On && isPromoted(r.id) ? { global: true } : {}),
+          ...(!active && mem0On && isPromoted(r.id) ? { globalExpired: true } : {}),
+        });
+      }
+      const effectiveDoc = snap?.docsDetected && snap?.doc ? snap.doc : state.doc;
+      for (const sec of ['spec', 'decision', 'context']) {
+        for (const it of (Array.isArray(effectiveDoc?.[sec]) ? effectiveDoc[sec] : [])) {
+          if (!it) continue;
+          const text = cleanOverlayText(it.text, 300, privateNames);
+          if (!text) continue;
+          memories.push({ id: safeOverlayId(it.id, 80), text, active: it.status !== 'superseded', at: it.updatedAt || it.createdAt || 0, createdAt: it.createdAt || 0, docSection: sec });
+        }
+      }
+      const todos = (state.todos || []).filter(Boolean).map((td) => {
+        const sid = safeOverlayId(td.sessionId || '', 120) || '';
+        return {
+          id: safeOverlayId(td.id, 80),
+          text: cleanOverlayText(td.text, 240, privateNames),
+          done: Boolean(td.done),
+          at: td.updatedAt || td.createdAt || 0,
+          createdAt: td.createdAt || 0,
+          ...(td.source === 'auto' ? { auto: true } : {}),
+          ...(td.doneBy === 'auto' && td.done ? { autoDone: true } : {}),
+          ...(sid ? { sessionId: sid, sessionTitle: titleOf(sid) } : {}),
+        };
+      }).filter((td) => td.text);
+      const folds = strataOn
+        ? (state.folds || []).filter(Boolean).map((f) => {
+            const sid = safeOverlayId(f.sessionId, 120) || '';
+            return {
+              foldId: safeOverlayId(f.foldId, 80) || 'fold',
+              sessionId: sid,
+              sessionTitle: titleOf(sid),
+              topic: cleanOverlayText(f.topic || '', 120, privateNames),
+              summary: cleanOverlayText(f.summary || '', 500, privateNames),
+              bullets: Array.isArray(f.bullets) ? f.bullets.map((b) => cleanOverlayText(b, 200, privateNames)).filter(Boolean).slice(0, 6) : [],
+              archiveRef: typeof f.archiveRef === 'string' && parseArchiveRef(f.archiveRef) ? f.archiveRef : null,
+              at: typeof f.at === 'number' && Number.isFinite(f.at) ? f.at : 0,
+            };
+          })
+        : [];
+      const res = searchLedgerItems({ query, memories, todos, folds, includeFolds: strataOn });
+      return {
+        ok: true,
+        projectId,
+        query,
+        includeFolds: strataOn,
+        foldCount: folds.length,
+        total: res.total,
+        results: res.results,
       };
     },
 
