@@ -76,6 +76,8 @@ test('auto-ledger deterministic planner and validation', () => {
     return validateLedgerOps(planLedgerOpsDeterministic({ text: cls.text, cues: cls.cues, memories, todos }), { memories, todos });
   };
   assert.deepEqual(p('以后都按 cursor 分页'), [{ op: 'add_memory', text: '按 cursor 分页' }]);
+  assert.deepEqual(p('以后接口错误都返回 problem+json'), [{ op: 'add_memory', text: '接口错误都返回 problem+json' }], 'subject between 以后 and 都');
+  assert.ok(classifyLedgerCue('这个以后再说吧').skip, 'no 都/一律 after 以后: not an agreement');
   assert.deepEqual(p('分页改成 cursor 方式，不用 offset 了'), [{ op: 'replace_memory', oldId: 'u.old', text: '分页改成 cursor 方式，不用 offset 了' }]);
   assert.deepEqual(p('回头要补一下 CSV 导出的单测'), [{ op: 'add_todo', text: '补一下 CSV 导出的单测' }]);
   assert.deepEqual(p('CSV 导出做完了'), [{ op: 'done_todo', todoId: 'td_1' }]);

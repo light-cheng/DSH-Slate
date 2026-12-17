@@ -601,6 +601,17 @@ export function createHandoffPlanner(deps) {
     }
   }
 
+  /** Settle without delivering: a relay pack that can no longer go out is dropped, not left waiting. */
+  function settleUndelivered(sid) {
+    markSettled(sid);
+    if (!getRelay(sid)) return;
+    try {
+      deps.onRelayDropped?.(sid);
+    } catch {
+      // Never break pre-step delivery.
+    }
+  }
+
   return function planStepHandoff(sid, session, messages, stepOpts = {}) {
     if (!sid || settled.has(sid)) return null;
     if (!isReady()) return null;
@@ -613,7 +624,7 @@ export function createHandoffPlanner(deps) {
 
     if (!prevPending) {
       if (!isFirstTurnSession(session, rec)) {
-        markSettled(sid);
+        settleUndelivered(sid);
         return null;
       }
       pendingYielded.set(sid, { userTurns });
@@ -621,7 +632,7 @@ export function createHandoffPlanner(deps) {
         pendingYielded.delete(pendingYielded.keys().next().value);
       }
     } else if (userTurns > prevPending.userTurns) {
-      markSettled(sid);
+      settleUndelivered(sid);
       return null;
     }
 

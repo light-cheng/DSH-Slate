@@ -215,6 +215,18 @@ test('relay pack that cannot be built is dropped, not kept for later', () => {
   });
   assert.equal(planner('sess-new', { id: 'sess-new' }, [{ role: 'user', content: [{ type: 'text', text: '继续' }] }]), null);
   assert.deepEqual(dropped, ['sess-new']);
+  // A chat that is past its first turn settles without delivering: its pack is dropped too.
+  const dropped2 = [];
+  const planner2 = createHandoffPlanner({
+    managedStore: { isManaged: () => true, getSnapshot: () => null },
+    identity: null,
+    index: { get: () => ({ id: 'sess-old', turn: 5 }) },
+    getRelay: () => pack,
+    onRelayDropped: (sid) => dropped2.push(sid),
+  });
+  const many = [1, 2, 3].flatMap((n) => [{ role: 'user', content: [{ type: 'text', text: `q${n}` }] }, { role: 'assistant', content: [{ type: 'text', text: 'a' }] }]);
+  assert.equal(planner2('sess-old', { id: 'sess-old' }, [...many, { role: 'user', content: [{ type: 'text', text: 'q4' }] }]), null);
+  assert.deepEqual(dropped2, ['sess-old']);
   const store = createRelayPackStore({ now: () => 1_800_000_000_000 });
   assert.equal(typeof store.drop, 'function');
 });

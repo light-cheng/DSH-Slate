@@ -29,7 +29,7 @@ export function ledgerMemoryId(text) {
   return `u.${createHash('sha256').update(norm).digest('hex').slice(0, 12)}`;
 }
 
-const RULE_CUE_RE = /(?:以后(?:都|统一|一律|必须|别|不要|就)?(?:按|用|走|先|别|不要|是)|今后|从现在起|统一(?:用|走|按|改)|一律|约定|默认(?:用|走|按)|记住(?:以后)?|不要(?:再|默认|使用|直接)|别(?:再|用|默认|动)|禁止|严禁|必须先|始终(?:用|使用|先|走)|from\s+now\s+on|going\s+forward|always\s+(?:use|run|check|keep)|never\s+(?:use|run|commit|modify)|don['’]?t\s+(?:use|default|run|modify|edit)|do\s+not\s+(?:use|default|run|modify|edit)|let['’]?s\s+(?:always|standardi[sz]e\s+on)|we\s+(?:will|['’]ll)\s+use)/i;
+const RULE_CUE_RE = /(?:(?:以后|今后|从现在起)[^，。,.;；!！?？\n]{1,16}?(?:都|一律|统一|必须|不要|别|不许)|以后(?:都|统一|一律|必须|别|不要|就)?(?:按|用|走|先|别|不要|是)|今后|从现在起|统一(?:用|走|按|改)|一律|约定|默认(?:用|走|按)|记住(?:以后)?|不要(?:再|默认|使用|直接)|别(?:再|用|默认|动)|禁止|严禁|必须先|始终(?:用|使用|先|走)|from\s+now\s+on|going\s+forward|always\s+(?:use|run|check|keep)|never\s+(?:use|run|commit|modify)|don['’]?t\s+(?:use|default|run|modify|edit)|do\s+not\s+(?:use|default|run|modify|edit)|let['’]?s\s+(?:always|standardi[sz]e\s+on)|we\s+(?:will|['’]ll)\s+use)/i;
 const REPLACE_CUE_RE = /(?:改成|换成|改为|改用|换用|不再用|别用.{1,20}了|不用.{1,20}了|instead\s+of|switch(?:ed)?\s+to|change\s+.{1,40}\s+to|replace\s+.{1,40}\s+with|no\s+longer\s+use)/i;
 const TODO_CUE_RE = /(?:待会(?:儿)?|回头|之后(?:要|再|得)|稍后|记得|别忘了|还(?:要|得|需要)|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|later\s*,?\s*(?:we|i)\s+(?:need|should)|next\s+step\s*(?:is|:))/i;
 const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged))/i;
@@ -347,7 +347,9 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
         } catch {}
         const added = ((await managedStore.readProject(projectId)).rules || []).some((r) => r && r.id === id);
         if (!added) {
-          await managedStore.toggleRule(projectId, old.id, true);
+          // Put the old entry back; try twice so a passing write error does not leave it stopped.
+          const back = await managedStore.toggleRule(projectId, old.id, true).catch(() => null);
+          if (!back?.ok) await managedStore.toggleRule(projectId, old.id, true).catch(() => null);
           continue;
         }
         await managedStore.patchRuleLinks(projectId, old.id, { replacedBy: id });

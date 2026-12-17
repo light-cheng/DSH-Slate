@@ -89,12 +89,13 @@ export function createCrossSyncPlanner(deps) {
   const bySession = new Map();
   const startedAt = now();
 
-  function stateOf(sid) {
+  function stateOf(sid, firstTurn = false) {
     let st = bySession.get(sid);
     if (!st) {
-      // A chat seen for the first time (after a restart, or switched to after another chat moved
-      // on) still gets the recent news: anything since this run started, within the look-back.
-      st = { since: Math.max(startedAt, now() - CROSS_SYNC_LOOKBACK_MS), sent: new Set() };
+      // A chat seen on its first turn starts from now: older news is not new to it. A chat first
+      // seen later (after a restart) still gets the recent news: since this run started, within
+      // the look-back.
+      st = { since: firstTurn ? now() : Math.max(startedAt, now() - CROSS_SYNC_LOOKBACK_MS), sent: new Set() };
       bySession.set(sid, st);
       while (bySession.size > CROSS_SYNC_SESSION_CAP) bySession.delete(bySession.keys().next().value);
     }
@@ -103,7 +104,7 @@ export function createCrossSyncPlanner(deps) {
 
   function planCrossSync(sid, session, messages, stepOpts = {}) {
     if (!sid) return null;
-    const st = stateOf(sid);
+    const st = stateOf(sid, realUserTurns(Array.isArray(messages) ? messages : []) <= 1);
     if (stepOpts?.hasOtherNotice || stepOpts?.hasSlateNotice) return null;
     const maxChars = Number.isFinite(stepOpts?.maxChars) ? Math.min(800, stepOpts.maxChars) : 800;
     if (maxChars < 80) return null;

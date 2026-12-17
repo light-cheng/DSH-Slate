@@ -180,6 +180,13 @@ test('cross-sync planner: a chat first seen later still gets news since start, w
     p2.clock.t = T0 + 1000;
     assert.equal(p2.planner('sess-b', null, msgs), null);
 
+    // A chat first seen on its own first turn starts from then: older news is not new to it.
+    const p4 = make(T0 - 60_000);
+    p4.clock.t = T0 + 500;
+    assert.equal(p4.planner('sess-b', null, [user('先看下结账页')]), null);
+    p4.clock.t = T0 + 1000;
+    assert.equal(p4.planner('sess-b', null, msgs), null);
+
     // Older than the look-back: not news any more.
     p3.clock.t = T0 + 3 * 60 * 60 * 1000;
     assert.equal(p3.planner('sess-b', null, msgs), null);
