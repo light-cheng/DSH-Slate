@@ -82,6 +82,13 @@ test('auto-ledger deterministic planner and validation', () => {
   assert.deepEqual(p('回头要补一下 CSV 导出的单测'), [{ op: 'add_todo', text: '补一下 CSV 导出的单测' }]);
   assert.deepEqual(p('CSV 导出做完了'), [{ op: 'done_todo', todoId: 'td_1' }]);
   assert.deepEqual(p('登录页做完了'), [], 'done without a matching open todo is ignored');
+  // 「核对完了 / 检查完了 / 看完了」 confirm a matching todo; chit-chat with no matching todo changes nothing.
+  for (const line of ['CSV 导出核对完了', 'CSV 导出检查完了', 'CSV 导出我看完了', 'CSV 导出验证过了']) {
+    assert.equal(classifyLedgerCue(line).cues.done, true, line);
+    assert.deepEqual(p(line), [{ op: 'done_todo', todoId: 'td_1' }], line);
+  }
+  assert.deepEqual(p('昨天那部电影看完了'), [], 'chit-chat is not a done');
+  assert.ok(classifyLedgerCue('今天天气不错').skip, 'plain chit-chat is skipped before any model call');
   assert.ok(bigramCoverage('补齐 CSV 导出', 'CSV 导出做完了') >= 0.5);
 
   // Model output is never trusted blindly.

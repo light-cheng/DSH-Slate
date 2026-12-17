@@ -11,7 +11,7 @@
 
 给 DeepSeek Harness（DSH）使用的项目文档（`Spec`、`Context`、`Decision`、`Progress`）、安静开场交接与状态浮窗插件。
 
-Slate 默认在托管目录里整理每个项目的文档，不改写工作区文件；工程仓库也可以通过 5 步向导建档进 `docs/` 目录。开启新会话时安静附带一条精简交接，并在输入框旁提供状态图标与 4 Tab 浮窗。
+Slate 默认在托管目录里按项目记下进度回顾、项目记忆和待办事项，不改写工作区文件；仓库 `docs/` 模式可选。开启新对话时安静带上这些进度，输入框旁的状态图标点开就是项目账本浮窗。
 
 仓库：<https://github.com/light-cheng/DSH-Slate> · npm：[`@lightcheng/dsh-slate`](https://www.npmjs.com/package/@lightcheng/dsh-slate)
 
@@ -70,7 +70,7 @@ DSH-Strata 的折叠摘要在浮窗里逐段翻看，可按需展开原文，并
 
 ![输入框旁的状态栏图标（中文深色）：待命、运行中、报错、等你处理、要你看、刚完成与不可用状态](plugin/assets/screenshots/07-dock-states-zh-dark.png)
 
-输入框旁用一句短状态说明当前情况（`1 报错`、`1 待审批`、`1 待回答`、`1 未通过`、`1 中断`、`1 要你看`、`1 待确认`、`2 运行` 或 `待命`）；有待确认的文档改动、并行文件冲突或待写回交接时图标同样会变红提醒。点击即可打开 4 Tab 浮窗；每次新会话收到开场交接时，上方会弹出 4 秒轻提示。
+输入框旁用一句短状态说明当前情况（`1 报错`、`1 待审批`、`1 待回答`、`1 未通过`、`1 中断`、`1 要你看`、`1 待确认`、`2 运行` 或 `待命`）；有待确认的文档改动、并行文件冲突或待写回交接时图标同样会变红提醒。点击即可打开项目账本浮窗；每次新会话收到开场交接时，上方会弹出 4 秒轻提示。
 
 - **图标与配色：** 三条轨道与一个节点，与 DSH-Mem0、DSH-Strata 同一色系：待命/运行/等你处理时用前景色，报错或需要你介入的失败用红色，会话完成后冰蓝 8 秒；不用黄色。
 - **动效：** 运行时中轨有轻扫光效，需要处理时节点空心抬起，遵循系统的减少动效设置。
@@ -161,7 +161,7 @@ dsh plugin --profile web add ./lightcheng-dsh-slate-0.3.1.tgz
 
 ## 工作原理
 
-状态与托管项目文档保存在 `$DSH_HOME/storages/dsh-slate/v3/`（`docs/<projectId>/` 下保存 `Spec`、`Context`、`Decision`、`Progress` 及对应的 `rules.json`、`edits.json`、`handoffs.json`、`injections.json`；`learn/` 保存可选规则学习状态，另存会话与提醒记录）。默认不改写工作区文件；选择通过 5 步建档向导开启仓库 `docs/` 模式的工程，会在 `docs/.slate.json`、`docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` 和 `docs/adr/` 的 Slate 管理区块内同步，同时保留手写正文不覆盖。状态栏与 4 Tab 浮窗通过 DSH 已登录的 `/api` 路由通信。
+状态与托管项目文档保存在 `$DSH_HOME/storages/dsh-slate/v3/`（`docs/<projectId>/` 下保存 `Spec`、`Context`、`Decision`、`Progress` 及对应的 `rules.json`、`edits.json`、`handoffs.json`、`injections.json`；`learn/` 保存可选规则学习状态，另存会话与提醒记录）。默认不改写工作区文件；选择开启仓库 `docs/` 模式的工程，会在 `docs/.slate.json`、`docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` 和 `docs/adr/` 的 Slate 管理区块内同步，同时保留手写正文不覆盖。状态栏与浮窗通过 DSH 已登录的 `/api` 路由通信。
 
 ## 开发
 

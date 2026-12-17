@@ -36,6 +36,7 @@ import { classifyLedgerCue, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoL
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
 import { ratioThresholds } from './snapshot.js';
+import { cleanArchiveText } from './ledger/fold-text.js';
 
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -1359,6 +1360,7 @@ export function createEngineEndpoints(engine) {
           tier: Number.isInteger(f.tier) && f.tier > 0 ? f.tier : 1,
           topic: cleanOverlayText(f.topic || '', 120, privateNames),
           summary: cleanOverlayText(f.summary || '', 500, privateNames),
+          ...(f.autoCount ? { autoCount: f.autoCount } : {}),
           bullets: Array.isArray(f.bullets)
             ? f.bullets.map((b) => cleanOverlayText(b, 200, privateNames)).filter(Boolean).slice(0, 6)
             : [],
@@ -3606,6 +3608,17 @@ export function createEngineEndpoints(engine) {
       let rawArchive = null;
       if (includeRaw && resolvedRef) {
         rawArchive = await inspectStrataArchiveHandler({ projectId, archiveRef: resolvedRef });
+        // The original is shown to people: speaker-labelled messages only, no tool output,
+        // injected skill catalog or Mem0 results, no redaction markers.
+        if (rawArchive?.ok && typeof rawArchive.content === 'string') {
+          const en = body.locale === 'en';
+          rawArchive = {
+            ...rawArchive,
+            content: cleanArchiveText(rawArchive.content, en
+              ? { user: 'User', assistant: 'Assistant', topic: 'Topic' }
+              : { user: '用户', assistant: '助手', topic: '主题' }),
+          };
+        }
       }
       if (!fold && !rawArchive) {
         return { ok: true, found: false, fold: null, rawArchive: null };
@@ -3625,6 +3638,7 @@ export function createEngineEndpoints(engine) {
               tier: fold.tier || 1,
               topic: cleanOverlayText(fold.topic || '', 120, privateNames),
               summary: cleanOverlayText(fold.summary || '', 500, privateNames),
+              ...(fold.autoCount ? { autoCount: fold.autoCount } : {}),
               bullets,
               archiveRef: resolvedRef,
               createdAt: fold.createdAt || '',

@@ -701,6 +701,9 @@ async function main() {
         await page.keyboard.press('Enter');
         const capsule = page.locator('[data-slate-recap-capsule]');
         await capsule.waitFor({ state: 'visible', timeout: 4000 });
+        await page.waitForTimeout(100);
+        const leftover = await composer.evaluate((el) => (el.isContentEditable ? el.textContent : el.value) || '');
+        assert.equal(leftover.trim(), '', `${combo}: composer is cleared after /recap`);
         if (keepShotsDir || readmeDir) {
           await page.waitForTimeout(150);
           await page.screenshot({ path: join(shotsDir, `v3-capsule-${combo}.png`), fullPage: false });

@@ -451,8 +451,9 @@ function SlateStatusOverlay({
     setUndoBar((cur) => (cur && cur.type !== 'auto' && cur.type !== 'info' ? cur : {
       type: 'auto',
       activityId: latest.id,
-      text: ovAutoActivityText(t, latest, Boolean(overlayState?.v3Ledger?.trioActive)),
-      btnLabel: t('ledger.action.recall'),
+      // Text is rendered at paint time (see undoBarText) so a language switch updates it.
+      render: (tt, trio) => ovAutoActivityText(tt, latest, trio),
+      btnKey: 'ledger.action.recall',
     }));
   }, [open, autoInfo?.seq, overlayState?.projectId]);
 
@@ -512,9 +513,10 @@ function SlateStatusOverlay({
     || (memories.length > 0 && !ledger?.hasActiveSession ? t('ledger.recap.emptyWithRules') : t('ledger.recap.emptyNow'));
   const recapNext = ledger?.progressRecap?.next || t('ledger.recap.emptyNext');
 
-  const showInfo = (text) => {
+  /** @param {(tt: Function, trio: boolean) => string} render translated at paint time */
+  const showInfo = (render) => {
     if (infoTimerRef.current) clearTimeout(infoTimerRef.current);
-    setUndoBar({ type: 'info', text });
+    setUndoBar({ type: 'info', render });
     infoTimerRef.current = setTimeout(() => {
       setUndoBar((cur) => (cur && cur.type === 'info' ? null : cur));
     }, 3000);
@@ -531,7 +533,7 @@ function SlateStatusOverlay({
       }
       if (res?.ok) {
         setLoadErrorKey('');
-        showInfo(ovAutoUndoneText(t, res, Boolean(res.overlayState?.v3Ledger?.trioActive)));
+        showInfo((tt, trio) => ovAutoUndoneText(tt, res, trio));
       } else {
         setUndoBar(null);
         setLoadErrorKey('overlay.actionFailed');
@@ -555,7 +557,7 @@ function SlateStatusOverlay({
           ...cur,
           v3Ledger: { ...cur.v3Ledger, autoLedger: { ...(cur.v3Ledger.autoLedger || {}), enabled: res.enabled } },
         } : cur));
-        showInfo(res.enabled ? t('ledger.auto.switchOn') : t('ledger.auto.switchOff'));
+        showInfo((tt) => tt(res.enabled ? 'ledger.auto.switchOn' : 'ledger.auto.switchOff'));
       } else {
         setLoadErrorKey('overlay.actionFailed');
       }
@@ -612,8 +614,8 @@ function SlateStatusOverlay({
         setLoadErrorKey('');
         setUndoBar({
           type: 'delete',
-          text: res?.mem0Superseded === true ? t('ledger.undo.deletedTrio', { text: m.text }) : t('ledger.undo.deletedSolo', { text: m.text }),
-          btnLabel: t('ledger.action.undo'),
+          render: (tt) => tt(res?.mem0Superseded === true ? 'ledger.undo.deletedTrio' : 'ledger.undo.deletedSolo', { text: m.text }),
+          btnKey: 'ledger.action.undo',
           payload: res.undo,
         });
       } else {
@@ -641,10 +643,13 @@ function SlateStatusOverlay({
         if (res.event !== 'DEDUP') {
           setUndoBar({
             type: 'promote',
-            text: t('ledger.undo.promoted'),
-            btnLabel: t('ledger.action.recall'),
+            render: (tt) => tt('ledger.undo.promoted'),
+            btnKey: 'ledger.action.recall',
             payload: { projectId: activePid, memoryId: res.memoryId || m.id },
           });
+        } else {
+          // Already in global memory: still say so, nothing to take back.
+          showInfo((tt) => tt('ledger.undo.promotedDedup'));
         }
       } else {
         setLoadErrorKey(ovActionFailureSpec(res)?.key || 'overlay.actionFailed');
@@ -669,7 +674,7 @@ function SlateStatusOverlay({
         res = await api.unpromoteLedgerMemory({ ...undoBar.payload, ...(sessionId ? { sessionId } : {}) });
       }
       if (res?.overlayState) setOverlayState(res.overlayState);
-      if (undoBar.type === 'delete' && res?.ok) showInfo(t('ledger.undo.restoredDelete'));
+      if (undoBar.type === 'delete' && res?.ok) showInfo((tt) => tt('ledger.undo.restoredDelete'));
       else setUndoBar(null);
     } finally {
       setBusy(false);
@@ -784,6 +789,7 @@ function SlateStatusOverlay({
         ...(activeFold?.foldId ? { foldId: activeFold.foldId } : {}),
         archiveRef: activeFoldArchiveRef,
         includeRaw: true,
+        locale,
       });
       setFoldRawResult(res?.rawArchive || { ok: false, status: 'unavailable' });
     } catch {
@@ -1173,7 +1179,7 @@ function SlateStatusOverlay({
                   'div',
                   { className: 'sl-v3-fold-layer' },
                   h('div', { className: 'sl-v3-strata-card-title' }, t('ledger.drawer.topicLabel')),
-                  h('div', { className: 'sl-v3-fold-topic' }, activeFold?.topic || t('ledger.drawer.title'))
+                  h('div', { className: 'sl-v3-fold-topic' }, activeFold?.topic || (activeFold?.autoCount ? t('ledger.drawer.autoTopic', { n: activeFold.autoCount }) : t('ledger.drawer.title')))
                 ),
                 h(
                   'div',
@@ -1581,7 +1587,7 @@ function SlateStatusOverlay({
           ? h(
               'div',
               { key: 'undo', className: 'sl-v3-undo-strip', 'data-slate-undo-bar': 'true' },
-              h('span', null, undoBar.text),
+              h('span', null, typeof undoBar.render === 'function' ? undoBar.render(t, Boolean(overlayState?.v3Ledger?.trioActive)) : ''),
               undoBar.type !== 'info'
                 ? h(
                     'button',
@@ -1591,7 +1597,7 @@ function SlateStatusOverlay({
                       'data-slate-undo-btn': 'true',
                       onClick: handleUndo,
                     },
-                    undoBar.btnLabel
+                    t(undoBar.btnKey || 'ledger.action.undo')
                   )
                 : null
             )

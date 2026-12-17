@@ -11,7 +11,7 @@
 
 Project docs, quiet first-turn handoffs, and session status for DeepSeek Harness (DSH).
 
-Slate maintains per-project documents (`Spec`, `Context`, `Decision`, `Progress`) in managed storage by default without altering workspace files (or syncs them into repo `docs/` via a 5-step setup wizard), quietly passes a compact brief when a new session starts, and sits right next to the composer as a status bar icon with a 4-tab overlay.
+Slate keeps a per-project ledger (progress recap, project memory, todos) in managed storage by default without altering workspace files (repo `docs/` mode is optional), quietly brings it into new chats, and sits next to the composer as a status bar icon that opens the project ledger overlay.
 
 ## Status bar & overlay
 

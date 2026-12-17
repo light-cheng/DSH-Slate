@@ -11,7 +11,7 @@
 
 Project docs (`Spec`, `Context`, `Decision`, `Progress`), quiet first-turn handoffs, and session status for DeepSeek Harness (DSH).
 
-Slate maintains per-project documents in managed storage by default without altering files in your workspace, or optionally syncs them into your repository's `docs/` folder via a guided 5-step setup wizard. When a new session starts, it quietly passes a compact handoff brief and sits right next to the composer as a status bar icon with a 4-tab overlay.
+Slate keeps a per-project ledger (progress recap, project memory, todos) in managed storage by default without altering files in your workspace; repository `docs/` mode is optional. New chats quietly start with that progress, and a status bar icon next to the composer opens the project ledger overlay.
 
 Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh-slate`](https://www.npmjs.com/package/@lightcheng/dsh-slate)
 
@@ -70,7 +70,7 @@ DSH-Strata fold summaries open page by page inside the overlay, with the source 
 
 ![Status bar icon states next to the composer in English dark mode: ready, running, new error, waiting for you, reminder for you, done in ice blue, and unavailable](plugin/assets/screenshots/07-dock-states-en-dark.png)
 
-Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 for you`, `1 pending`, `2 running`, or `Ready`). Pending doc edits, file conflicts, or unsynced handoffs also light the status bar glyph red; clicking opens the 4-tab overlay, and a 4-second handoff light toast pops up when a new session receives its brief.
+Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 for you`, `1 pending`, `2 running`, or `Ready`). Pending doc edits, file conflicts, or unsynced handoffs also light the status bar glyph red; clicking opens the project ledger overlay, and a 4-second handoff light toast pops up when a new session receives its brief.
 
 - **Glyph & colours:** Three tracks and a node matching DSH-Mem0 and DSH-Strata—foreground colour when ready, running, or waiting; red on errors or failing checks that need you; ice blue for 8 seconds after a session completes. No yellow.
 - **Motion:** A subtle light sweeps while sessions run, lifts hollow when waiting on your action, and honors `prefers-reduced-motion`.
@@ -161,7 +161,7 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## How it works
 
-State and project documents live under `$DSH_HOME/storages/dsh-slate/v3/` (`docs/<projectId>/` for managed `Spec` / `Context` / `Decision` / `Progress` alongside `rules.json`, `edits.json`, `handoffs.json`, and `injections.json`; `learn/` for optional rule-learning state; plus session and reminder logs). By default Slate never writes into your workspace directory; projects that opt into repository `docs/` mode via the 5-step setup wizard keep `docs/.slate.json` and Slate-managed blocks inside `docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` and `docs/adr/` while leaving your handwritten Markdown sections intact. The status bar icon and 4-tab overlay communicate with DSH through signed-in `/api` routes.
+State and project documents live under `$DSH_HOME/storages/dsh-slate/v3/` (`docs/<projectId>/` for managed `Spec` / `Context` / `Decision` / `Progress` alongside `rules.json`, `edits.json`, `handoffs.json`, and `injections.json`; `learn/` for optional rule-learning state; plus session and reminder logs). By default Slate never writes into your workspace directory; projects that opt into repository `docs/` mode keep `docs/.slate.json` and Slate-managed blocks inside `docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` and `docs/adr/` while leaving your handwritten Markdown sections intact. The status bar icon and overlay communicate with DSH through signed-in `/api` routes.
 
 ## Development
 

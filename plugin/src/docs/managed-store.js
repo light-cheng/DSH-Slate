@@ -36,6 +36,7 @@ import {
   sha256Text,
   syncRepoMarkdownFiles,
 } from './repo-docs.js';
+import { cleanFoldFields } from '../ledger/fold-text.js';
 
 export const DOCS_SCHEMA_VERSION = 1;
 export const DOCS_EDITS_LIMIT = 50;
@@ -108,11 +109,15 @@ function normalizeFoldItem(raw, nowMs = Date.now()) {
   if (!foldId) return null;
   const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId.trim().slice(0, 120) : '';
   const tier = Number.isInteger(raw.tier) && raw.tier > 0 ? raw.tier : 1;
-  const topic = typeof raw.topic === 'string' ? raw.topic.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
-  const summary = typeof raw.summary === 'string' ? raw.summary.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
-  const bullets = Array.isArray(raw.bullets)
-    ? raw.bullets.map((b) => String(b || '').replace(/\s+/g, ' ').trim().slice(0, 240)).filter(Boolean).slice(0, 8)
-    : [];
+  // Strata's automatic digests and redaction markers never reach the overlay, search or notices.
+  const cleaned = cleanFoldFields({
+    topic: typeof raw.topic === 'string' ? raw.topic.replace(/\s+/g, ' ').trim() : '',
+    summary: typeof raw.summary === 'string' ? raw.summary : '',
+    bullets: Array.isArray(raw.bullets) ? raw.bullets.map((b) => String(b || '').replace(/\s+/g, ' ').trim()) : [],
+  });
+  const topic = cleaned.topic.slice(0, 120);
+  const summary = cleaned.summary.replace(/\s+/g, ' ').trim().slice(0, 600);
+  const bullets = cleaned.bullets.map((b) => b.slice(0, 240)).filter(Boolean).slice(0, 8);
   const archiveRef = typeof raw.archiveRef === 'string' && raw.archiveRef.startsWith('strata://archive/') ? raw.archiveRef.trim() : null;
   const range = raw.range && typeof raw.range === 'object'
     ? {
@@ -134,6 +139,7 @@ function normalizeFoldItem(raw, nowMs = Date.now()) {
     archiveRef,
     range,
     auto: raw.auto !== false,
+    ...(cleaned.autoCount ? { autoCount: cleaned.autoCount } : {}),
     createdAt,
     at,
   };
@@ -658,7 +664,8 @@ export function createManagedDocStore(options = {}) {
   }
 
   function countUnsyncedBackfills(handoffs) {
-    return Array.isArray(handoffs) ? handoffs.filter((h) => h && h.backfilled && !h.synced).length : 0;
+    // Relay pre-saves are internal (0.3.2): they are never a 待确认 item.
+    return Array.isArray(handoffs) ? handoffs.filter((h) => h && h.backfilled && !h.synced && !h.relayPrepared).length : 0;
   }
 
   function indexEntry(projectId, dirName, meta, doc, rules, extra = null) {
@@ -2570,7 +2577,7 @@ export function createManagedDocStore(options = {}) {
       const state = await readStateLocked(pid, p);
       const idx = handoffId
         ? state.handoffs.findIndex((h) => h && h.id === handoffId)
-        : state.handoffs.findLastIndex((h) => h && h.backfilled && !h.synced);
+        : state.handoffs.findLastIndex((h) => h && h.backfilled && !h.synced && !h.relayPrepared);
       if (idx < 0) return { ok: false, reason: 'handoff-not-found' };
       const h = state.handoffs[idx];
       const t = now();

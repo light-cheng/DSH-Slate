@@ -369,7 +369,9 @@ export function ovSortedEdits(overlayState) {
 
 export function ovUnsyncedBackfills(overlayState) {
   const handoffs = Array.isArray(overlayState?.handoffs) ? overlayState.handoffs : [];
-  return handoffs.filter((h) => h && h.backfilled && !h.synced);
+  // 0.3.2: relay pre-saves (`relayPrepared`) are an internal step of 带着进度开新对话, not a
+  // decision for the user, so they never count as 待确认.
+  return handoffs.filter((h) => h && h.backfilled && !h.synced && !h.relayPrepared);
 }
 
 export function ovLatestHandoff(overlayState) {

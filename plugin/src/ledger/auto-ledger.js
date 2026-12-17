@@ -32,7 +32,9 @@ export function ledgerMemoryId(text) {
 const RULE_CUE_RE = /(?:(?:以后|今后|从现在起)[^，。,.;；!！?？\n]{1,16}?(?:都|一律|统一|必须|不要|别|不许)|以后(?:都|统一|一律|必须|别|不要|就)?(?:按|用|走|先|别|不要|是)|今后|从现在起|统一(?:用|走|按|改)|一律|约定|默认(?:用|走|按)|记住(?:以后)?|不要(?:再|默认|使用|直接)|别(?:再|用|默认|动)|禁止|严禁|必须先|始终(?:用|使用|先|走)|from\s+now\s+on|going\s+forward|always\s+(?:use|run|check|keep)|never\s+(?:use|run|commit|modify)|don['’]?t\s+(?:use|default|run|modify|edit)|do\s+not\s+(?:use|default|run|modify|edit)|let['’]?s\s+(?:always|standardi[sz]e\s+on)|we\s+(?:will|['’]ll)\s+use)/i;
 const REPLACE_CUE_RE = /(?:改成|换成|改为|改用|换用|不再用|别用.{1,20}了|不用.{1,20}了|instead\s+of|switch(?:ed)?\s+to|change\s+.{1,40}\s+to|replace\s+.{1,40}\s+with|no\s+longer\s+use)/i;
 const TODO_CUE_RE = /(?:待会(?:儿)?|回头|之后(?:要|再|得)|稍后|记得|别忘了|还(?:要|得|需要)|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|later\s*,?\s*(?:we|i)\s+(?:need|should)|next\s+step\s*(?:is|:))/i;
-const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged))/i;
+// 「核对完了 / 检查完了 / 看完了」 count too; a done cue only acts on a matching open todo, so chit-chat
+// such as 「电影看完了」 still changes nothing.
+const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|(?:核对|检查|审核|审|看|测试|测|验证|跑|对)完了|(?:核对|检查|验证)(?:好|过)了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged)|(?:have|has|all)\s+(?:been\s+)?(?:checked|reviewed|verified))/i;
 const QUESTION_RE = /(?:[?？]|要不要|是否|行不行|好不好|可不可以|能不能|怎么|为什么|吗[。.!！\s]*$|\b(?:should\s+(?:we|i)|could\s+(?:we|i)|would\s+(?:you|we)|do\s+we\s+need|why\s+not|is\s+it\s+ok|can\s+(?:we|i|you)|what\s+if|how\s+(?:do|should|can))\b)/i;
 const RULE_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:以后|今后|从现在起|记住|约定|from\s+now\s+on|going\s+forward)[，,:：\s]*(?:都|统一|一律)?[，,:：\s]*/i;
 const TODO_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:待会(?:儿)?|回头|之后|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|next\s+step\s*(?:is|:)?)[，,:：\s]*(?:还)?(?:要|得|再)?[，,:：\s]*/i;

@@ -1,0 +1,164 @@
+/**
+ * Readable text from Strata fold summaries and archives.
+ *
+ * An automatic digest is not prose: its topic reads "automatic digest (17 messages)" and its
+ * body is one line per message, `- [user s00008] …`, `- [assistant s00022] …`, tool calls
+ * (`→ read …`) with their output (`= …`, `[3 lines]`), and redaction placeholders such as
+ * `[temp path]` or `{{ACCOUNT_x}}`. User messages may also carry what other plugins injected
+ * (the skill catalog, Mem0 search results). None of that belongs in the overlay, the progress
+ * recap, search, or a notice sent to the model. This module keeps what people said, in order.
+ */
+
+const AUTO_TOPIC_RE = /^(?:s\d+\s*[–—-]\s*s\d+\s+)?automatic digest\s*\((\d+)\s+messages?\)\s*$/i;
+const RANGE_PREFIX_RE = /^s\d+\s*[–—-]\s*s\d+\s+/i;
+// Speaker / nested-fold markers that start a new message inside a digest (one line or flattened).
+const SEGMENT_RE = /(?:^|\s)-\s+(?:\[(user|assistant)\s+s\d+\]|\((?:fold|card)\s+[^)]*\))\s*/gi;
+const TOOL_START_RE = /(?:^|\s)(?:→|->)\s+\S/;
+const MARKER_RES = [
+  /\[(?:user|assistant|tool)\s+s\d+\]/gi,
+  /\[(?:temp path|path|home|redacted[^\]]*|secret|email|token|url)\]/gi,
+  /<(?:home|tmp|temp|path|user)>(?:\[path\])?/gi,
+  /\[\d+\s+lines?\]/gi,
+  /\{\{[A-Z][A-Z0-9_]*(?:_[^}\s]*)?\}\}/g,
+  /…\s*\(\d+\s+lines in all;[^)]*\)/gi,
+  /\[strata:[^\]]*\]/gi,
+  /<\/?(?:system-reminder|compacted-summary|skills?|available_skills)[^>]*>/gi,
+];
+// Text other plugins or the host put into a user message: never the user's own words.
+const NOISE_RES = [
+  /\[mem0:[0-9a-f]{4,}/i,
+  /\(score\s+\d(?:\.\d+)?\)/i,
+  /\bmem0_(?:update|add|search|delete|get)\b/i,
+  /\bUpdated memory\b/i,
+  /`[a-z0-9][a-z0-9_.:-]*`\s*:\s*Use (?:when|this|for)\b/i,
+  /\b(?:available skills|skill catalog|skills? you can use)\b/i,
+  /【Slate 自动提醒|\[Slate auto-reminder/,
+  /^\s*(?:=|→|->)\s/,
+];
+
+/** `{ count }` when the topic is Strata's automatic-digest label, else null. */
+export function autoDigestTopic(topic) {
+  const m = AUTO_TOPIC_RE.exec(String(topic ?? '').trim());
+  return m ? { count: Number(m[1]) || 0 } : null;
+}
+
+/** Strip markers and placeholders; collapse spaces. */
+export function stripFoldMarkers(text) {
+  let out = String(text ?? '');
+  for (const re of MARKER_RES) out = out.replace(re, ' ');
+  return out
+    .replace(/`{1,3}\s*`{1,3}/g, ' ')
+    .replace(/\s+([，。；：、,.;:!?！？])/g, '$1')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/^[\s\-–—•·,，;；:：]+/, '')
+    .trim();
+}
+
+export function isFoldNoise(text) {
+  const s = String(text ?? '');
+  return NOISE_RES.some((re) => re.test(s));
+}
+
+/**
+ * Split a digest into the messages people wrote: `[{ role, text }]`, tool calls and their
+ * output dropped, injected text dropped. A text with no speaker markers (a hand-written
+ * compress summary) comes back as one `{ role: '' }` item, cleaned.
+ */
+export function foldUtterances(raw, { strict = false } = {}) {
+  const text = String(raw ?? '');
+  const marks = [...text.matchAll(SEGMENT_RE)];
+  const out = [];
+  const push = (role, body, digest) => {
+    // In a digest, a message's own words end where its tool calls begin.
+    const toolAt = digest ? body.search(TOOL_START_RE) : -1;
+    const words = toolAt >= 0 ? body.slice(0, toolAt) : body;
+    let lines = words.split(/\n+/).filter((line) => line.trim());
+    // A message carrying the skill catalog or Mem0 results was injected, not written: drop it
+    // whole. A written summary only loses the offending lines.
+    if ((digest || strict) && lines.some((line) => isFoldNoise(line))) return;
+    lines = lines.filter((line) => !isFoldNoise(line));
+    const clean = stripFoldMarkers(lines.join(' '));
+    if (clean && /[\p{L}\p{N}]/u.test(clean)) out.push({ role, text: clean });
+  };
+  if (marks.length === 0) {
+    push('', text.replace(/^Topic:[^\n]*\n?/i, ''), false);
+    return out;
+  }
+  for (let i = 0; i < marks.length; i += 1) {
+    const start = marks[i].index + marks[i][0].length;
+    const end = i + 1 < marks.length ? marks[i + 1].index : text.length;
+    push((marks[i][1] || '').toLowerCase(), text.slice(start, end), true);
+  }
+  return out;
+}
+
+function clip(text, max) {
+  const chars = Array.from(String(text ?? ''));
+  return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : chars.join('');
+}
+
+/**
+ * Clean a stored fold `{ topic, summary, bullets }`. An automatic digest gets the first thing
+ * the user asked as its topic (or none, with `autoCount` for a localized label) and the
+ * messages as bullets; a written summary keeps its words without markers or injected text.
+ */
+export function cleanFoldFields({ topic = '', summary = '', bullets = [] } = {}) {
+  const auto = autoDigestTopic(topic);
+  const items = foldUtterances(summary);
+  const said = items.map((it) => it.text);
+  let cleanTopic = auto ? '' : stripFoldMarkers(String(topic).replace(RANGE_PREFIX_RE, ''));
+  if (isFoldNoise(cleanTopic)) cleanTopic = '';
+  if (auto) {
+    const firstUser = items.find((it) => it.role === 'user') || items[0];
+    if (firstUser) cleanTopic = clip(firstUser.text, 40);
+  }
+  const ownBullets = (Array.isArray(bullets) ? bullets : [])
+    .map((b) => (isFoldNoise(b) ? '' : stripFoldMarkers(b)))
+    .filter((b) => b && /[\p{L}\p{N}]/u.test(b));
+  // Bullets cut from a digest line by line still carry its markers; rebuild them from the messages.
+  const digestBullets = items.some((it) => it.role) || auto;
+  const outBullets = (digestBullets ? said : (ownBullets.length ? ownBullets : said)).map((b) => clip(b, 160)).slice(0, 8);
+  return {
+    topic: clip(cleanTopic, 120),
+    summary: clip(said.join(digestBullets ? '；' : ' '), 600),
+    bullets: outBullets,
+    ...(auto ? { autoCount: auto.count } : {}),
+  };
+}
+
+/**
+ * Archive text shown under "expand the original": one paragraph per message, labelled
+ * by speaker, with tool output and injected text left out.
+ */
+export function cleanArchiveText(raw, { user = 'User', assistant = 'Assistant', topic = 'Topic' } = {}) {
+  const text = String(raw ?? '');
+  const firstLine = /^Topic:\s*([^\n]*)/i.exec(text);
+  const head = [];
+  if (firstLine) {
+    const auto = autoDigestTopic(firstLine[1]);
+    const t = auto ? '' : stripFoldMarkers(firstLine[1].replace(RANGE_PREFIX_RE, ''));
+    if (t) head.push(`${topic}: ${t}`);
+  }
+  const body = firstLine ? text.slice(firstLine[0].length) : text;
+  // Archived messages follow the summary as `[s00008 id] text` (tool output: `[tool id] …`);
+  // when present they are the original, so the digest above them is not repeated.
+  const NODE_RE = /^\[(s\d+|user|assistant|tool|node)(?:\s+([^\]\n]*))?\][ \t]*/gim;
+  const nodes = [...body.matchAll(NODE_RE)];
+  let items;
+  if (nodes.length > 0) {
+    items = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const kind = nodes[i][1].toLowerCase();
+      const id = nodes[i][2] || '';
+      const start = nodes[i].index + nodes[i][0].length;
+      const end = i + 1 < nodes.length ? nodes[i + 1].index : body.length;
+      if (kind === 'tool' || kind === 'node' || /^(?:call|tool)/i.test(id)) continue;
+      const role = kind === 'user' || kind === 'assistant' ? kind : '';
+      for (const it of foldUtterances(body.slice(start, end), { strict: true })) items.push({ role: it.role || role, text: it.text });
+    }
+  } else {
+    items = foldUtterances(body);
+  }
+  const lines = items.map((it) => (it.role === 'user' ? `${user}: ${it.text}` : it.role === 'assistant' ? `${assistant}: ${it.text}` : it.text));
+  return [...head, ...lines].join('\n\n').trim();
+}
