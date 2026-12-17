@@ -14,7 +14,6 @@
 
 import { createHash } from 'node:crypto';
 import { basename, dirname, posix, win32 } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createSingleFlight } from './single-flight.js';
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
 import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
@@ -1455,66 +1454,9 @@ export function createEngineEndpoints(engine) {
       todos,
       strataFolds,
       pendingSession,
-      briefEnabled: state?.meta?.briefEnabled === true,
       trioActive,
       summaryPlainText: summaryLines.join('\n').trim(),
     };
-  }
-
-  function formatReadOnlyBriefMarkdown({ projectName, ledger, updatedIso }) {
-    const lines = [
-      `# ${projectName || 'Slate Project Brief'}`,
-      '',
-      `> Read-only snapshot exported by DSH-Slate (${updatedIso}).`,
-      '',
-      '## Progress Recap',
-      ledger?.progressRecap?.now ? `- ${ledger.progressRecap.now}` : '- Ready to continue.',
-      ...(ledger?.progressRecap?.next ? [`- Next: ${ledger.progressRecap.next}`] : []),
-      '',
-      '## Project Memory',
-      ...(ledger?.memories?.length
-        ? ledger.memories.map((m) => `- ${m.veto ? '[Constraint] ' : ''}${m.text}${m.global ? ' (synced to Mem0)' : ''}`)
-        : ['- None recorded yet.']),
-      '',
-      '## Todos',
-      ...(ledger?.todos?.length
-        ? ledger.todos.map((td) => `- [${td.done ? 'x' : ' '}] ${td.text}`)
-        : ['- None']),
-      '',
-    ];
-    return lines.join('\n');
-  }
-
-  async function syncBriefForProject(projectId, opts = {}) {
-    if (!engine.managedStore || typeof engine.managedStore.syncBriefIfEnabled !== 'function') return;
-    const state = await engine.managedStore.readProject(projectId);
-    if (!state?.meta?.briefEnabled) return;
-    const snap = engine.managedStore.getSnapshot(projectId);
-    const cwdsByPid = buildVisibleCwdsByPid();
-    const repoRoot = resolveProjectRepoRoot(projectId, state, snap, { cwdsByPid });
-    if (!repoRoot) return;
-    const { privateNames, allRulePrivateList } = await collectRulePrivacyContext(projectId, state.meta, { cwdsByPid });
-    const display = await resolveProjectDisplayEntries([projectId], { getCwdsByPid: () => cwdsByPid });
-    const projectName = display[0]?.name || projectId;
-    const ledger = buildV3Ledger({
-      projectId,
-      projectName,
-      state,
-      snap,
-      effectiveDoc: snap?.docsDetected && snap?.doc ? snap.doc : state.doc,
-      effectiveRules: snap?.docsDetected && Array.isArray(snap?.rules) ? snap.rules : state.rules,
-      promotedMap: state.meta?.promotedMem0Rules || {},
-      privateNames,
-      allRulePrivateList,
-      trioContracts: safeTrioContracts(),
-      currentSessionId: opts.currentSessionId || '',
-    });
-    const md = formatReadOnlyBriefMarkdown({
-      projectName,
-      ledger,
-      updatedIso: new Date(now()).toISOString(),
-    });
-    await engine.managedStore.syncBriefIfEnabled(projectId, md, repoRoot).catch(() => {});
   }
 
   async function getOverlayStateHandler(payload) {
@@ -3054,7 +2996,7 @@ export function createEngineEndpoints(engine) {
       };
     },
 
-    // ---- 0.3.2 v3 Invisible Ledger + Recap + Strata Drawer + Export/MCP ----
+    // ---- 0.3.2 v3 Invisible Ledger + Recap + Strata fold detail ----
 
     async addLedgerMemory(payload) {
       if (!engine.managedStore) throw rpcError('slate/unavailable', 'Managed store is not available');
@@ -3078,7 +3020,6 @@ export function createEngineEndpoints(engine) {
         source: 'manual',
         ...(latestFold?.foldId ? { foldId: latestFold.foldId } : {}),
       });
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) });
@@ -3132,7 +3073,6 @@ export function createEngineEndpoints(engine) {
           await engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
         }
       }
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       const overlayState = await getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) });
@@ -3177,7 +3117,6 @@ export function createEngineEndpoints(engine) {
           }).catch(() => {});
         }
       }
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {
@@ -3218,7 +3157,6 @@ export function createEngineEndpoints(engine) {
         expectedTextDigest,
         confirmedByUser: true,
       });
-      await syncBriefForProject(projectId);
       return {
         ...res,
         memoryId: rule.id,
@@ -3262,7 +3200,6 @@ export function createEngineEndpoints(engine) {
       if (typeof engine.managedStore.unmarkRulePromotedToMem0 === 'function') {
         await engine.managedStore.unmarkRulePromotedToMem0(projectId, memoryId);
       }
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {
@@ -3284,7 +3221,6 @@ export function createEngineEndpoints(engine) {
       await engine.managedStore.ensureProject(projectId, pname ? { name: pname } : {});
       const res = await engine.managedStore.addTodoItem(projectId, { text: cleanText });
       if (!res.ok) return { ok: false, reason: res.reason || 'add-todo-failed' };
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {
@@ -3301,7 +3237,6 @@ export function createEngineEndpoints(engine) {
       const todoId = requireNonEmptyString(body.todoId, 'todoId');
       const res = await engine.managedStore.toggleTodoItem(projectId, todoId, body.done === true);
       if (!res.ok) return { ok: false, reason: res.reason || 'toggle-todo-failed' };
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {
@@ -3318,7 +3253,6 @@ export function createEngineEndpoints(engine) {
       const todoId = requireNonEmptyString(body.todoId, 'todoId');
       const res = await engine.managedStore.deleteTodoItem(projectId, todoId);
       if (!res.ok) return { ok: false, reason: res.reason || 'delete-todo-failed' };
-      await syncBriefForProject(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {
@@ -3377,67 +3311,6 @@ export function createEngineEndpoints(engine) {
             }
           : null,
         rawArchive,
-      };
-    },
-
-    async setBriefSync(payload) {
-      if (!engine.managedStore) throw rpcError('slate/unavailable', 'Managed store is not available');
-      const body = requirePayloadObject(payload);
-      const projectId = requireM1Project(body.projectId);
-      const enabled = body.enabled === true;
-      const display = await resolveProjectDisplayEntries([projectId]);
-      const projectName = display[0]?.name || projectId;
-      await engine.managedStore.ensureProject(projectId, projectName ? { name: projectName } : {});
-      const state = await engine.managedStore.readProject(projectId);
-      const snap = engine.managedStore.getSnapshot(projectId);
-      const cwdsByPid = buildVisibleCwdsByPid();
-      const repoRoot = resolveProjectRepoRoot(projectId, state, snap, { cwdsByPid });
-      const { privateNames, allRulePrivateList } = await collectRulePrivacyContext(projectId, state.meta, { cwdsByPid });
-      const ledger = buildV3Ledger({
-        projectId,
-        projectName,
-        state,
-        snap,
-        effectiveDoc: snap?.docsDetected && snap?.doc ? snap.doc : state.doc,
-        effectiveRules: snap?.docsDetected && Array.isArray(snap?.rules) ? snap.rules : state.rules,
-        promotedMap: state.meta?.promotedMem0Rules || {},
-        privateNames,
-        allRulePrivateList,
-        trioContracts: safeTrioContracts(),
-      });
-      const markdownText = enabled
-        ? formatReadOnlyBriefMarkdown({ projectName, ledger, updatedIso: new Date(now()).toISOString() })
-        : '';
-      const res = await engine.managedStore.setBriefEnabled(projectId, enabled, { repoRoot, markdownText });
-      engine.hub?.markDirty?.();
-      engine.hub?.flushNow?.();
-      const safeSyncResult = res.syncResult
-        ? (({ absPath: _omit, ...rest }) => rest)(res.syncResult)
-        : null;
-      return {
-        ok: true,
-        briefEnabled: res.briefEnabled,
-        syncResult: safeSyncResult,
-        hasRepoRoot: Boolean(repoRoot),
-        overlayState: await getOverlayStateHandler({ projectId, ...(body.sessionId ? { sessionId: body.sessionId } : {}) }),
-      };
-    },
-
-    async getMcpSetup(payload) {
-      const body = requirePayloadObject(payload || {});
-      const projectId = body.projectId ? requireM1Project(body.projectId) : '';
-      const scriptPath = fileURLToPath(new URL('../bin/slate-mcp.js', import.meta.url));
-      let projectName = projectId;
-      if (projectId) {
-        const display = await resolveProjectDisplayEntries([projectId]);
-        projectName = display[0]?.name || projectId;
-      }
-      return {
-        ok: true,
-        command: 'node',
-        scriptPath,
-        projectId,
-        projectName,
       };
     },
   };

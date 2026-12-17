@@ -34,7 +34,6 @@ import {
   rollbackRepoWrites,
   safeAdrFileName,
   sha256Text,
-  syncReadOnlyBriefFile,
   syncRepoMarkdownFiles,
 } from './repo-docs.js';
 
@@ -452,7 +451,6 @@ function normalizeMeta(raw, projectId, nowMs) {
     mutedRules: (Array.isArray(src.mutedRules) ? src.mutedRules.map(normalizeMutedRuleEntry).filter(Boolean) : []).slice(-100),
     trioStats: normalizeTrioStats(src.trioStats),
     promotedMem0Rules: normalizePromotedMem0Rules(src.promotedMem0Rules),
-    briefEnabled: src.briefEnabled === true,
     createdAt: typeof src.createdAt === 'number' && Number.isFinite(src.createdAt) ? src.createdAt : nowMs,
     updatedAt: typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt) ? src.updatedAt : nowMs,
   };
@@ -1335,7 +1333,6 @@ export function createManagedDocStore(options = {}) {
       rules,
       todos: entry?.todos || [],
       folds: entry?.folds || [],
-      briefEnabled: entry?.meta?.briefEnabled === true,
       docsDetected,
       docsPath: rootHit.docsPath || cachedPres?.docsPath || entry?.meta?.docsPath || null,
       docsPaths,
@@ -3415,37 +3412,6 @@ export function createManagedDocStore(options = {}) {
     });
   }
 
-  async function setBriefEnabled(projectId, enabled, { repoRoot = null, markdownText = '' } = {}) {
-    return withProjectLock(projectId, async (pid, p) => {
-      const state = await readStateLocked(pid, p);
-      const t = now();
-      const briefEnabled = Boolean(enabled);
-      const resolvedRoot = resolveRepoRootForSync(pid, state.meta, repoRoot);
-      const meta = {
-        ...state.meta,
-        briefEnabled,
-        ...(resolvedRoot && !state.meta.repoRoot ? { repoRoot: resolvedRoot } : {}),
-        updatedAt: t,
-      };
-      await writeAtomicJson(p.meta, meta);
-      indexEntry(pid, p.dirName, meta, state.doc, state.rules);
-      let syncResult = { ok: true, skipped: true };
-      if (briefEnabled && resolvedRoot && markdownText) {
-        syncResult = await syncReadOnlyBriefFile(resolvedRoot, markdownText);
-      }
-      return { ok: true, briefEnabled, syncResult, meta };
-    });
-  }
-
-  async function syncBriefIfEnabled(projectId, markdownText, explicitRepoRoot = null) {
-    const pid = resolveId(projectId) || projectId;
-    const entry = pid ? cache.get(pid) : null;
-    if (!entry?.meta?.briefEnabled) return { ok: true, skipped: 'disabled' };
-    const resolvedRoot = resolveRepoRootForSync(pid, entry.meta, explicitRepoRoot);
-    if (!resolvedRoot) return { ok: false, reason: 'no-repo-root' };
-    return syncReadOnlyBriefFile(resolvedRoot, markdownText);
-  }
-
   return {
     root: docsRoot,
     preloadAll,
@@ -3484,8 +3450,6 @@ export function createManagedDocStore(options = {}) {
     toggleTodoItem,
     deleteTodoItem,
     setDocItemStatus,
-    setBriefEnabled,
-    syncBriefIfEnabled,
     findRecurringRules,
     findSessionProject,
     promoteInjectionToRule,

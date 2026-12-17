@@ -545,8 +545,6 @@ function createSlateApi(callRpc) {
     toggleLedgerTodo: (payload) => callRpc('toggleLedgerTodo', payload),
     deleteLedgerTodo: (payload) => callRpc('deleteLedgerTodo', payload),
     readStrataFoldDetail: (payload) => callRpc('readStrataFoldDetail', payload),
-    setBriefSync: (payload) => callRpc('setBriefSync', payload),
-    getMcpSetup: (payload) => callRpc('getMcpSetup', payload),
   };
 }
 

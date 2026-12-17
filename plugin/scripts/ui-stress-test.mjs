@@ -12,7 +12,7 @@
 //   - Deterministic host multi-session attention strip (`approval` / `question` / recent `done`).
 //   - Lazy Strata Drawer (`document.body` portal, `includeRaw: false` -> structured bullets, then `includeRaw: true`).
 //   - Mem0 tiered linkage (add, promote, delete -> Bottom Undo restore).
-//   - Export & MCP modal (`Copy summary` & `MCP & single file` tabs, Claude/Codex/Cursor, `.slate/brief.md` toggle).
+//   - Top bar one-click `Copy summary` (no export modal, no MCP).
 //   - Settings page floating save bar at 1600 / 800 / 400 / 360 px and narrow 220 px container.
 //
 // Flags:
@@ -387,7 +387,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         title: isZh ? '迁移订单库索引' : 'Migrate order DB index',
         kind: 'approval',
       },
-      briefEnabled: false,
       trioActive: true,
       summaryPlainText: buildPlain(),
     },
@@ -560,7 +559,6 @@ async function main() {
                 todos: [],
                 strataFolds: [],
                 pendingSession: null,
-                briefEnabled: false,
                 summaryPlainText: 'zero-session-docs',
               };
             }
@@ -640,17 +638,6 @@ async function main() {
                     content: t('原始片段：用户确认新订单接口切换为 cursor 分页，并要求过渡期保留 offset。', 'Raw excerpt: user confirmed cursor paging for orders while keeping offset during rollout.'),
                   }
                 : null,
-            };
-          } else if (endpoint === 'setBriefSync') {
-            led.briefEnabled = payload?.enabled === true;
-            value = { ok: true, briefEnabled: led.briefEnabled, hasRepoRoot: true, overlayState: structuredClone(st) };
-          } else if (endpoint === 'getMcpSetup') {
-            value = {
-              ok: true,
-              command: 'node',
-              scriptPath: '/opt/dsh-slate/bin/slate-mcp.js',
-              projectId: st.projectId,
-              projectName: 'pocket-ledger',
             };
           }
           return route.fulfill({ json: { ok: true, value } });
@@ -785,42 +772,13 @@ async function main() {
         await page.waitForTimeout(150);
         pass(`${combo}: todos CRUD`);
 
-        // 8. Export & MCP Modal (`document.body` portal, theme luminance, focus trap, tabs, `.slate/brief.md` toggle)
-        await ov.locator('[data-slate-export-open]').click();
-        const modal = page.locator('[data-slate-export-modal]');
-        await modal.waitFor({ state: 'visible', timeout: 3000 });
-        await page.waitForTimeout(120);
-        const modalCheck = await page.evaluate(() => {
-          const bd = document.querySelector('[data-slate-export-modal]');
-          const box = bd?.querySelector('.sl-v3-modal-card');
-          return {
-            inBody: bd?.parentElement === document.body,
-            bg: box ? getComputedStyle(box).backgroundColor : '',
-            focused: Boolean(bd?.contains(document.activeElement)),
-          };
-        });
-        assert.equal(modalCheck.inBody, true, `${combo}: export modal portaled to document.body`);
-        assert.equal(modalCheck.focused, true, `${combo}: export modal grabs focus on open`);
-        const bgMatch = modalCheck.bg.match(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);
-        assert.ok(bgMatch);
-        const bgLum = (Number(bgMatch[1]) + Number(bgMatch[2]) + Number(bgMatch[3])) / 3;
-        if (theme === 'dark') assert.ok(bgLum < 90, `${combo}: dark export modal bg dark (${modalCheck.bg})`);
-        else assert.ok(bgLum > 190, `${combo}: light export modal bg light (${modalCheck.bg})`);
-
-        await modal.locator('[data-slate-copy-summary]').click();
-        await modal.locator('[data-slate-export-tab="mcp"]').click();
-        await modal.locator('[data-slate-mcp-tool="codex"]').click();
-        const mcpPre = await modal.locator('[data-slate-mcp-pre]').innerText();
-        assert.ok(mcpPre.includes('slate-mcp.js'), `${combo}: MCP config includes script path`);
-        await modal.locator('[data-slate-copy-mcp]').click();
-        await modal.locator('[data-slate-brief-toggle]').click();
-        await page.waitForTimeout(150);
-        if (keepShotsDir || readmeDir) {
-          await modal.locator('.sl-v3-modal-card').screenshot({ path: join(shotsDir, `v3-export-${combo}.png`) });
-        }
-        await page.keyboard.press('Escape');
-        await modal.waitFor({ state: 'detached', timeout: 3000 });
-        pass(`${combo}: Export & MCP modal + brief toggle`);
+        // 8. Top bar one-click copy summary (export modal & MCP removed in 0.3.2)
+        assert.equal(await page.locator('[data-slate-export-open], [data-slate-export-modal]').count(), 0, `${combo}: no export modal entry`);
+        const copyBtn = ov.locator('[data-slate-copy-summary]');
+        await copyBtn.click();
+        await page.waitForTimeout(80);
+        assert.equal((await copyBtn.innerText()).trim(), t('已复制', 'Copied'), `${combo}: copy summary shows copied bubble`);
+        pass(`${combo}: one-click copy summary`);
 
         // 9. Project selector switching (0-session empty project: hides fold button + shows mild empty guide) & stale snapshot revision resistance
         const projSelect = ov.locator('[data-slate-project-select]');
@@ -852,7 +810,6 @@ async function main() {
         for (const ep of [
           'getOverlayState', 'addLedgerMemory', 'deleteLedgerMemory', 'restoreLedgerMemory',
           'promoteLedgerMemory', 'addLedgerTodo', 'toggleLedgerTodo', 'readStrataFoldDetail',
-          'setBriefSync', 'getMcpSetup',
         ]) {
           assert.equal(calledEndpoints.has(ep), true, `${combo}: missing RPC call ${ep}`);
         }

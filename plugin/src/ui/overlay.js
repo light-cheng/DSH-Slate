@@ -1,4 +1,4 @@
-/* Slate v3 Invisible Project Ledger, Recap Capsule, Strata Drawer & Export/MCP Modal (0.3.2).
+/* Slate v3 Invisible Project Ledger, Recap Capsule, Strata Drawer & Copy Summary (0.3.2).
  *
  * Client-only script fragment bundled by scripts/build.mjs inside the closure
  * after src/client.js and src/ui/overlay-model.js, sharing `React`, `h`, and
@@ -218,222 +218,6 @@ function ovIsImeEvent(e, composingRef, compEndedAtRef) {
   );
 }
 
-function SlateExportModal({
-  open,
-  projectId,
-  projectName,
-  ledger,
-  api,
-  onBriefToggled,
-  onClose,
-  locale,
-  t,
-}) {
-  const cardRef = React.useRef(null);
-  const closeBtnRef = React.useRef(null);
-  const [tab, setTab] = React.useState('summary');
-  const [mcpTool, setMcpTool] = React.useState('claude');
-  const [mcpSetup, setMcpSetup] = React.useState(null);
-  const [copiedFlag, setCopiedFlag] = React.useState('');
-  const [briefBusy, setBriefBusy] = React.useState(false);
-
-  useFocusTrap(open, cardRef, closeBtnRef, onClose);
-
-  React.useEffect(() => {
-    if (!open || !api?.getMcpSetup) return undefined;
-    let cancelled = false;
-    setCopiedFlag('');
-    api.getMcpSetup({ projectId: projectId || undefined }).then((res) => {
-      if (!cancelled) setMcpSetup(res || null);
-    }).catch(() => {
-      if (!cancelled) setMcpSetup(null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, projectId, api]);
-
-  if (!open) return null;
-
-  const summaryText = ovBuildPlainSummaryText(t, { projectName, ledger });
-  const cfgs = ovFormatMcpConfigs({
-    command: mcpSetup?.command || 'node',
-    scriptPath: mcpSetup?.scriptPath || 'dsh-slate-mcp',
-    projectId: projectId || '',
-  });
-  const briefEnabled = ledger?.briefEnabled === true;
-
-  const copyText = (kind, val) => {
-    try {
-      if (navigator?.clipboard?.writeText) navigator.clipboard.writeText(val).catch(() => {});
-    } catch {}
-    setCopiedFlag(kind);
-    setTimeout(() => setCopiedFlag((prev) => (prev === kind ? '' : prev)), 1400);
-  };
-
-  const toggleBrief = async () => {
-    if (!projectId || !api?.setBriefSync || briefBusy) return;
-    setBriefBusy(true);
-    try {
-      const res = await api.setBriefSync({ projectId, enabled: !briefEnabled });
-      onBriefToggled?.(res);
-    } finally {
-      setBriefBusy(false);
-    }
-  };
-
-  return renderInBodyPortal(
-    h(
-      'div',
-      {
-        className: 'sl-v3-modal-backdrop',
-        'data-slate-export-modal': 'true',
-        lang: locale,
-        onClick: (e) => {
-          if (e.target === e.currentTarget) onClose();
-        },
-      },
-      h(
-        'div',
-        {
-          ref: cardRef,
-          className: 'sl-v3-modal-card',
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-labelledby': 'sl-v3-export-title',
-          tabIndex: -1,
-        },
-        h(
-          'div',
-          { className: 'sl-v3-modal-head' },
-          h('h3', { id: 'sl-v3-export-title', className: 'sl-v3-modal-title' }, t('ledger.export.title')),
-          h('button', { ref: closeBtnRef, type: 'button', className: 'sl-v3-close-x', 'data-slate-export-close': 'true', 'aria-label': t('ledger.action.close'), onClick: onClose }, '×')
-        ),
-        h(
-          'div',
-          { className: 'sl-v3-modal-tabs-row' },
-          h(
-            'div',
-            { className: 'sl-v3-seg', role: 'tablist' },
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'tab',
-                'aria-selected': tab === 'summary' ? 'true' : 'false',
-                className: `sl-v3-seg-btn ${tab === 'summary' ? 'is-active' : ''}`,
-                'data-slate-export-tab': 'summary',
-                onClick: () => setTab('summary'),
-              },
-              t('ledger.export.tabSummary')
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'tab',
-                'aria-selected': tab === 'mcp' ? 'true' : 'false',
-                className: `sl-v3-seg-btn ${tab === 'mcp' ? 'is-active' : ''}`,
-                'data-slate-export-tab': 'mcp',
-                onClick: () => setTab('mcp'),
-              },
-              t('ledger.export.tabMcp')
-            )
-          ),
-          h('span', { style: { fontSize: '11.5px', color: 'var(--sl-text-3)' } }, projectName || '')
-        ),
-        h(
-          'div',
-          { className: 'sl-v3-modal-body' },
-          tab === 'summary'
-            ? [
-                h(
-                  'div',
-                  { key: 'hdr', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
-                  h('span', { style: { fontSize: '12px', color: 'var(--sl-text-2)' } }, t('ledger.export.summaryDesc')),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'sl-v3-mini-btn is-pri',
-                      'data-slate-copy-summary': 'true',
-                      onClick: () => copyText('summary', summaryText),
-                    },
-                    copiedFlag === 'summary' ? t('ledger.export.copied') : t('ledger.export.copySummary')
-                  )
-                ),
-                h('div', { key: 'txt', className: 'sl-v3-modal-plain', 'data-slate-export-summary-text': 'true' }, summaryText),
-              ]
-            : [
-                h(
-                  'div',
-                  { key: 'mbar', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
-                  h(
-                    'div',
-                    { className: 'sl-v3-seg' },
-                    ['claude', 'codex', 'cursor'].map((toolKey) =>
-                      h(
-                        'button',
-                        {
-                          key: toolKey,
-                          type: 'button',
-                          className: `sl-v3-seg-btn ${mcpTool === toolKey ? 'is-active' : ''}`,
-                          'data-slate-mcp-tool': toolKey,
-                          onClick: () => setMcpTool(toolKey),
-                        },
-                        toolKey === 'claude' ? 'Claude Code' : (toolKey === 'codex' ? 'Codex' : 'Cursor')
-                      )
-                    )
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'sl-v3-mini-btn',
-                      'data-slate-copy-mcp': 'true',
-                      onClick: () => copyText('mcp', cfgs[mcpTool]),
-                    },
-                    copiedFlag === 'mcp' ? t('ledger.export.copied') : t('ledger.export.copyConfig')
-                  )
-                ),
-                h('pre', { key: 'mpre', className: 'sl-v3-modal-pre', 'data-slate-mcp-pre': 'true' }, cfgs[mcpTool]),
-                h(
-                  'div',
-                  { key: 'sw', className: 'sl-v3-switch-row' },
-                  h('span', null, t('ledger.export.briefToggle')),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      role: 'switch',
-                      'aria-checked': briefEnabled ? 'true' : 'false',
-                      'aria-label': t('ledger.export.briefToggle'),
-                      disabled: briefBusy || !projectId,
-                      className: 'sl-v3-toggle-pill',
-                      'data-slate-brief-toggle': 'true',
-                      onClick: toggleBrief,
-                    },
-                    h('span', null)
-                  )
-                ),
-                h(
-                  'div',
-                  { key: 'shint', style: { fontSize: '12px', color: briefEnabled ? 'var(--sl-text-2)' : 'var(--sl-text-3)' } },
-                  briefEnabled ? t('ledger.export.briefOn') : t('ledger.export.briefOff')
-                ),
-              ]
-        ),
-        h(
-          'div',
-          { className: 'sl-v3-modal-foot' },
-          h('span', null, tab === 'summary' ? t('ledger.export.footSummary') : t('ledger.export.footMcp')),
-          h('button', { type: 'button', className: 'sl-v3-mini-btn is-pri', onClick: onClose }, t('ledger.export.done'))
-        )
-      )
-    )
-  );
-}
-
 function SlateStatusOverlay({
   open,
   initialProjectId = null,
@@ -460,7 +244,7 @@ function SlateStatusOverlay({
   const [foldShowRaw, setFoldShowRaw] = React.useState(false);
   const [foldRawLoading, setFoldRawLoading] = React.useState(false);
   const [foldRawResult, setFoldRawResult] = React.useState(null);
-  const [exportOpen, setExportOpen] = React.useState(false);
+  const [summaryCopied, setSummaryCopied] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [loadErrorKey, setLoadErrorKey] = React.useState('');
   const [boxStyle, setBoxStyle] = React.useState(null);
@@ -468,7 +252,6 @@ function SlateStatusOverlay({
   const cardRef = React.useRef(null);
   const todoInputRef = React.useRef(null);
   const foldOpenRef = React.useRef(false);
-  const exportOpenRef = React.useRef(false);
   const memComposingRef = React.useRef(false);
   const memCompEndedAtRef = React.useRef(0);
   const todoComposingRef = React.useRef(false);
@@ -479,7 +262,6 @@ function SlateStatusOverlay({
   const snapshot = feedState?.snapshot || null;
 
   foldOpenRef.current = Boolean(foldViewRef);
-  exportOpenRef.current = exportOpen;
 
   const fetchState = React.useCallback(async (explicitPid) => {
     if (!api?.getOverlayState) return;
@@ -510,7 +292,7 @@ function SlateStatusOverlay({
     if (!open) {
       wasOpenRef.current = false;
       setFoldViewRef(null);
-      setExportOpen(false);
+      setSummaryCopied(false);
       setAddingTodo(false);
       memComposingRef.current = false;
       todoComposingRef.current = false;
@@ -594,7 +376,6 @@ function SlateStatusOverlay({
     if (!open || typeof document === 'undefined') return undefined;
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
-      if (exportOpenRef.current) return;
       if (foldOpenRef.current) {
         setFoldViewRef(null);
         return;
@@ -602,9 +383,7 @@ function SlateStatusOverlay({
       onClose();
     };
     const onPointerDown = (e) => {
-      if (exportOpenRef.current) return;
       const target = e.target;
-      if (target?.closest?.('.sl-v3-modal-backdrop')) return;
       if (target && !document.contains(target)) return;
       if (cardRef.current?.contains(target)) return;
       if (anchorRef?.current?.contains(target)) return;
@@ -900,10 +679,19 @@ function SlateStatusOverlay({
                   {
                     type: 'button',
                     className: 'sl-v3-ghost-btn',
-                    'data-slate-export-open': 'true',
-                    onClick: () => setExportOpen(true),
+                    'data-slate-copy-summary': 'true',
+                    disabled: !ledger,
+                    onClick: () => {
+                      const text = ovBuildPlainSummaryText(t, { projectName, ledger });
+                      if (!text) return;
+                      try {
+                        if (navigator?.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
+                      } catch {}
+                      setSummaryCopied(true);
+                      setTimeout(() => setSummaryCopied(false), 1500);
+                    },
                   },
-                  t('ledger.action.exportConnect')
+                  summaryCopied ? t('ledger.summary.copied') : t('ledger.summary.copy')
                 )
               : null,
             h(
@@ -1260,20 +1048,7 @@ function SlateStatusOverlay({
             )
           : null
         ]
-      ),
-      h(SlateExportModal, {
-        open: exportOpen,
-        projectId: activePid,
-        projectName,
-        ledger,
-        api,
-        onBriefToggled: (res) => {
-          if (res?.overlayState) setOverlayState(res.overlayState);
-        },
-        onClose: () => setExportOpen(false),
-        locale,
-        t,
-      })
+      )
     )
   );
 }

@@ -457,7 +457,7 @@ export function ovFamilyRowInfo(caps, name) {
 }
 
 /**
- * Pure helpers for the v3 invisible project ledger, Recap capsule, Strata drawer & Export/MCP modal (0.3.2).
+ * Pure helpers for the v3 invisible project ledger, Recap capsule, Strata drawer & copy summary (0.3.2).
  */
 export const V3_RECAP_AWAY_MINUTES_MIN = 3;
 
@@ -503,55 +503,27 @@ export function ovDeterministicPendingSession({ snapshot = null, overlayState = 
   return doneCandidate;
 }
 
-export function ovFormatMcpConfigs({ command = 'node', scriptPath = '', projectId = '' } = {}) {
-  const cmd = command || 'node';
-  const args = [];
-  if (scriptPath) args.push(scriptPath);
-  if (projectId) args.push('--project', projectId);
-  const claudeObj = {
-    mcpServers: {
-      slate: {
-        command: cmd,
-        args,
-      },
-    },
-  };
-  const escapeToml = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  const tomlArgs = args.map((a) => `"${escapeToml(a)}"`).join(', ');
-  const codexToml = `[mcp_servers.slate]\ncommand = "${escapeToml(cmd)}"\nargs = [${tomlArgs}]`;
-  const jsonText = JSON.stringify(claudeObj, null, 2);
-  return {
-    claude: jsonText,
-    codex: codexToml,
-    cursor: jsonText,
-  };
-}
-
 export function ovBuildPlainSummaryText(t, { projectName = '', ledger = null } = {}) {
   if (!ledger) return '';
-  if (typeof ledger.summaryPlainText === 'string' && ledger.summaryPlainText.trim() && projectName === ledger.projectName) {
-    // Also support localized formatting cleanly below when locale copy is requested.
-  }
   const nowLine = ledger.progressRecap?.now || t('ledger.recap.emptyNow');
   const nextLine = ledger.progressRecap?.next || t('ledger.recap.emptyNext');
   const memories = Array.isArray(ledger.memories) ? ledger.memories : [];
   const openTodos = Array.isArray(ledger.todos) ? ledger.todos.filter((td) => td && !td.done) : [];
+  const none = `- ${t('ledger.summary.none')}`;
   const lines = [
-    t('ledger.export.projLine', { project: projectName || ledger.projectName || '' }),
+    t('ledger.summary.projLine', { project: projectName || ledger.projectName || '' }),
     '',
-    t('ledger.export.recapHeading'),
+    t('ledger.summary.recapHeading'),
     `- ${nowLine}`,
     `- ${nextLine}`,
     '',
-    t('ledger.export.memoryHeading'),
+    t('ledger.summary.memoryHeading'),
     ...(memories.length
-      ? memories.map((m) => `- ${m.text}${m.global && ledger.trioActive ? t('ledger.export.globalSuffix') : ''}`)
-      : [`- ${t('ledger.memory.empty')}`]),
+      ? memories.map((m) => `- ${m.text}${m.global && ledger.trioActive ? t('ledger.summary.globalSuffix') : ''}`)
+      : [none]),
     '',
-    t('ledger.export.todoHeading'),
-    ...(openTodos.length
-      ? openTodos.map((td) => `- [ ] ${td.text}`)
-      : [`- ${t('ledger.todo.empty')}`]),
+    t('ledger.summary.todoHeading'),
+    ...(openTodos.length ? openTodos.map((td) => `- ${td.text}`) : [none]),
   ];
   return lines.join('\n');
 }
