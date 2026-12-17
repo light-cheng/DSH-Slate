@@ -406,6 +406,13 @@ export function mountReminderHooks(ctx, engine, deliverer, opts = {}) {
           hasSlateNotice,
         });
       }
+      if (!slateCandidate && typeof opts?.crossSyncPlanner === 'function') {
+        slateCandidate = opts.crossSyncPlanner(sid, agent?.session || null, activeList, {
+          maxChars: remainingChars,
+          hasOtherNotice,
+          hasSlateNotice,
+        });
+      }
       if (!slateCandidate && typeof opts?.externalEditPlanner === 'function') {
         slateCandidate = opts.externalEditPlanner(sid, agent?.session || null, activeList, {
           maxChars: remainingChars,

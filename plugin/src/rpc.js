@@ -1599,6 +1599,16 @@ export function createEngineEndpoints(engine) {
         latest: activityView([...activityList].reverse().find((a) => a && !a.undone) || null),
       },
       relay,
+      crossSync: (() => {
+        const v = currentSessionId ? engine.crossSyncLog?.recent?.(currentSessionId) : null;
+        if (!v || v.projectId !== projectId) return null;
+        return {
+          fromSessionId: safeOverlayId(v.fromSessionId, 120),
+          fromTitle: cleanOverlayText(v.fromTitle, 60, privateNames),
+          count: Number(v.count) || 0,
+          at: v.at || 0,
+        };
+      })(),
       summaryPlainText: summaryLines.join('\n').trim(),
     };
   }

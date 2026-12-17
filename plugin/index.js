@@ -25,6 +25,7 @@ import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
 import { archivedSessionIds, listWorkspaces, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 import { createRelayPackStore } from './src/handoff/relay.js';
+import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
 import { checklistSnapshot, checklistTextHash, createChecklistService, itemOrdinal } from './src/checklist.js';
 import { createChecklistEndpoints } from './src/checklist-rpc.js';
 import { createUserMessageCache } from './src/docs/user-messages.js';
@@ -576,6 +577,8 @@ export function createSlateEngine(ctx, options = {}) {
   const ledgerHooks = {};
   /** 0.3.2 ① 带着进度开新对话: packs waiting for a new session's first turn. */
   const relayPacks = createRelayPackStore({ now });
+  /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
+  const crossSyncLog = createCrossSyncLog({ now });
   const tracker = createTracker(ctx, {
     index,
     outputs,
@@ -795,6 +798,7 @@ export function createSlateEngine(ctx, options = {}) {
     ctx,
     ledgerHooks,
     relayPacks,
+    crossSyncLog,
     store,
     index,
     outputs,
@@ -922,6 +926,7 @@ export function createSlateEngine(ctx, options = {}) {
     managedStore,
     ledgerHooks,
     relayPacks,
+    crossSyncLog,
     slateContext,
     handleFoldLandedM3,
     relayStager,
@@ -981,6 +986,27 @@ export function createSlateEngine(ctx, options = {}) {
           hub?.markDirty();
         },
       });
+      const crossSyncPlanner = createCrossSyncPlanner({
+        managedStore,
+        identity,
+        index,
+        now,
+        onSynced: (info) => {
+          if (disposed) return;
+          crossSyncLog.record(info);
+          managedStore.appendInjection(info.projectId, {
+            id: info.id,
+            sessionId: info.sessionId,
+            kind: 'cross-sync',
+            summary: info.summary,
+            body: info.text,
+            reason: 'cross-session-sync',
+            muted: false,
+            at: info.at,
+          }).then(() => hub?.markDirty(), () => {});
+          hub?.markDirty();
+        },
+      });
       const externalEditPlanner = createExternalEditNoticePlanner({
         managedStore,
         identity,
@@ -1010,6 +1036,7 @@ export function createSlateEngine(ctx, options = {}) {
       });
       const off = mountReminderHooks(hookCtx, reminders, deliverer, {
         handoffPlanner,
+        crossSyncPlanner,
         externalEditPlanner,
         ruleNoticePlanner,
         isReady: () => preloaded || managedStore.isPreloaded?.(),

@@ -1000,6 +1000,8 @@ export const zh = {
   'ledger.relay.todos': '未完待办 {n} 条',
   'ledger.relay.none': '无',
   'ledger.relay.keep': '原对话完整保留',
+  'ledger.crossSync.strip': '已同步「{title}」的最新进展',
+  'ledger.crossSync.title': '同项目另一个对话有了新结论，已在你这一轮消息里静默附带给 AI',
   'ledger.summary.copy': '复制摘要',
   'ledger.summary.copied': '已复制',
   'ledger.summary.projLine': '【{project}】',

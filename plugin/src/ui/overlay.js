@@ -252,6 +252,7 @@ function SlateStatusOverlay({
   const [searchLoading, setSearchLoading] = React.useState(false);
   const [searchDetail, setSearchDetail] = React.useState(null);
   const [relayView, setRelayView] = React.useState(false);
+  const [dismissedSyncAt, setDismissedSyncAt] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [loadErrorKey, setLoadErrorKey] = React.useState('');
   const [boxStyle, setBoxStyle] = React.useState(null);
@@ -852,6 +853,7 @@ function SlateStatusOverlay({
   };
 
   const relayInfo = ledger?.relay || null;
+  const crossSync = ledger?.crossSync || null;
   const relayIncoming = relayInfo?.incoming || null;
 
   const renderRelayCard = () => {
@@ -1220,6 +1222,34 @@ function SlateStatusOverlay({
             ? renderSearchList()
           : [
         renderRelayCard(),
+        crossSync && crossSync.at !== dismissedSyncAt
+          ? h(
+              'div',
+              { key: 'cross-sync', className: 'sl-v3-jump-strip sl-v3-sync-strip', 'data-slate-cross-sync': 'true', title: t('ledger.crossSync.title') },
+              h(
+                'div',
+                { className: 'sl-v3-jump-left' },
+                h('span', { className: 'sl-v3-jump-dot is-quiet', 'aria-hidden': 'true' }),
+                h('span', null, t('ledger.crossSync.strip', { title: crossSync.fromTitle }))
+              ),
+              crossSync.fromSessionId
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'sl-v3-mini-btn',
+                      'data-slate-cross-sync-jump': 'true',
+                      onClick: () => {
+                        setDismissedSyncAt(crossSync.at);
+                        onClose();
+                        onJumpSession?.(crossSync.fromSessionId);
+                      },
+                    },
+                    t('ledger.drawer.jumpSource')
+                  )
+                : null
+            )
+          : null,
         showPendingBar
           ? h(
               'div',

@@ -998,6 +998,8 @@ export const en = {
   'ledger.relay.todos': '{n} open todos',
   'ledger.relay.none': 'None',
   'ledger.relay.keep': 'The original chat stays as it is',
+  'ledger.crossSync.strip': 'Synced the latest from "{title}"',
+  'ledger.crossSync.title': 'Another chat in this project reached something new; it was quietly included with your message this turn',
   'ledger.summary.copy': 'Copy summary',
   'ledger.summary.copied': 'Copied',
   'ledger.summary.projLine': '[{project}]',

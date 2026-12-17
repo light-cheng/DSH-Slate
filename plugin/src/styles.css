@@ -4740,3 +4740,9 @@ body[data-ds-dark-theme] .sl-v3-recap-cap {
   display: flex;
   gap: 6px;
 }
+
+/* ---- 0.3.2 ② Synced from a parallel chat (light strip) ---- */
+
+.sl-v3-jump-dot.is-quiet {
+  background: var(--sl-text-3);
+}
