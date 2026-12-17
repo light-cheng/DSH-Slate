@@ -888,6 +888,14 @@ async function main() {
         await relayCard.waitFor({ state: 'visible', timeout: 3000 });
         assert.match(await relayCard.innerText(), locale === 'zh' ? /已带上进度，接着「实现订单列表 cursor 分页」[\s\S]*折叠摘要 1 段 · 项目记忆 \d+ 条 · 未完待办 \d+ 条/ : /Progress carried over[\s\S]*Fold summary · project memory: \d+ · open todos: \d+/);
         if (keepShotsDir || readmeDir) {
+          // The "Copied" bubble from step 8 lasts 1.5 s; shoot the normal "Copy summary" state.
+          await page.waitForFunction(
+            ([sel, label]) => [...document.querySelectorAll(sel)].some((b) => b.innerText.trim() === label),
+            ['[data-slate-copy-summary]', t('复制摘要', 'Copy summary')],
+            { timeout: 4000 },
+          ).catch(() => {});
+          // The switch notice from step 8b lasts 3 s; keep it out of the shot.
+          await ov.locator('[data-slate-undo-bar]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
           await ov.screenshot({ path: join(shotsDir, `v3-relay-card-${combo}.png`) });
         }
         await relayCard.locator('[data-slate-relay-view]').click();
