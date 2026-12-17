@@ -13,27 +13,25 @@
 
 Slate 默认在托管目录里整理每个项目的文档（`Spec`、`Context`、`Decision`、`Progress`），不改写工作区文件（也可通过 5 步建档向导按需同步进仓库 `docs/`）；开启新会话时安静带上精简交接摘要，并在输入框旁提供状态图标与 4 Tab 浮窗。
 
-## 底部栏与 4 Tab 浮窗
+## 底部栏与浮窗
 
 - **安静开场交接：** 在项目里开新对话时，Slate 会附上一条精简交接（最多 800 字，开头写明「【Slate 自动交接，不是用户发的】」），并在状态栏图标旁显示 4 秒轻提示；超过 24 小时未记录时会自动补齐近期进展，点一下即可同步写回托管文档。
 - **两条轻量文档工具：** 只注册 `slate_propose`（记录规范、上下文与决策变更及 `旧 → 新` 替换并拦截重复作废，默认模式下改规范需核对用户原话）和 `slate_record`（记录进度，并优先拦截通过用例数回退或失败声明）。
-- **4 Tab 浮窗（总览 / 文档 / 规则 / 联动）：**
-  - **总览：** 集中处理待确认改动、并行文件改动提醒、待写回的补齐交接，以及附带只读 Strata 归档链接的最近交接条目。
-  - **文档：** 切换修改自主度（`全自动` / `默认` / `每次确认`），可选运行 5 步仓库 `docs/` 建档向导、确认外部手改、展开红绿改动对比与原话来源、支持一键安全撤销，也可打开完整项目文档只读弹窗。
-  - **规则：** 查看最近提醒与交接记录（再提醒一次、持久化静音与恢复、存成规则），手动增删与开关固定项目规则（`docs/` 模式下同步 `docs/RULES.md`），可选开启纠偏规则学习，以及经确认将跨项目常出现规则升级为 **DSH-Mem0** 全局偏好。
-  - **联动：** 查看与 DSH-Strata、DSH-Mem0 的实时联动协议（`strataBudget` v2、`strataArchive` v1、`mem0Context` v1、`mem0Sync` v1）与同步统计计数。
+- **项目账本浮窗：** 输入框旁的小浮窗，顶栏只有项目切换、🔍 搜索、**复制摘要** 和 ×。
+  - **进度回顾、项目记忆与待办事项**，由 **边聊边记** 自动更新（新约定、改主意、新待办、确认完成；每条自动改动都能撤回）。
+  - **跨对话搜索：** 查项目记忆（含已替换的旧条）、待办；装了 DSH-Strata 时还查所有对话的折叠摘要。
+  - **带着进度开新对话：** 新对话第一轮静默带上进度、项目记忆和未完成的待办。
+  - **同项目并行对话** 在下一轮静默获得彼此新记下的内容。
 
 ![状态栏上方的 4 秒交接轻提示，中文浅色](assets/screenshots/05-handoff-toast-zh-light.png)
 
-![底部栏 4 Tab 浮窗「总览」页，中文浅色](assets/screenshots/01-overlay-overview-zh-light.png)
+![项目账本浮窗：进度回顾、项目记忆与「边聊边记」，中文浅色](assets/screenshots/01-overlay-ledger-zh-light.png)
 
-![底部栏 4 Tab 浮窗「文档」页（展开对比与来源原话），中文浅色](assets/screenshots/02-overlay-docs-zh-light.png)
+![跨对话搜索项目记忆、待办与折叠摘要，中文浅色](assets/screenshots/02-overlay-search-zh-light.png)
 
-![底部栏 4 Tab 浮窗「规则」页（提醒交接记录与项目规则），中文浅色](assets/screenshots/03-overlay-rules-zh-light.png)
+![带着进度开的新对话，中文浅色](assets/screenshots/03-overlay-relay-zh-light.png)
 
-![底部栏 4 Tab 浮窗「联动」页（Strata 与 Mem0 状态），中文浅色](assets/screenshots/04-overlay-links-zh-light.png)
-
-![完整项目文档只读浏览弹窗，中文浅色](assets/screenshots/10-doc-modal-zh-light.png)
+![浮窗里的折叠摘要页，中文浅色](assets/screenshots/04-overlay-fold-zh-light.png)
 
 ![底部栏图标各状态，中文浅色](assets/screenshots/06-dock-states-zh-light.png)
 

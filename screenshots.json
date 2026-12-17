@@ -1,16 +1,16 @@
 {
   "screenshots": [
     {
-      "path": "plugin/assets/screenshots/01-overlay-overview-en-light.png",
-      "alt": "Status bar 4-tab overlay Overview tab in English light mode: pending approvals, parallel edit warning, unsynced handoff backfill, and quick jumps"
+      "path": "plugin/assets/screenshots/01-overlay-ledger-en-light.png",
+      "alt": "Project ledger overlay in English light mode: progress recap, New chat with progress, project memory, and the Note as you chat switch"
     },
     {
-      "path": "plugin/assets/screenshots/01-overlay-overview-en-dark.png",
-      "alt": "Status bar 4-tab overlay Overview tab in English dark mode: pending approvals, parallel edit warning, unsynced handoff backfill, and quick jumps"
+      "path": "plugin/assets/screenshots/01-overlay-ledger-en-dark.png",
+      "alt": "Project ledger overlay in English dark mode: progress recap, New chat with progress, project memory, and the Note as you chat switch"
     },
     {
-      "path": "plugin/assets/screenshots/02-overlay-docs-en-light.png",
-      "alt": "Docs tab in English light mode: edit mode switcher, Preview docs/ setup wizard entry, expandable red/green diff lines, user quote source, and Approve/Reject"
+      "path": "plugin/assets/screenshots/02-overlay-search-en-light.png",
+      "alt": "Search in English light mode: results from fold summaries, todos and project memory, newest first"
     },
     {
       "path": "plugin/assets/screenshots/06-dock-states-en-light.png",

@@ -40,8 +40,8 @@ url: https://github.com/light-cheng/DSH-Slate/tree/main/plugin
 name: light-cheng/DSH-Slate
 category: workflow
 description:
-  en: "Per-project Spec, Context, Decision, and Progress documents with quiet first-turn handoffs and a 4-tab status overlay next to the composer for DeepSeek Harness. Keeps managed docs out of workspace files by default, or syncs repo docs/ via a guided 5-step setup wizard with external-edit conflict protection. Process reminders default to off in 0.3.x; pairs optionally with DSH-Strata (compact timing and read-only archive links) and DSH-Mem0 (shared project context, superseded decision sync, and cross-project rule promotion)."
-  zh: "为 DeepSeek Harness 提供按项目维护的 Spec、Context、Decision、Progress 文档、安静开场交接与输入框旁 4 Tab 状态浮窗。默认内部托管不污染工作区文件，也可通过 5 步建档向导按需同步进仓库 docs/ 并保护外部手改不覆盖。0.3.x 过程提醒默认关闭，可按需与 DSH-Strata（折叠协调与只读归档链接）、DSH-Mem0（共享项目背景、决策作废同步与跨项目规则升级）联动。"
+  en: "Per-project Spec, Context, Decision, and Progress documents with quiet first-turn handoffs and a project ledger overlay next to the composer for DeepSeek Harness. Keeps managed docs out of workspace files by default, or syncs repo docs/ via a guided 5-step setup wizard with external-edit conflict protection. Process reminders default to off in 0.3.x; pairs optionally with DSH-Strata (compact timing and read-only archive links) and DSH-Mem0 (shared project context, superseded decision sync, and cross-project rule promotion)."
+  zh: "为 DeepSeek Harness 提供按项目维护的 Spec、Context、Decision、Progress 文档、安静开场交接与输入框旁的项目账本浮窗。默认内部托管不污染工作区文件，也可通过 5 步建档向导按需同步进仓库 docs/ 并保护外部手改不覆盖。0.3.x 过程提醒默认关闭，可按需与 DSH-Strata（折叠协调与只读归档链接）、DSH-Mem0（共享项目背景、决策作废同步与跨项目规则升级）联动。"
 icon: https://raw.githubusercontent.com/light-cheng/DSH-Slate/main/plugin/icon.png
 ```
 

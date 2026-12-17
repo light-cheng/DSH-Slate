@@ -26,50 +26,43 @@ Repository: <https://github.com/light-cheng/DSH-Slate> · npm: [`@lightcheng/dsh
 
 ![4-second handoff light toast above the status bar dock in English dark mode](plugin/assets/screenshots/05-handoff-toast-en-dark.png)
 
-## 4-tab status bar overlay
+## Status bar overlay: project ledger
 
-Starting in 0.3.x, Slate replaces the old right-sidebar panel with a compact 4-tab overlay anchored directly above the composer status bar icon (`Overview` / `Docs` / `Rules` / `Links`). Opening it never crowds your workspace editor or terminal.
+Click the status bar icon to open one compact overlay above the composer. The top bar holds the project switcher (`project name ▾`), 🔍 search, **Copy summary**, and ×. There are no side panels or full-height drawers.
 
-### Overview
+### Progress recap, project memory and todos
 
-![4-tab status bar overlay Overview tab in English light mode: pending edit approvals, parallel edit warning, unsynced handoff backfill, and quick jumps](plugin/assets/screenshots/01-overlay-overview-en-light.png)
+![Project ledger overlay in English light mode: synced-from-another-chat line, progress recap, New chat with progress, project memory, and the Note as you chat switch](plugin/assets/screenshots/01-overlay-ledger-en-light.png)
 
-![4-tab status bar overlay Overview tab in English dark mode: pending edit approvals, parallel edit warning, unsynced handoff backfill, and quick jumps](plugin/assets/screenshots/01-overlay-overview-en-dark.png)
+![Project ledger overlay in English dark mode: synced-from-another-chat line, progress recap, New chat with progress, project memory, and the Note as you chat switch](plugin/assets/screenshots/01-overlay-ledger-en-dark.png)
 
-- **Needs attention:** Pending doc edit proposals (in `Ask every time` mode or sensitive spec edits), parallel file edit warnings across running sessions, and sessions awaiting approval, answer, or error review.
-- **Unsynced handoff backfills:** When a >24h handoff auto-fills commit progress, sync it back to `Progress` or dismiss it right from Overview.
-- **Recent handoff & quick jumps:** See the latest handoff summary and jump straight to `Docs`, `Rules`, or `Settings`.
+- **Progress recap** for the current chat. With DSH-Strata, **Fold summary** opens the folded summaries in place.
+- **Note as you chat** (footer switch, on by default): new agreements, changed decisions, new todos and confirmed completions are updated while you chat. A changed decision replaces the old item; with DSH-Mem0 the old global memory entry is marked outdated. The icon flashes `+1`, every automatic change can be undone, and small talk is never noted.
+- **Synced from a parallel chat:** when another chat in the same project notes something new, the next turn here quietly carries it once. A grey line under your message says so, and the overlay shows which chat it came from with a jump to it.
 
-### Docs
+### Search across chats
 
-![Docs tab in English light mode: edit mode switcher, expandable red/green diff lines, user quote source, and one-click Approve/Reject/Undo](plugin/assets/screenshots/02-overlay-docs-en-light.png)
+![Search in English light mode: query box, search scope, and results from fold summaries, todos and project memory, newest first](plugin/assets/screenshots/02-overlay-search-en-light.png)
 
-![Docs tab in English dark mode: edit mode switcher, expandable red/green diff lines, user quote source, and one-click Approve/Reject/Undo](plugin/assets/screenshots/02-overlay-docs-en-dark.png)
+![Search in English dark mode: query box, search scope, and results from fold summaries, todos and project memory, newest first](plugin/assets/screenshots/02-overlay-search-en-dark.png)
 
-- **Three edit modes & optional in-repo `docs/` mode:** Switch per project between `Auto` (apply updates automatically), `Default` (spec changes verify a user quote; context/decision updates apply directly), and `Ask every time` (hold all proposals for your one-click review). Stay in zero-clutter managed storage by default, or use the 5-step `docs/` setup wizard (`docs/.slate.json`, protected by a one-time `slate_init` token) to keep `SPEC.md`, `CONTEXT.md`, `PROGRESS.md`, `RULES.md`, and `docs/adr/` in git while preserving your handwritten Markdown sections.
-- **Expandable red/green diffs, `old → new` supersede summaries & external edit guard:** Inspect exact added/removed lines, `old → new` decision replacements, and the verified user quote behind any spec change, then **Approve**, **Reject**, or **Undo**. Both undo and `docs/` sync detect external edits first and pause without overwriting until you review and acknowledge them.
-- **Full project docs modal:** Open a clean read-only full-screen modal showing `Spec`, `Context`, `Decision`, and `Progress` side by side with copy and quick edit actions.
+🔍 searches project memory (including replaced items), todos and, with DSH-Strata, the fold summaries of every chat in the project. A result opens in place and links back to the chat it came from. With Slate alone, the scope line explains that fold summaries are not included.
 
-![Read-only full project docs modal in English light mode](plugin/assets/screenshots/10-doc-modal-en-light.png)
+### New chat with progress
 
-![Read-only full project docs modal in English dark mode](plugin/assets/screenshots/10-doc-modal-en-dark.png)
+![New chat that carried progress in English light mode: what was carried, back to the original chat](plugin/assets/screenshots/03-overlay-relay-en-light.png)
 
-### Rules
+![New chat that carried progress in English dark mode: what was carried, back to the original chat](plugin/assets/screenshots/03-overlay-relay-en-dark.png)
 
-![Rules tab in English light mode: recent handoff and reminder feed with Resend, Save as rule, Mute, and manual project rules](plugin/assets/screenshots/03-overlay-rules-en-light.png)
+When a chat's context gets full (with DSH-Strata the status icon glows softly), **New chat with progress** starts a clean chat whose first turn quietly carries the fold summary (or Slate's two-line progress recap with Slate alone), project memory and open todos. The original chat stays as it is, and **What was carried** shows exactly what went along.
 
-![Rules tab in English dark mode: recent handoff and reminder feed with Resend, Save as rule, Mute, and manual project rules](plugin/assets/screenshots/03-overlay-rules-en-dark.png)
+### Fold summaries
 
-- **Two sources for project rules & persistent mute:** Add or toggle rules manually anytime, turn on optional out-of-session decision-model correction learning (0 model calls when off or when no correction cues appear), or promote/delete rules with one click (syncing `docs/RULES.md` in `docs/` mode). Muting a reminder persists across sessions via `meta.mutedRules` and can be restored anytime from the Rules tab (handoff logs stay unmutable).
-- **Cross-project Mem0 promotion & recent feeds:** Re-send a recent handoff or reminder, promote a log entry to a rule, or review rules seen across multiple projects and confirm **Promote to Mem0 global** (`ADD`/`DEDUP`). Rules are stored under `$DSH_HOME/storages/dsh-slate/v3/docs/<projectId>/rules.json` (plus optional `<project>/docs/RULES.md` or read-only `<project>/.dsh/slate-rules.json`), never using regular expressions.
+![Fold summary page in English light mode: topic, compressed stage summary, source excerpt, and a jump to the source chat](plugin/assets/screenshots/04-overlay-fold-en-light.png)
 
-### Links
+![Fold summary page in English dark mode: topic, compressed stage summary, source excerpt, and a jump to the source chat](plugin/assets/screenshots/04-overlay-fold-en-dark.png)
 
-![Links tab in English light mode: live coordination status for DSH-Strata and DSH-Mem0](plugin/assets/screenshots/04-overlay-links-en-light.png)
-
-![Links tab in English dark mode: live coordination status for DSH-Strata and DSH-Mem0](plugin/assets/screenshots/04-overlay-links-en-dark.png)
-
-Shows live compatibility contracts (`strataBudget` v2, `strataArchive` v1, `mem0Context` v1, `mem0Sync` v1), linked archive counts, decision-replacement sync counts, and promoted rule counts for **DSH-Strata** and **DSH-Mem0**, or clearly explains when an optional companion plugin is not installed or paused. Includes direct read-only inspection of linked Strata conversation archives.
+DSH-Strata fold summaries open page by page inside the overlay, with the source excerpt on demand and a jump to the source chat. The entry is hidden when the project has none.
 
 ## Status bar icon
 
@@ -177,7 +170,7 @@ cd plugin
 npm run build            # src/ → lib/client.js
 npm run verify           # build, i18n key parity, static gates, unit tests
 npm run test:ui-stress   # headless Chromium on a real DSH web: 360/420/600/1440 px × zh/en × light/dark
-node scripts/dock-ui-test.mjs   # status bar, 4-tab overlay, and settings page on a temporary DSH
+node scripts/dock-ui-test.mjs   # status bar, overlay, and settings page on a temporary DSH
 npm pack --dry-run
 ```
 

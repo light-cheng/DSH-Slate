@@ -26,50 +26,43 @@ Slate 默认在托管目录里整理每个项目的文档，不改写工作区�
 
 ![状态栏上方的 4 秒交接轻提示（中文深色）](plugin/assets/screenshots/05-handoff-toast-zh-dark.png)
 
-## 底部栏 4 Tab 浮窗
+## 底部栏浮窗：项目账本
 
-从 0.3.x 起，Slate 收起了旧版右侧边栏面板，改为直接锚定在输入框旁状态图标上方的 4 Tab 浮窗（**总览 / 文档 / 规则 / 联动**），随看随关，不占编辑器或终端空间。
+点输入框旁的状态图标，会在上方打开一个小浮窗。顶栏只有项目切换（`项目名 ▾`）、🔍 搜索、**复制摘要** 和 ×。不加左右侧栏，也不加全高抽屉。
 
-### 总览
+### 进度回顾、项目记忆与待办事项
 
-![底部栏 4 Tab 浮窗「总览」页（中文浅色）：待确认修改、并行改同文件提醒、待写回补齐交接与快捷跳转](plugin/assets/screenshots/01-overlay-overview-zh-light.png)
+![项目账本浮窗（中文浅色）：已同步另一个对话的轻条、进度回顾、带着进度开新对话、项目记忆与「边聊边记」开关](plugin/assets/screenshots/01-overlay-ledger-zh-light.png)
 
-![底部栏 4 Tab 浮窗「总览」页（中文深色）：待确认修改、并行改同文件提醒、待写回补齐交接与快捷跳转](plugin/assets/screenshots/01-overlay-overview-zh-dark.png)
+![项目账本浮窗（中文深色）：已同步另一个对话的轻条、进度回顾、带着进度开新对话、项目记忆与「边聊边记」开关](plugin/assets/screenshots/01-overlay-ledger-zh-dark.png)
 
-- **待处理事项：** 集中展示待确认的文档修改建议（「每次确认」模式或规范变更）、多会话并行修改同一文件的提醒，以及需要审批、回答或排查报错的会话。
-- **待写回的补齐交接：** 超过 24 小时未记录自动补齐的进展，可在总览里一键写回托管文档或忽略。
-- **最近交接与快捷入口：** 查看最近一次交接内容，并一键切到「文档」「规则」或设置页。
+- **进度回顾：** 当前对话进展到哪一步。装了 DSH-Strata 时，点 **看折叠摘要** 在浮窗里原地翻看。
+- **边聊边记**（页脚开关，默认开启）：聊天里出现新约定、改主意、新待办、确认完成时自动更新。改主意会替换旧条；装了 DSH-Mem0 时，旧条对应的全局记忆标为过期。图标轻闪 `+1`，每条自动改动都能撤回，闲聊不记。
+- **同项目并行对话同步：** 同一项目的另一个对话记下新内容后，这边下一轮会静默附带一次。你的消息下方有一行灰字说明，浮窗里显示来自哪个对话，可以直接跳过去。
 
-### 文档
+### 跨对话搜索
 
-![底部栏 4 Tab 浮窗「文档」页（中文浅色）：修改自主度切换、可展开红绿对比、来源原话与同意/拒绝/撤销按钮](plugin/assets/screenshots/02-overlay-docs-zh-light.png)
+![搜索（中文浅色）：输入框、搜索范围，以及按时间从新到旧的折叠摘要、待办和项目记忆结果](plugin/assets/screenshots/02-overlay-search-zh-light.png)
 
-![底部栏 4 Tab 浮窗「文档」页（中文深色）：修改自主度切换、可展开红绿对比、来源原话与同意/拒绝/撤销按钮](plugin/assets/screenshots/02-overlay-docs-zh-dark.png)
+![搜索（中文深色）：输入框、搜索范围，以及按时间从新到旧的折叠摘要、待办和项目记忆结果](plugin/assets/screenshots/02-overlay-search-zh-dark.png)
 
-- **三种修改自主度与可选仓库 `docs/` 模式：** 按项目切换 **全自动**（直接应用修改）、**默认**（改规范前核对用户原话，上下文与决策直接应用）或 **每次确认**（所有修改建议都等你点一次同意）。默认保存在不污染工作区的托管存储里；也可通过一次性令牌保护的 5 步建档向导，在仓库建起 `docs/.slate.json`、`docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` 和 `docs/adr/`，只写入带标记的 Slate 管理区块，保留你的手写正文。
-- **可展开红绿对比、`旧 → 新` 替换摘要与外部手改保护：** 点击展开具体增删行、`旧 → 新` 决策替换摘要以及来源原话，一键 **同意**、**拒绝** 或 **撤销**。点撤销或同步 `docs/` 前都会先核对文件哈希——发现工作区文件被手动改过就先停下提醒，确认后再同步，不覆盖你的内容。
-- **完整项目文档只读弹窗：** 一键打开只读全屏弹窗，集中查看 `Spec`、`Context`、`Decision`、`Progress` 全文与复制导出。
+🔍 同时查项目记忆（含已替换的旧条）、待办事项；装了 DSH-Strata 时还查本项目所有对话的折叠摘要。点结果在浮窗里原地打开，可以跳回原对话。只装 Slate 时，范围行会说明不含折叠摘要。
 
-![完整项目文档只读弹窗（中文浅色）](plugin/assets/screenshots/10-doc-modal-zh-light.png)
+### 带着进度开新对话
 
-![完整项目文档只读弹窗（中文深色）](plugin/assets/screenshots/10-doc-modal-zh-dark.png)
+![带着进度开的新对话（中文浅色）：看带了什么、回原对话](plugin/assets/screenshots/03-overlay-relay-zh-light.png)
 
-### 规则
+![带着进度开的新对话（中文深色）：看带了什么、回原对话](plugin/assets/screenshots/03-overlay-relay-zh-dark.png)
 
-![底部栏 4 Tab 浮窗「规则」页（中文浅色）：最近提醒与交接记录、再提醒一次/静音/存成规则，以及固定项目规则管理](plugin/assets/screenshots/03-overlay-rules-zh-light.png)
+对话上下文快满时（装了 DSH-Strata 时状态图标会微亮），点 **带着进度开新对话**，新对话第一轮会静默带上折叠摘要（只装 Slate 时是 Slate 整理的两句进度）、项目记忆和未完成的待办。原对话完整保留，点 **看带了什么** 能看到带过去的全部内容。
 
-![底部栏 4 Tab 浮窗「规则」页（中文深色）：最近提醒与交接记录、再提醒一次/静音/存成规则，以及固定项目规则管理](plugin/assets/screenshots/03-overlay-rules-zh-dark.png)
+### 折叠摘要
 
-- **两种来源学规则与持久静音：** 随时手动增删或开关规则（`docs/` 模式下同步更新 `docs/RULES.md`），也可开启可选的决策模型纠偏规则抽取（关闭或无纠偏语境时 0 模型调用）；点「不再提醒 / 静音」后跨会话持续屏蔽同类提示，并可在规则页签随时一键恢复（开场交接记录不可全局静音）。
-- **Mem0 全局偏好升级与最近记录：** 支持对交接/提醒再提醒一次、存成项目规则，以及针对多项目共同出现的规则点确认 **设为 Mem0 全局偏好**（`ADD`/`DEDUP`）。规则保存在 `$DSH_HOME/storages/dsh-slate/v3/docs/<projectId>/rules.json`（另支持仓库 `docs/RULES.md` 或只读 `<项目>/.dsh/slate-rules.json`），不使用正则表达式。
+![折叠摘要页（中文浅色）：主题、压缩后的阶段总结、原始对话片段与跳回原对话](plugin/assets/screenshots/04-overlay-fold-zh-light.png)
 
-### 联动
+![折叠摘要页（中文深色）：主题、压缩后的阶段总结、原始对话片段与跳回原对话](plugin/assets/screenshots/04-overlay-fold-zh-dark.png)
 
-![底部栏 4 Tab 浮窗「联动」页（中文浅色）：DSH-Strata 与 DSH-Mem0 实时协同状态](plugin/assets/screenshots/04-overlay-links-zh-light.png)
-
-![底部栏 4 Tab 浮窗「联动」页（中文深色）：DSH-Strata 与 DSH-Mem0 实时协同状态](plugin/assets/screenshots/04-overlay-links-zh-dark.png)
-
-实时显示与 **DSH-Strata**、**DSH-Mem0** 的联动协议状态（`strataBudget` v2、`strataArchive` v1、`mem0Context` v1、`mem0Sync` v1）以及关联归档数、决策作废通知数与跨项目规则同步计数，支持在浮窗内只读查看已关联的 Strata 归档内容；未安装或暂停时也会明确提示，不留空白占位。
+DSH-Strata 的折叠摘要在浮窗里逐段翻看，可按需展开原文，并跳回原对话。项目没有折叠记录时不显示这个入口。
 
 ## 状态栏图标
 
@@ -177,7 +170,7 @@ cd plugin
 npm run build            # src/ → lib/client.js
 npm run verify           # 构建、i18n 键一致性、静态检查、单元测试
 npm run test:ui-stress   # 在真实 DSH web 上跑无头 Chromium：360/420/600/1440 px × 中/英 × 浅/深
-node scripts/dock-ui-test.mjs   # 在临时 DSH 上测底部栏、4 Tab 浮窗和设置页
+node scripts/dock-ui-test.mjs   # 在临时 DSH 上测底部栏、浮窗和设置页
 npm pack --dry-run
 ```
 
