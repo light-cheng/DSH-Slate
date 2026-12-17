@@ -1793,6 +1793,30 @@ function SlateStatusOverlay({
     if (infoTimerRef.current) clearTimeout(infoTimerRef.current);
   }, []);
 
+  // ③ 跨会话历史秒查: debounced search over this project's memory (incl. stopped), folds and todos.
+  React.useEffect(() => {
+    if (!open || !searchOpen) return undefined;
+    const q = searchTerm.trim();
+    const activePid = selectedProjectId || overlayState?.projectId || null;
+    const seq = ++searchSeqRef.current;
+    if (!q || !activePid || !api?.searchLedger) {
+      setSearchRes(null);
+      setSearchLoading(false);
+      return undefined;
+    }
+    setSearchLoading(true);
+    const timer = setTimeout(() => {
+      api.searchLedger({ projectId: activePid, query: q }).then((res) => {
+        if (seq === searchSeqRef.current) setSearchRes(res && res.ok ? res : { ok: false, results: [], total: 0 });
+      }).catch(() => {
+        if (seq === searchSeqRef.current) setSearchRes({ ok: false, results: [], total: 0 });
+      }).finally(() => {
+        if (seq === searchSeqRef.current) setSearchLoading(false);
+      });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [open, searchOpen, searchTerm, selectedProjectId, overlayState?.projectId, api]);
+
   if (!open) return null;
 
   const activePid = selectedProjectId || overlayState?.projectId || null;
@@ -2009,29 +2033,6 @@ function SlateStatusOverlay({
       setBusy(false);
     }
   };
-
-  // ③ 跨会话历史秒查: debounced search over this project's memory (incl. stopped), folds and todos.
-  React.useEffect(() => {
-    if (!open || !searchOpen) return undefined;
-    const q = searchTerm.trim();
-    const seq = ++searchSeqRef.current;
-    if (!q || !activePid || !api?.searchLedger) {
-      setSearchRes(null);
-      setSearchLoading(false);
-      return undefined;
-    }
-    setSearchLoading(true);
-    const timer = setTimeout(() => {
-      api.searchLedger({ projectId: activePid, query: q }).then((res) => {
-        if (seq === searchSeqRef.current) setSearchRes(res && res.ok ? res : { ok: false, results: [], total: 0 });
-      }).catch(() => {
-        if (seq === searchSeqRef.current) setSearchRes({ ok: false, results: [], total: 0 });
-      }).finally(() => {
-        if (seq === searchSeqRef.current) setSearchLoading(false);
-      });
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [open, searchOpen, searchTerm, activePid, api]);
 
   const handleStartRelay = async () => {
     if (!sessionId || !api?.startRelaySession || busy) return;

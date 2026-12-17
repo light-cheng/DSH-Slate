@@ -388,6 +388,14 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         kind: 'approval',
       },
       trioActive: true,
+      autoLedger: { enabled: true, seq: 0, latest: null },
+      relay: { strataOn: true, canStart: true, contextHigh: true, turns: 46, incoming: null },
+      crossSync: {
+        fromSessionId: 'ses_approval_other',
+        fromTitle: isZh ? '迁移订单库索引' : 'Migrate order DB index',
+        count: 2,
+        at: now - 60_000,
+      },
       summaryPlainText: buildPlain(),
     },
   };
@@ -623,6 +631,18 @@ async function main() {
             led.todos = led.todos.filter((x) => x.id !== payload?.todoId);
             refreshPlain();
             value = { ok: true, overlayState: structuredClone(st) };
+          } else if (endpoint === 'searchLedger') {
+            const q = String(payload?.query || '').toLowerCase().trim();
+            const hit = (txt) => q && String(txt || '').toLowerCase().includes(q);
+            const results = [
+              ...led.memories.filter((m) => hit(m.text)).map((m) => ({ type: 'memory', id: m.id, text: m.text, active: true, at: m.createdAt, sessionId: 'ses_approval_other', sessionTitle: t('迁移订单库索引', 'Migrate order DB index'), auto: true })),
+              ...led.strataFolds.filter((f) => hit(`${f.topic} ${f.summary}`)).map((f) => ({ type: 'fold', ...structuredClone(f) })),
+              ...led.todos.filter((td) => hit(td.text)).map((td) => ({ type: 'todo', id: td.id, text: td.text, done: td.done, at: td.createdAt })),
+            ].sort((a, b) => (b.at || 0) - (a.at || 0));
+            value = { ok: true, projectId: led.projectId, query: q, includeFolds: true, foldCount: led.strataFolds.length, total: results.length, results };
+          } else if (endpoint === 'setAutoLedger') {
+            led.autoLedger = { ...led.autoLedger, enabled: payload?.enabled === true };
+            value = { ok: true, enabled: led.autoLedger.enabled, overlayState: structuredClone(st) };
           } else if (endpoint === 'readStrataFoldDetail') {
             const fold = led.strataFolds.find((f) => f.foldId === payload?.foldId) || led.strataFolds[0];
             value = {
@@ -759,8 +779,12 @@ async function main() {
         await ov.locator('[data-slate-mem-del="mem_1"]').click();
         const undoBar = ov.locator('[data-slate-undo-bar]');
         await undoBar.waitFor({ state: 'visible', timeout: 3000 });
+        assert.match(await undoBar.innerText(), locale === 'zh' ? /禁止删除旧分页参数/ : /Never remove legacy offset params/, `${combo}: delete strip names the memory`);
         await undoBar.locator('[data-slate-undo-btn]').click();
-        await undoBar.waitFor({ state: 'detached', timeout: 3000 });
+        await page.waitForTimeout(150);
+        assert.match(await undoBar.innerText(), locale === 'zh' ? /已撤回删除/ : /Delete reverted/, `${combo}: undo confirms briefly`);
+        assert.equal(await undoBar.locator('[data-slate-undo-btn]').count(), 0, `${combo}: confirmation has no button`);
+        await undoBar.waitFor({ state: 'detached', timeout: 5000 });
         pass(`${combo}: memory IME / add / promote / delete / bottom undo`);
 
         // 7. Todos CRUD
@@ -779,6 +803,59 @@ async function main() {
         await page.waitForTimeout(80);
         assert.equal((await copyBtn.innerText()).trim(), t('已复制', 'Copied'), `${combo}: copy summary shows copied bubble`);
         pass(`${combo}: one-click copy summary`);
+
+        // 8b. 0.3.2: ② cross-chat strip, ① relay row, ④ auto-ledger switch, ③ search with in-place pages
+        const syncStrip = ov.locator('[data-slate-cross-sync]');
+        assert.equal(await syncStrip.count(), 1, `${combo}: cross-chat sync strip`);
+        assert.match(await syncStrip.innerText(), locale === 'zh' ? /已同步「迁移订单库索引」的最新进展/ : /Synced the latest from "Migrate order DB index"/);
+        const relayRow = ov.locator('[data-slate-relay-row]');
+        assert.equal(await relayRow.getAttribute('data-slate-relay-row'), 'high', `${combo}: relay row recommends a new chat`);
+        assert.match(await relayRow.innerText(), locale === 'zh' ? /本对话已聊 46 轮，上下文偏满[\s\S]*带着进度开新对话/ : /46 turns[\s\S]*New chat with progress/);
+        const ledgerSwitch = ov.locator('[data-slate-auto-ledger-toggle]');
+        assert.equal(await ledgerSwitch.getAttribute('aria-checked'), 'true', `${combo}: auto ledger switch on`);
+        await ledgerSwitch.click();
+        await page.waitForTimeout(120);
+        assert.equal(await ledgerSwitch.getAttribute('aria-checked'), 'false', `${combo}: auto ledger switch off`);
+        await ledgerSwitch.click();
+        await page.waitForTimeout(120);
+
+        await ov.locator('[data-slate-search-open]').click();
+        const searchInput = ov.locator('[data-slate-search-input]');
+        await searchInput.waitFor({ state: 'visible', timeout: 3000 });
+        assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-slate-search-input')), true, `${combo}: search box focused`);
+        assert.equal(await ov.locator('[data-slate-search-scope="trio"]').count(), 1, `${combo}: trio search scope line`);
+        assert.equal(await ov.locator('[data-slate-search-esc]').count(), 1);
+        await searchInput.fill('cursor');
+        await ov.locator('[data-slate-search-result]').first().waitFor({ state: 'visible', timeout: 3000 });
+        const resultCount = await ov.locator('[data-slate-search-result]').count();
+        assert.ok(resultCount >= 2, `${combo}: search results (${resultCount})`);
+        assert.match(await ov.locator('[data-slate-search-count]').innerText(), locale === 'zh' ? /条结果，按时间从新到旧/ : /results, newest first/);
+        const searchOverflow = await page.evaluate(() => {
+          const card = document.querySelector('[data-slate-overlay]');
+          const r = card.getBoundingClientRect();
+          return [...card.querySelectorAll('[data-slate-search-result], [data-slate-search-input]')].filter((el) => el.getBoundingClientRect().right > r.right + 1.5).length;
+        });
+        assert.equal(searchOverflow, 0, `${combo}: search view does not overflow`);
+        if (keepShotsDir || readmeDir) {
+          await ov.screenshot({ path: join(shotsDir, `v3-search-${combo}.png`) });
+        }
+        await ov.locator('[data-slate-search-result="fold"]').first().click();
+        await ov.locator('[data-slate-fold-detail], [data-slate-fold-meta]').first().waitFor({ state: 'visible', timeout: 3000 });
+        await page.keyboard.press('Escape');
+        await ov.locator('[data-slate-search-result]').first().waitFor({ state: 'visible', timeout: 3000 });
+        await ov.locator('[data-slate-search-result="memory"]').first().click();
+        const detail = ov.locator('[data-slate-search-detail="memory"]');
+        await detail.waitFor({ state: 'visible', timeout: 3000 });
+        assert.match(await detail.innerText(), locale === 'zh' ? /在「迁移订单库索引」里记下（自动）/ : /Noted in "Migrate order DB index" \(automatically\)/);
+        assert.equal(await ov.locator('[data-slate-search-jump]').count(), 1, `${combo}: jump to source chat`);
+        await page.keyboard.press('Escape');
+        await detail.waitFor({ state: 'detached', timeout: 3000 });
+        await searchInput.fill('zzz-none');
+        await ov.locator('[data-slate-search-empty]').waitFor({ state: 'visible', timeout: 3000 });
+        await page.keyboard.press('Escape');
+        await searchInput.waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(await ov.locator('[data-slate-copy-summary]').count(), 1, `${combo}: back to main view`);
+        pass(`${combo}: 0.3.2 sync strip / relay row / auto-ledger switch / search pages`);
 
         // 9. Project selector switching (0-session empty project: hides fold button + shows mild empty guide) & stale snapshot revision resistance
         const projSelect = ov.locator('[data-slate-project-select]');
@@ -810,6 +887,7 @@ async function main() {
         for (const ep of [
           'getOverlayState', 'addLedgerMemory', 'deleteLedgerMemory', 'restoreLedgerMemory',
           'promoteLedgerMemory', 'addLedgerTodo', 'toggleLedgerTodo', 'readStrataFoldDetail',
+          'searchLedger', 'setAutoLedger',
         ]) {
           assert.equal(calledEndpoints.has(ep), true, `${combo}: missing RPC call ${ep}`);
         }
@@ -853,6 +931,7 @@ async function main() {
     assert.deepEqual(errors, [], `browser errors:\n${errors.join('\n')}`);
     console.log(`[dsh-slate ui-stress] PASSED ${checks.length} checks, 0 browser errors`);
   } finally {
+    if (errors.length > 0) console.error(`[dsh-slate ui-stress] browser errors so far:\n${errors.join('\n')}`);
     if (browser) await browser.close().catch(() => {});
     if (web) await stopProcess(web.child);
     await rm(runDir, { recursive: true, force: true });
