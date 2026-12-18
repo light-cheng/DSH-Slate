@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { parseTestCounts } from './evidence.js';
 import { classifyCheckKind, countsAsCheck, createShellPairer, runnerSigOf, shellCommandOf, resultCallIdOf } from './observer.js';
 import { redactLine } from './redact.js';
+import { stripInlineMarkdown } from './plain-text.js';
 import { sanitizeUserMessageText, USER_MESSAGE_CACHE_LIMIT, USER_MESSAGE_MAX_CHARS } from './docs/user-messages.js';
 
 export const STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted', 'running', 'done', 'idle']);
@@ -108,7 +109,7 @@ function textOf(content) {
 
 /** First sentence of a reply (for the "progress" line). */
 export function firstSentence(text) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  const clean = stripInlineMarkdown(String(text || '')).replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   const m = clean.match(/^(.+?[。！？!?]|.+?\.(?=\s|$))/);
   return (m ? m[1] : clean).trim();

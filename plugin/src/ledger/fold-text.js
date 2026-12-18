@@ -9,6 +9,8 @@
  * recap, search, or a notice sent to the model. This module keeps what people said, in order.
  */
 
+import { stripInlineMarkdown } from '../plain-text.js';
+
 const AUTO_TOPIC_RE = /^(?:s\d+\s*[–—-]\s*s\d+\s+)?automatic digest\s*\((\d+)\s+messages?\)\s*$/i;
 const RANGE_PREFIX_RE = /^s\d+\s*[–—-]\s*s\d+\s+/i;
 // Speaker / nested-fold markers that start a new message inside a digest (one line or flattened).
@@ -201,10 +203,11 @@ export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCo
     .filter((b) => b && /[\p{L}\p{N}]/u.test(b));
   // Bullets cut from a digest line by line still carry its markers; rebuild them from the messages.
   const digestBullets = items.some((it) => it.role) || auto;
-  const outBullets = (digestBullets ? said : (ownBullets.length ? ownBullets : said)).map((b) => clip(b, 160)).slice(0, 8);
+  const outBullets = (digestBullets ? said : (ownBullets.length ? ownBullets : said)).map((b) => clip(stripInlineMarkdown(b), 160)).filter(Boolean).slice(0, 8);
+  const plain = (x) => stripInlineMarkdown(x).replace(/\s+/g, ' ').trim();
   return {
-    topic: clip(cleanTopic, 120),
-    summary: clip(digest ? digest.summary : said.join(' '), 600),
+    topic: clip(plain(cleanTopic), 120),
+    summary: clip(plain(digest ? digest.summary : said.join(' ')), 600),
     bullets: outBullets,
     ...(keptCount ? { autoCount: keptCount } : {}),
   };

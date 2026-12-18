@@ -677,6 +677,48 @@ function apply(ctx) {
 
 module.exports = { name, inject, apply, renderInBodyPortal };
 
+// ---- src/plain-text.js
+/**
+ * Plain text for everything Slate shows or copies (summaries, the progress recap, the recap
+ * capsule, relay notes): Markdown is removed before any truncation, so a cut never lands inside
+ * a backtick, a `**` pair or a link. Pure; shared by the server and the Client bundle.
+ */
+function stripInlineMarkdown(text) {
+  let s = String(text ?? '');
+  if (!/[`*_~#>\[\]]|^\s*(?:[-+]|\d+[.)])\s/m.test(s)) return s;
+  s = s
+    // Fenced code: keep the words inside, drop the fences and the language tag.
+    .replace(/```[^\n`]*\n?([\s\S]*?)(?:```|$)/g, ' $1 ')
+    // Images and links: keep the label.
+    .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"\n]*")?\)/g, '$1')
+    // Line starts: headings, quotes, list markers, task boxes.
+    .replace(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)/gm, '')
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(?=\S)/gm, '')
+    // Emphasis pairs.
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
+    .replace(/(^|[^\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1$2')
+    .replace(/(^|[^\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\w])/g, '$1$2')
+    // What is left of code spans and unpaired markers.
+    .replace(/`+/g, '')
+    .replace(/\*{2,}|~{2,}/g, '');
+  return s.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+/** Remove a placeholder or marker cut in half at the end of a truncated line (`[pa…`, `{{ACC…`). */
+function trimCutMarker(text) {
+  return String(text ?? '').replace(/\s*(?:\[[^\]\n]{0,24}|\{\{[^}\s]{0,40}|\{[^}\s]{0,8}|<[a-z/][^>\s]{0,16})$/i, '').trimEnd();
+}
+
+/** Plain text clipped to `max` characters with `…`, never inside Markdown or a marker. */
+function plainClip(text, max) {
+  const s = stripInlineMarkdown(text).replace(/\s+/g, ' ').trim();
+  const chars = Array.from(s);
+  if (!max || chars.length <= max) return s;
+  return `${trimCutMarker(chars.slice(0, Math.max(1, max - 1)).join('').trimEnd())}…`;
+}
+
 // ---- src/ui/overlay-model.js
 /**
  * Pure state helpers for the M1 4-tab status overlay and 4s handoff light toast (0.3.0 PR-M1-C).
@@ -1165,20 +1207,21 @@ function ovBuildPlainSummaryText(t, { projectName = '', ledger = null } = {}) {
   const memories = Array.isArray(ledger.memories) ? ledger.memories : [];
   const openTodos = Array.isArray(ledger.todos) ? ledger.todos.filter((td) => td && !td.done) : [];
   const none = `- ${t('ledger.summary.none')}`;
+  const md = (x) => stripInlineMarkdown(x).replace(/\s+/g, ' ').trim();
   const lines = [
     t('ledger.summary.projLine', { project: projectName || ledger.projectName || '' }),
     '',
     t('ledger.summary.recapHeading'),
-    `- ${nowLine}`,
-    `- ${nextLine}`,
+    `- ${md(nowLine)}`,
+    `- ${md(nextLine)}`,
     '',
     t('ledger.summary.memoryHeading'),
     ...(memories.length
-      ? memories.map((m) => `- ${m.text}${m.global && ledger.trioActive ? t('ledger.summary.globalSuffix') : ''}`)
+      ? memories.map((m) => `- ${md(m.text)}${m.global && ledger.trioActive ? t('ledger.summary.globalSuffix') : ''}`)
       : [none]),
     '',
     t('ledger.summary.todoHeading'),
-    ...(openTodos.length ? openTodos.map((td) => `- ${td.text}`) : [none]),
+    ...(openTodos.length ? openTodos.map((td) => `- ${md(td.text)}`) : [none]),
   ];
   return lines.join('\n');
 }
@@ -1351,7 +1394,7 @@ function SlateRecapCapsule({
   const title = awayMinutes >= 3
     ? t('ledger.recapCap.titleAway', { m: awayMinutes })
     : t('ledger.recapCap.titleManual');
-  const summaryText = [recapNow || t('ledger.recap.emptyNow'), recapNext || ''].filter(Boolean).join(' ');
+  const summaryText = [recapNow || t('ledger.recap.emptyNow'), recapNext || ''].filter(Boolean).map((x) => stripInlineMarkdown(x)).join(' ');
 
   return renderInBodyPortal(
     h(

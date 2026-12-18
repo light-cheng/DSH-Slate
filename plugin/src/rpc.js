@@ -36,6 +36,7 @@ import { buildRelayPack } from './handoff/relay.js';
 import { ratioThresholds } from './snapshot.js';
 import { autoDigestTopic, cleanArchiveText } from './ledger/fold-text.js';
 import { summarizeDigestWithModel } from './ledger/fold-digest.js';
+import { stripInlineMarkdown } from './plain-text.js';
 
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -468,7 +469,8 @@ export function createEngineEndpoints(engine) {
   }
 
   function cleanOverlayText(val, maxLen, privateNames = []) {
-    return scrubPrivateNames(sanitizeExportText(val ?? '', maxLen), privateNames);
+    // Plain text in the overlay: Markdown goes before the cut.
+    return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(val ?? ''), maxLen), privateNames);
   }
 
   function safeOverlayId(val, maxLen = 80) {

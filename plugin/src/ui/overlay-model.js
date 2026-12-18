@@ -3,6 +3,8 @@
  * Zero DOM / React dependencies; shared between the Client bundle and Node tests.
  */
 
+import { stripInlineMarkdown } from '../plain-text.js';
+
 export const OVERLAY_TABS = Object.freeze(['overview', 'docs', 'rules', 'eco']);
 export const OVERLAY_AUTONOMY_CHOICES = Object.freeze(['auto', 'default', 'confirm']);
 export const OVERLAY_DOC_SECTIONS = Object.freeze(['spec', 'context', 'decision', 'progress']);
@@ -512,20 +514,21 @@ export function ovBuildPlainSummaryText(t, { projectName = '', ledger = null } =
   const memories = Array.isArray(ledger.memories) ? ledger.memories : [];
   const openTodos = Array.isArray(ledger.todos) ? ledger.todos.filter((td) => td && !td.done) : [];
   const none = `- ${t('ledger.summary.none')}`;
+  const md = (x) => stripInlineMarkdown(x).replace(/\s+/g, ' ').trim();
   const lines = [
     t('ledger.summary.projLine', { project: projectName || ledger.projectName || '' }),
     '',
     t('ledger.summary.recapHeading'),
-    `- ${nowLine}`,
-    `- ${nextLine}`,
+    `- ${md(nowLine)}`,
+    `- ${md(nextLine)}`,
     '',
     t('ledger.summary.memoryHeading'),
     ...(memories.length
-      ? memories.map((m) => `- ${m.text}${m.global && ledger.trioActive ? t('ledger.summary.globalSuffix') : ''}`)
+      ? memories.map((m) => `- ${md(m.text)}${m.global && ledger.trioActive ? t('ledger.summary.globalSuffix') : ''}`)
       : [none]),
     '',
     t('ledger.summary.todoHeading'),
-    ...(openTodos.length ? openTodos.map((td) => `- ${td.text}`) : [none]),
+    ...(openTodos.length ? openTodos.map((td) => `- ${md(td.text)}`) : [none]),
   ];
   return lines.join('\n');
 }

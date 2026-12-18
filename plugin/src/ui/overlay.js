@@ -139,7 +139,7 @@ function SlateRecapCapsule({
   const title = awayMinutes >= 3
     ? t('ledger.recapCap.titleAway', { m: awayMinutes })
     : t('ledger.recapCap.titleManual');
-  const summaryText = [recapNow || t('ledger.recap.emptyNow'), recapNext || ''].filter(Boolean).join(' ');
+  const summaryText = [recapNow || t('ledger.recap.emptyNow'), recapNext || ''].filter(Boolean).map((x) => stripInlineMarkdown(x)).join(' ');
 
   return renderInBodyPortal(
     h(

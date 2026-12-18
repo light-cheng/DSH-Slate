@@ -10,12 +10,13 @@
 
 export const RELAY_PACK_TTL_MS = 6 * 3600 * 1000;
 export const RELAY_PACK_CAP = 50;
+import { plainClip } from '../plain-text.js';
+
 export const RELAY_MEMORY_MAX = 5;
 export const RELAY_TODO_MAX = 5;
 
 function cleanLine(text, max) {
-  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  return plainClip(text, max);
 }
 
 /**
