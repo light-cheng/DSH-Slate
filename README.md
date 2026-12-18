@@ -66,11 +66,11 @@ DSH-Strata fold summaries open page by page inside the overlay, with the source 
 
 ## Status bar icon
 
-![Status bar icon states next to the composer in English light mode: ready, running, new error, waiting for you, reminder for you, done in ice blue, and unavailable](plugin/assets/screenshots/06-dock-states-en-light.png)
+![Status bar icon states next to the composer in English light mode: ready, running, new error, waiting for you, done in ice blue, and unavailable](plugin/assets/screenshots/06-dock-states-en-light.png)
 
-![Status bar icon states next to the composer in English dark mode: ready, running, new error, waiting for you, reminder for you, done in ice blue, and unavailable](plugin/assets/screenshots/07-dock-states-en-dark.png)
+![Status bar icon states next to the composer in English dark mode: ready, running, new error, waiting for you, done in ice blue, and unavailable](plugin/assets/screenshots/07-dock-states-en-dark.png)
 
-Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 for you`, `1 pending`, `2 running`, or `Ready`). Pending doc edits, file conflicts, or unsynced handoffs also light the status bar glyph red; clicking opens the project ledger overlay, and a 4-second handoff light toast pops up when a new session receives its brief.
+Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`, `1 to answer`, `1 failing`, `1 stopped`, `1 pending`, `2 running`, or `Ready`). Pending doc edits, file conflicts, or unsynced handoffs also light the status bar glyph red; clicking opens the project ledger overlay, and a 4-second handoff light toast pops up when a new session receives its brief.
 
 - **Glyph & colours:** Three tracks and a node matching DSH-Mem0 and DSH-Strata—foreground colour when ready, running, or waiting; red on errors or failing checks that need you; ice blue for 8 seconds after a session completes. No yellow.
 - **Motion:** A subtle light sweeps while sessions run, lifts hollow when waiting on your action, and honors `prefers-reduced-motion`.
