@@ -15,11 +15,10 @@ import {
   shellCheckTier,
 } from '../src/observer.js';
 import { turnIsFailing } from '../src/state-machine.js';
-import { remindHost } from './helpers/remind-host.mjs';
+import { sessionHost } from './helpers/session-host.mjs';
 
 const sig = (c) => runnerSigOf(c);
 const FAILED = { status: 'failed' };
-const loops = (h) => h.log().filter((e) => e.kind === 'loop');
 
 async function turn(h, s, actions = [], { user } = {}) {
   s.turnStart();
@@ -94,17 +93,16 @@ for (const c of ['Test-Path "C:/Users/S/Detector"', 'Get-ChildItem C:\\nope', 'G
 
 // ---------------------------------------------------------------- end to end (engine)
 
-test('[P1] user case: `cd "C:/…" && <ad-hoc check script>` fails twice → no loop reminder named `cd`', async () => {
-  const h = await remindHost();
+test('[P1] user case: `cd "C:/…" && <ad-hoc check script>` fails twice → not failing', async () => {
+  const h = await sessionHost();
   try {
     const s = h.session('s-win');
     await turn(h, s, [
       () => s.bash('cd "C:/Users/S/Documents/Coding/Detector" && python check_backup.py old', 1),
       () => s.bash('cd "C:/Users/S/Documents/Coding/Detector" && python check_backup.py backup', 1),
     ], { user: '重命名项目目录并迁移会话' });
-    // Today: summary "cd 换了参数仍失败 2 次", injected text "反复重试：`cd` 已经失败 2 次…" (= 7.png).
-    const named = loops(h).filter((e) => /^cd\b/.test(e.summary || ''));
-    assert.equal(named.length, 0, `loop entries: ${JSON.stringify(loops(h).map((e) => e.summary))}`);
+    // An ad-hoc check script is not a project check: it never puts the session in failing.
+    assert.notEqual(s.rec.state, 'failing');
   } finally {
     await h.close();
   }
@@ -112,7 +110,7 @@ test('[P1] user case: `cd "C:/…" && <ad-hoc check script>` fails twice → no 
 
 test('[P1] cd-prefixed different commands are different runners: `cd X && npm test` fail + `cd X && npm run lint` pass → still failing', async () => {
   // Today both are runner `cd`, so the lint pass "covers" the test failure → done (missed report).
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-a');
     await turn(h, s, [
@@ -126,21 +124,20 @@ test('[P1] cd-prefixed different commands are different runners: `cd X && npm te
 });
 
 test('[P1] cd-prefixed different commands are not one runner for loop: npm test ×1 + npm run lint ×1 failing → no loop', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-b');
     await turn(h, s, [
       () => s.bash('cd "C:/p" && npm test', 1),
       () => s.bash('cd "C:/p" && npm run lint', 1),
     ], { user: 'x' });
-    assert.equal(loops(h).length, 0);
   } finally {
     await h.close();
   }
 });
 
 test('[P2][P3][GUARD] mv fails → retried with other args succeeds → turn ends normally → done, no loop', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-mv');
     await turn(h, s, [
@@ -149,7 +146,6 @@ test('[P2][P3][GUARD] mv fails → retried with other args succeeds → turn end
       () => s.bash('cd "C:/Users/S/Coding" && mv Detector Detector-v2', 0),
     ], { user: 'rename' });
     assert.equal(s.rec.state, 'done');
-    assert.equal(loops(h).length, 0);
   } finally {
     await h.close();
   }
@@ -157,7 +153,7 @@ test('[P2][P3][GUARD] mv fails → retried with other args succeeds → turn end
 
 test('[P2][P3] deliberate check that fails (expects "gone"), model goes on and ends normally → done', async () => {
   // Depends on decision D1 (are ad-hoc *check*/*verify* scripts "verification"?).
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-probe');
     await turn(h, s, [
@@ -170,8 +166,8 @@ test('[P2][P3] deliberate check that fails (expects "gone"), model goes on and e
   }
 });
 
-test('[GUARD] a real `npm test` failing twice with changed args → failing on the board, no reminder', async () => {
-  const h = await remindHost();
+test('[GUARD] a real `npm test` failing twice with changed args → failing on the board', async () => {
+  const h = await sessionHost();
   try {
     const s = h.session('s-real');
     await turn(h, s, [
@@ -179,15 +175,13 @@ test('[GUARD] a real `npm test` failing twice with changed args → failing on t
       () => s.bash('npm test -- --grep b', 1),
     ], { user: 'fix' });
     assert.equal(s.rec.state, 'failing');
-    assert.equal(loops(h).length, 0, 'the guess-based loop reminder is gone');
-    assert.deepEqual(h.log(), []);
   } finally {
     await h.close();
   }
 });
 
-test('[P1][GUARD] a real `cd "C:/…" && npm test` failing twice with changed args → failing, runner `npm test`, no reminder', async () => {
-  const h = await remindHost();
+test('[P1][GUARD] a real `cd "C:/…" && npm test` failing twice with changed args → failing, runner `npm test`', async () => {
+  const h = await sessionHost();
   try {
     const s = h.session('s-real-cd');
     await turn(h, s, [
@@ -196,7 +190,6 @@ test('[P1][GUARD] a real `cd "C:/…" && npm test` failing twice with changed ar
     ], { user: 'fix' });
     assert.equal(s.rec.state, 'failing');
     assert.equal(sig('cd "C:/p" && npm test -- --grep a'), 'npm test');
-    assert.deepEqual(h.log(), []);
   } finally {
     await h.close();
   }
@@ -257,7 +250,7 @@ for (const c of ['Get-Content x.txt', 'Resolve-Path ..\\x', 'Select-String -Path
 }
 
 test('[P2][P3] B-tier check script fails twice in one turn → no loop, ends done', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-b2');
     await turn(h, s, [
@@ -265,28 +258,26 @@ test('[P2][P3] B-tier check script fails twice in one turn → no loop, ends don
       () => s.bash('cd "C:/p" && python check_backup.py backup', 1),
     ], { user: 'x' });
     assert.equal(s.rec.state, 'done');
-    assert.equal(loops(h).length, 0);
   } finally {
     await h.close();
   }
 });
 
 test('[P2][GUARD] a B-tier pass still counts as verification (no gap after an edit)', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-bpass');
     await turn(h, s, [
       () => s.edit('src/a.js'),
       () => s.bash('node scripts/verify.mjs', 0),
     ], { user: 'x' });
-    assert.equal(h.log().filter((e) => e.kind === 'gap').length, 0);
   } finally {
     await h.close();
   }
 });
 
 test('[P1][GUARD] `cd X && npm test` fails then passes → done (same runner answers)', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-fix');
     await turn(h, s, [
@@ -378,12 +369,11 @@ test('[S8] a here-document file write + `node x.mjs` that passes is not masked b
 });
 
 test('[S8] end to end: the 5 commands fail in one turn → no failing / loop, and 验证记录 stays empty', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-s8');
     await turn(h, s, [S8_DBG2, ...S8_SIM, S8_APPEND].map((c) => () => s.bash(c, 1)), { user: '重命名项目目录并迁移会话' });
     assert.equal(s.rec.state, 'done');
-    assert.equal(loops(h).length, 0);
     const detail = await h.engine.endpoints.getSessionDetail({ sessionId: 's-s8' });
     assert.deepEqual(detail.evidence, []);
   } finally {
@@ -392,7 +382,7 @@ test('[S8] end to end: the 5 commands fail in one turn → no failing / loop, an
 });
 
 test('[S8] the written temp script fails (B) → stored, but not a 验证记录 row nor the row\'s evidence line', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('s-s8b');
     await turn(h, s, [
@@ -401,7 +391,6 @@ test('[S8] the written temp script fails (B) → stored, but not a 验证记录 
       () => s.bash(`${S8_DBG2}\nnode dbg2.mjs --again`, 1),
     ], { user: 'x' });
     assert.equal(s.rec.state, 'done');
-    assert.equal(loops(h).length, 0);
     assert.equal(s.rec.evidence.length, 3);
     const detail = await h.engine.endpoints.getSessionDetail({ sessionId: 's-s8b' });
     assert.deepEqual(detail.evidence.map((e) => e.command), ['npm test']);

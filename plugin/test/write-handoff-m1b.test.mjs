@@ -12,8 +12,7 @@ import { applyUndoEdit } from '../src/docs/undo.js';
 import { createUserMessageCache } from '../src/docs/user-messages.js';
 import { mountWriteTools, SLATE_TOOL_NAMES } from '../src/docs/write-tools.js';
 import { buildHandoffBrief, createHandoffPlanner, HANDOFF_MAX_CHARS } from '../src/handoff/brief.js';
-import { mountReminderHooks } from '../src/remind/deliver.js';
-import { createReminderEngine } from '../src/remind/engine.js';
+import { mountStepHooks, planSlateNotices } from '../src/remind/deliver.js';
 import { classifyCheckKind, createShellPairer, shellCheckTier } from '../src/observer.js';
 import { createIdentityResolver } from '../src/identity.js';
 import { DEFAULT_SETTINGS, LEGACY_REMIND_KEYS, resolveSettings, settingsLegacyDropOps, settingsResetOps, snapshotSettings } from '../src/settings.js';
@@ -317,8 +316,8 @@ test('handoff: silent first-turn brief, >24h automatic backfill, single pre-step
     const fakeCtx = {
       on(name, fn) { hooks.set(name, fn); return () => {}; },
     };
-    const stubEngine = { planStep: () => ({ messages: null, reinject: [] }) };
-    mountReminderHooks(fakeCtx, stubEngine, null, { handoffPlanner: planner });
+    const stubEngine = { onToolExecuted: () => {} };
+    mountStepHooks(fakeCtx, stubEngine, null, { handoffPlanner: planner });
     const preStep = hooks.get('agent/pre-step');
     assert.equal(typeof preStep, 'function');
 
@@ -994,9 +993,9 @@ test('round-2 regressions P1-5/P1-6/P1-7/P2-1/P2-4: alias migration settings, ti
       getSettings: () => ({ ...DEFAULT_SETTINGS }),
       now: () => nowMs + 3000,
     });
-    mountReminderHooks(
+    mountStepHooks(
       { on: (n, fn) => { hooks.set(n, fn); return () => {}; } },
-      { planStep: () => ({ messages: null, reinject: [] }) },
+      { onToolExecuted: () => {} },
       null,
       { handoffPlanner: planner },
     );
@@ -1294,16 +1293,8 @@ test('round-3 regressions P0-1/P1-1..P1-9/P2-2..P2-5: tx recovery, evidence trut
     });
     assert.equal(stale24hBf.backfilled, true, 'P2-2: >24h stale only triggers backfill');
 
-    // P1-8: Real createReminderEngine().planStep() ignores historical notices/handoffs after assistant reply!
-    const remIdx = createSessionIndex({ onChange: () => {} });
-    remIdx.ensure('s-rem').projectId = pidIso;
-    remIdx.get('s-rem').turnOpen = true;
-    const remEngine = createReminderEngine({
-      index: remIdx,
-      dshHome: dir,
-      getSettings: () => ({ ...DEFAULT_SETTINGS, remind: { enabled: true, level: 'balanced' } }),
-    });
-    const planOut = remEngine.planStep('s-rem', null, [
+    // P1-8: planSlateNotices() ignores historical notices/handoffs after assistant reply!
+    const planOut = planSlateNotices([
       { role: 'user', content: 'hi' },
       { role: 'user', content: 'strata notice', source: { kind: 'strata', form: 'notice' } },
       { role: 'assistant', content: 'working' },
@@ -1326,9 +1317,9 @@ test('round-3 regressions P0-1/P1-1..P1-9/P2-2..P2-5: tx recovery, evidence trut
       now: () => nowMs,
     });
     assert.equal(coldPlanner('s-iso', { deriveMessages: () => [{ role: 'user', content: 'Go' }] }, []), null);
-    mountReminderHooks(
+    mountStepHooks(
       { on: (n, fn) => { coldHooks.set(n, fn); return () => {}; } },
-      { planStep: () => ({ messages: null, reinject: [] }) },
+      { onToolExecuted: () => {} },
       null,
       {
         handoffPlanner: coldPlanner,
@@ -1523,9 +1514,9 @@ test('round-4 regressions P1-1..P1-7/P2-2..P2-4: preload recovery failure, unifi
     const sRetry = uniIdx.ensure('s-retry-hist');
     sRetry.projectId = uniPid;
     sRetry.turn = 1;
-    mountReminderHooks(
+    mountStepHooks(
       { on: (n, fn) => { retryHooks.set(n, fn); return () => {}; } },
-      { planStep: () => ({ messages: null, reinject: [] }) },
+      { onToolExecuted: () => {} },
       null,
       { handoffPlanner: retryPlanner },
     );

@@ -12,7 +12,7 @@ import { sanitizeExportText } from '../slate-context.js';
 import { readRelay } from '../interop.js';
 import { UNASSIGNED_ID } from '../identity.js';
 import { classifyCheckKind } from '../observer.js';
-import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../remind/text.js';
+import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../notice.js';
 
 export const HANDOFF_MAX_CHARS = 800;
 export const BACKFILL_STALE_MS = 24 * 3600 * 1000;

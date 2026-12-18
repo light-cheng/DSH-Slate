@@ -4,24 +4,24 @@ import { resolveSettings } from './src/settings.js';
 import { createSlateStore, resolveStorageRoot } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
 import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
-import { interopCapabilities, mem0ProjectOf, mem0RecallCapabilities, normalizeFoldLandedFull, readRelay } from './src/interop.js';
+import { interopCapabilities, mem0ProjectOf, mem0RecallCapabilities, normalizeFoldLandedFull } from './src/interop.js';
 import { hostVersion } from './src/host-version.js';
 import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
 import { redactBlock, redactSecrets, stripHostTempPaths } from './src/redact.js';
-import { buildSnapshotBody, createSnapshotHub, titleOf } from './src/snapshot.js';
+import { buildSnapshotBody, createSnapshotHub } from './src/snapshot.js';
 import { createRootResolver } from './src/files.js';
 import { detectProjectMode, effectiveProjectMode } from './src/project-mode.js';
 import { createRulesStore } from './src/rules/store.js';
 import { createRuleCompiler } from './src/rules/compiler.js';
 import { createLearnStore } from './src/learn/store.js';
 import { createLearnRunner } from './src/learn/runner.js';
-import { createReminderEngine, REMIND_OFF } from './src/remind/engine.js';
-import { createDeliverer, mountReminderHooks } from './src/remind/deliver.js';
+import { createSessionFacts } from './src/remind/engine.js';
+import { createDeliverer, mountStepHooks } from './src/remind/deliver.js';
 import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
-import { archivedSessionIds, listWorkspaces, workspacePathOf } from './src/discovery.js';
+import { listWorkspaces, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 import { createRelayPackStore } from './src/handoff/relay.js';
 import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
@@ -52,7 +52,7 @@ export const inject = [];
  * ready seconds after the plugin starts (§2.3).
  *
  * @param {object} ctx
- * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, remindStore?: ReturnType<typeof createRemindStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function, env?: object, defer?: Function, setTimer?: Function }} options
+ * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, remindStore?: ReturnType<typeof createRemindStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function, env?: object, defer?: Function }} options
  */
 export function createSlateEngine(ctx, options = {}) {
   const now = options.now || Date.now;
@@ -288,7 +288,7 @@ export function createSlateEngine(ctx, options = {}) {
       const child = index.get(e.child);
       const at = typeof e.at === 'number' ? e.at : Date.parse(e.at || 0);
       if (!child) return Number.isFinite(at) && t - at < DISPATCH_UNKNOWN_CHILD_MS;
-      const state = effectiveState(child, t, getSettings().recentDoneHours, reminders.stateAckOf(child));
+      const state = effectiveState(child, t, getSettings().recentDoneHours, facts.stateAckOf(child));
       return state !== 'done' && state !== 'idle';
     });
   }
@@ -321,26 +321,16 @@ export function createSlateEngine(ctx, options = {}) {
     checklistTimers.set(projectId, timer);
   }
 
-  // Reminder engine (§2.11): the facts the board reads (checks, file changes, 知道了 on a
-  // state) and the `conflict` / `relay` kinds, which have no switch since the guess-based
-  // kinds and the settings card were removed (the engine's own `REMIND_OFF`). Hooks mount
+  // Session facts (§2.11, §2.13): checks per runner, file changes, the language of the
+  // session's prompts and the user's 知道了 on a failing / error state. Step hooks mount
   // with the engine (`mountHooks`).
-  const deliverer = createDeliverer(ctx, options.setTimer ? { setTimer: options.setTimer } : {});
+  const deliverer = createDeliverer(ctx);
   const remindStore = options.remindStore || createRemindStore({ dshHome: options.dshHome, now });
-  let hooksMounted = false;
-  const reminders = createReminderEngine({
+  const facts = createSessionFacts({
     index,
-    ...(typeof options.getRemind === 'function' ? { getRemind: () => (hooksMounted ? options.getRemind() : REMIND_OFF) } : {}),
-    getSettings,
-    deliverer,
     store: remindStore,
     roots: createRootResolver({ now }),
-    titleOf,
     rulesFor: (pid) => ruleCompiler.queryFor(pid),
-    relay: { read: (session) => readRelay(ctx, session) },
-    dispatch,
-    dispatchCtx: ctx,
-    isArchived: (sid) => archivedSessionIds(ctx).has(sid),
     now,
     defer: options.defer,
     onChange: () => hub?.markDirty(),
@@ -353,7 +343,6 @@ export function createSlateEngine(ctx, options = {}) {
     ruleCompiler,
     index,
     projects,
-    reminders,
     coldlog,
     getSettings,
     projectRootsOf,
@@ -577,7 +566,7 @@ export function createSlateEngine(ctx, options = {}) {
     outputs,
     now,
     onEvent: (rec, event) => {
-      reminders.onEvent(rec, event);
+      facts.onEvent(rec, event);
       if (event?.type === 'turn/end' && rec?.id) {
         const pid = resolveSessionManagedProjectId(rec.id, rec);
         if (pid) {
@@ -586,7 +575,7 @@ export function createSlateEngine(ctx, options = {}) {
         }
       }
     },
-    onTurnDiff: (rec, paths) => reminders.onTurnDiff(rec, paths),
+    onTurnDiff: (rec, paths) => facts.onTurnDiff(rec, paths),
     onUserMessage: (sessionId, entry) => {
       userMessageCache.record(sessionId, entry);
       const settings = getSettings();
@@ -616,9 +605,7 @@ export function createSlateEngine(ctx, options = {}) {
         }
       }
     },
-    onUserAction: (at, rec) => {
-      // Active-level waking: the user wrote to this session, so its wake count starts over.
-      if (rec?.id) reminders.onUserAction(rec.id);
+    onUserAction: (at) => {
       if (at > userActedAt) {
         userActedAt = at;
         hub.markDirty();
@@ -675,7 +662,6 @@ export function createSlateEngine(ctx, options = {}) {
     listSessions: options.listSessions,
     onUserMessages: (sessionId, entries) => userMessageCache.recordBatch(sessionId, entries, { persist: false }),
     onChange: () => {
-      reminders.sweep();
       hub.markDirty();
     },
     // Per cycle: one grouping pass, then a stat-only stamp check per project; a project's
@@ -739,7 +725,6 @@ export function createSlateEngine(ctx, options = {}) {
           mem0ExcludesSlate,
           coldHistory: coldlog.available,
           dispatch: typeof gateway?.invoke === 'function',
-          remind: hooksMounted,
           // M11: pins the in-place approval adapter (src/inbox.js) to verified host versions.
           hostVersion: options.hostVersion !== undefined ? options.hostVersion : hostVersion(),
         },
@@ -766,7 +751,7 @@ export function createSlateEngine(ctx, options = {}) {
             ledgerSeq: Number(snap?.meta?.ledgerSeq) || 0,
           };
         },
-        reminders,
+        facts,
         now: tNow,
         reconciledAt: reconciler.stats.lastReconciledAt,
         eventAt,
@@ -810,10 +795,10 @@ export function createSlateEngine(ctx, options = {}) {
     // temp paths (SPEC §5.6).
     redact: (text) => stripHostTempPaths(redactSecrets(text)),
     redactBlock,
-    effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, reminders.stateAckOf(rec)),
+    effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, facts.stateAckOf(rec)),
     // 0.2.2 「知道了」 on a state (`acknowledgeState`) checks the state as it is before the ack.
     rawState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours),
-    reminders,
+    facts,
     deliverer,
     managedStore,
     rulesStore,
@@ -882,7 +867,7 @@ export function createSlateEngine(ctx, options = {}) {
         while (mountedCwds.size > MOUNTED_PROJECTS_MAX) mountedCwds.delete(mountedCwds.keys().next().value);
       },
       dispatch,
-      effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, reminders.stateAckOf(rec)),
+      effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, facts.stateAckOf(rec)),
       getSettings,
     }, baseEndpoints),
   };
@@ -902,7 +887,7 @@ export function createSlateEngine(ctx, options = {}) {
     refreshHostWorkspaces,
     endpoints,
     store,
-    reminders,
+    facts,
     deliverer,
     userMessageCache,
     managedStore,
@@ -923,7 +908,7 @@ export function createSlateEngine(ctx, options = {}) {
         now,
       });
     },
-    /** Register the reminder hooks (§2.4.1) on a context that has `connection`. */
+    /** Register the step hooks (§2.4.1) on a context that has `connection`. */
     mountHooks(hookCtx) {
       if (typeof hookCtx?.on !== 'function') return () => {};
       const handoffPlanner = createHandoffPlanner({
@@ -1018,7 +1003,7 @@ export function createSlateEngine(ctx, options = {}) {
           hub?.markDirty();
         },
       });
-      const off = mountReminderHooks(hookCtx, reminders, deliverer, {
+      const off = mountStepHooks(hookCtx, facts, deliverer, {
         handoffPlanner,
         crossSyncPlanner,
         externalEditPlanner,
@@ -1026,12 +1011,8 @@ export function createSlateEngine(ctx, options = {}) {
         isReady: () => preloaded || managedStore.isPreloaded?.(),
         ensureReady: () => preloadPromise,
       });
-      hooksMounted = true;
       hub.markDirty();
-      return () => {
-        hooksMounted = false;
-        off();
-      };
+      return off;
     },
     checklists,
     refreshChecklist,
@@ -1058,7 +1039,7 @@ export function createSlateEngine(ctx, options = {}) {
         preloaded = true;
       });
       scheduler.start();
-      reminders.load().catch(() => {});
+      facts.load().catch(() => {});
       learnRunner.refreshCache().catch(() => {});
     },
     whenReady: () => preloadPromise,
@@ -1068,7 +1049,7 @@ export function createSlateEngine(ctx, options = {}) {
       checklistTimers.clear();
       tracker.dispose();
       scheduler.dispose();
-      reminders.flush().catch(() => {});
+      facts.flush().catch(() => {});
       userMessageCache.flush().catch(() => {});
       hub.dispose();
     },
@@ -1076,8 +1057,8 @@ export function createSlateEngine(ctx, options = {}) {
 }
 
 /**
- * DSH-Slate Host plugin (SPEC §2.2 / §2.3): 0 Token while nothing is wrong; one short
- * reminder (`notice`) appended at the end when something is (§2.11).
+ * DSH-Slate Host plugin (SPEC §2.2 / §2.3): 0 Token while nothing is wrong; short notices
+ * (first-turn handoff, parallel sync, project rules) appended at the end of a step.
  *
  * - Registers no tools, no system-prompt sections, no runtime context.
  * - Everything mounts inside `ctx.inject(['connection'], …)`; a Headless process
@@ -1131,12 +1112,12 @@ export default class DshSlate {
       } catch {
         // Strata is optional.
       }
-      // Reminder hooks (§2.4.1): only in a process with `connection`, only for its own sessions.
+      // Step hooks (§2.4.1): only in a process with `connection`, only for its own sessions.
       try {
-        if (typeof connCtx.effect === 'function') connCtx.effect(() => engine.mountHooks(connCtx), 'dsh-slate: reminder hooks');
+        if (typeof connCtx.effect === 'function') connCtx.effect(() => engine.mountHooks(connCtx), 'dsh-slate: step hooks');
         else engine.mountHooks(connCtx);
       } catch {
-        // Reminders stay off; the board still shows every problem.
+        // No step notices; the board still shows every problem.
       }
 
       // 0.3.0 M1 static project-doc write tools (`slate_propose`, `slate_record`).

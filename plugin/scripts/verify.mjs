@@ -155,7 +155,7 @@ for (const [label, key, value] of x4Entries) {
 assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFailures.join('\n')}`);
 
 // ---- M8 block: SPEC §4.12 static gates X2 (new), X18, X20 (same file scope as above).
-// X16 and X21 are unit tests (test/remind-text.test.mjs, test/remind-deliver.test.mjs).
+// X21 is a unit test (test/step-hooks.test.mjs).
 {
   const m8Failures = checkRemindGates(gateSources);
   assert.deepEqual(m8Failures, [], `SPEC §4.12 static gates (M8: X2/X18/X20) failed:\n${m8Failures.join('\n')}`);
@@ -358,22 +358,14 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
 // ---- M9: X7 checklist-bar whitelist and X19 read-only project files (SPEC §4.12) ----
 {
   const m9Failures = [];
-  // X7: `.slate-ck-bar` is the one bar allowed; it lives only in the checklist progress row
-  // of the project card (SbChecklist in src/ui/sidebar.js) and its fill is the only
-  // percentage width anywhere in the Client sources.
+  // X7: no Client script renders a bar or a percentage width (the project card that drew
+  // `.slate-ck-bar` went with the sidebar in 0.3.2).
   for (const [rel, text] of gateSources) {
     if (rel.startsWith(`lib${'/'}`) || rel.startsWith('lib\\')) continue;
     if (/\.m?js$/.test(rel)) {
-      const bars = text.match(/slate-ck-bar/g) || [];
-      if (bars.length && rel !== join('src', 'ui', 'sidebar.js')) m9Failures.push(`X7 ${rel}: .slate-ck-bar outside the project card`);
-      if (bars.length > 1) m9Failures.push(`X7 ${rel}: .slate-ck-bar rendered more than once`);
+      if (/slate-ck-bar/.test(text)) m9Failures.push(`X7 ${rel}: .slate-ck-bar rendered`);
       const pctWidths = text.match(/width:\s*`[^`]*%`|width:\s*['"][^'"]*\d%['"]/g) || [];
-      if (pctWidths.length && rel !== join('src', 'ui', 'sidebar.js')) m9Failures.push(`X7 ${rel}: percentage width`);
-      if (pctWidths.length > 1) m9Failures.push(`X7 ${rel}: more than one percentage width`);
-      if (bars.length === 1) {
-        const fn = text.slice(text.lastIndexOf('\nfunction ', text.indexOf('slate-ck-bar')), text.indexOf('slate-ck-bar'));
-        if (!/^\nfunction SbChecklist\(/.test(fn)) m9Failures.push(`X7 ${rel}: .slate-ck-bar must be rendered by SbChecklist`);
-      }
+      if (pctWidths.length) m9Failures.push(`X7 ${rel}: percentage width`);
     } else if (rel.endsWith('.css')) {
       const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
       for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

@@ -110,10 +110,9 @@ test('With connection: RPC + SSE routes, 3 static doc tools, and single pre-step
   assert.equal(calls.llmStream, 0);
   assert.equal(calls.llmPrepareCall, 0);
   assert.equal(calls.on.includes('system-prompt/assemble'), false);
-  // Settings hot reload, the optional Strata fold event (SPEC §3.2) and the reminder hooks
-  // (§2.4.1): pre-step is prepended (outermost, sees Strata's decision first). Delivery
-  // waits on every agent's idle (global, user 2026-12-03) and drops waits of a gone agent.
-  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute', 'agent/created', 'agent/status:global', 'agent/disposed:global', 'session/disposed:global']);
+  // Settings hot reload, the optional Strata fold event (SPEC §3.2) and the step hooks
+  // (§2.4.1): pre-step is prepended (outermost, sees Strata's decision first).
+  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute']);
   assert.equal(calls.on.some((n) => n.startsWith('approval/request')), false, 'X18: no Host approval responder');
 
   // Execute a real managed-project first-turn handoff through pre-step: still 0 llm.stream / llm.prepareCall / prompt calls.
@@ -192,8 +191,8 @@ test('static: X1 / X2 (write-tools whitelist) / X18 / X20 / X22-X24 hold in Host
   assert.deepEqual(checkRemindGates(sources), []);
 });
 
-// ---- M8: the reminder hooks are a pass-through until something is wrong (AC-01 unit part) ----
-import { remindHost, REMIND_ON } from './helpers/remind-host.mjs';
+// ---- M8: the step hooks are a pass-through while Slate has nothing to add (AC-01 unit part) ----
+import { sessionHost } from './helpers/session-host.mjs';
 
 async function cleanTurn(h, s) {
   s.turnStart();
@@ -208,7 +207,7 @@ async function cleanTurn(h, s) {
 }
 
 test('no trigger: pre-step / post-execute return exactly next()\'s result; 0 inject, 0 followup', async () => {
-  const h = await remindHost();
+  const h = await sessionHost();
   try {
     const s = h.session('session-a');
     const other = h.session('session-b');
@@ -224,33 +223,6 @@ test('no trigger: pre-step / post-execute return exactly next()\'s result; 0 inj
     const post = await s.postExecute({ name: 'bash', callId: 'x' }, { value: { kind: 'bash', exitCode: 0 }, isError: false });
     assert.equal(post, null, 'post-execute result returned as is');
     assert.equal(s.agent.inbox.length + s.agent.woke.length + other.agent.inbox.length, 0);
-    assert.equal(h.reminders.stats.reminded, 0);
-    assert.equal(h.log().length, 0);
-    assert.equal(h.calls.steer + h.calls.send, 0);
-  } finally {
-    await h.close();
-  }
-});
-
-test('trigger (a kind still in the engine, switched on by a caller): exactly one notice is appended, at the end, with the declaration first', async () => {
-  const h = await remindHost({ remind: REMIND_ON });
-  try {
-    const other = h.session('session-b', { title: 'Docs pass' });
-    other.turnStart();
-    await other.step();
-    await other.edit('src/cart.js');
-    other.turnEnd();
-    const s = h.session('session-a');
-    s.turnStart();
-    s.user('Fix the cart total');
-    await s.step();
-    await s.edit('src/cart.js');
-    const st = await s.step();
-    assert.equal(st.slate.length, 1);
-    assert.equal(st.decision.messages.at(-1).source.kind, 'dsh-slate');
-    assert.equal(st.decision.messages.at(-1).source.form, 'notice');
-    assert.match(st.decision.messages.at(-1).content[0].text, /^\[Slate auto-reminder, not from the user\]\n/);
-    assert.equal(s.agent.woke.length, 0, 'never wakes');
     assert.equal(h.calls.steer + h.calls.send, 0);
   } finally {
     await h.close();
@@ -259,7 +231,7 @@ test('trigger (a kind still in the engine, switched on by a caller): exactly one
 
 test('no reminder switch: old reminder settings or DSH_SLATE_REMINDERS turn nothing on; failing checks and a shared edit append nothing', async () => {
   for (const opts of [{}, { settings: { remindEnabled: true, remindLevel: 'active', remindTypes: { failing: true, conflict: true } } }, { env: { DSH_SLATE_REMINDERS: 'active' } }]) {
-    const h = await remindHost(opts);
+    const h = await sessionHost(opts);
     try {
       const other = h.session('session-b');
       other.turnStart();
@@ -279,7 +251,6 @@ test('no reminder switch: old reminder settings or DSH_SLATE_REMINDERS turn noth
       const c = await s.step();
       assert.equal(a.unchanged && b.unchanged && c.unchanged, true, JSON.stringify(opts));
       assert.equal(s.agent.inbox.length + s.agent.woke.length, 0);
-      assert.equal(h.log().length, 0, 'no reminder log');
       assert.equal(h.snapshot().settings.remind, undefined);
     } finally {
       await h.close();

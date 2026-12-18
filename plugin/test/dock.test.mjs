@@ -23,7 +23,7 @@ function snap(sessions, settings = {}) {
 function ses(id, state, at = T0, extra = {}) {
   return { id, projectId: 'p3f9a1c0d2e4b6a8c', title: `Session ${id}`, state, stateAt: iso(at), lastActivityAt: iso(at), live: true, doneAt: state === 'done' ? iso(at) : null, ...extra };
 }
-const countsOf = (partial) => ({ error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, unanswered: 0, running: 0, done: 0, idle: 0, ...partial });
+const countsOf = (partial) => ({ error: 0, approval: 0, question: 0, failing: 0, interrupted: 0, running: 0, done: 0, idle: 0, ...partial });
 
 // ---------------------------------------------------------------- short line
 
@@ -95,8 +95,7 @@ test('full sentences: product prefix, title cut to 16 characters, plurals, multi
 
 test('counts exclude the current session; ids counted once; fixture sanity', () => {
   const all = M.dockCounts(M.dockOthers(fixture, null));
-  // M8 fixture: ses_fx06running carries the escalation mark → also counted as "unanswered" (M10, §4.8.1).
-  assert.deepEqual(all, countsOf({ error: 1, approval: 1, question: 1, failing: 1, interrupted: 1, unanswered: 1, running: 2, done: 3, idle: 2 }));
+  assert.deepEqual(all, countsOf({ error: 1, approval: 1, question: 1, failing: 1, interrupted: 1, running: 2, done: 3, idle: 2 }));
   const others = M.dockOthers(fixture, 'ses_fx01error');
   assert.equal(M.dockCounts(others).error, 0);
   assert.equal(M.dockShort(tz, { counts: M.dockCounts(others) }).text, '1 待审批');
@@ -104,7 +103,7 @@ test('counts exclude the current session; ids counted once; fixture sanity', () 
   assert.equal(M.dockCounts(M.dockOthers(dup, null)).error, 1);
   const view = M.dockView(tz, { snapshot: fixture, currentSessionId: 'ses_fx01error', now: T0 });
   assert.equal(view.short, '1 待审批');
-  assert.equal(view.attentionRows.length, 5, 'four attention states + the escalated running session');
+  assert.equal(view.attentionRows.length, 4, 'four attention states (the current error session is left out)');
   assert.equal(view.attentionRows[0].text, '待审批 · dsh-slate · 发布前检查与打包');
   assert.equal(view.summaryLine, '运行中 2 · 近期完成 3');
   assert.equal(view.running, true);

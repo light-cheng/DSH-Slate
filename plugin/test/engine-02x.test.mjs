@@ -13,7 +13,7 @@ import { DEFAULT_SETTINGS, resolveSettings, snapshotSettings } from '../src/sett
 import { classifyExecution, shellCheckTierWithRules } from '../src/observer.js';
 import { mem0RecallCapabilities, searchMem0Recall } from '../src/interop.js';
 import { checkRemindGates, LEARN_STORE_FILE, LLM_FILE, RULES_STORE_FILE } from '../scripts/remind-gates.mjs';
-import { remindHost, PROJECT, REMIND_ON } from './helpers/remind-host.mjs';
+import { sessionHost, PROJECT } from './helpers/session-host.mjs';
 import { keepAlive } from './helpers/keep-alive.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -58,7 +58,7 @@ async function turn(h, s, actions = [], { user } = {}) {
 // AC-40: General task mode auto-detection & setProjectMode persistence
 // ---------------------------------------------------------------------------
 
-test('AC-40: report workspace auto-detects as general (silences code kinds, keeps collaboration); setProjectMode persists & overrides', async () => {
+test('AC-40: report workspace auto-detects as general; setProjectMode persists & overrides', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-slate-ac40-'));
   try {
     const reportDir = join(dir, 'demo-report');
@@ -69,7 +69,7 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
     await writeFile(join(reportDir, 'report.pdf'), 'fake pdf');
     await writeFile(join(codeDir, 'package.json'), '{"name":"my-app"}\n');
 
-    const h = await remindHost({ dir, remind: REMIND_ON });
+    const h = await sessionHost({ dir });
     try {
       const sRep = h.session('session-rep', { projectId: PROJECT, cwd: reportDir });
       h.engine.projects.set(PROJECT, { name: 'demo-report', kind: 'cwd', revision: 0 });
@@ -78,7 +78,6 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
       assert.equal(h.engine.detectedModeOf(PROJECT), 'general');
       assert.equal(h.engine.effectiveModeOf(PROJECT), 'general');
 
-      // In general mode: code edit without check produces NO gap / NO stale.
       sRep.turnStart();
       sRep.user('整理一下测试脚本');
       await sRep.step();
@@ -86,18 +85,6 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
       h.advance(1000);
       await sRep.step();
       sRep.turnEnd();
-      assert.equal(h.log(PROJECT).filter((e) => e.kind === 'gap' || e.kind === 'stale').length, 0);
-
-      // Collaboration kind (conflict) STILL fires in general mode!
-      const sOther = h.session('session-rep-2', { projectId: PROJECT, cwd: reportDir });
-      sOther.turnStart();
-      await sOther.step();
-      await sOther.edit('notes/shared.py');
-      h.advance(1000);
-      sRep.turnStart();
-      await sRep.step();
-      await sRep.edit('notes/shared.py');
-      assert.equal(h.log(PROJECT).filter((e) => e.kind === 'conflict').length, 1, 'conflict still active in general mode');
 
       // Snapshot reflects general mode fields.
       const snap1 = h.snapshot();
@@ -117,13 +104,6 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
       const stored = await h.engine.store.readProject(PROJECT);
       assert.equal(stored.mode, 'code', 'mode persisted in v3 project state');
 
-      // In 0.3.2 speculative gap/stale never fire even after switching to code mode.
-      sRep.turnStart();
-      await sRep.step();
-      await sRep.edit('scripts/analyze2.py');
-      sRep.turnEnd();
-      assert.equal(h.log(PROJECT).filter((e) => e.kind === 'gap' || e.kind === 'stale').length, 0, 'speculative gap removed in 0.3.2');
-
       // Software directory with package.json auto-detects as 'code'.
       const codePid = 'p1111222233334444';
       h.session('session-code', { projectId: codePid, cwd: codeDir });
@@ -140,66 +120,13 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
 });
 
 // ---------------------------------------------------------------------------
-// AC-41: Non-code outputs, onTurnDiff timestamp & delete fix, B-tier & runner scope
+// AC-41: onTurnDiff timestamp & delete fix
 // ---------------------------------------------------------------------------
 
-test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile scope, and B-tier scripts do not trigger stale/gap', async () => {
-  const h = await remindHost();
+test('AC-41: onTurnDiff keeps a pre-check bash artifact before the check and skips deletes', async () => {
+  const h = await sessionHost();
   try {
-    const s = h.session('session-a');
-
-    // 1. Non-code artifacts (.pdf, .png, .pptx, .xlsx, .csv, .zip) never trigger gap.
-    s.turnStart();
-    s.user('生成报告产物');
-    await s.step();
-    for (const f of ['out/report.pdf', 'out/chart.png', 'out/deck.pptx', 'out/data.xlsx', 'out/metrics.csv', 'out/archive.zip']) {
-      await s.edit(f);
-    }
-    assert.equal(h.log().length, 0, 'non-code artifacts never trigger gap');
-    s.turnEnd();
-    assert.equal(h.log().length, 0);
-
-    // 2. Speculative stale is removed in 0.3.2: py_compile does not trigger stale on .js OR .py edits.
-    await turn(h, s, [() => s.bash('python3 -m py_compile app/main.py', 0)]);
-    s.turnStart();
-    await s.step();
-    await s.edit('web/widget.js');
-    h.advance(1000);
-    await s.step();
-    await s.bash('npm test', 0);
-    h.advance(1000);
-    await s.step();
-    assert.equal(h.log().length, 0, 'py_compile not made stale by .js edit');
-    s.turnEnd();
-    assert.equal(h.log().filter((e) => e.kind === 'stale').length, 0);
-
-    s.turnStart();
-    await s.step();
-    await s.edit('app/main.py');
-    h.advance(1000);
-    await s.step();
-    await s.bash('npm test', 0);
-    h.advance(1000);
-    await s.step();
-    assert.equal(h.log().length, 0, 'speculative stale removed in 0.3.2');
-    assert.equal(h.log().filter((e) => e.kind === 'stale').length, 0);
-    s.turnEnd();
-
-    // 3. B-tier script (scripts/build_report.py) passing does NOT trigger stale later.
-    const sB = h.session('session-b');
-    await turn(h, sB, [() => sB.bash('python3 scripts/build_report.py', 0)]);
-    sB.turnStart();
-    await sB.step();
-    await sB.edit('app/helper.py');
-    h.advance(1000);
-    await sB.step();
-    await sB.bash('pytest', 0);
-    h.advance(1000);
-    await sB.step();
-    assert.equal(h.log().length, 0, 'B-tier build_report.py does not trigger stale');
-    sB.turnEnd();
-
-    // 4. onTurnDiff: pre-check bash artifact + deleted file after check do NOT push lastCodeEditAt past lastVerifyAt.
+    // onTurnDiff: pre-check bash artifact + deleted file after check do NOT push lastCodeEditAt past lastVerifyAt.
     const sDiff = h.session('session-diff');
     sDiff.turnStart();
     await sDiff.step();
@@ -208,13 +135,12 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
     h.advance(2000);
     // Cleanup shell command after check (no write/edit tool, no guessed bash edit)
     await sDiff.bash('rm -f tmp/old.py', 0);
-    h.reminders.onTurnDiff(sDiff.rec, [
+    h.facts.onTurnDiff(sDiff.rec, [
       { path: 'scripts/generated.py', status: 'added' },
       { path: 'tmp/old.py', status: 'deleted' },
     ]);
     assert.ok(sDiff.rec.rm.lastCodeEditAt <= verifyAt, 'onTurnDiff timestamp clamped to <= lastVerifyAt');
     assert.equal(sDiff.rec.rm.files.some((f) => f.path === 'tmp/old.py'), false, 'deleted file skipped');
-    assert.equal(h.log().length, 0, 'no false stale from pre-check bash artifact or delete');
     sDiff.turnEnd();
   } finally {
     await h.close();
@@ -225,21 +151,13 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
 // AC-45: reportWrongReminder, quickRules, applyQuickRule, getRules, revoke/restore/revert
 // ---------------------------------------------------------------------------
 
-test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getRules exposes version & rulesVersion; revoke/restore/revert work', async () => {
-  const h = await remindHost({ remind: REMIND_ON });
+test('AC-45: reportWrongReminder writes feedback; applyQuickRule takes effect immediately; getRules exposes version & rulesVersion; revoke/restore/revert work', async () => {
+  const h = await sessionHost();
   try {
-    const other = h.session('session-qr-other', { title: 'Other' });
-    other.turnStart();
-    await other.step();
-    await other.edit('src/shared.js');
-    h.advance(1000);
     const s = h.session('session-qr');
     s.turnStart();
     s.user('跑一下探针脚本');
     await s.step();
-    await s.edit('src/shared.js');
-    const failEntry = h.log()[0];
-    assert.equal(failEntry.kind, 'conflict');
 
     // getQuickRules returns concrete drafts for .dat
     const qrRes = h.engine.endpoints.getQuickRules({
@@ -250,17 +168,16 @@ test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getR
     });
     assert.ok(qrRes.quickRules.length >= 1 && qrRes.quickRules.length <= 3);
 
-    // reportWrongReminder closes the cause, writes feedback.jsonl, and returns quickRules
+    // reportWrongReminder writes feedback.jsonl for rule learning
     const rep = await h.engine.endpoints.reportWrongReminder({
       projectId: PROJECT,
       sessionId: s.id,
-      causeId: failEntry.causeId,
+      causeId: 'c0123456789abcdef',
       reason: 'not-code',
       note: 'not the same change',
     });
-    assert.equal(rep.closed, true);
     assert.ok(rep.feedbackId);
-    assert.deepEqual(rep.quickRules, [], 'a conflict entry has no path / runner drafts');
+    assert.deepEqual(Object.keys(rep), ['feedbackId']);
 
     const fb = await h.engine.learnStore.readFeedback(PROJECT);
     assert.equal(fb.length, 1);
@@ -273,7 +190,7 @@ test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getR
     assert.equal(applied.version, 1);
     assert.equal(applied.rulesVersion, 1);
 
-    // Subsequent conflict check on another .dat file is ignored because *.dat is classified as doc!
+    // Another .dat file is now classified as doc.
     assert.equal(h.engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/scan2.dat'), 'doc');
     s.turnEnd();
 
@@ -321,7 +238,7 @@ test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getR
 // AC-46, AC-47, AC-48, AC-49: Learning runner end-to-end
 // ---------------------------------------------------------------------------
 
-test('AC-46 / AC-47 / AC-48: rerun-pass deadlock unlocked, dual-track routing (auto-apply vs suggestion), 0-token when off, privacy redaction', async () => {
+test('AC-46 / AC-47 / AC-48: feedback-only run routes (watching vs suggestion), 0-token when off, privacy redaction', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-slate-learn-e2e-'));
   try {
     const repo = join(dir, 'repo');
@@ -406,13 +323,7 @@ test('AC-46 / AC-47 / AC-48: rerun-pass deadlock unlocked, dual-track routing (a
     assert.equal(idleOff.skipped, true);
     assert.equal(llmCalls, 0);
 
-    // Seed 3 historical rerun-pass stale entries + 1 wrong feedback entry on .dat files (AC-46)
-    const logList = engine.reminders.logs;
-    logList.set(PROJECT, [
-      { id: 'r1', at: T0 + 1000, sessionId: 'session-l1', projectId: PROJECT, kind: 'stale', causeId: 'c0000000000000001', causeKey: 'npm test', response: 'ok', responseCode: 'rerun-pass', params: { files: ['reports/a.dat'], cmd: 'npm test' } },
-      { id: 'r2', at: T0 + 2000, sessionId: 'session-l1', projectId: PROJECT, kind: 'stale', causeId: 'c0000000000000002', causeKey: 'npm test', response: 'ok', responseCode: 'rerun-pass', params: { files: ['reports/b.dat'], cmd: 'npm test' } },
-      { id: 'r3', at: T0 + 3000, sessionId: 'session-l1', projectId: PROJECT, kind: 'stale', causeId: 'c0000000000000003', causeKey: 'npm test', response: 'ok', responseCode: 'rerun-pass', params: { files: ['reports/c.dat'], cmd: 'npm test' } },
-    ]);
+    // One wrong-reminder feedback entry on .dat files (AC-46)
     await engine.learnStore.appendFeedback({
       projectId: PROJECT,
       sessionId: 'session-l1',
@@ -426,18 +337,13 @@ test('AC-46 / AC-47 / AC-48: rerun-pass deadlock unlocked, dual-track routing (a
     settings = { ...settings, learnEnabled: true };
     const runRes = await engine.endpoints.learnNow({ projectId: PROJECT });
     assert.equal(runRes.status, 'ok');
-    assert.equal(runRes.applied, 1, 'safe .dat pathClass rule auto-applied despite 3 rerun-pass entries (AC-46)');
+    // 0.3.2: no reminder history is left to replay, so the safe .dat pathClass rule waits in "watching"
+    // instead of auto-applying (routing itself is covered in learn-decision / learn-core).
+    assert.equal(runRes.applied, 0);
+    assert.equal(runRes.watching, 1, 'safe .dat pathClass rule kept watching without replay evidence');
     assert.equal(runRes.suggestions, 1, 'high-impact projectMode rule routed to suggestion (AC-47)');
     assert.equal(llmCalls, 1);
-
-    // Auto-applied rule is active immediately in ruleCompiler
-    assert.equal(engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/new.dat'), 'doc');
-
-    // learnDisableApplied immediately pauses learned rules
-    settings = { ...settings, learnDisableApplied: true };
     assert.equal(engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/new.dat'), null);
-    settings = { ...settings, learnDisableApplied: false };
-    assert.equal(engine.ruleCompiler.queryFor(PROJECT).classifyPath('reports/new.dat'), 'doc');
 
     // Accept the projectMode suggestion -> takes effect immediately
     const rulesState = await engine.endpoints.getRules({ projectId: PROJECT });
@@ -447,12 +353,7 @@ test('AC-46 / AC-47 / AC-48: rerun-pass deadlock unlocked, dual-track routing (a
     assert.equal(accepted.rule.type, 'projectMode');
     assert.equal(engine.effectiveModeOf(PROJECT), 'general');
 
-    // Revoke the learned pathClass rule -> 30-day cooldown blocks re-learning it!
-    const learnedRule = rulesState.rules.find((r) => r.type === 'pathClass');
-    assert.ok(learnedRule);
-    await engine.endpoints.revokeRule({ scope: 'project', projectId: PROJECT, ruleId: learnedRule.id });
-
-    // Add new feedback for the same pattern and run learnNow again -> revoked cooldown rejects it!
+    // New feedback for the same pattern: a second run still applies nothing on its own.
     await engine.learnStore.appendFeedback({
       projectId: PROJECT,
       sessionId: 'session-l1',
@@ -462,7 +363,7 @@ test('AC-46 / AC-47 / AC-48: rerun-pass deadlock unlocked, dual-track routing (a
       at: T0 + 4500,
     });
     const runRes2 = await engine.endpoints.learnNow({ projectId: PROJECT });
-    assert.equal(runRes2.applied, 0, 'revoked rule is NOT re-learned within 30-day cooldown (AC-47)');
+    assert.equal(runRes2.applied, 0);
 
     // getLearnState returns summary, runs, bugs
     const ls = await engine.endpoints.getLearnState({});
@@ -853,10 +754,7 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     Object.assign(rec, { cwd: repo, workspacePath: repo, projectId: PROJECT, live: true });
     engine.projects.set(PROJECT, { name: 'AlphaProject', kind: 'git', goal: null, revision: 0 });
 
-    // Seed 1 neutral gap reminder under generated/ so generated/** routes to suggestion, plus 7 feedback entries (> MAX_ANCHORS_PER_BATCH = 5) so a 2nd batch WOULD be needed
-    engine.reminders.logs.set(PROJECT, [
-      { id: 'r-gen', at: T0 + 500, sessionId: 's-batch', projectId: PROJECT, kind: 'gap', causeId: 'c9999999999999999', causeKey: 'generated/run.py', response: 'ok', responseCode: 'check-pass', params: { files: ['generated/run.py'] } },
-    ]);
+    // 7 feedback entries (> MAX_ANCHORS_PER_BATCH = 5) so a 2nd batch WOULD be needed
     for (let i = 1; i <= 7; i += 1) {
       await engine.learnStore.appendFeedback({
         projectId: PROJECT,
@@ -872,7 +770,7 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     assert.equal(res.status, 'budget-cap');
     assert.equal(res.batchesDone, 1);
     assert.equal(res.errorCode, 'TOKEN_CAP');
-    assert.equal(res.suggestions, 1, 'only generated/** survives after builtin filtering & subsumption');
+    assert.equal(res.suggestions + res.watching, 1, 'only generated/** survives after builtin filtering & subsumption');
 
     // Backoff must NOT be incremented on graceful budget-cap stop
     const learnState = await engine.learnStore.readState();
@@ -890,11 +788,12 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     }, { by: 'learned' });
 
     const allRules = await engine.endpoints.getRules({});
-    const sugg = allRules.suggestions.find((s) => s.rule?.match?.glob?.[0] === 'generated/**');
-    assert.ok(sugg, 'generated/** suggestion persisted');
+    const pending = [...allRules.suggestions, ...allRules.watching];
+    const sugg = pending.find((s) => s.rule?.match?.glob?.[0] === 'generated/**');
+    assert.ok(sugg, 'generated/** candidate persisted');
     assert.equal(sugg.projectName, 'AlphaProject');
     assert.equal(sugg.scope, 'project');
-    assert.equal(allRules.suggestions.length, 1, 'no mkdir, .pdf, tmp/**, or narrower generated/*.ps1/py duplicates');
+    assert.equal(pending.length, 1, 'no mkdir, .pdf, tmp/**, or narrower generated/*.ps1/py duplicates');
 
     const globalRule = allRules.rules.find((r) => r.id === 'l-global-demo');
     assert.ok(globalRule);
@@ -902,7 +801,7 @@ test('Multi-batch output budget threshold stops gracefully, filters builtin/subs
     assert.equal(globalRule.projectName, null);
 
     const projRules = await engine.endpoints.getRules({ projectId: PROJECT });
-    assert.equal(projRules.suggestions[0].projectName, 'AlphaProject');
+    assert.equal([...projRules.suggestions, ...projRules.watching][0].projectName, 'AlphaProject');
     assert.equal(projRules.rules.find((r) => r.id === 'l-global-demo').projectName, null);
 
     engine.dispose();

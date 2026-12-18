@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { UNASSIGNED_ID } from '../identity.js';
-import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../remind/text.js';
+import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../notice.js';
 import { sanitizeExportText } from '../slate-context.js';
 
 export const CROSS_SYNC_MAX_LINES = 4;

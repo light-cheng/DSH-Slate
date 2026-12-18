@@ -222,7 +222,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
       },
       coldHistory: true,
       dispatch: true,
-      remind: false,
       hostVersion: '0.2.2-rc.5',
     },
     projects: [
@@ -242,7 +241,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         branch: 'feat/cursor-paging',
         sessionCount: 3,
         checklist: null,
-        reminderLog: [],
       },
     ],
     sessions: [
@@ -256,7 +254,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         lastActivityAt: iso(5_000),
         live: true,
         doneAt: null,
-        escalated: false,
         verified: false,
       },
       {
@@ -269,7 +266,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         lastActivityAt: iso(15_000),
         live: true,
         doneAt: null,
-        escalated: false,
         verified: false,
       },
       {
@@ -282,7 +278,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         lastActivityAt: iso(2_400_000),
         live: true,
         doneAt: iso(2_400_000),
-        escalated: false,
         verified: true,
       },
     ],

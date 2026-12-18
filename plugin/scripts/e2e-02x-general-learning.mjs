@@ -8,12 +8,12 @@
 //
 // Phases:
 //   AC-51  General report workspace (demo-report simulation): py_compile +
-//          .pdf/.png generation + cleanup -> detectedMode=general, 0 false stale/gap,
-//          0 repetitive turn-stopping loops, 0 out-of-session LLM calls when learnEnabled=false,
+//          .pdf/.png generation + cleanup -> detectedMode=general, no Slate notice,
+//          0 out-of-session LLM calls when learnEnabled=false,
 //          manual setProjectMode roundtrip.
-//   AC-41/45 Code workspace: npm test pass + .pdf/.png edit -> 0 false stale; edit .js
-//          -> real Slate reminder -> reportWrongReminder + getQuickRules + applyQuickRule
-//          + getRules + revokeRule + restoreRule.
+//   AC-41/45 Code workspace: npm test pass + .pdf/.png edit, then a .js edit -> no Slate notice
+//          (the reminder kinds went in 0.3.2); reportWrongReminder (feedback for rule learning)
+//          + getQuickRules + applyQuickRule + getRules + revokeRule + restoreRule.
 //   AC-52  Live DeepSeek out-of-session self-learning (`learnNow`):
 //          real ctx.llm call (`tools: []`), zero absolute paths/secrets/request-context,
 //          real token usage, rerun-pass does not deadlock G2, disk persistence under
@@ -216,14 +216,12 @@ try {
     },
   });
 
-  // Profile 1: Slate standalone (reminders standard, learnEnabled=false initially).
+  // Profile 1: Slate standalone (learnEnabled=false initially).
   const slatePatch = (learnEnabled = false) =>
     profilePatch({
       proxyPort: proxy.port,
       slate: {
         refreshSeconds: 10,
-        remindEnabled: true,
-        remindLevel: 'standard',
         learnEnabled,
         learnFrequency: 'manual',
       },
@@ -249,7 +247,6 @@ try {
   let reportProjectId = '';
   let codeProjectId = '';
   let codeSessionId = '';
-  let codeCauseId = '';
 
   // =========================================================================
   // Phase 1: AC-51 General report project (demo-report) — 0 false alarms
@@ -279,7 +276,6 @@ try {
     const agentReqs = reqs.filter((r) => (r.tools || []).length > 0);
     const slateNotices = agentReqs.filter(requestHasSlateNotice);
     const learnCalls = slateLearningRequests(proxy, t0);
-    const projReminders = (proj.reminderLog || []).filter((r) => ['stale', 'gap', 'failing', 'regress'].includes(r.kind));
     const detail = (await P.slate('getSessionDetail', { sessionId: sid }).catch(() => null))?.value || null;
 
     // Verify manual setProjectMode roundtrip: general -> code -> auto (back to detected general).
@@ -303,8 +299,6 @@ try {
       elapsedMs,
       agentRequestCount: agentReqs.length,
       slateNoticeInjections: slateNotices.length,
-      codeKindReminders: projReminders.length,
-      allReminders: (proj.reminderLog || []).map((r) => ({ kind: r.kind, status: r.status })),
       sessionEvidence: (detail?.evidence || []).map((e) => ({ status: e.status, exitCode: e.exitCode, command: e.command, summary: e.summary })),
       sessionLastReply: detail?.lastReply || '',
       outOfSessionLearnCalls: learnCalls.length,
@@ -313,7 +307,6 @@ try {
     const ok =
       proj.detectedMode === 'general' &&
       proj.effectiveMode === 'general' &&
-      projReminders.length === 0 &&
       slateNotices.length === 0 &&
       learnCalls.length === 0 &&
       sess.state !== 'failing' &&
@@ -321,7 +314,7 @@ try {
     record(
       'AC-51',
       ok ? 'PASS' : 'FAIL',
-      `detectedMode=${proj.detectedMode}, effectiveMode=${proj.effectiveMode}, state=${sess.state}, codeReminders=${projReminders.length}, slateNotices=${slateNotices.length}, learnCalls=${learnCalls.length} (${elapsedMs} ms)`,
+      `detectedMode=${proj.detectedMode}, effectiveMode=${proj.effectiveMode}, state=${sess.state}, slateNotices=${slateNotices.length}, learnCalls=${learnCalls.length} (${elapsedMs} ms)`,
       ev
     );
   });
@@ -330,11 +323,11 @@ try {
   // Phase 2: AC-41 & AC-45 Code repo + non-code artifacts + wrong feedback & quick rule
   // =========================================================================
   await phase('AC-41-45', async () => {
-    step('Phase 2: AC-41 & AC-45 code repo non-code artifacts + wrong reminder & quick rule');
+    step('Phase 2: AC-41 & AC-45 code repo non-code artifacts + wrong-reminder feedback & quick rule');
     const ws = await P.createWorkspace(codeDir);
     codeSessionId = await P.newSession(ws.workspaceId);
 
-    // Turn 1: Run npm test, then generate .pdf and .png (non-code artifacts) -> MUST produce 0 stale reminders.
+    // Turn 1: Run npm test, then generate .pdf and .png (non-code artifacts) -> no Slate notice.
     const t1 = Date.now();
     await P.prompt(
       codeSessionId,
@@ -350,10 +343,9 @@ try {
     assert.ok(s1, 'code session missing from snapshot');
     codeProjectId = s1.projectId;
     const p1 = snap1.projects.find((p) => p.projectId === codeProjectId);
-    const staleAfterNonCode = (p1?.reminderLog || []).filter((r) => r.kind === 'stale');
     const noticesTurn1 = proxy.since(t1).filter((r) => (r.tools || []).length > 0 && requestHasSlateNotice(r));
 
-    // Turn 2: Edit src/calc.js WITHOUT running npm test -> triggers Slate stale/gap reminder.
+    // Turn 2: Edit src/calc.js WITHOUT running npm test -> still no Slate notice.
     const t2 = Date.now();
     await P.prompt(
       codeSessionId,
@@ -364,29 +356,22 @@ try {
     await P.slate('refresh', { clientId: 'e2e-ac41-t2' });
     await sleep(1500);
 
-    const snap2 = await P.snapshot();
-    const p2 = snap2.projects.find((p) => p.projectId === codeProjectId);
     const turn2Notices = proxy.since(t2).filter((r) => (r.tools || []).length > 0 && requestHasSlateNotice(r));
-    const allReminders = p2?.reminderLog || [];
-    const targetRem = allReminders.find((r) => r.sessionId === codeSessionId) || allReminders[0] || null;
 
-    let reportRes = null;
     let quickRes = null;
     let applyRes = null;
     let rulesAfterApply = null;
     let revokeRes = null;
     let restoreRes = null;
 
-    if (targetRem) {
-      codeCauseId = targetRem.causeId || targetRem.id || '';
-      reportRes = await P.slate('reportWrongReminder', {
-        projectId: codeProjectId,
-        sessionId: codeSessionId,
-        causeId: codeCauseId,
-        reason: 'non-code-or-helper',
-        note: 'scripts/export_artifacts.mjs and out/** are report artifact helpers, not code tests',
-      });
-    }
+    // Feedback for rule learning (AC-52). No reminder exists any more, so the cause id is a fixed one.
+    const reportRes = await P.slate('reportWrongReminder', {
+      projectId: codeProjectId,
+      sessionId: codeSessionId,
+      causeId: 'c00000000000e2e1',
+      reason: 'not-code',
+      note: 'scripts/export_artifacts.mjs and out/** are report artifact helpers, not code tests',
+    });
 
     // Verify getQuickRules + applyQuickRule + getRules + revokeRule + restoreRule over live HTTP RPC.
     quickRes = await P.slate('getQuickRules', {
@@ -420,10 +405,8 @@ try {
       effectiveMode: p1?.effectiveMode,
       turn1Ms,
       turn2Ms,
-      staleAfterNonCode: staleAfterNonCode.length,
       noticesTurn1: noticesTurn1.length,
       noticesTurn2: turn2Notices.length,
-      remindersRecorded: allReminders.map((r) => ({ id: r.id, kind: r.kind, status: r.status, outcome: r.outcome })),
       reportWrongOk: Boolean(reportRes?.ok),
       quickRulesCount: quickRes.value.quickRules.length,
       appliedRuleId: appliedId,
@@ -432,15 +415,14 @@ try {
     const ok =
       p1?.detectedMode === 'code' &&
       p1?.effectiveMode === 'code' &&
-      staleAfterNonCode.length === 0 &&
       noticesTurn1.length === 0 &&
-      allReminders.length >= 1 &&
+      turn2Notices.length === 0 &&
       Boolean(reportRes?.ok) &&
       Boolean(applyRes?.ok && revokeRes?.ok && restoreRes?.ok);
     record(
       'AC-41-45',
       ok ? 'PASS' : 'FAIL',
-      `codeMode=${p1?.effectiveMode}, staleAfterPdfPng=${staleAfterNonCode.length}, turn2Reminders=${allReminders.length} (${allReminders.map((r) => `${r.kind}:${r.outcome || r.status}`).join(',')}), reportWrong=${Boolean(reportRes?.ok)}, quickRule=${appliedId}`,
+      `codeMode=${p1?.effectiveMode}, noticesTurn1=${noticesTurn1.length}, noticesTurn2=${turn2Notices.length}, reportWrong=${Boolean(reportRes?.ok)}, quickRule=${appliedId}`,
       ev
     );
   });
@@ -555,7 +537,7 @@ try {
       await learnCard.screenshot({ path: settingsPath });
       shots.push(`test-results/02x-general-learning/settings-learn-zh-${colorScheme}.png`);
 
-      // 2) Sidebar on the code session showing project mode pill + rules drawer + reminder log.
+      // 2) Slate tab on the code session.
       await api.page.goto(server.url, { waitUntil: 'networkidle' });
       await api.page.waitForTimeout(800);
       await api.dismiss();
@@ -634,8 +616,6 @@ try {
       proxyPort: proxy.port,
       slate: {
         refreshSeconds: 10,
-        remindEnabled: true,
-        remindLevel: 'standard',
         learnEnabled: true,
         learnFrequency: 'manual',
       },
@@ -674,7 +654,6 @@ try {
     const sJoint = snap.sessions.find((s) => s.id === jointSid);
     assert.ok(sJoint, 'joint session missing from snapshot');
     const jointPid = sJoint.projectId;
-    const pJoint = snap.projects.find((p) => p.projectId === jointPid);
 
     assert.equal(snap.capabilities?.family?.mem0?.state, 'linked', `Mem0 not linked: ${JSON.stringify(snap.capabilities?.family)}`);
     assert.equal(snap.capabilities?.mem0ExcludesSlate, true, `mem0ExcludesSlate must be true, got ${snap.capabilities?.mem0ExcludesSlate}`);
@@ -733,16 +712,13 @@ try {
     db.close();
 
     // Ensure there is a fresh feedback anchor for jointPid so learnNow calls the LLM.
-    const rem = (pJoint?.reminderLog || []).find((r) => r.sessionId === jointSid) || (pJoint?.reminderLog || [])[0];
-    if (rem) {
-      await P.slate('reportWrongReminder', {
-        projectId: jointPid,
-        sessionId: jointSid,
-        causeId: rem.causeId || rem.id,
-        reason: 'deliverable',
-        note: 'out/report_export.pdf is a generated deliverable, not code to test',
-      });
-    }
+    await P.slate('reportWrongReminder', {
+      projectId: jointPid,
+      sessionId: jointSid,
+      causeId: 'c00000000000e2e2',
+      reason: 'not-code',
+      note: 'out/report_export.pdf is a generated deliverable, not code to test',
+    });
 
     const tJointLearn = Date.now();
     const jointLearnRes = await P.slate('learnNow', { projectId: jointPid });

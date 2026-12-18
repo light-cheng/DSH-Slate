@@ -63,7 +63,7 @@ export function createEmptySnapshot(options = {}) {
     eventAt: null,
     userActedAt: null,
     settings: snapshotSettings({ ...DEFAULT_SETTINGS, ...(options.settings || {}) }),
-    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, learnLlm: false, mem0ExcludesSlate: null, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, remind: false, hostVersion: null },
+    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, learnLlm: false, mem0ExcludesSlate: null, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, hostVersion: null },
     learnSummary: null,
     projects: [],
     sessions: [],
@@ -400,62 +400,31 @@ export function createEngineEndpoints(engine) {
 
 
   const fixFlight = createSingleFlight();
-  const takeoverFlight = createSingleFlight();
 
-  /** 「在原会话修复」: the body of `dispatchFixInPlace` (one run per session and cause). */
+  /** 「在原会话修复」: the body of `dispatchFixInPlace` (one run per session). */
   async function fixInPlace(payload) {
     const rec = requireSession(payload.sessionId);
     const d = engine.dispatch;
     if (!d || typeof d.triggerPromptInSession !== 'function' || typeof d.buildFixInPlacePrompt !== 'function') throw rpcError('slate/dispatch-unavailable', 'Dispatch is not available');
-    const hasCause = payload.causeId !== undefined && payload.causeId !== null && payload.causeId !== '';
-    if (hasCause && (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId))) {
-      throw rpcError('slate/invalid-params', 'causeId is invalid');
-    }
     // 0.2.2: `preview: true` returns the prompt without sending it (the hover preview).
     const preview = payload.preview === true;
-    const r = engine.reminders;
+    const facts = engine.facts;
     const state = engine.effectiveState(rec);
-    let cause = null;
-    if (hasCause) {
-      if (!r) throw rpcError('slate/unavailable', 'Reminders are not available');
-      // A failing cause is fixed; any other escalated kind is 「在原会话处理」 (NOTES 「要你看」).
-      cause = typeof r.handleHereCause === 'function' ? r.handleHereCause(rec, payload.causeId) : null;
-      if (!cause) throw rpcError('slate/cause-not-found', 'No such reminder to handle');
-    } else if (state !== 'error' && state !== 'failing') {
-      throw rpcError('slate/cause-not-found', 'Nothing to fix in this session');
-    }
+    if (state !== 'error' && state !== 'failing') throw rpcError('slate/nothing-to-fix', 'Nothing to fix in this session');
     if (!preview) {
       if (rec.turnOpen || state === 'running' || state === 'approval' || state === 'question') throw rpcError('slate/session-busy', 'The session is running');
       if (rec.runningElsewhere === true && !rec.live) throw rpcError('slate/session-elsewhere', 'This session is running in another DSH window');
     }
     const workspacePath = rec.workspacePath || rec.cwd;
     if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
-    const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
-    const errorFix = !cause && state === 'error';
+    const lang = facts?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
     let prompt;
-    if (cause && cause.kind !== 'failing') {
-      const p = cause.params || {};
-      prompt = d.buildFixInPlacePrompt({
-        kind: 'remind',
-        lang,
-        remind: {
-          kind: cause.kind,
-          reminded: cause.attempts,
-          files: Array.isArray(p.files) ? p.files : [],
-          cmd: p.cmd || '',
-          runner: p.runner || cause.key || '',
-          file: p.file || '',
-          other: p.other || '',
-          afterCheck: p.afterCheck === true,
-        },
-      });
-    } else if (errorFix) {
+    if (state === 'error') {
       const err = rec.error || {};
       prompt = d.buildFixInPlacePrompt({ kind: 'error', lang, errorText: engine.redact(err.message || err.code || ''), at: rec.stateAt, now: now() });
     } else {
-      const sig = cause ? (cause.runner || cause.params?.runner || cause.key || '') : '';
       const failed = rec.evidence.filter((e) => e.status === 'failed' && e.interesting !== false && e.tier !== 'B');
-      const ev = [...failed].reverse().find((e) => !sig || runnerSigOf(e.command) === sig) || null;
+      const ev = failed[failed.length - 1] || null;
       let output = '';
       if (ev) {
         try {
@@ -464,27 +433,24 @@ export function createEngineEndpoints(engine) {
           output = ev.summary || '';
         }
       }
-      const runner = sig || (ev ? runnerSigOf(ev.command) : '');
+      const runner = ev ? runnerSigOf(ev.command) : '';
       prompt = d.buildFixInPlacePrompt({
         kind: 'failing',
         lang,
-        command: ev?.command || cause?.params?.cmd || runner,
-        exitCode: Number.isInteger(ev?.exitCode) ? ev.exitCode : (Number.isInteger(cause?.params?.code) ? cause.params.code : null),
-        at: ev?.at || cause?.params?.time || 0,
-        nth: runner && r?.turnFailCount ? r.turnFailCount(rec, runner) : 0,
+        command: ev?.command || '',
+        exitCode: Number.isInteger(ev?.exitCode) ? ev.exitCode : null,
+        at: ev?.at || 0,
+        nth: runner && facts?.turnFailCount ? facts.turnFailCount(rec, runner) : 0,
         output: d.outputTail(engine.redact(output)),
-        reminded: cause ? cause.attempts : 0,
         now: now(),
       });
     }
     if (preview) return { sessionId: rec.id, prompt: engine.redact(prompt) };
     const result = await d.triggerPromptInSession(engine.ctx, { workspacePath, targetSessionId: rec.id, prompt: engine.redact(prompt) });
-    let escalated = Boolean(rec.escalated);
-    if (cause) escalated = r.closeCause(rec, cause.causeId, 'replied').escalated;
     engine.hub.markDirty();
     engine.hub.flushNow?.();
-    return { sessionId: result.sessionId, replied: Boolean(cause), escalated };
-}
+    return { sessionId: result.sessionId };
+  }
 
   function scrubPrivateNames(text, privateNames = []) {
     let out = String(text ?? '');
@@ -2137,88 +2103,33 @@ export function createEngineEndpoints(engine) {
       throw rpcError('slate/unavailable', 'Saving to memory is not available yet');
     },
 
-    /** §5.2 (new direction): the reminder log of a project, newest first, paged by `before`. */
-    getReminderLog(payload) {
-      if (payload.projectId !== 'unassigned') requireProject(payload.projectId);
-      if (!engine.reminders) return { entries: [], more: false };
-      if (payload.before !== undefined && (typeof payload.before !== 'string' || !Number.isFinite(Date.parse(payload.before)))) {
-        throw rpcError('slate/invalid-params', 'before must be an ISO time');
-      }
-      if (payload.limit !== undefined && (!Number.isInteger(payload.limit) || payload.limit < 1 || payload.limit > 200)) {
-        throw rpcError('slate/invalid-params', 'limit must be 1–200');
-      }
-      return engine.reminders.pageLog(payload.projectId, { before: payload.before, limit: payload.limit ?? 50 });
-    },
-
-    /**
-     * §2.11.5 "start a new session to take over": only for a session live in this process
-     * whose cause escalated, or when the setting is `spawn`. The brief is built on the Host;
-     * the client passes ids only.
-     */
-    async spawnTakeover(payload) {
-      const rec = requireSession(payload.sessionId);
-      if (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId)) {
-        throw rpcError('slate/invalid-params', 'causeId is invalid');
-      }
-      if (!engine.reminders) throw rpcError('slate/unavailable', 'Reminders are not available');
-      if (!getLiveSession(engine.ctx, rec.id) && !engine.ctx.get?.('agents')?.get?.(rec.id)) {
-        throw rpcError('slate/session-not-live', 'Only a session open in this window can be handed over');
-      }
-      // One hand-over per session and cause at a time: a second click gets the same new session.
-      const result = await takeoverFlight.run(`${rec.id}|${payload.causeId}`, () => engine.reminders.spawnTakeover(rec, payload.causeId));
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return result;
-    },
-
     /**
      * 0.2.2 「在原会话修复」 (user 2026-12-05, E6; SPEC §5.2): send a fix prompt into the
-     * session itself, as the user (queued prompt via dispatch.js). For an escalated
-     * `failing` reminder (`causeId`), or without `causeId` for a session in `error` or in a
-     * `failing` that came straight to the user (Slate could not remind it). Refused while the
-     * session runs (`slate/session-busy`) or runs in another DSH window. With a cause, the
-     * click is the user's answer: the cause closes as `replied`.
+     * session itself, as the user (queued prompt via dispatch.js), for a session in `error`
+     * or `failing`. Refused while the session runs (`slate/session-busy`) or runs in another
+     * DSH window.
      */
     async dispatchFixInPlace(payload) {
       // A second click while the first fix is on its way gets the first result (no second prompt).
       if (payload?.preview === true) return fixInPlace(payload);
-      const key = `${payload?.sessionId}|${payload?.causeId || ''}`;
-      return fixFlight.run(key, () => fixInPlace(payload));
+      return fixFlight.run(`${payload?.sessionId}`, () => fixInPlace(payload));
     },
 
     /**
      * 0.2.2 「知道了」 on a `failing` / `error` row of 需要确认 (user 2026-12-05, NOTES decisions
      * 1–4): the state reads `idle` until the session's next turn (a grey 「已处理」 row, not
-     * done), and every escalated cause of the session closes as `acknowledged` in the same
-     * click (one 知道了 for both). Also for an escalated `failing` whose state already moved on
-     * (only the causes close). Ids only. Nothing to close → `slate/cause-not-found`.
+     * done). Ids only. Nothing to acknowledge → `slate/nothing-to-acknowledge`.
      */
     acknowledgeState(payload) {
       const rec = requireSession(payload.sessionId);
-      const r = engine.reminders;
-      if (!r || typeof r.acknowledgeState !== 'function') throw rpcError('slate/unavailable', 'Reminders are not available');
+      const facts = engine.facts;
+      if (!facts || typeof facts.acknowledgeState !== 'function') throw rpcError('slate/unavailable', 'Acknowledging is not available');
       const before = (engine.rawState || engine.effectiveState)(rec);
-      const result = r.acknowledgeState(rec, before);
-      if (!result.acknowledged) throw rpcError('slate/cause-not-found', 'Nothing to acknowledge in this session');
+      const result = facts.acknowledgeState(rec, before);
+      if (!result.acknowledged) throw rpcError('slate/nothing-to-acknowledge', 'Nothing to acknowledge in this session');
       engine.hub.markDirty();
       engine.hub.flushNow?.();
-      return { acknowledged: true, state: engine.effectiveState(rec), escalated: Boolean(result.escalated) };
-    },
-
-    /**
-     * 0.2.1 「知道了」 (SPEC §2.11.2 rule 7, §5.2): the user closes one reminder problem of a
-     * session. Ids only; works whether or not the session is open in this window.
-     */
-    acknowledgeReminder(payload) {
-      const rec = requireSession(payload.sessionId);
-      if (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId)) {
-        throw rpcError('slate/invalid-params', 'causeId is invalid');
-      }
-      if (!engine.reminders) throw rpcError('slate/unavailable', 'Reminders are not available');
-      const result = engine.reminders.acknowledge(rec, payload.causeId);
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return result;
+      return { acknowledged: true, state: engine.effectiveState(rec) };
     },
 
     // ---- 0.2.x endpoints (SPEC §3.2): project mode, feedback, rules, suggestions, learning ----
@@ -2255,35 +2166,20 @@ export function createEngineEndpoints(engine) {
       const rawNote = typeof payload.note === 'string' ? payload.note.trim() : '';
       const note = rawNote ? Array.from(engine.redact ? engine.redact(rawNote) : rawNote).slice(0, 200).join('') : '';
 
-      const rawLog = typeof engine.reminders?.rawProjectLog === 'function'
-        ? engine.reminders.rawProjectLog(projectId, 200)
-        : [];
-      let entry = null;
-      for (let i = rawLog.length - 1; i >= 0; i -= 1) {
-        if (rawLog[i].causeId === payload.causeId && rawLog[i].sessionId === rec.id) {
-          entry = rawLog[i];
-          break;
-        }
-      }
-
-      const ack = engine.reminders ? engine.reminders.acknowledge(rec, payload.causeId) : { acknowledged: false };
       let feedbackId = '';
       if (engine.learnStore) {
         const saved = await engine.learnStore.appendFeedback({
           projectId,
           sessionId: rec.id,
           causeId: payload.causeId,
-          kind: entry?.kind || '',
-          causeKey: entry?.causeKey || '',
+          kind: '',
+          causeKey: '',
           reason,
           note,
           at: now(),
         });
         feedbackId = saved.id;
       }
-
-      const lang = payload.locale === 'en' ? 'en' : (engine.reminders?.sessionLang?.(rec) || 'zh');
-      const quickRules = entry ? quickRulesForReminder(entry, lang) : [];
 
       let appliedRule;
       if (payload.quickRule && typeof payload.quickRule === 'object' && engine.rulesStore) {
@@ -2310,10 +2206,8 @@ export function createEngineEndpoints(engine) {
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return {
-        closed: Boolean(ack.acknowledged),
         feedbackId,
         ...(appliedRule ? { appliedRule } : {}),
-        quickRules,
       };
     },
 

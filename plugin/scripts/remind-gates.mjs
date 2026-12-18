@@ -1,4 +1,4 @@
-// SPEC §4.12 static gates for the reminder engine (M8): X2 (new), X18, X20.
+// SPEC §4.12 static gates for the step hooks (M8): X2 (new), X18, X20.
 // Shared by scripts/verify.mjs and test/remind-gates.test.mjs (which also feeds it probe
 // text to prove each gate fires, AC-21 reverse check).
 //
@@ -26,8 +26,8 @@ const X2_ANYWHERE = [
   [/system-prompt\/assemble/, 'system-prompt/assemble'],
   [/\bsteer\(/, 'steer('],
   [/\bsend\([^)\n]*['"`]next-turn['"`]/, "send(…'next-turn')"],
-  // 2026-11-30 (SPEC §2.4.1): reminders reach a step only through the pre-step decision, where
-  // they step aside for another plugin's notice; tool results carry none.
+  // 2026-11-30 (SPEC §2.4.1): Slate's notices reach a step only through the pre-step decision,
+  // where they step aside for another plugin's notice; tool results carry none.
   [/additionalContexts/, 'additionalContexts'],
 ];
 const X2_OUTSIDE_DELIVER = [

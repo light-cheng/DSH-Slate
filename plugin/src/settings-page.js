@@ -74,7 +74,6 @@ function settingsDedupeOps(ops) {
 }
 
 function settingsFormatTokens(n) {
-  if (typeof sbFormatTokenCount === 'function') return sbFormatTokenCount(n);
   const num = Number(n);
   if (!Number.isFinite(num) || num <= 0) return '0';
   if (num < 1000) return String(Math.round(num));
@@ -88,7 +87,6 @@ function settingsFormatTokens(n) {
 
 function settingsFormatRunTime(t, at) {
   if (!at) return '';
-  if (typeof sbFormatClock === 'function') return sbFormatClock(at);
   const ms = typeof at === 'number' ? at : Date.parse(at);
   if (!Number.isFinite(ms)) return '';
   const d = new Date(ms);
@@ -124,7 +122,6 @@ function settingsHumanGlobTarget(globs, t) {
 }
 
 function settingsRuleSummary(rule, t) {
-  if (typeof sbRuleSummaryText === 'function') return sbRuleSummaryText(rule, t);
   if (!rule || typeof rule !== 'object') return '';
   const tr = typeof t === 'function' ? t : (k) => k;
   const type = rule.type;
@@ -160,7 +157,6 @@ function settingsRuleSummary(rule, t) {
 }
 
 function settingsLearnPlainText(item, t) {
-  if (typeof sbLearnPlainText === 'function') return sbLearnPlainText(item, t);
   if (!item || typeof item !== 'object') return '';
   const tr = typeof t === 'function' ? t : (k) => k;
   const rule = item.rule && typeof item.rule === 'object' ? item.rule : item;
@@ -200,7 +196,6 @@ function settingsLearnPlainText(item, t) {
 
 function settingsLearnTechExpr(item) {
   const rule = item?.rule && typeof item.rule === 'object' ? item.rule : item;
-  if (typeof sbRuleTechDetail === 'function') return sbRuleTechDetail(rule);
   if (!rule || typeof rule !== 'object') return '';
   const type = rule.type || '';
   const match = rule.match && typeof rule.match === 'object' ? rule.match : {};

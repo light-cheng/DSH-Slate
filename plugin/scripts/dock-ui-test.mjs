@@ -1337,7 +1337,7 @@ async function main() {
       // dockDetails on: always the full sentence.
       await emit(snapshotWith((s) => s, { dockDetails: true }));
       await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.details === 'true');
-      assert.equal(await page.locator('.slate-dock-text').innerText(), 'Slate · 6 sessions need you', 'five attention states + the escalated session (M8 fixture)');
+      assert.equal(await page.locator('.slate-dock-text').innerText(), 'Slate · 5 sessions need you', 'five attention states in the fixture');
       note('AC-17 dockDetails on: the full sentence stays');
 
       // dockEnabled off: nothing rendered.
@@ -1352,7 +1352,6 @@ async function main() {
         const clean = noRed(s);
         for (const sess of clean.sessions) {
           if (['approval', 'question', 'interrupted'].includes(sess.state)) sess.state = 'idle';
-          sess.escalated = false;
         }
         return { ...clean, m1Attention: { pendingEdits: 2, conflicts: 0, unsyncedBackfills: 0, total: 2 } };
       }));
@@ -1396,8 +1395,8 @@ async function main() {
     ]) {
       await dockMotionStates(newPage, variant);
     }
-    note('M10 states', 'ready / running / error / cleared / waiting / unanswered / done (+ red during the flash) / unavailable, in light, dark and reduced motion (both themes)');
-    // README_SHOTS_DIR (optional): the seven dock states, zh / en × light / dark.
+    note('M10 states', 'ready / running / error / cleared / waiting / done (+ red during the flash) / unavailable, in light, dark and reduced motion (both themes)');
+    // README_SHOTS_DIR (optional): the six dock states, zh / en × light / dark.
     if (process.env.README_SHOTS_DIR) {
       for (const locale of ['zh', 'en']) for (const colorScheme of ['light', 'dark']) await dockReadmeStates(newPage, { colorScheme, locale, dir: process.env.README_SHOTS_DIR });
       note('README dock shots', process.env.README_SHOTS_DIR);
@@ -1539,7 +1538,7 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   await page.locator('.slate-dock').waitFor({ timeout: 20_000 });
   const emit = (snap) => page.evaluate((s) => window.__slateEmit(s), snap);
   // New notices show the full sentence for 8 s first, so wait on the short line's kind (data-state).
-  const SHORT_KIND = { Ready: 'ready', '2 running': 'running', '1 running': 'running', '1 error': 'error', '1 to approve': 'approval', '1 for you': 'unanswered', Unavailable: 'unavailable' };
+  const SHORT_KIND = { Ready: 'ready', '2 running': 'running', '1 running': 'running', '1 error': 'error', '1 to approve': 'approval', Unavailable: 'unavailable' };
   const text = (value) =>
     page.waitForFunction((v) => document.querySelector('.slate-dock')?.dataset.state === v, SHORT_KIND[value], { timeout: value === 'Unavailable' ? 20_000 : 5000 }).catch(async (error) => {
       const seen = await page.evaluate(() => ({ state: document.querySelector('.slate-dock')?.dataset.state, label: document.querySelector('.slate-dock')?.getAttribute('aria-label'), text: document.querySelector('.slate-dock-text')?.textContent }));
@@ -1709,20 +1708,6 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   l = await look();
   assert.notEqual(l.nodeFill, 'none', 'solid node once nothing waits');
 
-  // Unanswered reminder (escalation mark): short line, raise, hollow node.
-  await emit(synth([['a', 'running', { escalated: true }], ['b', 'running']]));
-  await text('1 for you');
-  await page.waitForFunction(() => document.querySelector('.slate-dock-text')?.textContent === 'Slate · Fix login needs a look from you', null, { timeout: 2000 });
-  await expectMotion('raise', 1500);
-  l = await look();
-  assert.equal(l.color, ref.fg);
-  assert.equal(l.nodeFill, 'none');
-  x17('unanswered', l);
-  await shot('6-unanswered');
-  await emit(synth([['a', 'running'], ['b', 'running']]));
-  await text('2 running');
-  await expectMotion('clear', 600);
-
   // Done: extend 620 ms, ice blue with the glow until flashUntil (8 s).
   const tDone = Date.now();
   await emit(synth([['a', 'done', { fresh: true }], ['b', 'running']]));
@@ -1777,10 +1762,10 @@ async function dockMotionStates(newPage, { colorScheme, reducedMotion, tag }) {
   note(`AC-30 / AC-31 / X17 ${tag}`, reduce ? 'no animations, colours and static shapes only, 0 frames' : `bump ${Math.round(timings.bump)} · clear ${Math.round(timings.clear)} · raise ${Math.round(timings.raise)} · extend ${Math.round(timings.extend)} · retract ${Math.round(timings.retract)} ms; idle 0 frames`);
 }
 
-/** README dock shots: the seven resting states in one language and theme, as dock-<locale>-<theme>-<state>.png. */
+/** README dock shots: the six resting states in one language and theme, as dock-<locale>-<theme>-<state>.png. */
 const README_DOCK_TEXT = {
-  en: { ready: 'Ready', running: '2 running', error: 'Slate · Fix login hit an error', approval: 'Slate · Fix login needs approval', unanswered: 'Slate · Fix login needs a look from you', done: 'Slate · Fix login is done', unavailable: 'Unavailable' },
-  zh: { ready: '待命', running: '2 运行', error: 'Slate · 修复登录 报错了', approval: 'Slate · 修复登录 等你审批', unanswered: 'Slate · 修复登录 要你看', done: 'Slate · 修复登录 已完成', unavailable: '状态不可用' },
+  en: { ready: 'Ready', running: '2 running', error: 'Slate · Fix login hit an error', approval: 'Slate · Fix login needs approval', done: 'Slate · Fix login is done', unavailable: 'Unavailable' },
+  zh: { ready: '待命', running: '2 运行', error: 'Slate · 修复登录 报错了', approval: 'Slate · 修复登录 等你审批', done: 'Slate · 修复登录 已完成', unavailable: '状态不可用' },
 };
 async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
   const titles = locale === 'zh' ? M10_TITLES_ZH : M10_TITLES;
@@ -1818,11 +1803,6 @@ async function dockReadmeStates(newPage, { colorScheme, locale, dir }) {
   await rest(want.approval);
   await shot('5-waiting');
   await emit([['a', 'running', { fresh: true }], ['b', 'running']]);
-  await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.state === 'running');
-  await emit([['a', 'running', { escalated: true }], ['b', 'running']]);
-  await rest(want.unanswered);
-  await shot('6-unanswered');
-  await emit([['a', 'running'], ['b', 'running']]);
   await page.waitForFunction(() => document.querySelector('.slate-dock')?.dataset.state === 'running');
   await emit([['a', 'done', { fresh: true }], ['b', 'running']]);
   await rest(want.done);

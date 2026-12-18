@@ -19,7 +19,6 @@ import { ASK_TEXT, askText, sessionLanguage } from '../src/checklist-rpc.js';
 import { createRpcDispatcher } from '../src/rpc.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { createSlateStore } from '../src/store.js';
-import { sbChecklistGaps, sbChecklistTextHash } from '../src/ui/model.js';
 import { ev, fakeHost } from './helpers/session-log.mjs';
 
 const PID = 'p0123456789abcdef';
@@ -93,30 +92,23 @@ test('parse: ≤ 2000 items (rest counted as truncated), text ≤ 120 chars and 
   assert.equal(cleanItemText('rotate key ghp_abcdefghijklmnopqrstuvwxyz0123').includes('ghp_abcdefghijklmnopqrstuvwxyz0123'), false);
 });
 
-test('window: 2 checked before the next item + 3 unchecked from it; all done; client gap text inputs', () => {
+test('window: 2 checked before the next item + 3 unchecked from it; all done', () => {
   const items = parseChecklist(boxes(30, 12)).items;
   const w = checklistWindow(items);
   assert.deepEqual([w.done, w.total, w.next], [12, 30, 13]);
   assert.deepEqual(w.window.map((i) => i.index), [11, 12, 13, 14, 15]);
-  assert.deepEqual(sbChecklistGaps({ done: 12, total: 30, next: 13, window: w.window }), { before: 10, beforeAllDone: true, after: 15, afterHasDone: false, allDone: false });
 
   // Checked items between unchecked ones: the window skips them, "after" notices checked ones.
   const mixed = parseChecklist(['- [x] a', '- [x] b', '- [x] c', '- [ ] d', '- [x] e', '- [ ] f', '- [ ] g', '- [x] h', '- [ ] i'].join('\n')).items;
   const mw = checklistWindow(mixed);
   assert.deepEqual(mw.window.map((i) => i.text), ['b', 'c', 'd', 'f', 'g']);
-  assert.deepEqual(sbChecklistGaps({ done: mw.done, total: mw.total, next: mw.next, window: mw.window }), { before: 1, beforeAllDone: true, after: 2, afterHasDone: true, allDone: false });
 
   const all = checklistWindow(parseChecklist(boxes(7, 7)).items);
   assert.equal(all.next, null);
   assert.deepEqual(all.window.map((i) => i.index), [6, 7]);
-  assert.equal(sbChecklistGaps({ done: 7, total: 7, next: null, window: all.window }).allDone, true);
 
   const start = checklistWindow(parseChecklist(boxes(2, 0)).items);
   assert.deepEqual(start.window.map((i) => i.index), [1, 2], 'fewer than 2 checked / 3 unchecked');
-});
-
-test('text hash: Host and Client bundle use the same function', () => {
-  for (const s of ['', 'AC-19 Desktop 实测', 'a'.repeat(120), '修复登录态过期后快照 401 😀']) assert.equal(sbChecklistTextHash(s), checklistTextHash(s));
 });
 
 /* ------------------------------------------------------------------ finding */
