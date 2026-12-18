@@ -331,7 +331,7 @@ test('X10 (static): dock has no border / background, no bold product name, ice b
 });
 
 test('settings page: unset / set semantics like Strata; defaults shared with the Host; Strata wording', async () => {
-  const { settingsSaveOps, settingsResetOps, SETTINGS_KEYS } = await import('../src/settings.js');
+  const { settingsSaveOps, settingsResetOps, SETTINGS_KEYS, LEGACY_REMIND_KEYS } = await import('../src/settings.js');
   const initial = { ...DEFAULT_SETTINGS };
   assert.deepEqual(settingsSaveOps(initial, initial), [], 'no change, no ops');
   assert.deepEqual(settingsSaveOps({ ...initial, refreshSeconds: 10, dockDetails: true }, initial), [
@@ -340,16 +340,16 @@ test('settings page: unset / set semantics like Strata; defaults shared with the
   ]);
   const edited = { ...initial, refreshSeconds: 10, dockEnabled: false };
   assert.deepEqual(settingsSaveOps({ ...edited, refreshSeconds: 60, dockEnabled: false }, edited), [{ op: 'unset', path: ['refreshSeconds'] }], 'back to default → unset');
-  assert.deepEqual(settingsResetOps(), SETTINGS_KEYS.map((key) => ({ op: 'unset', path: [key] })));
-  assert.deepEqual(SETTINGS_KEYS, ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory']);
+  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...LEGACY_REMIND_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset also drops stored keys of the removed reminder card');
+  assert.deepEqual(SETTINGS_KEYS, ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory', 'awaySummary']);
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   assert.equal(/SETTINGS_DEFAULTS\s*=/.test(page), false, 'page uses the shared DEFAULT_SETTINGS');
   assert.match(page, /form\.mutate\(ops, snapshot\.revision\)/);
   assert.equal(zh['settings.dockDetailsHint'], '打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。');
   assert.equal(en['settings.dockDetailsHint'], 'On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.');
   // M10: new-direction wording (§4.9.1).
-  assert.equal(zh['settings.subtitle'], '监控本机各工作区的会话状态与验证记录，按项目归并；发现问题时提醒正在工作的模型。');
-  assert.equal(en['settings.subtitle'], 'Watches session status and checks across your workspaces, grouped by project, and reminds the working model when something is off.');
+  assert.equal(zh['settings.subtitle'], '监控本机各工作区的会话状态与验证记录，按项目归并。');
+  assert.equal(en['settings.subtitle'], 'Watches session status and checks across your workspaces, grouped by project.');
 });
 
 test('dockDetails note equals the sibling DSH-Strata page word for word (when the sibling checkout is present)', async (t) => {

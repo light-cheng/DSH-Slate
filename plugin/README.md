@@ -35,8 +35,6 @@ Slate keeps a per-project ledger (progress recap, project memory, todos) in mana
 
 ![Status bar icon states, English, light](assets/screenshots/06-dock-states-en-light.png)
 
-![Settings page with the four-step reminder level bar, English, light](assets/screenshots/08-settings-strength-en-light.png)
-
 ![Settings page Rule learning card with decision model selector and plain-language What Slate learned, English, light](assets/screenshots/11-settings-learn-en-light.png)
 
 ![Decision-model setup dialog with workspace selector, grouped model picker and prompt preview, English, light](assets/screenshots/13-settings-learn-assist-en-light.png)
@@ -45,10 +43,9 @@ Slate keeps a per-project ledger (progress recap, project memory, todos) in mana
 
 Dark mode screenshots are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data uses synthetic test fixtures.
 
-## Tokens & reminders
+## Tokens
 
-- **Off by default in 0.3.x:** Watching makes 0 model calls and leaves the system prompt and conversation untouched. You can enable **Remind the model** (`Off` / `Light` / `Standard` / `Active`, plus `Custom`) or optional **Rule learning** anytime under **Plugins → Slate**.
-- **Bounded reminders:** When enabled, Slate appends one short note (at most about 120 tokens, starting with `[Slate auto-reminder, not from the user]`) on untested edits, failing checks, repeated failures, or parallel file edits, and stops after the repeat cap.
+- **No model calls by default:** Watching makes 0 model calls and leaves the system prompt and conversation untouched. Optional **Rule learning** is off by default and can be turned on under **Plugins → Slate**.
 
 ## Works with DSH-Strata and DSH-Mem0
 

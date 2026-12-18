@@ -185,7 +185,7 @@ test('[M4] a script written by the same command (heredoc / cat > / tee / Set-Con
 // ------------------------------------------------------------------ end to end sample
 
 async function failTwice(cmds) {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-m');
     s.turnStart();
@@ -223,12 +223,12 @@ test('[M5] engine: two failing probes / file ops / temp scripts → done, no loo
   t.diagnostic(`engine cases: ${cases.length}`);
 });
 
-test('[M5] engine: a real check failing twice with changed args → failing and loop, under a sampled combination', async (t) => {
+test('[M5] engine: a real check failing twice with changed args → failing, no loop reminder, under a sampled combination', async (t) => {
   const cases = sample(CHECKS.map((c) => c.cmd), 4);
   for (const pair of cases) {
     const r = await failTwice(pair);
     assert.equal(r.state, 'failing', pair[0]);
-    assert.equal(r.loops.length, 1, pair[0]);
+    assert.equal(r.loops.length, 0, pair[0]);
   }
   t.diagnostic(`engine cases: ${cases.length}`);
 });

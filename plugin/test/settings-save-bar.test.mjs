@@ -15,7 +15,7 @@ const stripEsm = (source) =>
     .replace(/^\s*export\s+\{[^}]*\};?\s*$/gm, '')
     .replace(/^\s*export\s+default\s+/gm, '')
     .replace(/^\s*export\s+(?=(?:const|let|var|function|async\s+function|class)\b)/gm, '');
-const PAGE_SOURCE = (await Promise.all(['settings.js', 'settings-remind.js', 'settings-page.js'].map(read))).map(stripEsm).join('\n');
+const PAGE_SOURCE = (await Promise.all(['settings.js', 'settings-page.js'].map(read))).map(stripEsm).join('\n');
 
 const h = (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false) });
 const tick = () => new Promise((done) => setImmediate(done));
@@ -109,18 +109,17 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
     actions: () => find(render(), (n) => n.props?.className === 'slate-actions'),
     reset: () => find(render(), (n) => n.props?.['data-slate-reset'] === 'true'),
     page: () => render(),
-    /** One change in each of the three drafts. */
+    /** One change in each card: display, board (away summary), rule learning. */
     editAll() {
       find(render(), (n) => n.type?.name === 'SlateSegments' && n.props.value === 60).props.onChange(10);
-      const remind = part('SlateRemindCard').props;
-      remind.setR({ ...remind.rdraft, awaySummary: false });
+      part('SlateBoardCard').props.set('awaySummary')(false);
       const learn = part('SlateLearnCard').props;
       learn.setL({ ...learn.ldraft, learnEnabled: true });
     },
     drafts() {
       return {
         refresh: find(render(), (n) => n.type?.name === 'SlateSegments').props.value,
-        away: part('SlateRemindCard').props.rdraft.awaySummary,
+        away: part('SlateBoardCard').props.draft.awaySummary,
         learn: part('SlateLearnCard').props.ldraft.learnEnabled,
       };
     },
@@ -130,11 +129,11 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
   };
 }
 
-test('save bar: hidden while nothing changed, shown on a change in any of the three drafts', () => {
+test('save bar: hidden while nothing changed, shown on a change in any card', () => {
   assert.equal(mount().bar(), null);
   const edits = {
     settings: (p) => p.part('SlateSegments').props.onChange(10),
-    remind: (p) => p.part('SlateRemindCard').props.setR({ ...p.part('SlateRemindCard').props.rdraft, awaySummary: false }),
+    board: (p) => p.part('SlateBoardCard').props.set('awaySummary')(false),
     learn: (p) => p.part('SlateLearnCard').props.setL({ ...p.part('SlateLearnCard').props.ldraft, learnEnabled: true }),
   };
   for (const [name, edit] of Object.entries(edits)) {
@@ -183,6 +182,24 @@ test('save bar: Save writes once, shows saving then saved, and goes away by itse
   assert.equal(p.text(p.bar()), 'Saved', 'no buttons left');
   t.mock.timers.tick(2600);
   assert.equal(p.bar(), null);
+});
+
+test('save: stored keys of the removed reminder card are unset with the first save; the page has no reminder card', async () => {
+  const p = mount({ value: { refreshSeconds: 60, remindEnabled: true, remindLevel: 'active', remindTypes: { failing: true }, remindWakeMax: 9 } });
+  assert.equal(p.part('SlateRemindCard'), null, 'no 「提醒模型」 card');
+  assert.equal(/提醒模型|Remind the model|remindLevel/.test(p.text(p.page())), false);
+  p.part('SlateSegments').props.onChange(10);
+  p.inBar('data-slate-save').props.onClick();
+  await tick();
+  assert.equal(p.calls.length, 1);
+  assert.deepEqual(p.calls[0].ops, [
+    { op: 'set', path: ['refreshSeconds'], value: 10 },
+    { op: 'unset', path: ['remindEnabled'] },
+    { op: 'unset', path: ['remindLevel'] },
+    { op: 'unset', path: ['remindTypes'] },
+    { op: 'unset', path: ['remindWakeMax'] },
+  ]);
+  p.unmount();
 });
 
 test('save bar: a change right after saving goes back to "Unsaved changes"', async () => {

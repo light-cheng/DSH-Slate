@@ -1,13 +1,13 @@
-// SPEC §2.11.1 (FR-23, AC-25, AC-35): the seven reminders fire exactly once when their
-// condition holds and never otherwise; answers become the result text; the loop reminder
-// does not repeat the host's identical-call reminder; bash guesses never raise a conflict;
-// inspection commands and `|| true` are not checks; a session waiting on the user is not
-// reminded; the hand-off reminder needs Strata `strataBudget` v2 `lines()`.
+// SPEC §2.11.1 (FR-23, AC-25, AC-35): the guess-based reminders (failing, stale, gap, loop,
+// regress, recon) are gone and never fire; the two kinds left in the engine (`conflict`,
+// `relay`, no settings switch) fire once when their condition holds; bash guesses never
+// raise a conflict; inspection commands and `|| true` are not checks; a session waiting on
+// the user is not reminded; the hand-off reminder needs Strata `strataBudget` v2 `lines()`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { remindHost, PROJECT } from './helpers/remind-host.mjs';
+import { remindHost, PROJECT, REMIND_ON } from './helpers/remind-host.mjs';
 
 const MIN = 60 * 1000;
 const kinds = (h, pid = PROJECT) => h.log(pid).map((e) => e.kind);
@@ -64,67 +64,23 @@ test('failed edit calls and non-check commands never count as checks or touches'
   }
 });
 
-test('loop ①: N failures of one runner with changed arguments in a turn → 1; identical repeats → 0; a pass answers it', async () => {
+test('conflict and relay are off unless a caller switches them on (no settings switch)', async () => {
   const h = await remindHost();
   try {
-    const same = h.session('session-same');
-    await turn(h, same, [() => same.bash('npm test', 1), () => same.bash('npm test', 1), () => same.bash('npm test', 1), () => same.bash('npm test', 1)], { user: 'x' });
-    assert.equal(byKind(h, 'loop').length, 0, 'identical commands are left to the host repeat-tool reminder');
-    const s = h.session('session-a');
-    s.turnStart();
-    s.user('x');
-    await s.step();
-    await s.bash('npm test -- --grep a', 1);
-    await s.step();
-    await s.bash('npm test -- --grep b', 1);
-    await s.step();
-    assert.equal(byKind(h, 'loop').length, 0, 'below the threshold (3)');
-    await s.bash('npm test -- --grep c', 1);
-    assert.equal(byKind(h, 'loop').filter((e) => e.sessionId === 'session-a').length, 1, 'right after the 3rd failure');
-    const st = await s.step();
-    assert.equal(st.slate.length, 1, 'restrained: queued for the running session, claimed at the next step');
-    await s.bash('npm test', 0);
-    s.turnEnd();
-    const e = byKind(h, 'loop').find((x) => x.sessionId === 'session-a');
-    assert.equal(e.responseText, 'Fixed, passed ✓');
-  } finally {
-    await h.close();
-  }
-});
-
-test('loop: "stopped" when the runner is not called for 3 steps after the reminder', async () => {
-  const h = await remindHost();
-  try {
-    const s = h.session('session-a');
-    s.turnStart();
-    s.user('x');
-    await s.step();
-    for (const g of ['a', 'b', 'c']) {
-      await s.bash(`npm test -- --grep ${g}`, 1);
-      await s.step();
-    }
-    await s.step();
-    await s.step();
-    await s.step();
-    assert.equal(byKind(h, 'loop')[0].responseCode, 'stopped');
-  } finally {
-    await h.close();
-  }
-});
-
-test('loop ②: the same runner ends 3 turns in a row with a failure → 1', async () => {
-  const h = await remindHost();
-  try {
-    const s = h.session('session-a');
-    for (let i = 0; i < 3; i += 1) await turn(h, s, [() => s.bash('npm test', 1)], i === 0 ? { user: 'x' } : {});
-    assert.equal(byKind(h, 'loop').length, 1);
+    const b = h.session('session-b', { title: 'Docs pass' });
+    const a = h.session('session-a', { title: 'Cart' });
+    await turn(h, b, [() => b.edit('src/cart.js')], { user: 'x' });
+    await turn(h, a, [() => a.edit('src/cart.js'), () => a.bash('npm test', 1)], { user: 'x' });
+    for (let i = 0; i < 3; i += 1) await turn(h, a, [() => a.edit('src/cart.js'), () => a.bash('npm test -- x', 1)]);
+    assert.deepEqual(kinds(h), []);
+    assert.equal(h.snapshot().settings.remind, undefined, 'the snapshot carries no reminder settings');
   } finally {
     await h.close();
   }
 });
 
 test('conflict: another session changed the same file within 30 min → 1; bash guesses and older changes → 0', async () => {
-  const h = await remindHost();
+  const h = await remindHost({ remind: REMIND_ON });
   try {
     const b = h.session('session-b', { title: 'Docs pass' });
     const a = h.session('session-a', { title: 'Cart' });
@@ -156,7 +112,7 @@ test('conflict: another session changed the same file within 30 min → 1; bash 
 });
 
 test('conflict: a different project or a different worktree root never conflicts', async () => {
-  const h = await remindHost();
+  const h = await remindHost({ remind: REMIND_ON });
   try {
     const b = h.session('session-b', { projectId: 'pfedcba9876543210' });
     const a = h.session('session-a');
@@ -168,52 +124,14 @@ test('conflict: a different project or a different worktree root never conflicts
   }
 });
 
-test('regress: removed in 0.3.2 — failing after another session passed raises failing, not regress', async () => {
-  for (const level of ['restrained', 'standard']) {
-    const h = await remindHost({ settings: { remindLevel: level } });
-    try {
-      const b = h.session('session-b', { title: 'Release' });
-      const a = h.session('session-a', { title: 'Cart' });
-      await turn(h, b, [() => b.bash('npm test', 0)], { user: 'x' });
-      h.advance(MIN);
-      a.turnStart();
-      a.user('x');
-      await a.step();
-      await a.edit('src/cart.js');
-      await a.step();
-      await a.bash('npm test', 1);
-      assert.equal(byKind(h, 'regress').length, 0, level);
-    } finally {
-      await h.close();
-    }
-  }
-});
-
-test('regress: no code change after the other pass → 0', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard' } });
-  try {
-    const a = h.session('session-a');
-    const b = h.session('session-b');
-    await turn(h, a, [() => a.edit('src/cart.js'), () => a.bash('npm run build', 0)], { user: 'x' });
-    h.advance(MIN);
-    await turn(h, b, [() => b.bash('npm test', 0)], { user: 'x' });
-    h.advance(MIN);
-    await turn(h, a, [() => a.bash('npm test', 1)]);
-    assert.equal(byKind(h, 'regress').length, 0);
-  } finally {
-    await h.close();
-  }
-});
-
-test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 at the line; throws / null → 0, no exception', async () => {
+test('AC-35 relay: v1 only → never fires; mocked v2 lines() → 1 at the line; throws / null → 0, no exception', async () => {
   const v1 = { version: 1, pressure: () => ({ ratio: 0.9 }), countTokens: (t) => Math.ceil(t.length / 3) };
-  let h = await remindHost({ settings: { remindLevel: 'standard', remindTypes: { relay: true } }, strata: v1 });
+  let h = await remindHost({ remind: REMIND_ON, strata: v1 });
   try {
     const s = h.session('session-a');
     await turn(h, s, [() => s.bash('npm test', 0)], { user: 'x' });
     const snap = h.snapshot();
     assert.equal(snap.capabilities.strataLines, false);
-    assert.equal(snap.settings.remind.types.relay, false, 'hidden and cannot be turned on');
     assert.equal(byKind(h, 'relay').length, 0);
   } finally {
     await h.close();
@@ -233,7 +151,7 @@ test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 a
   for (const m of ['throw', 'null']) {
     mode = m;
     ratio = 0.9;
-    h = await remindHost({ settings: { remindLevel: 'standard' }, strata: v2 });
+    h = await remindHost({ remind: REMIND_ON, strata: v2 });
     try {
       const s = h.session('session-a');
       await turn(h, s, [() => s.bash('npm test', 0)], { user: 'x' });
@@ -244,10 +162,9 @@ test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 a
   }
   mode = 'ok';
   ratio = 0.3;
-  h = await remindHost({ settings: { remindLevel: 'standard' }, strata: v2 });
+  h = await remindHost({ remind: REMIND_ON, strata: v2 });
   try {
     const s = h.session('session-a');
-    assert.equal(h.snapshot().settings.remind.types.relay, true);
     s.turnStart();
     s.user('x');
     await s.step();
@@ -264,52 +181,6 @@ test('AC-35 relay: v1 only → hidden and never fires; mocked v2 lines() → 1 a
     assert.equal(byKind(h, 'relay').length, 1, 'once');
   } finally {
     await h.close();
-  }
-  h = await remindHost({ settings: { remindLevel: 'restrained' }, strata: v2 });
-  try {
-    assert.equal(h.snapshot().settings.remind.types.relay, false, 'restrained does not offer the hand-off reminder');
-  } finally {
-    await h.close();
-  }
-});
-
-async function withChecklist(h) {
-  const { writeFile: write } = await import('node:fs/promises');
-  await write(join(h.repo, 'PROGRESS.md'), '# Progress\n- [x] one\n- [ ] two\n');
-  await h.engine.checklists.refresh(PROJECT, { roots: [h.repo] });
-  assert.equal(h.engine.checklistFileOf(PROJECT), 'PROGRESS.md');
-}
-
-test('recon (standard and active): checks passed and code changed without touching the checklist → 1; ticking answers; else "no response" next turn', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'active' } });
-  try {
-    // M9: the checklist file comes from the checklist reader (checklistFileOf).
-    await withChecklist(h);
-    const s = h.session('session-a');
-    await turn(h, s, [() => s.edit('src/a.js'), () => s.bash('npm test', 0)], { user: 'x' });
-    assert.equal(byKind(h, 'recon').length, 1);
-    await turn(h, s, [() => s.edit('PROGRESS.md')]);
-    assert.equal(byKind(h, 'recon')[0].responseText, 'Ticked ✓');
-    await turn(h, s, [() => s.edit('src/b.js'), () => s.bash('npm test', 0)]);
-    assert.equal(byKind(h, 'recon').length, 2);
-    await turn(h, s, [() => s.bash('npm run lint', 0)]);
-    const latest = byKind(h, 'recon')[0];
-    assert.equal(latest.response, 'none');
-    assert.equal(latest.responseText, "Model didn't respond");
-    await turn(h, s, [() => s.edit('src/c.js'), () => s.bash('npm test', 0), () => s.edit('PROGRESS.md')]);
-    assert.equal(byKind(h, 'recon').length, 2, 'ticked in the same turn → no reminder');
-  } finally {
-    await h.close();
-  }
-  const h2 = await remindHost({ settings: { remindLevel: 'restrained' } });
-  try {
-    // M9: the checklist file comes from the checklist reader (checklistFileOf).
-    await withChecklist(h2);
-    const s = h2.session('session-a');
-    await turn(h2, s, [() => s.edit('src/a.js'), () => s.bash('npm test', 0)], { user: 'x' });
-    assert.equal(byKind(h2, 'recon').length, 0, 'Light has no checklist reminder');
-  } finally {
-    await h2.close();
   }
 });
 
@@ -371,12 +242,14 @@ test('performance: judging stays synchronous and cheap (no trigger: planStep p99
 });
 
 test('Slate writes nothing into the project: the repo tree is unchanged (X19)', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'active', otherSessionAction: 'board' } });
+  const h = await remindHost({ remind: REMIND_ON, settings: { otherSessionAction: 'board' } });
   try {
     const { readdir } = await import('node:fs/promises');
     const list = async () => (await readdir(h.repo, { recursive: true })).sort().join('\n');
     const before = await list();
+    const b = h.session('session-b');
     const s = h.session('session-a');
+    await turn(h, b, [() => b.edit('src/a.js')], { user: 'x' });
     for (let i = 0; i < 4; i += 1) await turn(h, s, [() => s.edit('src/a.js'), () => s.bash('npm test', 1)], { user: 'x' });
     await h.reminders.flush();
     assert.equal(await list(), before);
@@ -412,28 +285,3 @@ test('turn diff (M12 live finding): a diff that arrives after the turn records e
   }
 });
 
-test('performance (M12, AC-22): a turn end that raises a reminder is judged in < 0.5 ms, synchronously', async () => {
-  const h = await remindHost({ settings: { remindTypes: { failing: false }, remindLoopThreshold: 2 } });
-  try {
-    const samples = [];
-    for (let i = 0; i < 60; i += 1) {
-      const s = h.session(`session-p${i}`, { title: `P${i}` });
-      await turn(h, s, [() => s.bash('npm test', 1)], { user: 'fix it' });
-      h.advance(MIN);
-      s.turnStart();
-      await s.bash('npm test', 1);
-      // Only the event dispatch is timed: the judging runs inside it (no await, no I/O).
-      const t0 = process.hrtime.bigint();
-      s.emit({ type: 'turn/end', data: { turn: s.turn, reason: { kind: 'completed' } } });
-      samples.push(Number(process.hrtime.bigint() - t0) / 1e6);
-      s.agent.status = 'idle';
-    }
-    assert.equal(byKind(h, 'loop').length, 60, 'every timed turn end raised its reminder');
-    const warm = samples.slice(10).sort((a, b) => a - b);
-    const p50 = warm[Math.floor(warm.length / 2)];
-    console.log(`[AC-22] triggering turn end: p50 ${p50.toFixed(3)} ms, max ${warm.at(-1).toFixed(3)} ms`);
-    assert.ok(p50 < (process.env.CI ? 1 : 0.5), `triggering judgement p50 ${p50.toFixed(3)} ms`);
-  } finally {
-    await h.close();
-  }
-});

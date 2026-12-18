@@ -1118,7 +1118,7 @@ function SbFixActions({ t, session, ctx, ack, here, hereLabel, fresh, menu = [] 
  * the whole command / error text in a monospace block (≤ 3 lines); 3. the small hint (how it
  * goes away, when to press 知道了). `meta` replaces the time line's tail; `hint` false drops it.
  */
-function SbFailureBlock({ t, session, kind, failingEsc, project, ctx, meta = '', hint = true }) {
+function SbFailureBlock({ t, session, kind, ctx, meta = '', hint = true }) {
   const now = ctx.rowNow;
   if (kind === 'error') {
     const raw = typeof session.line2?.text === 'string' ? session.line2.text.trim() : '';
@@ -1137,14 +1137,6 @@ function SbFailureBlock({ t, session, kind, failingEsc, project, ctx, meta = '',
   if (meta) when.push(meta);
   else if (f && f.nth >= 2) when.push(t('inbox.failing.nth', { n: f.nth }));
   const command = f?.command || (typeof session.line2?.text === 'string' ? session.line2.text.replace(/^exit -?\d+ · /, '') : '');
-  let lead = '';
-  if (failingEsc) {
-    const n = Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1;
-    const times = sbCauseTimes(project, session.id, failingEsc.causeId, ctx.locale === 'en' ? ', ' : '、', now);
-    lead = t('inbox.hint.failingHanded', { n, times: times && n > 1 ? t('inbox.hint.times', { times }) : '' });
-  } else {
-    lead = sbRemindOn(ctx.settings) ? t('inbox.hint.failingDirect') : t('inbox.hint.failingOff');
-  }
   return h(
     'div',
     { className: 'sl-ib-block sl-fail', 'data-inbox': 'failing' },
@@ -1156,7 +1148,7 @@ function SbFailureBlock({ t, session, kind, failingEsc, project, ctx, meta = '',
       h('span', { className: 'sl-rl-when' }, when.filter(Boolean).join(' · '))
     ),
     command ? h('code', { className: 'sl-code is-wrap', title: command }, command) : null,
-    hint ? h('div', { className: 'sl-rl-hint' }, `${lead}${t('inbox.hint.failingWhen')}`) : null
+    hint ? h('div', { className: 'sl-rl-hint' }, t('inbox.hint.failingWhen')) : null
   );
 }
 
@@ -1202,17 +1194,13 @@ function SbAckedGroup({ t, sessions, ctx, variant = 'line', showProject = false,
  */
 function sbFixParts({ t, session, project, ctx, target }) {
   const escalated = sbEscalatedEntries(project, session);
-  const failingEsc = sbEscalatedFailing(session) || escalated.find((e) => e.kind === 'failing') || null;
-  const other = escalated.find((e) => e.kind !== 'failing') || null;
+  const other = escalated[0] || null;
   const blocks = [];
-  if (target.kind === 'error') blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'error', project, ctx }));
-  else {
-    const meta = other && failingEsc ? t('inbox.failing.remindedShort', { n: Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1 }) : '';
-    blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'failing', failingEsc, project, ctx, meta, hint: !other }));
-  }
+  if (target.kind === 'error') blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'error', ctx }));
+  else blocks.push(h(SbFailureBlock, { key: 'fail', t, session, kind: 'failing', ctx, hint: !other }));
   if (other) blocks.push(sbEscalatedBlock({ t, r: other, both: target.kind === 'failing' }));
   const fixHere = ctx.fixHere(session);
-  const here = fixHere ? { ...fixHere, causeId: target.kind === 'failing' ? (failingEsc?.causeId || fixHere.causeId || null) : null } : null;
+  const here = fixHere ? { ...fixHere, causeId: null } : null;
   const fresh = ctx.canFix(session) ? { label: t('sidebar.action.fix'), endpoint: 'dispatchFix', payload: { sessionId: session.id }, action: 'fix' } : null;
   const menu = [];
   if (other && sbCanTakeover(ctx, session, other)) menu.push({ label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: other.causeId }, action: 'takeover' });
@@ -1242,7 +1230,7 @@ function sbEscalatedBlock({ t, r, both = false }) {
   let hint = w ? sbRenderParts(w.hint) : null;
   if (both) {
     const v = { ...(sbSummaryParse(r)?.values || {}) };
-    hint = sbRenderParts(sbFillParts(t('inbox.hint.both', { when: t(`remind.when.${r.kind === 'stale' && !v.cmd ? 'staleBare' : r.kind}`) }), v));
+    hint = sbRenderParts(sbFillParts(t('inbox.hint.both', { when: t(`remind.when.${r.kind}`) }), v));
   }
   return h(
     'div',
@@ -1674,9 +1662,8 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   const [openOutput, setOpenOutput] = sbUseState('');
   // 0.2.x: the one reminder whose "This is wrong" feedback panel is open, '' = none.
   const [wrongOpenKey, setWrongOpenKey] = sbUseState('');
-  const on = sbRemindOn(ctx.settings);
   const log = sbReminderGroups(project);
-  if (on && !log.groups.length) return null;
+  if (!log.groups.length) return null;
   const acknowledge = async (g) => {
     const causeId = g.latest.causeId;
     if (acking.has(causeId)) return;
@@ -1697,7 +1684,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
     }
   };
   const isCollapsed = collapsed.remindLog === true;
-  const right = on ? t('board.remindLog.sub', { e: log.forYou, u: log.waiting }) : '';
+  const right = t('board.remindLog.sub', { e: log.forYou, u: log.waiting });
   const toggleOpen = (key) => {
     // Folding a problem closes its output panel too.
     if (opened.has(key)) setOpenOutput((cur) => sbReminderOutputNext(cur, { closeGroup: key }));
@@ -1716,36 +1703,33 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
   const away = awayProp && awayProp.sinceMs ? awayProp : null;
   const rows = [];
   if (!isCollapsed) {
-    if (!on) rows.push(h('div', { key: 'off', className: 'sl-rl-off' }, t('board.remindLog.off')));
-    else {
-      // Order (user 2026-12-04): for you → waiting for the model → 「已处理 N」 and the done ones.
-      // While the banner shows, the open ones split once (each part: for you, then waiting).
-      for (const item of sbReminderLayout(log.groups, away)) {
-        if (item.type === 'done') {
-          rows.push(h('div', { key: 'done-group', className: 'sl-rl-group' }, t('board.remindLog.done', { n: log.done })));
-        } else if (item.type === 'div') {
-          rows.push(h('div', { key: `div-${item.mode}`, className: 'sl-rl-div' }, item.mode === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
-        } else {
-          const g = item.g;
-          rows.push(
-            sbReminderRow({
-              t,
-              projectId: project?.projectId || '',
-              g,
-              ctx,
-              sessionsById,
-              isOpen: opened.has(g.key),
-              toggleOpen,
-              openOutput,
-              toggleOutput,
-              wrongOpen: wrongOpenKey === g.key,
-              toggleWrong,
-              acknowledge,
-              acking: acking.has(g.latest.causeId),
-              error: ackError && ackError.key === g.key ? ackError.text : '',
-            })
-          );
-        }
+    // Order (user 2026-12-04): for you → waiting for the model → 「已处理 N」 and the done ones.
+    // While the banner shows, the open ones split once (each part: for you, then waiting).
+    for (const item of sbReminderLayout(log.groups, away)) {
+      if (item.type === 'done') {
+        rows.push(h('div', { key: 'done-group', className: 'sl-rl-group' }, t('board.remindLog.done', { n: log.done })));
+      } else if (item.type === 'div') {
+        rows.push(h('div', { key: `div-${item.mode}`, className: 'sl-rl-div' }, item.mode === 'away' ? t('board.remindLog.away', { time: away.durationText || '' }) : t('board.remindLog.earlier')));
+      } else {
+        const g = item.g;
+        rows.push(
+          sbReminderRow({
+            t,
+            projectId: project?.projectId || '',
+            g,
+            ctx,
+            sessionsById,
+            isOpen: opened.has(g.key),
+            toggleOpen,
+            openOutput,
+            toggleOutput,
+            wrongOpen: wrongOpenKey === g.key,
+            toggleWrong,
+            acknowledge,
+            acking: acking.has(g.latest.causeId),
+            error: ackError && ackError.key === g.key ? ackError.text : '',
+          })
+        );
       }
     }
   }
@@ -1767,7 +1751,7 @@ function SbReminderLog({ t, project, sessionsById, ctx, collapsed, toggleCollaps
           toggleCollapsed('remindLog', !isCollapsed);
         },
       },
-      h('span', null, t('board.remindLog', { n: on ? log.groups.length : 0 })),
+      h('span', null, t('board.remindLog', { n: log.groups.length })),
       h('span', { className: 'sl-sec-right' }, right ? h('span', { className: 'sl-sec-sub' }, right) : null, h('span', { className: 'sl-chev', 'aria-hidden': 'true' }, isCollapsed ? '▸' : '▾'))
     ),
     rows
@@ -2144,34 +2128,24 @@ function SbDetail({ t, session, project, ctx }) {
   const dispatchable = canDispatch(session);
   const [resumeNote, setResumeNote] = sbUseState('');
   // 0.2.2 (NOTES decision 13, shot-session-row): a failing / error row gets the inbox's buttons
-  // (知道了 · secondary fix · primary fix); 打开会话 is in the row's 「⋯」 menu. An escalated
-  // failing opens with a 「Slate 提醒」 block saying how often the model was reminded.
+  // (知道了 · secondary fix · primary fix); 打开会话 is in the row's 「⋯」 menu.
   const target = sbFixTarget(session);
   if (target) {
     const escalated = sbEscalatedEntries(project, session);
-    const failingEsc = target.kind === 'failing' ? sbEscalatedFailing(session) || escalated.find((e) => e.kind === 'failing') || null : null;
-    const other = escalated.find((e) => e.kind !== 'failing') || null;
+    const other = escalated[0] || null;
     const fixHere = ctx.fixHere(session);
     const failedEv = data?.evidence?.find((e) => e.status === 'failed' && e.id);
     const menu = other && sbCanTakeover(ctx, session, other) ? [{ label: t('inbox.takeover'), endpoint: 'spawnTakeover', payload: { sessionId: session.id, causeId: other.causeId }, action: 'takeover' }] : [];
-    let remindBlock = null;
-    if (failingEsc) {
-      const n = Number.isInteger(failingEsc.attempt) ? failingEsc.attempt : 1;
-      const times = sbCauseTimes(project, session.id, failingEsc.causeId, ctx.locale === 'en' ? ', ' : '、', now);
-      const text = t('inbox.detailRemindFailing', { kind: sbReminderKind(t, 'failing'), n, times: times && n > 1 ? t('inbox.hint.times', { times }) : '' });
-      remindBlock = h('div', { key: 'remind', className: 'sl-detail-block', 'data-block': 'remind' }, h('div', { className: 'sl-detail-label' }, t('inbox.detailRemind')), h('div', { className: 'sl-detail-line', title: text }, text));
-    }
     return h(
       'div',
       { className: 'sl-detail', id: `sl-detail-${session.id}`, 'data-detail-for': session.id },
-      remindBlock,
       blocks,
       h(SbFixActions, {
         t,
         session,
         ctx,
         ack: { endpoint: 'acknowledgeState', payload: { sessionId: session.id } },
-        here: fixHere ? { ...fixHere, causeId: target.kind === 'failing' ? (failingEsc?.causeId || fixHere.causeId || null) : null } : null,
+        here: fixHere ? { ...fixHere, causeId: null } : null,
         hereLabel: t('sidebar.action.fixHere'),
         fresh: fixable ? { label: t('sidebar.action.fix'), endpoint: 'dispatchFix', payload: failedEv ? { sessionId: session.id, evidenceId: failedEv.id } : { sessionId: session.id }, action: 'fix' } : null,
         menu,

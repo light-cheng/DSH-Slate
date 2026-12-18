@@ -1,8 +1,6 @@
 // 0.2.2 「知道了」 on a failing / error state and 「在原会话修复 / 处理」 (user 2026-12-05, NOTES
 // 3rd edition decisions 1–17). The state reads idle until the session's next turn (a grey
-// 「已处理」 record, kept across a restart); every escalated cause closes in the same click; a
-// failing cause re-arms, so a failure in a later turn shows again. The fix prompt can be
-// previewed without sending, and a 「要你看」 reminder of any kind can be handled in place.
+// 「已处理」 record, kept across a restart). The fix prompt can be previewed without sending.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -13,11 +11,10 @@ import { effectiveState, stateAckHolds } from '../src/state-machine.js';
 import { createRemindStore, sanitizeAcks, ACKS_MAX } from '../src/remind/store.js';
 import { buildFixInPlacePrompt, buildHandleHerePrompt } from '../src/dispatch.js';
 import {
-  sbAckedSessions, sbAllView, sbCauseTimes, sbEscalatedEntries, sbFixLayout, sbHandleHere, sbIsAcked, sbNeedsYou,
+  sbCauseTimes, sbEscalatedEntries, sbFixLayout, sbIsAcked,
 } from '../src/ui/model.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-const ofKind = (h, kind) => h.log().filter((e) => e.kind === kind);
 const snapOf = (h, id) => h.snapshot().sessions.find((x) => x.id === id);
 
 async function turn(h, s, { user = null, actions = [] } = {}) {
@@ -29,21 +26,10 @@ async function turn(h, s, { user = null, actions = [] } = {}) {
     h.advance(1000);
     await s.step();
   }
-  for (let i = 0; i < 6; i += 1) {
-    if (!s.turnStopping().length) break;
-    await s.step();
-  }
   s.turnEnd();
 }
 
 const failTest = (s) => () => s.bash('npm test', 1, 'FAIL src/cart.test.js\n  expected 3, got 2');
-
-async function escalateFailing(h, s) {
-  await turn(h, s, { user: 'x', actions: [failTest(s)] });
-  await turn(h, s, { user: 'y', actions: [failTest(s)] });
-  assert.equal(ofKind(h, 'failing')[0].response, 'escalated');
-  return ofKind(h, 'failing')[0];
-}
 
 // ---------------------------------------------------------------- the overlay
 
@@ -80,46 +66,16 @@ test('acks.json: merged per session, null drops, older than 7 days and past 500 
 
 // ---------------------------------------------------------------- acknowledgeState
 
-test('知道了 on an escalated failing: idle, grey 已处理 record, the cause closes; the next turn clears it and a new failure needs you again', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+test('知道了 on a failing and on an error; refused for a session with nothing to acknowledge', async () => {
+  const h = await remindHost();
   try {
     const rpc = h.engine.endpoints;
-    const s = h.session('session-a');
-    const e = await escalateFailing(h, s);
-    assert.equal(sbNeedsYou(snapOf(h, s.id)), true);
-    const res = await rpc.acknowledgeState({ sessionId: s.id });
-    assert.deepEqual(res, { acknowledged: true, state: 'idle', escalated: false });
-    assert.equal(s.rec.state, 'failing', 'the record keeps its state; only the reading changes');
-    let snap = snapOf(h, s.id);
-    assert.equal(snap.state, 'idle');
-    assert.equal(snap.ackedState, 'failing');
-    assert.equal(typeof snap.ackedAt, 'string');
-    assert.equal(snap.escalated, false);
-    assert.equal(sbNeedsYou(snap), false);
-    assert.equal(sbIsAcked(snap), true);
-    assert.deepEqual(sbAckedSessions(h.snapshot()).map((x) => x.id), [s.id]);
-    assert.deepEqual(sbAllView(h.snapshot()).acked.map((x) => x.id), [s.id]);
-    assert.equal(ofKind(h, 'failing')[0].response, 'acknowledged');
-    assert.equal(h.reminders.book.acknowledged(h.reminders.book.get(e.causeId)), false, 'not for good: it re-arms');
-    // A new turn fails the same way: shown again (decision 1), the ack is gone.
-    await turn(h, s, { user: 'z', actions: [failTest(s)] });
-    snap = snapOf(h, s.id);
-    assert.equal(snap.state, 'failing');
-    assert.equal(snap.ackedAt, undefined);
-    assert.equal(sbNeedsYou(snap), true);
-  } finally {
-    await h.close();
-  }
-});
-
-test('知道了 on an error; refused for a failing Slate still handles and for a session with nothing to acknowledge', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard' } });
-  try {
-    const rpc = h.engine.endpoints;
-    const owned = h.session('session-owned');
-    await turn(h, owned, { user: 'x', actions: [failTest(owned)] });
-    assert.equal(snapOf(h, owned.id).failingOwned, true);
-    assert.throws(() => rpc.acknowledgeState({ sessionId: owned.id }), { code: 'slate/cause-not-found' });
+    const failed = h.session('session-failed');
+    await turn(h, failed, { user: 'x', actions: [failTest(failed)] });
+    assert.equal(snapOf(h, failed.id).state, 'failing');
+    assert.equal('failingOwned' in snapOf(h, failed.id), false, 'no reminder engine owns a failing any more');
+    assert.equal(rpc.acknowledgeState({ sessionId: failed.id }).acknowledged, true);
+    assert.equal(snapOf(h, failed.id).state, 'idle');
     const idle = h.session('session-idle');
     assert.throws(() => rpc.acknowledgeState({ sessionId: idle.id }), { code: 'slate/cause-not-found' });
     assert.throws(() => rpc.acknowledgeState({ sessionId: 'session-none' }), { code: 'slate/session-not-found' });
@@ -138,15 +94,15 @@ test('知道了 on an error; refused for a failing Slate still handles and for a
   }
 });
 
-test('知道了 on a failing that came straight to the user (reminders off) is kept across a restart', async () => {
-  const a = await remindHost({ settings: { remindLevel: 'off' } });
+test('知道了 on a failing is kept across a restart', async () => {
+  const a = await remindHost();
   const s1 = a.session('session-a');
   await turn(a, s1, { user: 'x', actions: [failTest(s1)] });
   const stateAt = s1.rec.stateAt;
   a.engine.endpoints.acknowledgeState({ sessionId: s1.id });
   assert.equal(snapOf(a, s1.id).state, 'idle');
   await a.close({ keep: true });
-  const h = await remindHost({ settings: { remindLevel: 'off' }, dir: a.dir, startAt: a.now + 60_000 });
+  const h = await remindHost({ dir: a.dir, startAt: a.now + 60_000 });
   try {
     await h.reminders.load();
     const s = h.session('session-a');
@@ -162,7 +118,7 @@ test('知道了 on a failing that came straight to the user (reminders off) is k
 // ---------------------------------------------------------------- dispatchFixInPlace
 
 test('dispatchFixInPlace preview: the prompt as it would be sent, nothing sent',async () => {
-  const h = await remindHost({ settings: { remindLevel: 'off' } });
+  const h = await remindHost();
   try {
     const rpc = h.engine.endpoints;
     const s = h.session('session-a');
@@ -181,7 +137,7 @@ test('dispatchFixInPlace preview: the prompt as it would be sent, nothing sent',
 });
 
 test('dispatchFixInPlace: two clicks at once send one prompt (review item 7)', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'off' } });
+  const h = await remindHost();
   try {
     const rpc = h.engine.endpoints;
     const s = h.session('session-a');
@@ -190,58 +146,6 @@ test('dispatchFixInPlace: two clicks at once send one prompt (review item 7)', a
     const [a, b] = await Promise.all([rpc.dispatchFixInPlace({ sessionId: s.id }), rpc.dispatchFixInPlace({ sessionId: s.id })]);
     assert.deepEqual(a, b, 'the second click gets the first result');
     assert.equal(h.calls.gateway.length - before, 1, 'one prompt went out');
-  } finally {
-    await h.close();
-  }
-});
-
-test('在原会话处理 on an escalated loop: the handle-here prompt names the command; the cause closes as replied', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard', remindTypes: { failing: false }, remindLoopThreshold: 2, remindMaxRepeats: 1 } });
-  try {
-    const rpc = h.engine.endpoints;
-    const s = h.session('session-pack');
-    await turn(h, s, { user: '打包', actions: [() => s.bash('npm test', 1)] });
-    await turn(h, s, { user: '再试一次', actions: [() => s.bash('npm test', 1)] });
-    await turn(h, s, { user: '还是失败', actions: [() => s.bash('npm test', 1)] });
-    const esc = ofKind(h, 'loop')[0];
-    assert.equal(esc.response, 'escalated');
-    const snap = snapOf(h, s.id);
-    assert.ok(sbHandleHere(snap, snap.reminder, { protocol: 'http:', capabilities: { dispatch: true } }));
-    const p = await rpc.dispatchFixInPlace({ sessionId: s.id, causeId: esc.causeId, preview: true });
-    assert.match(p.prompt, /npm test/);
-    assert.match(p.prompt, /换了参数还是一直失败/);
-    assert.equal(/Slate|插件/.test(p.prompt), false);
-    const res = await rpc.dispatchFixInPlace({ sessionId: s.id, causeId: esc.causeId });
-    assert.equal(res.replied, true);
-    assert.equal(ofKind(h, 'loop')[0].response, 'replied');
-    assert.equal(s.rec.escalated, false);
-  } finally {
-    await h.close();
-  }
-});
-
-test('在原会话修复 on an error handles the error only: an escalated loop of the session stays escalated', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard', remindTypes: { failing: false }, remindLoopThreshold: 2, remindMaxRepeats: 1 } });
-  try {
-    const rpc = h.engine.endpoints;
-    const s = h.session('session-pack');
-    await turn(h, s, { user: '打包', actions: [() => s.bash('npm test', 1)] });
-    await turn(h, s, { user: '再试一次', actions: [() => s.bash('npm test', 1)] });
-    await turn(h, s, { user: '还是失败', actions: [() => s.bash('npm test', 1)] });
-    assert.equal(ofKind(h, 'loop')[0].response, 'escalated');
-    // The next turn (the model running on, no user message) ends in an API error.
-    s.turnStart();
-    await s.step();
-    s.emit({ type: 'turn/end', data: { turn: s.turn, reason: { kind: 'error', error: { code: '529', message: 'API Error: 529 Overloaded' } } } });
-    assert.equal(s.rec.state, 'error');
-    assert.equal(ofKind(h, 'loop')[0].response, 'escalated', 'fixture: still escalated before the click');
-    const p = await rpc.dispatchFixInPlace({ sessionId: s.id, preview: true });
-    assert.equal(/npm test/.test(p.prompt), false, 'the error prompt does not name the loop');
-    const res = await rpc.dispatchFixInPlace({ sessionId: s.id });
-    assert.equal(res.replied, false);
-    assert.equal(res.escalated, true);
-    assert.equal(ofKind(h, 'loop')[0].response, 'escalated', 'the loop is not recorded as replied');
-    assert.equal(s.rec.escalated, true);
   } finally {
     await h.close();
   }
@@ -320,24 +224,6 @@ test('hidden temp path: buildFixSessionPrompt (a new session) says the path is l
   const plain = buildFixSessionPrompt({ command: 'node X/run.mjs', exitCode: 1 });
   assert.equal(withoutNote(hidden, NOTE_FRESH_ZH).split('[temp path]').join('X'), plain);
   assert.equal(/临时目录路径/.test(plain), false);
-});
-
-test('hidden temp path: 在原会话处理 / 在原会话修复 previews carry the note and equal what is sent', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard', remindMaxRepeats: 1 } });
-  try {
-    const rpc = h.engine.endpoints;
-    const s = h.session('session-tmp');
-    await turn(h, s, { user: '打包', actions: [() => s.bash('node /tmp/dsh-x/check.test.mjs', 1)] });
-    const esc = ofKind(h, 'failing')[0];
-    assert.equal(esc.response, 'escalated');
-    const p = await rpc.dispatchFixInPlace({ sessionId: s.id, causeId: esc.causeId, preview: true });
-    assert.equal(p.prompt.includes('/tmp/'), false, p.prompt);
-    assert.equal(count(p.prompt, NOTE_HERE.zh), 1, p.prompt);
-    await rpc.dispatchFixInPlace({ sessionId: s.id, causeId: esc.causeId });
-    assert.equal(h.calls.gateway.at(-1).args.request.content[0].text, p.prompt, 'the preview is the text that is sent');
-  } finally {
-    await h.close();
-  }
 });
 
 // ---------------------------------------------------------------- model

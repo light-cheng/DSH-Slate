@@ -1,4 +1,4 @@
-// Test host for the reminder engine: a Slate engine on a fake ctx with mock agents, the four
+// Test host for the reminder engine: a Slate engine on a fake ctx with mock agents, the
 // reminder hooks captured from `ctx.on`, and scripted session events. Zero network, zero DSH.
 // The agent inbox is simulated the way P21 / P22 describe it: `inject` queues for the next
 // step, the next pre-step claims the inbox into the decision, and every message in the
@@ -12,12 +12,25 @@ import { DEFAULT_SETTINGS } from '../../src/settings.js';
 export const PROJECT = 'p0123456789abcdef';
 export const OTHER_PROJECT = 'pfedcba9876543210';
 
+/**
+ * The kinds still in the engine (`conflict`, `relay`) switched on. They have no settings
+ * switch since the 「提醒模型」 card was removed; production runs with `REMIND_OFF`.
+ */
+export const REMIND_ON = Object.freeze({
+  enabled: true,
+  level: 'standard',
+  custom: false,
+  types: Object.freeze({ conflict: true, relay: true }),
+  maxRepeats: 2,
+  wake: Object.freeze({ first: 30, step: 30, maxHours: 6, max: 5 }),
+});
+
 export function strataNotice(text = 'Strata: context is filling up.') {
   return { id: `strata-${Math.random().toString(36).slice(2)}`, role: 'user', content: [{ type: 'text', text }], source: { kind: 'strata', form: 'notice', summary: 'Strata' } };
 }
 
 /**
- * @param {{ settings?: object, strata?: object | null, env?: object, mount?: boolean }} [opts]
+ * @param {{ settings?: object, remind?: object, strata?: object | null, env?: object, mount?: boolean }} [opts]
  */
 export async function remindHost(opts = {}) {
   // `dir` reuses an earlier host's folder (same DSH_HOME and repo): a host restart.
@@ -49,7 +62,7 @@ export async function remindHost(opts = {}) {
       return () => hooks.delete(name);
     },
   };
-  let settings = { ...DEFAULT_SETTINGS, remindEnabled: true, ...(opts.settings || {}) };
+  let settings = { ...DEFAULT_SETTINGS, ...(opts.settings || {}) };
   // Inbox hand-overs for a finishing turn wait for the session's `agent/status` idle
   // (deliver.js); the fake host sends it after turn/end. `runTimers` runs the short timers
   // (setTimeout 0); the idle-wait fallback (`IDLE_WAIT_MS`) only fires through `fireTimeouts`.
@@ -66,7 +79,17 @@ export async function remindHost(opts = {}) {
     (ms > 1000 ? longTimers : timers).push(fn);
     return null;
   };
-  const engine = createSlateEngine(ctx, { getSettings: () => settings, dshHome: join(dir, 'dsh-home'), now, env: opts.env || {}, setTimer });
+  // `remind`: the reminder value for the kinds still in the engine (`conflict` / `relay`),
+  // which have no settings switch; absent = the engine's own `REMIND_OFF`.
+  let remind = opts.remind || null;
+  const engine = createSlateEngine(ctx, {
+    getSettings: () => settings,
+    dshHome: join(dir, 'dsh-home'),
+    now,
+    env: opts.env || {},
+    setTimer,
+    ...(remind ? { getRemind: () => remind } : {}),
+  });
   if (opts.mount !== false) engine.mountHooks(ctx);
   const reminders = engine.reminders;
 
@@ -164,12 +187,6 @@ export async function remindHost(opts = {}) {
         const slate = decision.messages.filter((m) => m.source?.kind === 'dsh-slate');
         const plugin = decision.messages.filter((m) => m.source?.form === 'notice');
         return { decision, innerDecision, slate, plugin, unchanged: decision === innerDecision };
-      },
-      turnStopping() {
-        const h = hooks.get('agent/turn-stopping');
-        const before = agent.inbox.length;
-        h?.fn({ agent, turn });
-        return agent.inbox.slice(before);
       },
       created() {
         const h = hooks.get('agent/created');

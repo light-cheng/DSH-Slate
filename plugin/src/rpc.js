@@ -419,8 +419,9 @@ export function createEngineEndpoints(engine) {
     if (hasCause) {
       if (!r) throw rpcError('slate/unavailable', 'Reminders are not available');
       // A failing cause is fixed; any other escalated kind is 「在原会话处理」 (NOTES 「要你看」).
-      cause = typeof r.handleHereCause === 'function' ? r.handleHereCause(rec, payload.causeId) : r.fixInPlaceCause(rec, payload.causeId);
-    } else if (state !== 'error' && !(state === 'failing' && (!r?.failingOwned?.(rec) || r?.escalated?.(rec)))) {
+      cause = typeof r.handleHereCause === 'function' ? r.handleHereCause(rec, payload.causeId) : null;
+      if (!cause) throw rpcError('slate/cause-not-found', 'No such reminder to handle');
+    } else if (state !== 'error' && state !== 'failing') {
       throw rpcError('slate/cause-not-found', 'Nothing to fix in this session');
     }
     if (!preview) {
@@ -430,13 +431,7 @@ export function createEngineEndpoints(engine) {
     const workspacePath = rec.workspacePath || rec.cwd;
     if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
     const lang = r?.sessionLang?.(rec) || (payload.locale === 'en' ? 'en' : 'zh');
-    // 「未通过 + 要你看」 (NOTES last part): a failing fix also settles an escalated gap / stale
-    // (its prompt names them). An error fix handles the error only: its prompt does not.
     const errorFix = !cause && state === 'error';
-    const others = (cause && cause.kind !== 'failing') || errorFix
-      ? []
-      : (typeof r?.escalatedCauses === 'function' ? r.escalatedCauses(rec) : []).filter((c) => c.kind === 'gap' || c.kind === 'stale');
-    const also = others.length ? { files: others[0].params?.files || [], reminded: others[0].attempts } : null;
     let prompt;
     if (cause && cause.kind !== 'failing') {
       const p = cause.params || {};
@@ -451,7 +446,6 @@ export function createEngineEndpoints(engine) {
           runner: p.runner || cause.key || '',
           file: p.file || '',
           other: p.other || '',
-          prior: cause.kind === 'gap' && typeof r.lastCheckCommand === 'function' ? r.lastCheckCommand(rec) : '',
           afterCheck: p.afterCheck === true,
         },
       });
@@ -481,17 +475,15 @@ export function createEngineEndpoints(engine) {
         output: d.outputTail(engine.redact(output)),
         reminded: cause ? cause.attempts : 0,
         now: now(),
-        also,
       });
     }
     if (preview) return { sessionId: rec.id, prompt: engine.redact(prompt) };
     const result = await d.triggerPromptInSession(engine.ctx, { workspacePath, targetSessionId: rec.id, prompt: engine.redact(prompt) });
     let escalated = Boolean(rec.escalated);
     if (cause) escalated = r.closeCause(rec, cause.causeId, 'replied').escalated;
-    for (const c of others) escalated = r.closeCause(rec, c.causeId, 'replied').escalated;
     engine.hub.markDirty();
     engine.hub.flushNow?.();
-    return { sessionId: result.sessionId, replied: Boolean(cause) || others.length > 0, escalated };
+    return { sessionId: result.sessionId, replied: Boolean(cause), escalated };
 }
 
   function scrubPrivateNames(text, privateNames = []) {
@@ -2206,8 +2198,6 @@ export function createEngineEndpoints(engine) {
       const r = engine.reminders;
       if (!r || typeof r.acknowledgeState !== 'function') throw rpcError('slate/unavailable', 'Reminders are not available');
       const before = (engine.rawState || engine.effectiveState)(rec);
-      const owned = before === 'failing' && r.failingOwned?.(rec) && !r.escalated?.(rec);
-      if (owned) throw rpcError('slate/cause-not-found', 'Slate is still handling this failure');
       const result = r.acknowledgeState(rec, before);
       if (!result.acknowledged) throw rpcError('slate/cause-not-found', 'Nothing to acknowledge in this session');
       engine.hub.markDirty();

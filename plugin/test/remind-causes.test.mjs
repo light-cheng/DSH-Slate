@@ -2,7 +2,7 @@
 // release, priority order. Pure bookkeeping.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { byPriority, causeIdOf, createCauseBook, MIN_STEPS_BETWEEN } from '../src/remind/causes.js';
+import { byPriority, causeIdOf, createCauseBook, MIN_STEPS_BETWEEN, REMIND_KINDS } from '../src/remind/causes.js';
 
 test('one cause = (session, kind, key): deterministic id, distinct per part', () => {
   const a = causeIdOf('s1', 'stale', 'npm test');
@@ -61,9 +61,10 @@ test('a resolved cause that comes back starts a fresh round', () => {
   assert.deepEqual(book.judge(c, { step: 5, maxRepeats: 2 }), { action: 'remind', attempt: 1 });
 });
 
-test('rule 9 priority: gap > stale > regress > loop > conflict > relay > recon', () => {
-  const kinds = ['recon', 'relay', 'conflict', 'loop', 'regress', 'stale', 'gap'].map((kind) => ({ kind }));
-  assert.deepEqual(kinds.sort(byPriority).map((k) => k.kind), ['gap', 'stale', 'regress', 'loop', 'conflict', 'relay', 'recon']);
+test('rule 9 priority: conflict > relay (the guess-based kinds are gone)', () => {
+  const kinds = ['relay', 'conflict'].map((kind) => ({ kind }));
+  assert.deepEqual(kinds.sort(byPriority).map((k) => k.kind), ['conflict', 'relay']);
+  assert.deepEqual([...REMIND_KINDS], ['conflict', 'relay']);
 });
 
 test('dropping a session forgets its causes', () => {

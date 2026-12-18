@@ -16,7 +16,7 @@ import { mountReminderHooks } from '../src/remind/deliver.js';
 import { createReminderEngine } from '../src/remind/engine.js';
 import { classifyCheckKind, createShellPairer, shellCheckTier } from '../src/observer.js';
 import { createIdentityResolver } from '../src/identity.js';
-import { DEFAULT_SETTINGS, resolveSettings } from '../src/settings.js';
+import { DEFAULT_SETTINGS, LEGACY_REMIND_KEYS, resolveSettings, settingsLegacyDropOps, settingsResetOps, snapshotSettings } from '../src/settings.js';
 import { createSessionIndex, createTracker } from '../src/tracker.js';
 
 async function withTempDir(fn) {
@@ -38,24 +38,57 @@ function makeFakeRepo(baseDir) {
   return repo;
 }
 
-test('settings defaults: 0.3.0 keeps legacy reads intact while turning off 0.2.x reminders & learn by default and adding autonomyLevel', () => {
-  assert.equal(DEFAULT_SETTINGS.remindEnabled, false);
+test('settings defaults: learn off by default, autonomyLevel and handoff kept; no reminder-model keys', () => {
   assert.equal(DEFAULT_SETTINGS.learnEnabled, false);
   assert.equal(DEFAULT_SETTINGS.autonomyLevel, 'default');
   assert.equal(DEFAULT_SETTINGS.handoffEnabled, true);
+  for (const key of LEGACY_REMIND_KEYS) assert.equal(key in DEFAULT_SETTINGS, false, key);
 
   const legacy = resolveSettings({
-    remindEnabled: true,
-    remindLevel: 'active',
     learnEnabled: true,
     autonomyLevel: 'confirm',
     handoffEnabled: false,
   });
-  assert.equal(legacy.remindEnabled, true);
-  assert.equal(legacy.remindLevel, 'active');
   assert.equal(legacy.learnEnabled, true);
   assert.equal(legacy.autonomyLevel, 'confirm');
   assert.equal(legacy.handoffEnabled, false);
+});
+
+test('old stored reminder-model keys (0.3.1 and earlier) are ignored on read, never echoed back, and dropped on the next save', () => {
+  const stored = {
+    refreshSeconds: 30,
+    otherSessionAction: 'board',
+    awaySummary: false,
+    remindEnabled: true,
+    remindLevel: 'active',
+    remindTypes: { failing: true, gap: false, loop: true, conflict: false },
+    remindLoopThreshold: 2,
+    remindMaxRepeats: 3,
+    remindWakeFirstMinutes: 10,
+    remindWakeStepMinutes: 0,
+    remindWakeMaxHours: 2,
+    remindWakeMax: 9,
+  };
+  let resolved;
+  assert.doesNotThrow(() => { resolved = resolveSettings(stored); });
+  assert.doesNotThrow(() => resolveSettings({ remindLevel: 'loud', remindTypes: 'x', remindWakeMax: -1 }), 'odd old values do not throw either');
+  for (const key of LEGACY_REMIND_KEYS) assert.equal(key in resolved, false, `${key} is not echoed back`);
+  assert.equal(resolved.refreshSeconds, 30, 'other keys still resolve');
+  assert.equal(resolved.otherSessionAction, 'board');
+  assert.equal(resolved.awaySummary, false);
+  // Also through a volatile reference, as the Host passes it.
+  const viaRef = resolveSettings({ get: () => stored });
+  for (const key of LEGACY_REMIND_KEYS) assert.equal(key in viaRef, false, key);
+  // The snapshot never carries them, nor an effective `remind`.
+  const snap = snapshotSettings(resolved);
+  assert.equal('remind' in snap, false);
+  for (const key of LEGACY_REMIND_KEYS) assert.equal(key in snap, false, key);
+  // The next save (and "restore defaults") unsets every stored key of the removed card.
+  assert.deepEqual(settingsLegacyDropOps(stored), LEGACY_REMIND_KEYS.map((key) => ({ op: 'unset', path: [key] })));
+  assert.deepEqual(settingsLegacyDropOps({ refreshSeconds: 30 }), [], 'nothing to drop when none is stored');
+  assert.deepEqual(settingsLegacyDropOps({ get: () => ({ remindLevel: 'off' }) }), [{ op: 'unset', path: ['remindLevel'] }]);
+  const reset = settingsResetOps().map((op) => op.path[0]);
+  for (const key of LEGACY_REMIND_KEYS) assert.ok(reset.includes(key), key);
 });
 
 test('write-tools: static 2 tools, SPEC quote enforcement, test-count guard, supersede event, confirm pending, zero repo writes', async () => {

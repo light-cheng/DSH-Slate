@@ -537,7 +537,7 @@ test('X19: only src/store.js writes files; checklist code has no fs write calls'
   assert.ok((await stat(new URL('../src/checklist.js', import.meta.url))).isFile());
 });
 
-test('RPC askChecklist (M12): busy + send with the agent in this process → one queued inject() notice, no prompt (§2.12.5)', async () => {
+test('RPC askChecklist: busy + send with the agent in this process → one queued prompt, no model-facing notice (§2.12.5)', async () => {
   await withProject(async ({ rpc, repo, pid, engine, host, b }) => {
     await writeFile(join(repo, 'PROGRESS.md'), '# Progress\nnothing yet\n');
     await engine.reconciler.run();
@@ -550,9 +550,7 @@ test('RPC askChecklist (M12): busy + send with the agent in this process → one
     const n = host.state.invokes.length;
     const busy = await rpc('askChecklist', { projectId: pid, sessionId: 'session-b', kind: 'create', locale: 'zh' });
     assert.deepEqual(busy.value, { delivery: 'queued', sessionId: 'session-b' });
-    assert.equal(host.state.invokes.length, n, 'no session/prompt');
-    assert.equal(injected.length, 1);
-    const m = injected[0];
-    assert.deepEqual([m.role, m.source.kind, m.source.form, m.source.summary, m.content[0].text], ['user', 'dsh-slate', 'notice', 'Slate · 进度清单', ASK_TEXT.zh.create]);
+    assert.ok(host.state.invokes.length > n, 'a queued session/prompt');
+    assert.equal(injected.length, 0, 'no notice is injected into the agent');
   }, { settings: { otherSessionAction: 'send' } });
 });

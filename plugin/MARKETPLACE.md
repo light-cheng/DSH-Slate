@@ -8,7 +8,7 @@ Package metadata for DSH Marketplace & npm publishing:
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
 - `icon`: `./icon.png` (S1 scale-track icon, rendered from `./icon.svg`; dark & light variants in `./assets/`)
-- `screenshots.json`: 6 PNG screenshots under `assets/screenshots/` (refreshed for 0.3.0 from neutral test fixtures; English UI: 4-tab overlay Overview in light and dark, Docs tab with diff/quote & `docs/` setup entry, status-bar icon states, reminder level bar, and Rule learning settings card)
+- `screenshots.json`: 5 PNG screenshots under `assets/screenshots/` (refreshed for 0.3.0 from neutral test fixtures; English UI: 4-tab overlay Overview in light and dark, Docs tab with diff/quote & `docs/` setup entry, status-bar icon states, and Rule learning settings card)
 
 ## Recent versions
 

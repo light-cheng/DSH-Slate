@@ -1,6 +1,6 @@
 /**
  * End-to-end host integration tests for DSH-Slate 0.2.x
- * (AC-40, AC-41, AC-42, AC-45, AC-46, AC-47, AC-48, AC-49, X22–X24, SPEC §6 mem0Recall).
+ * (AC-40, AC-41, AC-45, AC-46, AC-47, AC-48, AC-49, X22–X24, SPEC §6 mem0Recall).
  */
 
 import test from 'node:test';
@@ -13,7 +13,7 @@ import { DEFAULT_SETTINGS, resolveSettings, snapshotSettings } from '../src/sett
 import { classifyExecution, shellCheckTierWithRules } from '../src/observer.js';
 import { mem0RecallCapabilities, searchMem0Recall } from '../src/interop.js';
 import { checkRemindGates, LEARN_STORE_FILE, LLM_FILE, RULES_STORE_FILE } from '../scripts/remind-gates.mjs';
-import { remindHost, PROJECT } from './helpers/remind-host.mjs';
+import { remindHost, PROJECT, REMIND_ON } from './helpers/remind-host.mjs';
 import { keepAlive } from './helpers/keep-alive.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -69,7 +69,7 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
     await writeFile(join(reportDir, 'report.pdf'), 'fake pdf');
     await writeFile(join(codeDir, 'package.json'), '{"name":"my-app"}\n');
 
-    const h = await remindHost({ dir });
+    const h = await remindHost({ dir, remind: REMIND_ON });
     try {
       const sRep = h.session('session-rep', { projectId: PROJECT, cwd: reportDir });
       h.engine.projects.set(PROJECT, { name: 'demo-report', kind: 'cwd', revision: 0 });
@@ -85,7 +85,6 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
       await sRep.edit('scripts/analyze.py');
       h.advance(1000);
       await sRep.step();
-      assert.equal(sRep.turnStopping().length, 0, 'general mode silences gap at gate');
       sRep.turnEnd();
       assert.equal(h.log(PROJECT).filter((e) => e.kind === 'gap' || e.kind === 'stale').length, 0);
 
@@ -122,8 +121,8 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
       sRep.turnStart();
       await sRep.step();
       await sRep.edit('scripts/analyze2.py');
-      assert.equal(sRep.turnStopping().length, 0, 'speculative gap removed in 0.3.2');
       sRep.turnEnd();
+      assert.equal(h.log(PROJECT).filter((e) => e.kind === 'gap' || e.kind === 'stale').length, 0, 'speculative gap removed in 0.3.2');
 
       // Software directory with package.json auto-detects as 'code'.
       const codePid = 'p1111222233334444';
@@ -145,7 +144,7 @@ test('AC-40: report workspace auto-detects as general (silences code kinds, keep
 // ---------------------------------------------------------------------------
 
 test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile scope, and B-tier scripts do not trigger stale/gap', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  const h = await remindHost();
   try {
     const s = h.session('session-a');
 
@@ -156,7 +155,7 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
     for (const f of ['out/report.pdf', 'out/chart.png', 'out/deck.pptx', 'out/data.xlsx', 'out/metrics.csv', 'out/archive.zip']) {
       await s.edit(f);
     }
-    assert.equal(s.turnStopping().length, 0, 'non-code artifacts never trigger gap');
+    assert.equal(h.log().length, 0, 'non-code artifacts never trigger gap');
     s.turnEnd();
     assert.equal(h.log().length, 0);
 
@@ -170,7 +169,7 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
     await s.bash('npm test', 0);
     h.advance(1000);
     await s.step();
-    assert.equal(s.turnStopping().length, 0, 'py_compile not made stale by .js edit');
+    assert.equal(h.log().length, 0, 'py_compile not made stale by .js edit');
     s.turnEnd();
     assert.equal(h.log().filter((e) => e.kind === 'stale').length, 0);
 
@@ -182,7 +181,7 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
     await s.bash('npm test', 0);
     h.advance(1000);
     await s.step();
-    assert.equal(s.turnStopping().length, 0, 'speculative stale removed in 0.3.2');
+    assert.equal(h.log().length, 0, 'speculative stale removed in 0.3.2');
     assert.equal(h.log().filter((e) => e.kind === 'stale').length, 0);
     s.turnEnd();
 
@@ -197,7 +196,7 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
     await sB.bash('pytest', 0);
     h.advance(1000);
     await sB.step();
-    assert.equal(sB.turnStopping().length, 0, 'B-tier build_report.py does not trigger stale');
+    assert.equal(h.log().length, 0, 'B-tier build_report.py does not trigger stale');
     sB.turnEnd();
 
     // 4. onTurnDiff: pre-check bash artifact + deleted file after check do NOT push lastCodeEditAt past lastVerifyAt.
@@ -215,39 +214,8 @@ test('AC-41: non-code outputs, onTurnDiff pre-check bash & deletes, py_compile s
     ]);
     assert.ok(sDiff.rec.rm.lastCodeEditAt <= verifyAt, 'onTurnDiff timestamp clamped to <= lastVerifyAt');
     assert.equal(sDiff.rec.rm.files.some((f) => f.path === 'tmp/old.py'), false, 'deleted file skipped');
-    assert.equal(sDiff.turnStopping().length, 0, 'no false stale from pre-check bash artifact or delete');
+    assert.equal(h.log().length, 0, 'no false stale from pre-check bash artifact or delete');
     sDiff.turnEnd();
-  } finally {
-    await h.close();
-  }
-});
-
-// ---------------------------------------------------------------------------
-// AC-42: Single-turn global gate cap = 1
-// ---------------------------------------------------------------------------
-
-test('AC-42: 4 failing runners in the same turn trigger onTurnStopping at most 1 time', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard' } });
-  try {
-    const s = h.session('session-cap');
-    s.turnStart();
-    await s.step();
-    for (const cmd of ['npm test', 'npm run lint', 'npm run build', 'npm run typecheck']) {
-      await s.bash(cmd, 1);
-      h.advance(1000);
-      await s.step();
-    }
-
-    let stops = 0;
-    for (let i = 0; i < 6; i += 1) {
-      const gated = s.turnStopping();
-      if (!gated.length) break;
-      stops += 1;
-      await s.step();
-    }
-    assert.equal(stops, 1, 'global single-turn gate cap = 1 even with 4 failing runners');
-    s.turnEnd();
-    assert.equal(h.log().filter((e) => e.kind === 'failing').length, 1, 'no extra dump at turnEnd');
   } finally {
     await h.close();
   }
@@ -258,17 +226,20 @@ test('AC-42: 4 failing runners in the same turn trigger onTurnStopping at most 1
 // ---------------------------------------------------------------------------
 
 test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getRules exposes version & rulesVersion; revoke/restore/revert work', async () => {
-  const h = await remindHost({ settings: { remindLevel: 'standard' } });
+  const h = await remindHost({ remind: REMIND_ON });
   try {
+    const other = h.session('session-qr-other', { title: 'Other' });
+    other.turnStart();
+    await other.step();
+    await other.edit('src/shared.js');
+    h.advance(1000);
     const s = h.session('session-qr');
     s.turnStart();
     s.user('跑一下探针脚本');
     await s.step();
-    await s.bash('pytest --dry-run', 1);
-    const gated = s.turnStopping();
-    assert.equal(gated.length, 1);
+    await s.edit('src/shared.js');
     const failEntry = h.log()[0];
-    assert.equal(failEntry.kind, 'failing');
+    assert.equal(failEntry.kind, 'conflict');
 
     // getQuickRules returns concrete drafts for .dat
     const qrRes = h.engine.endpoints.getQuickRules({
@@ -285,11 +256,11 @@ test('AC-45: reportWrongReminder + applyQuickRule takes effect immediately; getR
       sessionId: s.id,
       causeId: failEntry.causeId,
       reason: 'not-code',
-      note: 'dry-run is a probe, not a failure',
+      note: 'not the same change',
     });
     assert.equal(rep.closed, true);
     assert.ok(rep.feedbackId);
-    assert.ok(rep.quickRules.length >= 1);
+    assert.deepEqual(rep.quickRules, [], 'a conflict entry has no path / runner drafts');
 
     const fb = await h.engine.learnStore.readFeedback(PROJECT);
     assert.equal(fb.length, 1);

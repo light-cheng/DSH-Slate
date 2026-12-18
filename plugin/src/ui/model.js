@@ -220,24 +220,14 @@ export function sbIsEscalated(session) {
   return session?.escalated === true;
 }
 
-/**
- * 0.2.2 (user 2026-12-05, E2): a `failing` the reminder engine still handles (it held the
- * turn with a reminder; `failingOwned` in the snapshot) and that has not escalated. It is
- * not "needs you": it sits under recently done, still with its ✕.
- */
-export function sbOwnedFailing(session) {
-  return session?.state === 'failing' && session.failingOwned === true && !sbIsEscalated(session);
-}
-
-/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions, minus a `failing` Slate still handles. */
+/** "Needs you" (§4.2.1 ③, §4.2.2): attention states plus escalated sessions. */
 export function sbNeedsYou(session) {
-  if (sbOwnedFailing(session)) return false;
   return sbIsAttention(session?.state) || sbIsEscalated(session);
 }
 
-/** Recently done (§4.2.1, §4.2.2): `done`, and a `failing` Slate still handles (E2). */
+/** Recently done (§4.2.1, §4.2.2). */
 function sbInDone(session) {
-  return session.state === 'done' || sbOwnedFailing(session);
+  return session.state === 'done';
 }
 
 /** Order inside "needs you": state priority; escalated non-attention after `interrupted`. */
@@ -285,28 +275,13 @@ export function sbAllView(snapshot) {
 }
 
 /**
- * The session's escalated `failing` reminder (its latest one), or null. It keeps the fix
- * buttons even after the state moved on (a next turn that ended without the runner).
- */
-export function sbEscalatedFailing(session) {
-  const r = session?.reminder;
-  return sbIsEscalated(session) && r && r.kind === 'failing' && r.response === 'escalated' ? r : null;
-}
-
-/**
- * Which failure the fix buttons are for (0.2.2, user 2026-12-05): an `error`; a `failing`
- * that came straight to the user (Slate could not remind it: `failingOwned` false); or an
- * escalated `failing` reminder (whatever the state is now). A `failing` Slate still handles
- * gets none. Returns `{ kind: 'error'|'failing', causeId }` (causeId only for an escalated
- * reminder), or null.
+ * Which failure the fix buttons are for (0.2.2, user 2026-12-05): an `error` or a `failing`.
+ * Returns `{ kind: 'error'|'failing', causeId: null }`, or null.
  */
 export function sbFixTarget(session) {
   if (!session) return null;
-  const esc = sbEscalatedFailing(session);
-  if (esc) return { kind: 'failing', causeId: typeof esc.causeId === 'string' ? esc.causeId : null };
   if (session.state === 'error') return { kind: 'error', causeId: null };
-  if (session.state === 'failing' && session.failingOwned !== true) return { kind: 'failing', causeId: null };
-  if (session.state === 'failing' && sbIsEscalated(session)) return { kind: 'failing', causeId: null };
+  if (session.state === 'failing') return { kind: 'failing', causeId: null };
   return null;
 }
 
@@ -631,15 +606,8 @@ export function sbChecklistMode(project, unassigned) {
 
 /* ---------------------------------------------------------------- M9: reminders (§4.2.1 ⑤, §4.3) */
 
-export const SB_REMIND_KINDS = ['failing', 'stale', 'gap', 'loop', 'conflict', 'regress', 'relay', 'recon'];
+export const SB_REMIND_KINDS = ['conflict', 'relay'];
 const SB_HOUR = 3_600_000;
-
-/** Reminders on (§2.11.3): level not `off` and the master switch on. Missing settings → on. */
-export function sbRemindOn(settings) {
-  const r = settings?.remind;
-  if (!r || typeof r !== 'object') return true;
-  return r.enabled !== false && r.level !== 'off';
-}
 
 /**
  * Response half of a reminder (§2.11.6) as `{ text, tone }`; tone is `ok` / `none` (○) /
@@ -675,12 +643,12 @@ export function sbReminderKind(t, kind) {
 }
 
 /**
- * The one reminder line under a session row (§4.3), or null. Hidden when reminders are
- * off, or the latest reminder expired more than an hour ago.
+ * The one reminder line under a session row (§4.3), or null. Hidden when the latest
+ * reminder expired more than an hour ago.
  */
 export function sbReminderLine(t, session, settings, now = Date.now(), titleOf = () => '') {
   const r = session?.reminder;
-  if (!r || typeof r !== 'object' || !sbRemindOn(settings)) return null;
+  if (!r || typeof r !== 'object') return null;
   const at = toMs(r.at);
   if (r.delivery === 'expired' && (!at || now - at > SB_HOUR)) return null;
   let resp = sbReminderResponse(t, { sessionId: session.id, ...r }, titleOf);
@@ -715,13 +683,7 @@ export function sbReminderLog(project) {
  * written by another version), and the row then shows the summary itself.
  */
 const SB_SUBJECT_TEMPLATES = {
-  failing: ['[runner] 失败（exit {code}），之后没再通过', '[runner] failed (exit {code}), not passed since'],
-  stale: ['改了 [files]，还在用改动前 {cmd} 的通过结果', 'Changed [files] after {cmd} passed'],
-  gap: ['改了 [files]，之后没有跑验证', 'Changed [files], no check afterwards', '最后一次验证之后又改了 [files]', 'Changed [files] after the last check'],
-  loop: ['[runner] 换了参数仍失败 {n} 次', '[runner] failed {n} times with new arguments'],
   conflict: ['和「{other}」同时改了 [file]', 'Also changed [file] in "{other}"'],
-  regress: ['[runner] 在「{other}」通过，这里失败', '[runner] passed in "{other}", fails here'],
-  recon: ['验证通过，提醒勾选 [file]', 'Checks passed, asked to tick [file]'],
 };
 const sbReEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SB_SUBJECT_RE = Object.fromEntries(
@@ -748,13 +710,7 @@ export function sbReminderSubject(entry) {
  * The snapshot carries no placeholders (they stay on the Host), so the summary is the source.
  */
 const SB_SUMMARY_TEMPLATES = {
-  failing: ['{runner} 失败（exit {code}），之后没再通过', '{runner} failed (exit {code}), not passed since'],
-  stale: ['改了 {files}，还在用改动前 {cmd} 的通过结果', 'Changed {files} after {cmd} passed'],
-  gap: ['改了 {files}，之后没有跑验证', 'Changed {files}, no check afterwards', '最后一次验证之后又改了 {files}', 'Changed {files} after the last check'],
-  loop: ['{runner} 换了参数仍失败 {n} 次', '{runner} failed {n} times with new arguments'],
   conflict: ['和「{other}」同时改了 {file}', 'Also changed {file} in "{other}"'],
-  regress: ['{runner} 在「{other}」通过，这里失败', '{runner} passed in "{other}", fails here'],
-  recon: ['验证通过，提醒勾选 {file}', 'Checks passed, asked to tick {file}'],
 };
 const SB_SUMMARY_RE = Object.fromEntries(
   Object.entries(SB_SUMMARY_TEMPLATES).map(([kind, list]) => [
@@ -856,8 +812,7 @@ export function sbSubjectParts(entry) {
   const parsed = sbSummaryParse(entry);
   if (parsed) {
     const v = parsed.values;
-    if (entry.kind === 'stale' || entry.kind === 'gap') return sbFillParts('{files}', v);
-    if (entry.kind === 'conflict' || entry.kind === 'recon') return sbFillParts('{file}', v);
+    if (entry.kind === 'conflict') return sbFillParts('{file}', v);
     return [{ type: 'text', text: v.runner || '' }];
   }
   const subject = sbReminderSubject(entry);
@@ -876,8 +831,7 @@ export function sbReminderWording(t, entry, { status = sbReminderStatus(entry), 
   if (!kind) return null;
   const v = { ...(sbSummaryParse(entry)?.values || {}) };
   if (!v.other) v.other = t('remind.otherSession');
-  const bare = kind === 'stale' && !v.cmd;
-  const k = bare ? 'staleBare' : kind;
+  const k = kind;
   const n = Number.isInteger(entry?.attempt) && entry.attempt > 0 ? entry.attempt : 1;
   const when = t(`remind.when.${k}`);
   if (status === 'handed') {
@@ -889,8 +843,8 @@ export function sbReminderWording(t, entry, { status = sbReminderStatus(entry), 
   }
   if (status === 'waiting') {
     return {
-      sentence: sbFillParts(t(`remind.wait.${k}`), kind === 'stale' ? {} : v),
-      cmd: kind === 'stale' && v.cmd ? v.cmd : '',
+      sentence: sbFillParts(t(`remind.wait.${k}`), v),
+      cmd: '',
       hint: sbFillParts(t('remind.hint.waiting', { when }), v),
     };
   }

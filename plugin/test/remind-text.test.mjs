@@ -9,7 +9,7 @@ import {
   buildNotice, DECLARATION, detectLang, fallbackTokens, hasAbsolutePath, KIND_NAMES, noticeOwner,
   REMINDER_MAX_TOKENS, renderReminder, renderSummary, RESPONSE_TEXTS, responseText, TEMPLATES, tokenCounter,
 } from '../src/remind/text.js';
-import { REMIND_KINDS } from '../src/settings.js';
+import { REMIND_KINDS } from '../src/remind/causes.js';
 
 const LONG = 'x'.repeat(400);
 const longest = {
@@ -91,70 +91,25 @@ test('M1: no preference-like wording, no orders to delete / revert / push, no in
 });
 
 test('templates match §2.11.7 word for word (zh / en); the head is the kind name (user 2026-12-03)', () => {
-  assert.equal(TEMPLATES.zh.stale, '改后没重测：`{cmd}` 在 {time} 通过后，你又改了 {files}。之前的结果可能不再成立；如果改动影响行为，请重跑后再报告。');
-  assert.equal(TEMPLATES.en.gap, 'No tests run: {files} changed {turn} and nothing was tested or built afterwards. Run the relevant check before reporting done, or say why none is needed.');
-  assert.equal(TEMPLATES.zh.recon, '该勾清单了：{turn}验证通过了。如果完成了 {file} 里的某一项，请把它改成 `- [x]`。Slate 只读，不会替你改。');
   for (const L of ['zh', 'en']) {
     for (const kind of REMIND_KINDS) assert.ok(TEMPLATES[L][kind].startsWith(`${KIND_NAMES[L][kind]}${L === 'zh' ? '：' : ': '}`), `${L} ${kind}`);
+    for (const kind of REMIND_KINDS) assert.equal(/这一轮|上一轮|this turn|last turn/.test(TEMPLATES[L][kind]), false, `${L} ${kind} has no turn word`);
   }
-  assert.equal(TEMPLATES.zh.failing, '测试未通过：`{runner}` {time} 失败（exit {code}），之后没有再通过。请先看失败原因，修好后重跑；如果这次失败在预期之内，请直接说明。');
-  assert.equal(TEMPLATES.en.failing, 'Tests not passing: `{runner}` failed at {time} (exit {code}) and has not passed since. Read the failure, fix it and rerun; if the failure is expected, say so.');
-  assert.equal(KIND_NAMES.en.failing, 'Tests not passing');
-  assert.deepEqual(KIND_NAMES.zh, { failing: '测试未通过', stale: '改后没重测', gap: '没跑测试', loop: '反复重试', conflict: '多个会话改同一文件', regress: '测试又失败', relay: '该写交接了', recon: '该勾清单了' });
+  assert.deepEqual(KIND_NAMES.zh, { conflict: '多个会话改同一文件', relay: '该写交接了' });
   assert.deepEqual(Object.keys(TEMPLATES.zh).sort(), [...REMIND_KINDS].sort());
   assert.deepEqual(Object.keys(TEMPLATES.en).sort(), [...REMIND_KINDS].sort());
   assert.equal(DECLARATION.zh, '【Slate 自动提醒，不是用户发的】');
   assert.equal(DECLARATION.en, '[Slate auto-reminder, not from the user]');
 });
 
-test('「这一轮」 at the end-of-turn gate, 「上一轮」 when delivered with a later turn (user 2026-12-03)', () => {
-  const files = ['src/a.js'];
-  assert.match(renderReminder('gap', { files, turn: 'this' }, 'zh'), /没跑测试：这一轮改了 src\/a\.js/);
-  assert.match(renderReminder('gap', { files }, 'zh'), /没跑测试：上一轮改了 src\/a\.js/, 'default: a later turn');
-  assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'this' }, 'zh'), /该勾清单了：这一轮验证通过了/);
-  assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'last' }, 'zh'), /该勾清单了：上一轮验证通过了/);
-  assert.match(renderReminder('gap', { files, turn: 'this' }, 'en'), /src\/a\.js changed this turn/);
-  assert.match(renderReminder('recon', { file: 'PROGRESS.md', turn: 'last' }, 'en'), /checks passed last turn\./);
-  // Only gap and recon speak of a turn; no other template has a fixed "this turn".
-  for (const L of ['zh', 'en']) {
-    for (const kind of REMIND_KINDS) {
-      const t = TEMPLATES[L][kind];
-      assert.equal(/这一轮|上一轮|this turn|last turn/.test(t), false, `${L} ${kind} has no fixed turn word`);
-      assert.equal(t.includes('{turn}'), kind === 'gap' || kind === 'recon', `${L} ${kind}`);
-    }
-  }
-});
-
-test('gap afterCheck (user 2026-12-05): "after the last check" body and summary, same head; other kinds ignore it', async () => {
-  const files = ['templates/c.json'];
-  assert.equal(renderReminder('gap', { files, turn: 'last', afterCheck: true }, 'zh').split('\n')[1], '没跑测试：上一轮最后一次验证之后又改了 templates/c.json，之后没有再跑测试或构建。报告完成前请先跑相关验证；确实不需要的话请说明原因。');
-  assert.equal(renderReminder('gap', { files, turn: 'last', afterCheck: true }, 'en').split('\n')[1], 'No tests run: templates/c.json changed last turn after the last check, and nothing was tested or built since. Run the relevant check before reporting done, or say why none is needed.');
-  assert.equal(renderSummary('gap', { files, afterCheck: true }, 'zh'), '最后一次验证之后又改了 templates/c.json');
-  assert.equal(renderSummary('gap', { files, afterCheck: true }, 'en'), 'Changed templates/c.json after the last check');
-  assert.equal(renderReminder('stale', { cmd: 'npm test', files, afterCheck: true }, 'en'), renderReminder('stale', { cmd: 'npm test', files }, 'en'));
-  const { AFTER_CHECK_TEMPLATES } = await import('../src/remind/text.js');
-  for (const L of ['zh', 'en']) assert.ok(AFTER_CHECK_TEMPLATES[L].gap.startsWith(`${KIND_NAMES[L].gap}${L === 'zh' ? '：' : ': '}`));
-  const { sbSummaryParse, sbSubjectParts } = await import('../src/ui/model.js');
-  for (const summary of ['最后一次验证之后又改了 templates/c.json', 'Changed templates/c.json after the last check']) {
-    assert.equal(sbSummaryParse({ kind: 'gap', summary })?.values.files, 'templates/c.json', summary);
-    assert.equal(sbSubjectParts({ kind: 'gap', summary })[0].text, 'c.json');
-  }
-});
-
-test('file lists: at most 3 shown, the rest as "等 N 个文件" / "and N more"', () => {
-  const files = ['a.js', 'b.js', 'c.js', 'd.js', 'e.js'];
-  assert.match(renderReminder('gap', { files }, 'zh'), /a\.js、b\.js、c\.js 等 5 个文件/);
-  assert.match(renderReminder('gap', { files }, 'en'), /a\.js, b\.js, c\.js and 2 more/);
-});
-
 test('notice shape (P21): role user, source.kind dsh-slate, form notice, one-line summary; frozen', () => {
-  const n = buildNotice({ kind: 'stale', text: 'x', lang: 'zh' });
+  const n = buildNotice({ kind: 'conflict', text: 'x', lang: 'zh' });
   assert.equal(n.role, 'user');
-  assert.deepEqual(n.source, { kind: 'dsh-slate', form: 'notice', summary: `Slate · ${KIND_NAMES.zh.stale}` });
+  assert.deepEqual(n.source, { kind: 'dsh-slate', form: 'notice', summary: `Slate · ${KIND_NAMES.zh.conflict}` });
   assert.deepEqual(n.content, [{ type: 'text', text: 'x' }]);
   assert.equal(typeof n.id, 'string');
   assert.ok(Object.isFrozen(n) && Object.isFrozen(n.source) && Object.isFrozen(n.content));
-  assert.equal(buildNotice({ kind: 'gap', text: 'y', lang: 'en' }).source.summary, 'Slate · No tests run');
+  assert.equal(buildNotice({ kind: 'relay', text: 'y', lang: 'en' }).source.summary, 'Slate · Time to write a hand-off');
   assert.equal(noticeOwner(n), 'slate');
   assert.equal(noticeOwner({ source: { kind: 'strata', form: 'notice' } }), 'other');
   assert.equal(noticeOwner({ source: { kind: 'user' } }), null);
@@ -165,12 +120,8 @@ test('language follows the latest user message: any CJK → zh, else en (§2.11.
   assert.equal(detectLang('fix the cart'), 'en');
   assert.equal(detectLang(''), 'en');
   assert.equal(responseText('escalated', 'zh', 2), '提醒 2 次没回应 → 转给你了');
-  assert.equal(responseText('rerun-pass', 'zh'), '已重跑，通过 ✓');
-  assert.equal(responseText('check-pass', 'zh'), '已补跑，通过 ✓');
-  assert.equal(responseText('fixed', 'zh'), '已修复，通过 ✓');
   assert.equal(responseText('stopped', 'zh'), '已停手');
   assert.equal(responseText('handoff', 'zh'), '已写交接 ✓');
-  assert.equal(responseText('ticked', 'zh'), '已勾选 ✓');
 });
 
 test('a throwing or odd Strata counter falls back to ceil(chars / 3)', () => {

@@ -2,11 +2,12 @@
  * Reminder delivery (SPEC §2.4.1 hook table, §2.11.4, P21 – P23, P26).
  *
  * This is the ONLY file that registers the reminder host hooks and calls the agent inbox
- * (gate X2): `agent/pre-step` (prepend: outermost, runs after every inner listener),
- * `tools/post-execute` (bookkeeping only: the host's file path; nothing is delivered there,
- * the next step's pre-step appends what is due), `agent/turn-stopping` (end-of-turn
- * gate: hold the turn open once for gap / stale / recon, every level but off) and
- * `agent/created` (re-inject after a restart, P23). It also listens to `agent/status` (a
+ * (gate X2): `agent/pre-step` (prepend: outermost, runs after every inner listener; it also
+ * carries the first-turn handoff, cross-session sync, external-edit and project-rule
+ * notices), `tools/post-execute` (bookkeeping only: the host's file path; nothing is
+ * delivered there, the next step's pre-step appends what is due) and `agent/created`
+ * (re-inject after a restart, P23). The end-of-turn gate (`agent/turn-stopping`) went with
+ * the removed guess-based reminder kinds. It also listens to `agent/status` (a
  * finishing session's idle, when a waiting call is made) and `agent/disposed` /
  * `session/disposed` (waiting calls dropped).
  * Allowed inbox calls: queued `inject` and, on the active level within the wake budget,
@@ -450,18 +451,6 @@ export function mountReminderHooks(ctx, engine, deliverer, opts = {}) {
       return out;
     } catch {
       return out;
-    }
-  });
-
-  on('agent/turn-stopping', (payload) => {
-    try {
-      const agent = payload?.agent;
-      const sid = sessionIdOf(agent);
-      if (!sid || typeof agent?.inject !== 'function') return;
-      const notice = engine.onTurnStopping(sid);
-      if (notice) agent.inject(notice);
-    } catch {
-      // never block the turn from ending
     }
   });
 

@@ -301,340 +301,6 @@ function SlateToggle({ label, hint, checked, onChange, disabled }) {
   );
 }
 
-/**
- * A whole-number field (active-level waking, user 2026-12-03). The typed text stays local
- * until it is a whole number inside the range; leaving the field puts back the saved value.
- */
-function SlateNumber({ label, value, unit, parse, onChange, disabled, testid }) {
-  const [text, setText] = React.useState(String(value));
-  React.useEffect(() => setText(String(value)), [value]);
-  return h(
-    'label',
-    { className: 'slate-number' },
-    label ? h('span', { className: 'slate-number-label' }, label) : null,
-    h('input', {
-      type: 'number',
-      inputMode: 'numeric',
-      className: 'slate-number-input',
-      'data-slate-number': testid,
-      value: text,
-      disabled,
-      onChange: (e) => {
-        const next = e.target.value;
-        setText(next);
-        const n = parse(next);
-        if (n !== null) onChange(n);
-      },
-      onBlur: () => setText(String(value)),
-    }),
-    unit ? h('span', { className: 'slate-number-unit' }, unit) : null
-  );
-}
-
-/**
- * Active level only (user 2026-12-03): the token warning, the spacing between two wakes and
- * the wakes per session. Not drawn for Light / Standard.
- */
-function SlateWakeFields({ t, rdraft, setR, disabled }) {
-  const num = (key, testid) =>
-    h(SlateNumber, {
-      testid,
-      value: rdraft[key],
-      parse: (text) => remindWakeNumber(key, text),
-      onChange: (n) => setR({ ...rdraft, [key]: n }),
-      disabled,
-    });
-  return h(
-    'div',
-    { className: 'slate-wake', 'data-slate-wake': 'true' },
-    h('p', { className: 'slate-wake-warn', 'data-slate-wake-warn': 'true' }, t('settings.wake.warn')),
-    h(
-      'div',
-      { className: 'slate-wake-row' },
-      h('span', { className: 'slate-label' }, t('settings.wake.spacing')),
-      h(
-        'div',
-        { className: 'slate-wake-lines' },
-        // One sentence with three numbers (user 2026-12-03): step 0 keeps the gap fixed.
-        h(
-          'div',
-          { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-spacing': 'true' },
-          h('span', null, t('settings.wake.first')),
-          num('remindWakeFirstMinutes', 'first'),
-          h('span', null, t('settings.wake.then')),
-          num('remindWakeStepMinutes', 'step'),
-          h('span', null, t('settings.wake.upTo')),
-          num('remindWakeMaxHours', 'hours'),
-          h('span', null, t('settings.wake.hours'))
-        ),
-        // Right under the spacing, in the same group (user 2026-12-03): one sentence, so it
-        // does not read as a second "at most" beside the per-problem limit.
-        h(
-          'div',
-          { className: 'slate-inline slate-wake-sentence', 'data-slate-wake-max': 'true' },
-          h('span', null, t('settings.wake.max')),
-          h(SlateNumber, {
-            testid: 'max',
-            value: rdraft.remindWakeMax,
-            unit: t('settings.wake.maxUnit'),
-            parse: (text) => remindWakeNumber('remindWakeMax', text),
-            onChange: (n) => setR({ ...rdraft, remindWakeMax: n }),
-            disabled,
-          })
-        )
-      )
-    )
-  );
-}
-
-const SETTINGS_STEP_EASE = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-
-/**
- * Reminder level bar (§4.9.4): a radiogroup of four stops on one rail. The fill
- * walks from the old stop to the new one in 340 + 180 × stops crossed ms (cubic
- * ease-in-out) trailing a few 2px grains; on arrival the current stop shows its
- * small hollow centre and halo. Reduced motion jumps straight there, no grains.
- */
-function SlateLevelBar({ t, value, onChange, disabled, reduced, label }) {
-  const index = Math.max(0, REMIND_LEVELS.indexOf(value));
-  const last = REMIND_LEVELS.length - 1;
-  const [frac, setFrac] = React.useState(index / last);
-  // The stop the fill last reached; only that stop is drawn as current (no flash before the walk).
-  const [arrivedAt, setArrivedAt] = React.useState(index);
-  const fracRef = React.useRef(index / last);
-  const anim = React.useRef(0);
-  const grains = React.useRef(null);
-  const buttons = React.useRef([]);
-  const focusAfter = React.useRef(false);
-
-  React.useEffect(() => {
-    const from = fracRef.current;
-    const to = index / last;
-    if (anim.current) cancelAnimationFrame(anim.current);
-    anim.current = 0;
-    if (reduced || from === to || typeof requestAnimationFrame !== 'function') {
-      fracRef.current = to;
-      setFrac(to);
-      setArrivedAt(index);
-    } else {
-      const duration = 340 + 180 * Math.round(Math.abs(to - from) * last);
-      const dir = to > from ? 1 : -1;
-      let start = 0;
-      let lastGrain = 0;
-      setArrivedAt(-1);
-      const frame = (now) => {
-        if (!start) start = now;
-        const k = Math.min(1, (now - start) / duration);
-        const f = from + (to - from) * SETTINGS_STEP_EASE(k);
-        fracRef.current = f;
-        setFrac(f);
-        if (k < 1) {
-          if (now - lastGrain > 150) {
-            lastGrain = now;
-            settingsSpawnGrain(grains.current, f, dir);
-          }
-          anim.current = requestAnimationFrame(frame);
-        } else {
-          anim.current = 0;
-          setArrivedAt(index);
-        }
-      };
-      anim.current = requestAnimationFrame(frame);
-    }
-    if (focusAfter.current) {
-      focusAfter.current = false;
-      buttons.current[index]?.focus?.();
-    }
-    return undefined;
-  }, [index, reduced]);
-  React.useEffect(() => () => {
-    if (anim.current) cancelAnimationFrame(anim.current);
-  }, []);
-
-  const pick = (i, focus = false) => {
-    if (disabled) return;
-    const next = Math.max(0, Math.min(last, i));
-    focusAfter.current = focus;
-    onChange(REMIND_LEVELS[next]);
-  };
-  const onKeyDown = (event) => {
-    const keys = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
-    if (!(event.key in keys)) return;
-    event.preventDefault();
-    pick(keys[event.key], true);
-  };
-
-  return h(
-    'div',
-    { className: 'slate-steps', role: 'radiogroup', 'aria-label': label, 'aria-disabled': disabled ? 'true' : undefined, 'data-slate-level': value, onKeyDown },
-    h(
-      'div',
-      { className: 'slate-steps-inner' },
-      h('span', { className: 'slate-steps-rail', 'aria-hidden': 'true' }),
-      h('span', { className: 'slate-steps-fill', 'aria-hidden': 'true', style: { transform: `scaleX(${frac.toFixed(4)})` } }),
-      h('span', { className: 'slate-steps-grains', 'aria-hidden': 'true', ref: grains }),
-      REMIND_LEVELS.map((level, i) => {
-        const pos = i / last;
-        const st = i === index && arrivedAt === index ? 'current' : i !== index && pos <= frac + 1e-4 ? 'done' : 'todo';
-        return h(
-          'button',
-          {
-            key: level,
-            ref: (el) => {
-              buttons.current[i] = el;
-            },
-            type: 'button',
-            role: 'radio',
-            className: 'slate-step',
-            'aria-checked': i === index,
-            tabIndex: i === index ? 0 : -1,
-            'data-st': st,
-            'data-level': level,
-            disabled,
-            style: { left: `${pos * 100}%` },
-            onClick: () => pick(i),
-          },
-          h('span', { className: 'slate-step-dot', 'aria-hidden': 'true' }, h('span', { className: 'slate-step-check' }), h('span', { className: 'slate-step-inner' })),
-          h(
-            'span',
-            { className: 'slate-step-name' },
-            h('span', null, t(`settings.level.${level}`)),
-            level === REMIND_DEFAULTS.remindLevel ? h('span', { className: 'slate-step-default' }, t('settings.level.default')) : null
-          )
-        );
-      })
-    )
-  );
-}
-
-/** One 2px grain at the end of the moving fill, fading out in 380–640 ms (Web Animations, no React). */
-function settingsSpawnGrain(container, frac, dir) {
-  if (!container || typeof container.animate !== 'function' || typeof document === 'undefined') return;
-  const grain = document.createElement('span');
-  grain.className = 'slate-steps-grain';
-  grain.style.left = `${(frac * 100).toFixed(3)}%`;
-  grain.style.top = `${(8 + (Math.random() - 0.5) * 8).toFixed(1)}px`;
-  container.appendChild(grain);
-  const dx = -dir * (6 + Math.random() * 14);
-  const dy = (Math.random() - 0.5) * 8;
-  const run = grain.animate(
-    [
-      { transform: 'translate(0, 0) scale(1)', opacity: 0.9 },
-      { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(.4)`, opacity: 0 },
-    ],
-    { duration: 380 + Math.random() * 260, easing: 'ease-out' }
-  );
-  run.onfinish = () => grain.remove();
-}
-
-/** "Remind the model" card (§4.9.2, first card). */
-function SlateRemindCard({ t, rdraft, setR, writable, reduced, hasRelay, envLevel, notLoaded }) {
-  const [open, setOpen] = React.useState(false);
-  const locked = !writable || Boolean(envLevel);
-  const off = !rdraft.remindEnabled;
-  const shown = envLevel ? { ...rdraft, remindLevel: envLevel, overrides: { types: {} } } : rdraft;
-  const line = remindLevelLine(t, shown, { hasRelay });
-  const eff = remindEffective(rdraft);
-  const custom = remindIsCustom(rdraft);
-  const kinds = remindVisibleKinds(hasRelay);
-  const bodyDisabled = locked || off;
-  return h(
-    'section',
-    { className: 'slate-card', 'data-slate-remind': 'true', 'data-off': off ? 'true' : undefined },
-    h(
-      'div',
-      { className: 'slate-card-head' },
-      h('h4', { className: 'slate-card-title' }, t('settings.card.remind')),
-      h(SlateSwitch, { label: t('settings.card.remind'), checked: rdraft.remindEnabled, disabled: !writable, onChange: (on) => setR({ ...rdraft, remindEnabled: on }) })
-    ),
-    h(
-      'div',
-      { className: 'slate-field' },
-      h('span', { className: 'slate-label' }, t('settings.remindLevel')),
-      h(SlateLevelBar, { t, label: t('settings.remindLevel'), value: shown.remindLevel, disabled: bodyDisabled, reduced, onChange: (level) => setR(remindSetLevel(rdraft, level)) }),
-      h(
-        'p',
-        { className: 'slate-level-line', 'data-slate-level-line': 'true' },
-        h('b', null, line.name),
-        line.base ? h('span', { className: 'slate-level-base' }, line.base) : null,
-        t('settings.levelDesc.sep'),
-        line.body
-      ),
-      envLevel ? h('p', { className: 'slate-hint', 'data-slate-env': 'true' }, t('remind.envOverride')) : null,
-      // The Host did not mount the reminder hooks (`capabilities.remind === false`): the card stays
-      // editable; the change applies after DSH restarts.
-      notLoaded ? h('p', { className: 'slate-hint', 'data-slate-remind-unloaded': 'true' }, t('settings.remindNotLoaded')) : null
-    ),
-    remindShowsWake(shown) ? h(SlateWakeFields, { t, rdraft, setR, disabled: bodyDisabled }) : null,
-    h('p', { className: 'slate-hint' }, t('settings.remindHint')),
-    h(
-      'div',
-      { className: 'slate-custom' },
-      h(
-        'button',
-        { type: 'button', className: 'slate-disclosure', 'aria-expanded': open, 'data-slate-custom-toggle': 'true', onClick: () => setOpen(!open) },
-        h('span', { className: 'slate-disclosure-mark', 'aria-hidden': 'true' }),
-        t('settings.custom')
-      ),
-      open
-        ? h(
-            'div',
-            { className: 'slate-custom-body', 'data-slate-custom': 'true' },
-            rdraft.remindLevel === 'off'
-              ? h('p', { className: 'slate-hint' }, t('settings.customOffHint'))
-              : [
-                  ...kinds.map((kind) =>
-                    h(SlateToggle, {
-                      key: kind,
-                      label: t(`settings.kind.${kind}`),
-                      hint: t(`settings.kindHint.${kind}`),
-                      checked: eff.types[kind],
-                      disabled: bodyDisabled,
-                      onChange: (on) => setR(remindSetType(rdraft, kind, on)),
-                    })
-                  ),
-                  h(SlateSegments, {
-                    key: 'loop',
-                    label: t('settings.loopThreshold'),
-                    value: eff.loopThreshold,
-                    choices: REMIND_LOOP_THRESHOLD_CHOICES,
-                    labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
-                    onChange: (n) => setR(remindSetNumber(rdraft, 'loopThreshold', n)),
-                    disabled: bodyDisabled,
-                  }),
-                  h(SlateSegments, {
-                    key: 'max',
-                    label: t('settings.maxRepeats'),
-                    value: eff.maxRepeats,
-                    choices: REMIND_MAX_REPEATS_CHOICES,
-                    labelOf: (n) => t(n === 1 ? 'settings.timesOne' : 'settings.times', { n }),
-                    onChange: (n) => setR(remindSetNumber(rdraft, 'maxRepeats', n)),
-                    disabled: bodyDisabled,
-                  }),
-                  custom
-                    ? h(
-                        'button',
-                        { key: 'back', type: 'button', className: 'slate-text-button', 'data-slate-back-to-preset': 'true', disabled: bodyDisabled, onClick: () => setR(remindSetLevel(rdraft, rdraft.remindLevel)) },
-                        t('settings.backToPreset', { level: t(`settings.level.${rdraft.remindLevel}`) })
-                      )
-                    : null,
-                ]
-          )
-        : null
-    ),
-    h(SlateSegments, {
-      label: t('settings.otherSessionAction'),
-      value: rdraft.otherSessionAction,
-      choices: OTHER_SESSION_ACTIONS,
-      labelOf: (choice) => `${t(`settings.other.${choice}`)}${choice === REMIND_DEFAULTS.otherSessionAction ? t('settings.defaultSuffix') : ''}`,
-      onChange: (choice) => setR({ ...rdraft, otherSessionAction: choice }),
-      disabled: bodyDisabled,
-    }),
-    h('p', { className: 'slate-level-line slate-other-line' }, t(`settings.otherDesc.${rdraft.otherSessionAction}`)),
-    h('p', { className: 'slate-hint' }, t('settings.otherScope'))
-  );
-}
-
 /** "Rule learning" card (0.2.x, FR-38): opt-in, default off, 3-state decision model selector. */
 const SETTINGS_ASSIST_RECHECK_COOLDOWN_MS = 2500;
 const SETTINGS_ASSIST_RECHECK_TTL_MS = 30 * 60 * 1000;
@@ -1985,7 +1651,7 @@ function SlateLearnCard({ t, locale, ctx, ldraft, setL, writable, hostSettings, 
 }
 
 /** "Board" card (§4.9.2): the come-back summary switch and manually chosen checklists. */
-function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
+function SlateBoardCard({ t, draft, set, writable, projects, callRpc }) {
   const [status, setStatus] = React.useState({});
   const manual = (projects || []).filter((project) => project?.checklist?.manual === true && project.checklist.file);
   const clear = async (project) => {
@@ -2010,7 +1676,7 @@ function SlateBoardCard({ t, rdraft, setR, writable, projects, callRpc }) {
     'section',
     { className: 'slate-card', 'data-slate-board': 'true' },
     h('h4', { className: 'slate-card-title' }, t('settings.card.board')),
-    h(SlateToggle, { label: t('settings.awaySummary'), checked: rdraft.awaySummary, disabled: !writable, onChange: (on) => setR({ ...rdraft, awaySummary: on }) }),
+    h(SlateToggle, { label: t('settings.awaySummary'), checked: draft.awaySummary, disabled: !writable, onChange: set('awaySummary') }),
     manual.length
       ? h(
           'div',
@@ -2157,9 +1823,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   const [resetState, setResetState] = React.useState({ phase: 'idle', message: '' });
   const [confirmReset, setConfirmReset] = React.useState(false);
   const [capabilities, setCapabilities] = React.useState(() => feed.getState().snapshot?.capabilities || null);
-  // M10: reminder / board keys (§4.9.2), kept apart from the M4 keys in src/settings.js.
-  const [rdraft, setRdraft] = React.useState(null);
-  const [rinitial, setRinitial] = React.useState(null);
   // 0.2.x: rule learning keys (FR-38).
   const [ldraft, setLdraft] = React.useState(null);
   const [linitial, setLinitial] = React.useState(null);
@@ -2167,7 +1830,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   const [projects, setProjects] = React.useState(() => feed.getState().snapshot?.projects || []);
   const [learnSummary, setLearnSummary] = React.useState(() => feed.getState().snapshot?.learnSummary || null);
   const [savedMinRev, setSavedMinRev] = React.useState(0);
-  const reduced = useDockReducedMotion();
 
   React.useEffect(() => (form?.subscribe ? form.subscribe(() => setSnapshot(form.getSnapshot())) : undefined), [form]);
   React.useEffect(() => {
@@ -2192,11 +1854,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
       if (!current || !draft || JSON.stringify(draft) === JSON.stringify(current)) setDraft(next);
       return next;
     });
-    const nextR = resolveRemindDraft(snapshot.value);
-    setRinitial((current) => {
-      if (!current || !rdraft || JSON.stringify(rdraft) === JSON.stringify(current)) setRdraft(nextR);
-      return nextR;
-    });
     const nextL = settingsResolveLearnDraft(snapshot.value);
     setLinitial((current) => {
       if (!current || !ldraft || JSON.stringify(ldraft) === JSON.stringify(current)) setLdraft(nextL);
@@ -2212,12 +1869,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   }, [state]);
 
   const header = h('div', null, h('h3', { className: 'slate-title' }, t('settings.title')), h('p', { className: 'slate-sub' }, t('settings.subtitle')));
-  if (!form || !draft || !initial || !rdraft || !rinitial || !ldraft || !linitial) {
+  if (!form || !draft || !initial || !ldraft || !linitial) {
     return h('div', { className: 'slate-page', 'data-slate-settings': 'true', lang: locale }, header, h('p', { className: 'slate-sub' }, t('settings.loading')));
   }
 
   const writable = snapshot.writable !== false;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || remindSaveOps(rdraft, rinitial).length > 0 || settingsLearnSaveOps(ldraft, linitial).length > 0;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || settingsLearnSaveOps(ldraft, linitial).length > 0;
   const clearStatus = () => {
     setState({ phase: 'idle', message: '' });
     setResetState({ phase: 'idle', message: '' });
@@ -2226,25 +1883,21 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     setDraft({ ...draft, [key]: value });
     clearStatus();
   };
-  const setR = (next) => {
-    setRdraft(next);
-    clearStatus();
-  };
   const setL = (next) => {
     setLdraft(next);
     clearStatus();
   };
   const discard = () => {
     setDraft(initial);
-    setRdraft(rinitial);
     setLdraft(linitial);
     clearStatus();
   };
 
   const save = async () => {
-    const baseOps = [...settingsSaveOps(draft, initial), ...remindSaveOps(rdraft, rinitial)];
-    const ops = settingsDedupeOps([...baseOps, ...settingsLearnSaveOps(ldraft, linitial)]);
-    if (!ops.length) return;
+    const changes = [...settingsSaveOps(draft, initial), ...settingsLearnSaveOps(ldraft, linitial)];
+    if (!changes.length) return;
+    // Stored keys of the removed reminder card go with the first save.
+    const ops = settingsDedupeOps([...changes, ...settingsLegacyDropOps(snapshot.value)]);
     setResetState({ phase: 'idle', message: '' });
     setState({ phase: 'saving', message: '' });
     const revAtSave = snapshot?.revision;
@@ -2253,7 +1906,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
       if (accepted) {
         if (typeof revAtSave === 'number') setSavedMinRev(revAtSave + 1);
         setInitial({ ...draft });
-        setRinitial(normalizeRemindDraft(rdraft));
         setLinitial({ ...ldraft });
       }
       setState(accepted ? { phase: 'saved', message: SETTINGS_NEEDS_RESTART ? `${t('settings.saved')} · ${t('settings.restartHint')}` : t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
@@ -2272,13 +1924,11 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     setResetState({ phase: 'saving', message: '' });
     const revAtReset = snapshot?.revision;
     try {
-      const accepted = await form.mutate(settingsDedupeOps([...settingsResetOps(), ...remindResetOps(), ...settingsLearnResetOps()]), revAtReset);
+      const accepted = await form.mutate(settingsDedupeOps([...settingsResetOps(), ...settingsLearnResetOps()]), revAtReset);
       if (accepted) {
         if (typeof revAtReset === 'number') setSavedMinRev(revAtReset + 1);
         setDraft({ ...DEFAULT_SETTINGS });
         setInitial({ ...DEFAULT_SETTINGS });
-        setRdraft(remindDefaultDraft());
-        setRinitial(remindDefaultDraft());
         setLdraft({ ...SETTINGS_LEARN_DEFAULTS });
         setLinitial({ ...SETTINGS_LEARN_DEFAULTS });
       }
@@ -2295,10 +1945,9 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
-    // Card order (§4.9.2 + FR-38): remind → rule learning → board → refresh → status bar → works with.
-    h(SlateRemindCard, { t, rdraft, setR, writable, reduced, hasRelay: caps.strataLines === true, envLevel: remindSnapshotEnvLevel(hostSettings), notLoaded: known && caps.remind === false }),
+    // Card order (§4.9.2 + FR-38): rule learning → board → refresh → status bar → works with.
     h(SlateLearnCard, { t, locale, ctx, ldraft, setL, writable, hostSettings, caps, learnSummary, callRpc, api, openSession }),
-    h(SlateBoardCard, { t, rdraft, setR, writable, projects, callRpc }),
+    h(SlateBoardCard, { t, draft, set, writable, projects, callRpc }),
     h(
       'section',
       { className: 'slate-card', 'data-slate-refresh': 'true' },

@@ -3,12 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createReminderEngine } from '../src/remind/engine.js';
-import { DEFAULT_SETTINGS, effectiveRemind } from '../src/settings.js';
+import { DEFAULT_SETTINGS } from '../src/settings.js';
 
 function engineWith(store) {
   return createReminderEngine({
     index: new Map(),
-    getRemind: () => effectiveRemind(DEFAULT_SETTINGS),
     getSettings: () => DEFAULT_SETTINGS,
     store,
     now: () => 1_800_000_000_000,

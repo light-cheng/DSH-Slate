@@ -121,15 +121,15 @@ test('sbCanReportWrong and sbWrongQuickParams handle active and handled entries'
 
   assert.deepEqual(
     sbWrongQuickParams({
-      kind: 'stale',
-      summary: '改了 report.pdf，还在用改动前 python -m py_compile a.py 的通过结果',
+      kind: 'conflict',
+      summary: '和「Docs」同时改了 report.pdf',
     }),
-    { files: 'report.pdf', cmd: 'python -m py_compile a.py' }
+    { file: 'report.pdf' }
   );
 
   assert.deepEqual(
     sbWrongQuickParams({
-      kind: 'gap',
+      kind: 'conflict',
       params: { files: ['out/chart.png', 'out/summary.pdf'] },
     }),
     { files: ['out/chart.png', 'out/summary.pdf'] }

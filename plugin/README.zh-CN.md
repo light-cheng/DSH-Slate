@@ -35,8 +35,6 @@ Slate 默认在托管目录里按项目记下进度回顾、项目记忆和待�
 
 ![底部栏图标各状态，中文浅色](assets/screenshots/06-dock-states-zh-light.png)
 
-![设置页的 4 档提醒强度条，中文浅色](assets/screenshots/08-settings-strength-zh-light.png)
-
 ![设置页「规则学习」卡片：决策模型选择与人话版「Slate 学到了什么」，中文浅色](assets/screenshots/11-settings-learn-zh-light.png)
 
 ![「让 DSH 帮我配决策模型」确认弹窗：选工作区、选模型与提示词预览，中文浅色](assets/screenshots/13-settings-learn-assist-zh-light.png)
@@ -45,10 +43,9 @@ Slate 默认在托管目录里按项目记下进度回顾、项目记忆和待�
 
 深色模式截图见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图均使用脱敏示例数据。
 
-## Token 与过程提醒
+## Token
 
-- **0.3.x 默认关闭提醒：** 监控本身不调用模型，也不改系统提示词或对话内容。需要时可在 **插件 → Slate** 手动打开 **提醒模型**（关闭 / 克制 / 标准 / 积极，支持自定义）或 **规则学习**。
-- **有上限的短提醒：** 开启后检测到改后未测、验证未通过、反复重试或并行改同一文件时，只在末尾追加一条约 120 token 以内的短提醒（写明不是用户发的），到次数上限自动停止。
+- **默认不调用模型：** 监控本身不调用模型，也不改系统提示词或对话内容。可选的 **规则学习** 默认关闭，需要时在 **插件 → Slate** 打开。
 
 ## 与 DSH-Strata、DSH-Mem0 联动
 

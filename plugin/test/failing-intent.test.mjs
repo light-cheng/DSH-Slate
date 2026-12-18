@@ -95,7 +95,7 @@ for (const c of ['Test-Path "C:/Users/S/Detector"', 'Get-ChildItem C:\\nope', 'G
 // ---------------------------------------------------------------- end to end (engine)
 
 test('[P1] user case: `cd "C:/…" && <ad-hoc check script>` fails twice → no loop reminder named `cd`', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-win');
     await turn(h, s, [
@@ -126,7 +126,7 @@ test('[P1] cd-prefixed different commands are different runners: `cd X && npm te
 });
 
 test('[P1] cd-prefixed different commands are not one runner for loop: npm test ×1 + npm run lint ×1 failing → no loop', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-b');
     await turn(h, s, [
@@ -140,7 +140,7 @@ test('[P1] cd-prefixed different commands are not one runner for loop: npm test 
 });
 
 test('[P2][P3][GUARD] mv fails → retried with other args succeeds → turn ends normally → done, no loop', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-mv');
     await turn(h, s, [
@@ -170,8 +170,8 @@ test('[P2][P3] deliberate check that fails (expects "gone"), model goes on and e
   }
 });
 
-test('[GUARD] a real `npm test` failing twice with changed args → loop (`npm test`) and failing', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+test('[GUARD] a real `npm test` failing twice with changed args → failing on the board, no reminder', async () => {
+  const h = await remindHost();
   try {
     const s = h.session('s-real');
     await turn(h, s, [
@@ -179,16 +179,15 @@ test('[GUARD] a real `npm test` failing twice with changed args → loop (`npm t
       () => s.bash('npm test -- --grep b', 1),
     ], { user: 'fix' });
     assert.equal(s.rec.state, 'failing');
-    const l = loops(h);
-    assert.equal(l.length, 1);
-    assert.match(JSON.stringify(l[0]), /npm test/);
+    assert.equal(loops(h).length, 0, 'the guess-based loop reminder is gone');
+    assert.deepEqual(h.log(), []);
   } finally {
     await h.close();
   }
 });
 
-test('[P1][GUARD] a real `cd "C:/…" && npm test` failing twice with changed args → loop names `npm test` and failing', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+test('[P1][GUARD] a real `cd "C:/…" && npm test` failing twice with changed args → failing, runner `npm test`, no reminder', async () => {
+  const h = await remindHost();
   try {
     const s = h.session('s-real-cd');
     await turn(h, s, [
@@ -196,10 +195,8 @@ test('[P1][GUARD] a real `cd "C:/…" && npm test` failing twice with changed ar
       () => s.bash('cd "C:/p" && npm test -- --grep b', 1),
     ], { user: 'fix' });
     assert.equal(s.rec.state, 'failing');
-    const l = loops(h);
-    assert.equal(l.length, 1);
-    assert.doesNotMatch(JSON.stringify(l[0]), /`cd`/);
-    assert.match(JSON.stringify(l[0]), /npm test/);
+    assert.equal(sig('cd "C:/p" && npm test -- --grep a'), 'npm test');
+    assert.deepEqual(h.log(), []);
   } finally {
     await h.close();
   }
@@ -260,7 +257,7 @@ for (const c of ['Get-Content x.txt', 'Resolve-Path ..\\x', 'Select-String -Path
 }
 
 test('[P2][P3] B-tier check script fails twice in one turn → no loop, ends done', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-b2');
     await turn(h, s, [
@@ -381,7 +378,7 @@ test('[S8] a here-document file write + `node x.mjs` that passes is not masked b
 });
 
 test('[S8] end to end: the 5 commands fail in one turn → no failing / loop, and 验证记录 stays empty', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-s8');
     await turn(h, s, [S8_DBG2, ...S8_SIM, S8_APPEND].map((c) => () => s.bash(c, 1)), { user: '重命名项目目录并迁移会话' });
@@ -395,7 +392,7 @@ test('[S8] end to end: the 5 commands fail in one turn → no failing / loop, an
 });
 
 test('[S8] the written temp script fails (B) → stored, but not a 验证记录 row nor the row\'s evidence line', async () => {
-  const h = await remindHost({ settings: { remindLoopThreshold: 2 } });
+  const h = await remindHost();
   try {
     const s = h.session('s-s8b');
     await turn(h, s, [
@@ -461,56 +458,3 @@ test('[D4] isPrefixRunnerKey names old setup-prefix keys only', () => {
   for (const k of ['vitest', 'jest', 'pnpm test', 'npm run test:e2e']) assert.equal(isPrefixRunnerKey(k), false, k);
 });
 
-/**
- * One failing reminder written by a 0.2.1 host whose runner key was `cd`, then a restart:
- * the log rows are rewritten to the old key (and `patch`), as 0.2.1 would have left them.
- */
-async function prefixKeyedThenRestart(patch = {}) {
-  const { readFile, writeFile } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-  const a = await remindHost({ settings: { remindLevel: 'standard' } });
-  const s1 = a.session('s-old');
-  s1.turnStart();
-  s1.user('打包');
-  await s1.step();
-  await s1.bash('npm test', 1);
-  assert.equal(s1.turnStopping().length, 1);
-  await s1.step();
-  assert.equal(a.log().filter((e) => e.kind === 'failing').length, 1);
-  await a.close({ keep: true });
-  const file = join(a.dir, 'dsh-home', 'storages', 'dsh-slate', 'v3', 'state', 'remind', 'log', 'p0123456789abcdef.jsonl');
-  const rows = (await readFile(file, 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
-  const old = rows.map((e) => (e.kind === 'failing' ? { ...e, causeKey: 'cd', params: { ...e.params, runner: 'cd C:/p && npm test' }, ...patch } : e));
-  await writeFile(file, `${old.map((e) => JSON.stringify(e)).join('\n')}\n`);
-  const h = await remindHost({ settings: { remindLevel: 'standard' }, dir: a.dir, startAt: a.now + 30 * 60 * 1000 });
-  await h.reminders.load();
-  return h;
-}
-
-test('[D4] a waiting failing reminder keyed `cd` read back after a restart lapses at once', async () => {
-  const h = await prefixKeyedThenRestart();
-  try {
-    const e = h.log().find((x) => x.kind === 'failing');
-    assert.equal(e.response, 'ok');
-    assert.equal(e.responseCode, 'lapsed');
-    assert.match(String(e.responseText), /已失效|No longer applies/);
-    // Not restored: the next turn end does not remind it again.
-    const s = h.session('s-old');
-    await turn(h, s, [], { user: '继续' });
-    assert.equal(h.log().filter((x) => x.kind === 'failing').length, 1);
-  } finally {
-    await h.close();
-  }
-});
-
-test('[D4] an escalated (转给你了) reminder keyed `cd` lapses too and drops the escalation mark', async () => {
-  const h = await prefixKeyedThenRestart({ response: 'escalated', responseCode: 'escalated', escalatedAt: undefined });
-  try {
-    const s = h.session('s-old');
-    assert.equal(h.reminders.escalated(s.rec), false);
-    const e = h.log().find((x) => x.kind === 'failing');
-    assert.equal(e.responseCode, 'lapsed');
-  } finally {
-    await h.close();
-  }
-});

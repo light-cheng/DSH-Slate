@@ -6,22 +6,24 @@
  *   up to `maxRepeats` reminders in total.
  * - At the judging point after the cap, a cause that still holds escalates (once): the
  *   session carries `escalated` until the cause resolves, the user writes to the session,
- *   or the session is archived. An escalated cause is never reminded again. When the
- *   turn-stopping gate gave the last reminder and the model still ends, that turn's
- *   `turn/end` is the judging point after the cap (user 2026-12-04).
+ *   or the session is archived. An escalated cause is never reminded again.
  * - A message from the user answers the causes they can see (escalated, or reminded in the
  *   conversation): each is closed by the user and not reminded again until it stops holding
  *   (`rearm`); a later occurrence then starts a fresh round.
  * - 知道了 on the board (`acknowledge`, 0.2.1) closes a cause for good: the same
  *   (session, kind, key) never re-arms; only a new key starts a round.
- * - Several causes at once: the first by priority failing > gap > stale > regress > loop >
- *   conflict > relay > recon is delivered, the rest wait for the next step.
+ * - Several causes at once: the first by priority conflict > relay is delivered, the rest
+ *   wait for the next step.
  * Pure bookkeeping: no I/O, no host calls.
  */
 
 import { createHash } from 'node:crypto';
-import { REMIND_KINDS } from '../settings.js';
 
+/**
+ * The reminder kinds left after the guess-based kinds (failing, stale, gap, loop, regress,
+ * recon) and the settings card were removed, in priority order.
+ */
+export const REMIND_KINDS = Object.freeze(['conflict', 'relay']);
 export const MIN_STEPS_BETWEEN = 2;
 export const KIND_PRIORITY = Object.freeze(Object.fromEntries(REMIND_KINDS.map((k, i) => [k, i])));
 export const MAX_CAUSES = 2000;

@@ -208,7 +208,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
       offerSaveToMemory: true,
       autonomyLevel: 'default',
       handoffEnabled: true,
-      remind: { enabled: false, level: 'standard', custom: false, envOverride: null, types: {}, loopThreshold: 3, maxRepeats: 2 },
       otherSessionAction: 'send',
       awaySummary: true,
     },
@@ -259,7 +258,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         doneAt: null,
         escalated: false,
         verified: false,
-        failingOwned: false,
       },
       {
         id: 'ses_approval_other',
@@ -273,7 +271,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         doneAt: null,
         escalated: false,
         verified: false,
-        failingOwned: false,
       },
       {
         id: 'ses_done_auth',
@@ -287,7 +284,6 @@ function buildOverlayFixture(locale, currentId, now = Date.now()) {
         doneAt: iso(2_400_000),
         escalated: false,
         verified: true,
-        failingOwned: false,
       },
     ],
     m1Attention: { pendingEdits: 0, conflicts: 0, unsyncedBackfills: 0, total: 0 },

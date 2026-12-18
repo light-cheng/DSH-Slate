@@ -9,7 +9,6 @@ Slate keeps a per-project record of the work you and the AI are doing: a status 
 - **Progress recap:** send `/recap`, or come back after a while away, and a recap card appears above the composer without being added to the chat.
 - **Save to global:** with DSH-Mem0 installed, write a project memory entry to global memory so other projects can use it too.
 - **Status bar icon:** a short status next to the composer, for example `1 to approve`; red on errors or when something needs you, ice blue when a session finishes.
-- **Process reminders are off by default:** adjust them in the settings below.
 - **Upgrading from 0.1.x:** 0.1.x records are kept in `~/.dsh/storages/dsh-slate/projects/` (JSON files).
 
 Settings are below on this page and apply without a restart. Source, issues and release notes: https://github.com/light-cheng/DSH-Slate

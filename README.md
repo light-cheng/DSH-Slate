@@ -75,28 +75,7 @@ Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`,
 - **Glyph & colours:** Three tracks and a node matching DSH-Mem0 and DSH-Strata—foreground colour when ready, running, or waiting; red on errors or failing checks that need you; ice blue for 8 seconds after a session completes. No yellow.
 - **Motion:** A subtle light sweeps while sessions run, lifts hollow when waiting on your action, and honors `prefers-reduced-motion`.
 
-## Process reminders (off by default in 0.3.x)
-
-In 0.3.x, **Remind the model** defaults to **off** so Slate runs quietly with zero model calls of its own and without interrupting turns unless you enable it under **Plugins → Slate**. When enabled:
-
-| Level | Behaviour |
-|---|---|
-| **Off** | Quiet mode. Problems only show in the overlay and status bar. |
-| **Light** | Holds a turn open once before ending if code changed without tests or checks are failing; never wakes stopped sessions (max 2 per problem). |
-| **Standard** | Everything in Light, plus end-of-turn progress checklist reminders and in-run alerts. |
-| **Active** | Everything in Standard, plus bounded wake-ups for stopped sessions with backoff and hourly caps. |
-| **Custom** | Toggle individual reminder types (untested edits, failing tests, repeated failures, parallel file edits, stale retest, hand-off timing) and caps. |
-
-### Turning reminders off anytime
-
-1. Keep **Remind the model** toggled off (0.3.x default) or pick **Off** on the level bar.
-2. Start DSH with `DSH_SLATE_REMINDERS=off` (`restrained`, `standard`, and `active` are also supported and override the settings page).
-
 ## Settings
-
-![Settings page, Remind the model card in English light mode: Off / Light / Standard / Active reminder level bar](plugin/assets/screenshots/08-settings-strength-en-light.png)
-
-![Settings page, Remind the model card in English dark mode: Off / Light / Standard / Active reminder level bar](plugin/assets/screenshots/09-settings-strength-en-dark.png)
 
 ![Settings page, Rule learning card in English light mode: decision model selector, frequency picker, and plain-language What Slate learned](plugin/assets/screenshots/11-settings-learn-en-light.png)
 
@@ -114,9 +93,6 @@ In DSH, **Plugins → Slate**:
 
 | Card | Setting | Values | Default |
 |---|---|---|---|
-| Remind the model | Remind the model (switch) | on / off | off |
-| | Reminder level | Off / Light / Standard / Active, plus Custom | Standard (when enabled) |
-| | When another session has a problem | Board only / Send to that session / Start a new session | Send to that session |
 | Rule learning | Enable rule learning (switch) | on / off (no model calls when off) | off |
 | | Frequency | Daily / Every 3 days / Weekly / Manual only | Daily |
 | | Run now & Pause learned rules | Manual trigger, pause switch, and expandable **What Slate learned** (**Undo** / **Restore**, **Apply** / **Dismiss**) | — |

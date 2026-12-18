@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { registerRpc, createEngineEndpoints, MOUNTED_PROJECT_TTL_MS, MOUNTED_PROJECTS_MAX } from './src/rpc.js';
-import { effectiveRemind, resolveSettings } from './src/settings.js';
+import { resolveSettings } from './src/settings.js';
 import { createSlateStore, resolveStorageRoot } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
 import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
-import { interopCapabilities, mem0ProjectOf, mem0RecallCapabilities, normalizeFoldLandedFull, readRelay, strataLines } from './src/interop.js';
+import { interopCapabilities, mem0ProjectOf, mem0RecallCapabilities, normalizeFoldLandedFull, readRelay } from './src/interop.js';
 import { hostVersion } from './src/host-version.js';
 import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
 import { redactBlock, redactSecrets, stripHostTempPaths } from './src/redact.js';
@@ -15,9 +15,8 @@ import { createRulesStore } from './src/rules/store.js';
 import { createRuleCompiler } from './src/rules/compiler.js';
 import { createLearnStore } from './src/learn/store.js';
 import { createLearnRunner } from './src/learn/runner.js';
-import { createReminderEngine } from './src/remind/engine.js';
+import { createReminderEngine, REMIND_OFF } from './src/remind/engine.js';
 import { createDeliverer, mountReminderHooks } from './src/remind/deliver.js';
-import { buildNotice } from './src/remind/text.js';
 import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
@@ -322,27 +321,21 @@ export function createSlateEngine(ctx, options = {}) {
     checklistTimers.set(projectId, timer);
   }
 
-  // Reminder engine (§2.11). Hooks mount with the engine (`mountHooks`); until they do, or
-  // when they cannot, reminders read as "off" (P21 fallback).
+  // Reminder engine (§2.11): the facts the board reads (checks, file changes, 知道了 on a
+  // state) and the `conflict` / `relay` kinds, which have no switch since the guess-based
+  // kinds and the settings card were removed (the engine's own `REMIND_OFF`). Hooks mount
+  // with the engine (`mountHooks`).
   const deliverer = createDeliverer(ctx, options.setTimer ? { setTimer: options.setTimer } : {});
   const remindStore = options.remindStore || createRemindStore({ dshHome: options.dshHome, now });
   let hooksMounted = false;
-  const getRemind = () => {
-    const r = effectiveRemind(getSettings(), { env: options.env, strataLines: Boolean(strataLines(ctx)) });
-    if (hooksMounted) return r;
-    return { ...r, enabled: false, level: 'off', custom: false, types: Object.fromEntries(Object.keys(r.types).map((k) => [k, false])) };
-  };
   const reminders = createReminderEngine({
     index,
-    getRemind,
+    ...(typeof options.getRemind === 'function' ? { getRemind: () => (hooksMounted ? options.getRemind() : REMIND_OFF) } : {}),
     getSettings,
     deliverer,
     store: remindStore,
     roots: createRootResolver({ now }),
     titleOf,
-    // M9: the project's recognised checklist file (project-relative), for 清单对账.
-    checklistFileOf: (pid) => checklistFileOf(pid),
-    projectModeOf: (pid) => effectiveModeOf(pid),
     rulesFor: (pid) => ruleCompiler.queryFor(pid),
     relay: { read: (session) => readRelay(ctx, session) },
     dispatch,
@@ -774,7 +767,6 @@ export function createSlateEngine(ctx, options = {}) {
           };
         },
         reminders,
-        remind: getRemind(),
         now: tNow,
         reconciledAt: reconciler.stats.lastReconciledAt,
         eventAt,
@@ -892,15 +884,6 @@ export function createSlateEngine(ctx, options = {}) {
       dispatch,
       effectiveState: (rec) => effectiveState(rec, now(), getSettings().recentDoneHours, reminders.stateAckOf(rec)),
       getSettings,
-      // §2.12.5: a busy current session with "send to that session" gets the checklist
-      // request as a queued inject() (one notice, next step); false = not in this process.
-      remind: options.remind || {
-        queueText: (sessionId, text) => {
-          const lang = /[\u4e00-\u9fff]/.test(text) ? 'zh' : 'en';
-          const summary = lang === 'zh' ? 'Slate · 进度清单' : 'Slate · Progress checklist';
-          return deliverer.queue(sessionId, buildNotice({ kind: 'checklist', text, lang, summary }));
-        },
-      },
     }, baseEndpoints),
   };
 
@@ -921,7 +904,6 @@ export function createSlateEngine(ctx, options = {}) {
     store,
     reminders,
     deliverer,
-    getRemind,
     userMessageCache,
     managedStore,
     ledgerHooks,

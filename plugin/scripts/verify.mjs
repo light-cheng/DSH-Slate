@@ -131,10 +131,8 @@ for (const [rel, text] of gateSources) {
 // X4 (dictionary part): banned UI words in zh/en dictionaries and locale metadata.
 // M4: add the one settings-page note key that may say "Token" to X4_TOKEN_ALLOWED_KEYS.
 // M4: the refresh note on the settings page is the plugin's only mention of tokens (SPEC §4.9.2).
-// 2026-12-03: the user's own Active-level warning names tokens (settings.wake.warn).
 const X4_TOKEN_ALLOWED_KEYS = new Set([
   'settings.refreshHint',
-  'settings.wake.warn',
   'settings.learn.caps',
   'settings.learn.lastRun',
   'settings.learn.monthUsed',
