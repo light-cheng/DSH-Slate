@@ -24,6 +24,7 @@ import { listWorkspaces, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 import { createRelayPackStore } from './src/handoff/relay.js';
 import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
+import { createTurnEndLedgerQueue } from './src/ledger/auto-ledger.js';
 import { checklistSnapshot, checklistTextHash, createChecklistService, itemOrdinal } from './src/checklist.js';
 import { createChecklistEndpoints } from './src/checklist-rpc.js';
 import { createUserMessageCache } from './src/docs/user-messages.js';
@@ -536,6 +537,10 @@ export function createSlateEngine(ctx, options = {}) {
 
   /** Filled by createEngineEndpoints: 0.3.2 ④ 边聊边记 runner. */
   const ledgerHooks = {};
+  // 边聊边记 judges a turn's chat lines after the reply (turn/end), one model call per turn.
+  const ledgerQueue = createTurnEndLedgerQueue({
+    run: (sessionId, text, entry) => (typeof ledgerHooks.onUserText === 'function' ? ledgerHooks.onUserText(sessionId, text, entry) : null),
+  });
   /** 0.3.2 ① 带着进度开新对话: packs waiting for a new session's first turn. */
   const relayPacks = createRelayPackStore({ now });
   /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
@@ -546,6 +551,7 @@ export function createSlateEngine(ctx, options = {}) {
     now,
     onEvent: (rec, event) => {
       facts.onEvent(rec, event);
+      if (event?.type === 'turn/end' && rec?.id) ledgerQueue.flush(rec.id);
       if (event?.type === 'turn/end' && rec?.id) {
         const pid = resolveSessionManagedProjectId(rec.id, rec);
         if (pid) {
@@ -559,9 +565,7 @@ export function createSlateEngine(ctx, options = {}) {
       userMessageCache.record(sessionId, entry);
       // 0.3.2 ④: 边聊边记 is the only path from a chat line to project memory (corrections included).
       const autoLedgerOn = managedStore.getPrefsSync?.().autoLedger !== false;
-      if (autoLedgerOn && entry?.text && typeof ledgerHooks.onUserText === 'function') {
-        ledgerHooks.onUserText(sessionId, entry.text, entry).catch?.(() => {});
-      }
+      if (autoLedgerOn && entry?.text) ledgerQueue.push(sessionId, entry);
     },
     onUserAction: (at) => {
       if (at > userActedAt) {

@@ -13,9 +13,11 @@ import {
   applyLedgerOps,
   bigramCoverage,
   classifyLedgerCue,
+  createTurnEndLedgerQueue,
   ledgerMemoryId,
   planLedgerOps,
   planLedgerOpsDeterministic,
+  prefilterLedgerText,
   replaceMatch,
   undoLedgerActivity,
   validateLedgerOps,
@@ -133,7 +135,7 @@ test('auto-ledger deterministic planner and validation', () => {
 test('auto-ledger planner: zero model calls without a model, chat skipped before planning', async () => {
   const r1 = await planLedgerOps({ text: '好的谢谢', memories: [], todos: [] });
   assert.equal(r1.llmCalls, 0);
-  assert.equal(r1.skip, 'chat');
+  assert.equal(r1.skip, 'ack');
   const r2 = await planLedgerOps({ ctx: { get: () => undefined }, text: '以后都按 cursor 分页', memories: [], todos: [] });
   assert.equal(r2.llmCalls, 0);
   assert.equal(r2.planner, 'rules');
@@ -343,4 +345,110 @@ test('auto-ledger apply: a model replace of a Mem0-saved memory tells Mem0, and 
     h.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A custom HTTPS decision model answered by a mock fetch: the model's verdict is what gets recorded.
+const MODEL_SETTINGS = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k' };
+function mockModel(answer) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const text = body.messages.at(-1).content.split('User message (redacted):\n')[1] || '';
+    calls.push(text);
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer(text)) } }] }) };
+  };
+  return { calls, fetchImpl };
+}
+const NO_HOST = { get: () => undefined };
+
+test('auto-ledger prefilter: only acknowledgements, commands, code and empty lines are skipped', () => {
+  for (const t of ['', '   ', '好的', '好的谢谢', '嗯嗯', 'ok', 'OK!', '收到', '谢谢', 'thanks', 'got it', '继续', '👍', '```\nconst a = 1;\n```', '/recap', '  /compact now']) {
+    assert.ok(prefilterLedgerText(t).skip, `skipped: ${JSON.stringify(t)}`);
+  }
+  for (const t of [
+    '先记一下，明天要补 CSV 导出的单测',
+    '周五前要核对订单接口的分页',
+    '要不要改成 cursor？',
+    '明天天气不错',
+    'remind me to update the changelog',
+    'by Friday we need the export fixed',
+    '看完了',
+    '好的，看完了',
+  ]) {
+    assert.equal(prefilterLedgerText(t).skip, undefined, `goes to the model: ${t}`);
+  }
+});
+
+test('auto-ledger with a model: dated todos reach the model, chit-chat stays unrecorded, one call per message', async () => {
+  const { calls, fetchImpl } = mockModel((text) => {
+    if (/补 CSV/.test(text)) return { ops: [{ op: 'add_todo', text: '补 CSV 导出的单测' }], confidence: 0.9 };
+    if (/核对/.test(text)) return { ops: [{ op: 'add_todo', text: '核对订单接口的分页' }], confidence: 0.9 };
+    return { ops: [], confidence: 1 };
+  });
+  const plan = (text) => planLedgerOps({ ctx: NO_HOST, settings: MODEL_SETTINGS, text, memories: [], todos: [], env: {}, fetchImpl });
+  const a = await plan('先记一下，明天要补 CSV 导出的单测');
+  assert.deepEqual(a.ops, [{ op: 'add_todo', text: '补 CSV 导出的单测' }]);
+  assert.equal(a.planner, 'model');
+  assert.equal(a.llmCalls, 1);
+  const b = await plan('周五前要核对订单接口的分页');
+  assert.deepEqual(b.ops, [{ op: 'add_todo', text: '核对订单接口的分页' }]);
+  const c = await plan('明天天气不错');
+  assert.deepEqual(c.ops, [], 'the model says chit-chat: nothing recorded');
+  assert.equal(c.llmCalls, 1);
+  const q = await plan('要不要改成 cursor？');
+  assert.deepEqual(q.ops, []);
+  assert.equal(q.llmCalls, 1, 'questions are not stopped by the prefilter');
+  const ack = await plan('好的');
+  assert.equal(ack.llmCalls, 0, 'acknowledgements never reach the model');
+  assert.equal(calls.length, 4);
+});
+
+test('auto-ledger without a model: the keyword fallback catches dated todos and skips chit-chat', async () => {
+  const plan = (text) => planLedgerOps({ text, memories: [], todos: [], useModel: false });
+  const cases = [
+    ['先记一下，明天要补 CSV 导出的单测', '补 CSV 导出的单测'],
+    ['周五前要核对订单接口的分页', '核对订单接口的分页'],
+    ['下周要整理发布说明', '整理发布说明'],
+    ['别忘了更新 README 截图', '更新 README 截图'],
+    ['remind me to update the changelog', 'update the changelog'],
+  ];
+  for (const [line, want] of cases) {
+    const r = await plan(line);
+    assert.equal(r.llmCalls, 0);
+    assert.deepEqual(r.ops.map((o) => [o.op, o.text]), [['add_todo', want]], line);
+  }
+  for (const line of ['tomorrow I need to rerun the export job', 'by Friday the export must be fixed']) {
+    assert.equal(classifyLedgerCue(line).cues?.todo, true, line);
+  }
+  for (const line of ['明天天气不错', '要不要明天再补单测？', '今天天气不错']) {
+    const r = await plan(line);
+    assert.deepEqual(r.ops, [], line);
+  }
+});
+
+test('auto-ledger turn-end queue: waits for the reply, one run per turn, a line seen twice is judged once', async () => {
+  const runs = [];
+  const timers = [];
+  const q = createTurnEndLedgerQueue({
+    run: (sid, text, entry) => { runs.push({ sid, text, id: entry.id }); return Promise.resolve([]); },
+    setTimer: (fn) => { timers.push(fn); return { unref() {} }; },
+    clearTimer: () => {},
+  });
+  q.push('s1', { id: 'm1', text: '先记一下，明天要补单测' });
+  q.push('s1', { id: 'm1', text: '先记一下，明天要补单测' });
+  assert.equal(runs.length, 0, 'nothing runs before the reply ends');
+  q.flush('s1');
+  assert.deepEqual(runs, [{ sid: 's1', text: '先记一下，明天要补单测', id: 'm1' }]);
+  q.flush('s1');
+  assert.equal(runs.length, 1, 'a second turn/end with no new line runs nothing');
+  q.push('s1', { id: 'm2', text: '以后都按 cursor 分页' });
+  q.push('s1', { id: 'm3', text: '周五前要核对分页' });
+  q.flush('s1');
+  assert.equal(runs.length, 2, 'two lines in one turn: one run');
+  assert.equal(runs[1].text, '以后都按 cursor 分页\n周五前要核对分页');
+  assert.equal(runs[1].id, 'm3');
+  q.push('s2', { id: 'x1', text: '下周要整理发布说明' });
+  timers.at(-1)();
+  assert.equal(runs.length, 3, 'without a turn/end the fallback timer runs it');
+  assert.equal(q.pendingCount(), 0);
 });

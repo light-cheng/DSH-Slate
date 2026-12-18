@@ -8,7 +8,11 @@
  * - add_todo        a new open item ("回头要…", "remember to…")
  * - done_todo       the user confirms an open todo is done
  *
- * Gates (zero LLM): questions, chit-chat, pastes and code-only messages never reach the planner.
+ * Prefilter (zero LLM, `prefilterLedgerText`): only what clearly needs no judging stops here —
+ * empty lines, short acknowledgements (好的 / 嗯 / ok / 收到 / 谢谢 …), code-only messages and
+ * `/commands`. Everything else goes to the decision model, which tells agreements, changes of mind,
+ * todos and "done" from chit-chat, questions, hypotheticals and quoted words. Without a model the
+ * keyword cues (`classifyLedgerCue`) decide, questions and chit-chat skipped.
  * The correction cues of the former 「从纠正里学规则」 (切勿, "stop using", "remember not to", …) are
  * part of the rule cue; corrections in a manual fold summary arrive through
  * `learn/project-rules.js`, which writes with `applyLedgerOps` too.
@@ -33,7 +37,10 @@ export function ledgerMemoryId(text) {
 
 const RULE_CUE_RE = /(?:(?:以后|今后|从现在起)[^，。,.;；!！?？\n]{1,16}?(?:都|一律|统一|必须|不要|别|不许)|以后(?:都|统一|一律|必须|别|不要|就)?(?:按|用|走|先|别|不要|是)|今后|从现在起|统一(?:用|走|按|改)|一律|约定|默认(?:用|走|按)|记住(?:以后)?|不要(?:再|默认|使用|直接)|别(?:再|用|默认|动)|禁止|严禁|必须先|切勿|始终(?:用|使用|先|走)|from\s+now\s+on|going\s+forward|always\s+(?:use|run|check|keep)|never\s+(?:use|run|commit|modify)|stop\s+(?:using|running)|remember\s+not\s+to|don['’]?t\s+(?:use|default|run|modify|edit|assume)|do\s+not\s+(?:use|default|run|modify|edit|assume)|let['’]?s\s+(?:always|standardi[sz]e\s+on)|we\s+(?:will|['’]ll)\s+use)/i;
 const REPLACE_CUE_RE = /(?:改成|换成|改为|改用|换用|不再用|别用.{1,20}了|不用.{1,20}了|instead\s+of|switch(?:ed)?\s+to|change\s+.{1,40}\s+to|replace\s+.{1,40}\s+with|no\s+longer\s+use)/i;
-const TODO_CUE_RE = /(?:待会(?:儿)?|回头|之后(?:要|再|得)|稍后|记得|别忘了|还(?:要|得|需要)|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|later\s*,?\s*(?:we|i)\s+(?:need|should)|next\s+step\s*(?:is|:))/i;
+// Dated follow-ups (明天要 / 周五前要 / 下周要 / 晚点要) need 要 / 得 / 再 after the date, so
+// 「明天天气不错」 is not a todo.
+const TODO_DATE = String.raw`(?:明天|后天|今晚|晚点(?:儿)?|下午|下周[一二三四五六日天]?|周[一二三四五六日天末]|星期[一二三四五六日天]|月底|这周|本周|下个?月)(?:之?前|以前|下班前)?`;
+const TODO_CUE_RE = new RegExp(String.raw`(?:${TODO_DATE}\s*(?:我|我们)?(?:还)?(?:要|得|再|需要)|待会(?:儿)?|回头|之后(?:要|再|得)|稍后|先记(?:一?下)?|记一下|记得|别忘了|还(?:要|得|需要)|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|remind\s+me\s+to|(?:tomorrow|tonight|later|next\s+week)\s*,?\s*(?:i|we)\s+(?:need|have|should|must)\s+to|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|eod|end\s+of\s+(?:day|week))\b|later\s*,?\s*(?:we|i)\s+(?:need|should)|next\s+step\s*(?:is|:))`, 'i');
 // 「核对完了 / 检查完了 / 看完了」 count too; a done cue only acts on a matching open todo, so chit-chat
 // such as 「电影看完了」 still changes nothing.
 const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|(?:核对|检查|审核|审|看|测试|测|验证|跑)完了|(?:核对|检查|验证)(?:好|过)了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged)|(?:have|has|all)\s+(?:been\s+)?(?:checked|reviewed|verified))/i;
@@ -44,7 +51,7 @@ const NOT_DONE_RE = /(?:还没|没有|没|未|尚未)[^，。,.;；]{0,8}(?:完|
 export const BARE_DONE_RE = /^(?:(?:好的?|嗯|ok(?:ay)?)[，,、\s]*)?(?:我)?(?:(?:都|也|已经)\s*)?(?:(?:核对|检查|审核|审|看|测试|测|验证|跑|做|弄|改|修|写)(?:完|好)了|搞定了?|完成了|完事了?|done|all\s+done|finished|it['’]?s\s+done)(?:\s*了)?[\s.!！。~～]*$/i;
 const QUESTION_RE = /(?:[?？]|要不要|是否|行不行|好不好|可不可以|能不能|怎么|为什么|吗[。.!！\s]*$|\b(?:should\s+(?:we|i)|could\s+(?:we|i)|would\s+(?:you|we)|do\s+we\s+need|why\s+not|is\s+it\s+ok|can\s+(?:we|i|you)|what\s+if|how\s+(?:do|should|can))\b)/i;
 const RULE_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:以后|今后|从现在起|记住|约定|from\s+now\s+on|going\s+forward)[，,:：\s]*(?:都|统一|一律)?[，,:：\s]*/i;
-const TODO_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:待会(?:儿)?|回头|之后|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|next\s+step\s*(?:is|:)?)[，,:：\s]*(?:还)?(?:要|得|再)?[，,:：\s]*/i;
+const TODO_PREFIX_RE = new RegExp(String.raw`^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:先记(?:一?下)?|记一下)?[，,:：\s]*(?:${TODO_DATE}|待会(?:儿)?|回头|之后|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|remind\s+me\s+to|next\s+step\s*(?:is|:)?)?[，,:：\s]*(?:我|我们)?(?:还)?(?:要|得|再|需要)?[，,:：\s]*`, 'i');
 
 function stripNonProse(text) {
   return String(text ?? '')
@@ -54,8 +61,27 @@ function stripNonProse(text) {
     .trim();
 }
 
+// Whole-message acknowledgements: never worth a model call.
+const ACK_RE = /^(?:好的?(?:的|吧|呀|啊|嘞)?|好滴|行(?:吧|的)?|可以(?:的)?|嗯+(?:嗯|呢|哼)?|哦+|噢+|喔+|对(?:的)?|是的?|没问题|收到(?:了)?|知道了|明白(?:了)?|了解|谢谢(?:你|啦)?|多谢|感谢|辛苦了?|继续|ok(?:ay)?|k|kk|yes|yep|yeah|no|nope|sure|thanks?(?:\s+you)?|thx|ty|got\s+it|cool|nice|great|go\s+on|continue|👍|🙏|👌)(?:[\s.!！。,，~～]*(?:好的?|谢谢|thanks?|ok))?[\s.!！。,，~～?？]*$/iu;
+
 /**
- * Pure zero-LLM classification of a user's chat line.
+ * Zero-LLM prefilter (0.3.2): only what clearly needs no judging is skipped. Questions, chit-chat
+ * and everything else go to the decision model; without one, `classifyLedgerCue` decides.
+ * @returns {{ skip: string } | { text: string }}
+ */
+export function prefilterLedgerText(rawText) {
+  const raw = typeof rawText === 'string' ? rawText : '';
+  if (!raw.trim()) return { skip: 'empty' };
+  if (raw.length > MAX_INPUT_CHARS) return { skip: 'too-long' };
+  if (/^\s*\//.test(raw)) return { skip: 'command' };
+  const text = stripNonProse(raw);
+  if (!text || !/[\p{L}\p{N}]/u.test(text)) return { skip: 'code' };
+  if (ACK_RE.test(text)) return { skip: 'ack' };
+  return { text };
+}
+
+/**
+ * Pure zero-LLM classification of a user's chat line (the no-model fallback).
  * @returns {{ skip: string } | { cues: { rule: boolean, replace: boolean, todo: boolean, done: boolean }, text: string }}
  */
 export function classifyLedgerCue(rawText) {
@@ -107,7 +133,7 @@ function tidy(text, max) {
 // Without a model only sentence-leading cues count ("以后都…", "TODO:", "记得…"): wide cues such as
 // 「别动」「一律」「还要」 or "need to" stay with the model, so the fallback misses rather than guesses.
 const STRONG_RULE_START_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:以后|今后|从现在起|约定|from\s+now\s+on|going\s+forward)/i;
-const STRONG_TODO_START_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:待会(?:儿)?|回头|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|remember\s+to)/i;
+const STRONG_TODO_START_RE = new RegExp(String.raw`^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:先记(?:一?下)?[，,:：\s]*|记一下[，,:：\s]*)?(?:${TODO_DATE}\s*(?:我|我们)?(?:还)?(?:要|得|再|需要)|待会(?:儿)?|回头|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|remember\s+to|remind\s+me\s+to|(?:tomorrow|tonight|next\s+week)\s*,?\s*(?:i|we)\s+(?:need|have|should|must)\s+to)`, 'i');
 
 /** Matching units: CJK character pairs inside CJK runs, and whole Latin / digit words. */
 function matchUnits(text) {
@@ -177,7 +203,9 @@ const LLM_SYSTEM = [
   '- add_memory only for a lasting project agreement or prohibition the user states (not a one-off request).',
   '- replace_memory only when the message clearly changes one existing memory; use its exact id.',
   '- add_todo only for a concrete follow-up the user explicitly defers; done_todo only when the user confirms an existing open todo is finished; use its exact id. A bare confirmation such as "看完了" or "done" with exactly one open todo confirms that todo.',
-  '- Chit-chat, questions, thanks or one-off instructions: {"ops":[],"confidence":1}.',
+  '- Never record a question, a hypothetical ("if we…", "要是…", "假如…"), words quoted from someone else or another chat, a joke, or chit-chat (e.g. "明天天气不错"): {"ops":[],"confidence":1}.',
+  '- Dated follow-ups count as todos ("先记一下，明天要补…", "周五前要核对…", "remind me to…", "by Friday…").',
+  '- Thanks or one-off instructions for the current task: {"ops":[],"confidence":1}.',
   '- At most 3 ops. Memory text <= 60 Chinese chars or 120 Latin chars, todo text <= 40 Chinese chars or 80 Latin chars, same language as the user, no paths or secrets.',
 ].join('\n');
 
@@ -243,8 +271,8 @@ export function validateLedgerOps(rawOps, { memories = [], todos = [], minConfid
  * Plan ledger ops for one user message. Returns `{ ops, llmCalls, planner, skip? }`.
  */
 export async function planLedgerOps({ ctx = null, settings = {}, text, memories = [], todos = [], env, fetchImpl, useModel = true } = {}) {
-  const cls = classifyLedgerCue(text);
-  if (cls.skip) return { ops: [], llmCalls: 0, planner: 'none', skip: cls.skip };
+  const pre = prefilterLedgerText(text);
+  if (pre.skip) return { ops: [], llmCalls: 0, planner: 'none', skip: pre.skip };
   let target = null;
   let services = null;
   if (useModel && ctx) {
@@ -257,7 +285,7 @@ export async function planLedgerOps({ ctx = null, settings = {}, text, memories 
   }
   if (target) {
     try {
-      const prompt = buildLlmPrompt({ text: cls.text, memories, todos });
+      const prompt = buildLlmPrompt({ text: pre.text, memories, todos });
       const res = target.kind === 'custom'
         ? await completeCustomLearningJson({
             baseUrl: target.baseUrl,
@@ -286,6 +314,9 @@ export async function planLedgerOps({ ctx = null, settings = {}, text, memories 
       // Fall through to the deterministic planner.
     }
   }
+  // No model (or the call failed): the keyword cues decide. Questions and chit-chat stop here.
+  const cls = classifyLedgerCue(text);
+  if (cls.skip) return { ops: [], llmCalls: target ? 1 : 0, planner: 'rules', skip: cls.skip };
   // Fallback ops never reach DSH-Mem0: a guessed replace must not mark a global entry outdated.
   const ops = validateLedgerOps(planLedgerOpsDeterministic({ text: cls.text, cues: cls.cues, memories, todos }), { memories, todos })
     .map((o) => ({ ...o, fallback: true }));
@@ -436,4 +467,52 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
   }
   const marked = await managedStore.markLedgerActivityUndone(projectId, activityId);
   return { ok: true, activity: marked.activity || { ...act, undone: true }, mem0Restored };
+}
+
+/**
+ * Runs 边聊边记 after the reply, not beside it: a chat line waits for its session's `turn/end`
+ * (or `fallbackMs` without one), and every line of that turn goes to `run` as one message, so a
+ * turn costs at most one model call. A line seen twice (same id / seq) is queued once.
+ */
+export function createTurnEndLedgerQueue({ run, setTimer = setTimeout, clearTimer = clearTimeout, fallbackMs = 120_000, maxChars = MAX_INPUT_CHARS } = {}) {
+  const pending = new Map();
+  function flush(sessionId) {
+    const q = pending.get(sessionId);
+    if (!q) return null;
+    pending.delete(sessionId);
+    if (q.timer) clearTimer(q.timer);
+    const texts = q.entries.map((e) => String(e.text ?? '').trim()).filter(Boolean);
+    if (!texts.length) return null;
+    // Keep the newest lines when a turn holds more than one message.
+    let text = '';
+    for (let i = texts.length - 1; i >= 0; i -= 1) {
+      const next = text ? `${texts[i]}\n${text}` : texts[i];
+      if (next.length > maxChars) break;
+      text = next;
+    }
+    if (!text) text = texts[texts.length - 1];
+    const last = q.entries[q.entries.length - 1];
+    try {
+      const res = run(sessionId, text, last);
+      return res && typeof res.then === 'function' ? res.catch(() => []) : res;
+    } catch {
+      return null;
+    }
+  }
+  function push(sessionId, entry) {
+    if (!sessionId || !entry || typeof entry.text !== 'string' || !entry.text.trim()) return;
+    let q = pending.get(sessionId);
+    if (!q) {
+      q = { entries: [], keys: new Set(), timer: null };
+      pending.set(sessionId, q);
+    }
+    const key = entry.id || (Number.isFinite(entry.seq) ? `s${entry.seq}` : `t${entry.text}`);
+    if (q.keys.has(key)) return;
+    q.keys.add(key);
+    q.entries.push(entry);
+    if (q.timer) clearTimer(q.timer);
+    q.timer = setTimer(() => flush(sessionId), fallbackMs);
+    q.timer?.unref?.();
+  }
+  return { push, flush, pendingCount: () => pending.size };
 }

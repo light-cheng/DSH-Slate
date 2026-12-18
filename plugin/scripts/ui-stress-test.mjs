@@ -505,6 +505,8 @@ async function main() {
           deviceScaleFactor: (keepShotsDir || readmeDir) ? 2 : 1,
           colorScheme: theme,
         });
+        // One-click copy writes to the clipboard: allow it, so the check does not depend on focus.
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
         const page = await context.newPage();
         await page.route('**/*', (route) => {
           const url = route.request().url();
@@ -796,8 +798,13 @@ async function main() {
         assert.equal(await page.locator('[data-slate-export-open], [data-slate-export-modal]').count(), 0, `${combo}: no export modal entry`);
         const copyBtn = ov.locator('[data-slate-copy-summary]');
         await copyBtn.click();
-        await page.waitForTimeout(80);
-        assert.equal((await copyBtn.innerText()).trim(), t('已复制', 'Copied'), `${combo}: copy summary shows copied bubble`);
+        // The clipboard write resolves asynchronously; the bubble shows for 1.5 s once it does.
+        let copiedText = '';
+        for (let i = 0; i < 40 && copiedText !== t('已复制', 'Copied'); i += 1) {
+          await page.waitForTimeout(50);
+          copiedText = (await copyBtn.innerText()).trim();
+        }
+        assert.equal(copiedText, t('已复制', 'Copied'), `${combo}: copy summary shows copied bubble`);
         pass(`${combo}: one-click copy summary`);
 
         // 8b. 0.3.2: ② cross-chat strip, ① relay row, ④ auto-ledger switch, ③ search with in-place pages

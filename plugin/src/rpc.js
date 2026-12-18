@@ -29,7 +29,7 @@ import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
-import { classifyLedgerCue, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
+import { prefilterLedgerText, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
 import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
@@ -1258,8 +1258,8 @@ export function createEngineEndpoints(engine) {
     const rec = typeof sessionId === 'string' && engine.index ? engine.index.get(sessionId) : null;
     const projectId = rec && !rec.hidden && typeof rec.projectId === 'string' && /^p[0-9a-f]{16}$/.test(rec.projectId) ? rec.projectId : '';
     if (!projectId || typeof text !== 'string' || !text.trim()) return Promise.resolve([]);
-    // Small talk stops here, before any project folder is created or written.
-    if (classifyLedgerCue(text).skip) return Promise.resolve([]);
+    // Acknowledgements, commands and code stop here, before any project folder is created or written.
+    if (prefilterLedgerText(text).skip) return Promise.resolve([]);
     const prev = autoLedgerChains.get(projectId) || Promise.resolve();
     const run = prev.then(async () => {
       const prefs = await store.readPrefs?.();
