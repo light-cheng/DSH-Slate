@@ -228,8 +228,8 @@ async function main() {
       // Works with (user 2026-12-01): status only, read from the real Host loader.
       assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: { state: 'absent' }, mem0: { state: 'installed', detail: 'old' } }, 'Host loader: stand-in dsh-mem0 found, no Strata');
       assert.deepEqual(await familyRows(sp), [
-        ['strata', 'absent', 'DSH-Strata', "Not installed · install it to show each session's context usage"],
-        ['mem0', 'installed', 'DSH-Mem0', 'Installed · the project background appears once Mem0 is updated'],
+        ['strata', 'absent', 'DSH-Strata', 'Not installed · install it to get context warnings and fold summaries in Progress Recap'],
+        ['mem0', 'installed', 'DSH-Mem0', 'Installed · project memory can go to global memory once Mem0 is updated'],
       ], 'interop: family rows from the live Host');
       assert.equal(await sp.locator('[data-slate-interop] [role=switch]').count(), 0, 'interop: no switches');
       assert.ok(!/not detected/i.test(text), 'interop: never "not detected"');
@@ -363,20 +363,20 @@ async function main() {
     {
       // Keyed by `${state}.${detail}`; a bare state string reads as its base sentence.
       const zhStrata = {
-        absent: '未安装 · 安装后显示每个会话的上下文用量', 'installed.old': '已安装 · 上下文用量等 Strata 更新后自动显示', 'linked.v1': '已联动 · 看板显示每个会话的上下文用量',
-        'linked.v2': '已联动 · 看板显示每个会话的上下文用量', 'installed.new': '已安装 · 这版 Slate 读不了新版 Strata，更新 Slate 后自动显示', 'installed.error': '已安装 · 暂时读不到 Strata，下次刷新再试',
+        absent: '未安装 · 安装后上下文偏满时会提醒，进度回顾里有折叠摘要', 'installed.old': '已安装 · Strata 更新后提醒上下文偏满，并显示折叠摘要', 'linked.v1': '已联动 · 上下文偏满时提醒开新对话，进度回顾里有折叠摘要',
+        'linked.v2': '已联动 · 上下文偏满时提醒开新对话，进度回顾里有折叠摘要', 'installed.new': '已安装 · 这版 Slate 读不了新版 Strata，更新 Slate 后自动联动', 'installed.error': '已安装 · 暂时读不到 Strata，下次刷新再试',
       };
       const zhMem0 = {
-        absent: '未安装 · 安装后显示项目背景', 'installed.old': '已安装 · 项目背景等 Mem0 更新后自动显示', 'linked.v1': '已联动 · 看板显示项目背景',
-        'installed.off': '已安装 · Mem0 关着或不是按项目分区的本地存储，不显示项目背景', 'installed.new': '已安装 · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动显示', 'installed.error': '已安装 · 暂时读不到 Mem0，下次刷新再试',
+        absent: '未安装 · 安装后可把项目记忆写入全局记忆', 'installed.old': '已安装 · Mem0 更新后可把项目记忆写入全局记忆', 'linked.v1': '已联动 · 项目记忆可写入全局记忆，决定改了会通知 Mem0 核对旧条目',
+        'installed.off': '已安装 · Mem0 关着或不是按项目分区的本地存储，暂不联动', 'installed.new': '已安装 · 这版 Slate 读不了新版 Mem0，更新 Slate 后自动联动', 'installed.error': '已安装 · 暂时读不到 Mem0，下次刷新再试',
       };
       const enStrata = {
-        absent: "Not installed · install it to show each session's context usage", 'installed.old': 'Installed · context usage appears once Strata is updated', 'linked.v1': "Linked · the board shows each session's context usage",
-        'linked.v2': "Linked · the board shows each session's context usage", 'installed.new': "Installed · this Slate can't read the newer Strata; update Slate to show context usage", 'installed.error': 'Installed · Strata could not be read; it is checked again on the next refresh',
+        absent: 'Not installed · install it to get context warnings and fold summaries in Progress Recap', 'installed.old': 'Installed · context warnings and fold summaries start once Strata is updated', 'linked.v1': 'Linked · warns when the context is nearly full; fold summaries show in Progress Recap',
+        'linked.v2': 'Linked · warns when the context is nearly full; fold summaries show in Progress Recap', 'installed.new': "Installed · this Slate can't read the newer Strata; update Slate to link them", 'installed.error': 'Installed · Strata could not be read; it is checked again on the next refresh',
       };
       const enMem0 = {
-        absent: 'Not installed · install it to show the project background', 'installed.old': 'Installed · the project background appears once Mem0 is updated', 'linked.v1': 'Linked · the board shows the project background',
-        'installed.off': 'Installed · Mem0 is off or not on per-project local storage, so no project background', 'installed.new': "Installed · this Slate can't read the newer Mem0; update Slate to show the project background", 'installed.error': 'Installed · Mem0 could not be read; it is checked again on the next refresh',
+        absent: 'Not installed · install it to send project memory to global memory', 'installed.old': 'Installed · project memory can go to global memory once Mem0 is updated', 'linked.v1': 'Linked · project memory can go to global memory; changed decisions tell Mem0 to check old entries',
+        'installed.off': 'Installed · Mem0 is off or not on per-project local storage, so they are not linked', 'installed.new': "Installed · this Slate can't read the newer Mem0; update Slate to link them", 'installed.error': 'Installed · Mem0 could not be read; it is checked again on the next refresh',
       };
       const BASE = { absent: 'absent', installed: 'installed.old', linked: 'linked.v1' };
       const textKey = (f) => (typeof f === 'string' ? BASE[f] : f.state === 'absent' ? 'absent' : `${f.state}.${f.detail}`);
