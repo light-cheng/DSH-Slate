@@ -140,3 +140,107 @@ test('fold-text: review round 3 — stable count, prose arrows, narrow noise, bo
   cleanArchiveText(`${' '.repeat(20000)}a`);
   assert.ok(Date.now() - t0 < 1500, `bounded: ${Date.now() - t0}ms`);
 });
+
+// A digest as Strata writes it (one line per message), with the Host's time-context note, tool
+// calls and their output, and the assistant's Markdown. Example data only.
+const TIME_NOTE = 'Time sampled while preparing turn 3, step 1: 2026-12-18T15:02:11+08:00[Asia/Shanghai]\nBrowser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone.\nElapsed since the preceding model-visible message: 2m 4s.';
+const DIGEST_REAL = [
+  '- [user s00003] Time sampled while preparing turn 3, step 1: 2026-12-18T15:02:11+08:00[Asia/Shanghai] Browser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone. Elapsed since the preceding model-visible message: 2m 4s.',
+  '- [user s00004] 订单列表接口要支持分页。先看一下 src/orders.js 现在怎么取数据',
+  '  → read src/orders.js',
+  '    = 1: export async function listOrders(db) { [42 lines]',
+  '- [assistant s00005] 现在 `listOrders` 一次取出全部订单，没有分页。可以加 page 和 size 两个参数。',
+  '- [user s00006] 那就按 cursor 分页吧，每页 20 条',
+  '  → bash npm test',
+  '    = ERROR 2 failing [exit 1]',
+  '- [assistant s00007] 已改成 **cursor 分页**，每页 20 条，测试全部通过。',
+].join('\n');
+
+test('fold-text 0.3.2: an automatic digest reads like a person wrote it — one-line topic, 1–3 sentences, no 「；」 chain', () => {
+  const out = cleanFoldFields({ topic: 's00003–s00007 automatic digest (5 messages)', summary: DIGEST_REAL });
+  assert.equal(out.topic, '订单列表接口要支持分页');
+  assert.doesNotMatch(out.summary, /；/);
+  const sentences = out.summary.split(/(?<=[。！？.!?])/).filter((x) => x.trim());
+  assert.ok(sentences.length >= 1 && sentences.length <= 3, out.summary);
+  assert.match(out.summary, /cursor 分页/);
+  const all = [out.topic, out.summary, ...out.bullets].join('\n');
+  for (const bad of [/Time sampled/, /Browser time zone/, /Elapsed since/, /Asia\/Shanghai/, /2026-12-18T/, /export async function/, /npm test/, /exit 1/, /\[42 lines\]/]) {
+    assert.doesNotMatch(all, bad, `no ${bad}`);
+  }
+  // Stored and read again: the same text.
+  assert.deepEqual(cleanFoldFields(out), out);
+  // A digest stored before 0.3.2 (messages strung with 「；」) reads as a short summary too.
+  const legacy = cleanFoldFields({ topic: '订单列表接口要支持分页', summary: '订单列表接口要支持分页；现在一次取出全部订单；那就按 cursor 分页吧，每页 20 条；已改成 cursor 分页，每页 20 条', autoCount: 5 });
+  assert.doesNotMatch(legacy.summary, /；/);
+  assert.ok(legacy.summary.length < 80, legacy.summary);
+});
+
+test('fold-text 0.3.2: the expanded original has no time note and no tool output', () => {
+  const archive = [
+    'Topic: s00003–s00007 automatic digest (5 messages)',
+    '',
+    DIGEST_REAL,
+    '',
+    `[s00003 m3] ${TIME_NOTE}`,
+    '',
+    '[s00004 m4] 订单列表接口要支持分页。先看一下 src/orders.js 现在怎么取数据',
+    '',
+    '[s00005 m5] <path>src/orders.js</path>\n<content>\n1: export async function listOrders(db) {\n2:   return db.all();\n3: }\n</content>',
+    '',
+    '[s00006 m6] 现在 listOrders 一次取出全部订单，没有分页。',
+    '',
+    '[s00007 m7] > slate-demo@1.0.0 test\n$ node --test\n[exit code: 1]',
+  ].join('\n');
+  const zh = cleanArchiveText(archive, { user: '用户', assistant: '助手', topic: '主题' });
+  for (const bad of [/Time sampled/, /Browser time zone/, /Elapsed since/, /export async function/, /return db/, /<path>/, /exit code/, /node --test/, /automatic digest/]) {
+    assert.doesNotMatch(zh, bad, `no ${bad}`);
+  }
+  assert.match(zh, /订单列表接口要支持分页/);
+  assert.match(zh, /一次取出全部订单/);
+});
+
+test('fold-digest 0.3.2: the decision model writes the topic and summary once, cached on the fold', async () => {
+  const { summarizeDigestWithModel, buildDigestPrompt } = await import('../src/ledger/fold-digest.js');
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createManagedDocStore } = await import('../src/docs/managed-store.js');
+
+  const prompt = buildDigestPrompt(DIGEST_REAL);
+  assert.match(prompt, /^User: 订单列表接口要支持分页/m);
+  assert.match(prompt, /^Assistant: /m);
+  assert.doesNotMatch(prompt, /Time sampled|export async function|npm test/);
+
+  const settings = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k' };
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    const answer = { topic: '**订单列表分页**', summary: '用户要给订单列表加分页。先看了现有实现，决定按 `cursor` 分页、每页 20 条。改完后测试通过。多余的第四句。' };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
+  };
+  const res = await summarizeDigestWithModel({ ctx: { get: () => undefined }, settings, summary: DIGEST_REAL, env: {}, fetchImpl });
+  assert.equal(res.called, true);
+  assert.equal(calls, 1);
+  assert.equal(res.digest.topic, '订单列表分页');
+  assert.equal(res.digest.summary, '用户要给订单列表加分页。先看了现有实现，决定按 cursor 分页、每页 20 条。改完后测试通过。');
+
+  const none = await summarizeDigestWithModel({ ctx: { get: () => undefined }, settings: {}, summary: DIGEST_REAL, env: {}, fetchImpl });
+  assert.deepEqual(none, { called: false, digest: null }, 'no model: nothing is called');
+  assert.equal(calls, 1);
+
+  const dir = await mkdtemp(join(tmpdir(), 'slate-fold-digest-'));
+  const store = createManagedDocStore({ dshHome: dir, now: () => 1700000000000 });
+  const pid = 'proj-fold-digest';
+  await store.ensureProject(pid, { name: 'orders-demo' });
+  const raw = { foldId: 'f1', sessionId: 's-a', topic: 's00003–s00007 automatic digest (5 messages)', summary: DIGEST_REAL, at: 1700000000000 };
+  await store.recordStrataFold(pid, raw);
+  const set = await store.setFoldDigest(pid, { foldId: 'f1', sessionId: 's-a', ...res.digest });
+  assert.equal(set.ok, true);
+  assert.equal((await store.setFoldDigest(pid, { foldId: 'f1', sessionId: 's-a', topic: '别的', summary: '别的。' })).deduped, true, 'written once');
+  await store.recordStrataFold(pid, raw);
+  const [fold] = (await store.readProject(pid)).folds;
+  assert.equal(fold.topic, '订单列表分页');
+  assert.equal(fold.summary, res.digest.summary, 'a fold landing again keeps the model text');
+  assert.equal(fold.digestBy, 'model');
+  assert.equal(fold.autoCount, 5);
+});

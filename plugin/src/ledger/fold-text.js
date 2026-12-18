@@ -28,6 +28,10 @@ const MARKER_RES = [
   /…\s*\(\d+\s+lines in all;[^)]*\)/gi,
   /\[strata:[^\]]*\]/gi,
   /<\/?(?:system-reminder|compacted-summary|skills?|available_skills)[^>]*>/gi,
+  // The Host's time-context note, injected as a user message before a step.
+  /Time sampled while preparing turn \d+,\s*step \d+:\s*\S+/gi,
+  /Browser time zone for this request:[^\n]*?(?:in this zone|dates and times)\./gi,
+  /Elapsed since the preceding [^:\n]{1,40}:[^\n]*?\./gi,
 ];
 // Text other plugins or the host put into a user message: never the user's own words.
 const NOISE_RES = [
@@ -41,6 +45,18 @@ const NOISE_RES = [
 // Tool output (`= …`) or a tool call (`→ …`) on its own line: noise in a digest or archive only;
 // a written summary may start a line with an arrow.
 const TOOL_LINE_RE = /^\s*(?:=|→|->)\s/;
+
+// Tool output kept in an archive node: numbered file lines, read wrappers, exit codes, stack traces,
+// JSON, diffs or shell prompts.
+const TOOL_OUTPUT_LINE_RE = /^\s*(?:\d+\s*[:|]\s|<\/?(?:path|type|content)>|\[(?:exit code: \d+|stderr)\]|Traceback|\s*at\s+\S+\s+\(|[{[]\s*["{\[]|[+-]{3}\s|@@\s|\$\s+\S|>>>\s|(?:import|export|const|let|var|function|def|class|return)\b[^。，]*[;{(=]\s*$|[})\];]+\s*$)/;
+
+/** True when most lines of a message look like tool output or code rather than prose. */
+export function looksLikeToolOutput(text) {
+  const lines = String(text ?? '').split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return false;
+  const hits = lines.filter((l) => TOOL_OUTPUT_LINE_RE.test(l)).length;
+  return TOOL_OUTPUT_LINE_RE.test(lines[0]) || hits * 2 >= lines.length;
+}
 
 /** `{ count }` when the topic is Strata's automatic-digest label, else null. */
 export function autoDigestTopic(topic) {
@@ -107,12 +123,64 @@ function clip(text, max) {
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : chars.join('');
 }
 
+function sentencesOf(text) {
+  return String(text ?? '')
+    .split(/(?<=[。！？!?；;])\s*|(?<=[.!?])\s+|\n+/)
+    .map((x) => x.replace(/^[\s，,、；;：:·•\-–—]+|[\s，,、；;：:]+$/g, '').trim())
+    .filter((x) => /[\p{L}\p{N}]/u.test(x));
+}
+
+function firstSentence(text, max) {
+  return clip(sentencesOf(text)[0] || '', max);
+}
+
+function endSentence(text) {
+  if (/[。！？!?.…]$/.test(text)) return text;
+  return /[\u3400-\u9fff]/.test(text) ? `${text}。` : `${text}.`;
+}
+
+function joinSentences(list) {
+  let out = '';
+  for (const x of list) out = out && !/[。！？]$/.test(out) ? `${out} ${x}` : `${out}${x}`;
+  return out;
+}
+
+/**
+ * A readable topic and a 1–3 sentence summary from a digest's messages, without a model: the
+ * first sentence of the first request, then where it went (the last request) and where it ended
+ * (the last reply). Never the whole conversation strung together.
+ */
+export function digestTopicAndSummary(items) {
+  const list = (Array.isArray(items) ? items : []).filter((it) => it && it.text);
+  const users = list.filter((it) => it.role === 'user');
+  const replies = list.filter((it) => it.role === 'assistant');
+  const first = users[0] || list[0];
+  if (!first) return { topic: '', summary: '' };
+  const topic = firstSentence(first.text, 40).replace(/[。！？!?.]+$/u, '');
+  const parts = [];
+  const lastAsk = users.length > 1 ? users[users.length - 1] : (!users.length && list.length > 1 ? list[list.length - 1] : null);
+  if (lastAsk) {
+    const x = firstSentence(lastAsk.text, 80);
+    if (x && x !== topic) parts.push(x);
+  }
+  const lastReply = replies[replies.length - 1];
+  if (lastReply && lastReply !== lastAsk) {
+    const x = firstSentence(lastReply.text, 80);
+    if (x && !parts.includes(x)) parts.push(x);
+  }
+  if (!parts.length) {
+    const x = firstSentence(first.text, 80);
+    if (x) parts.push(x);
+  }
+  return { topic, summary: joinSentences(parts.slice(0, 3).map(endSentence)) };
+}
+
 /**
  * Clean a stored fold `{ topic, summary, bullets }`. An automatic digest gets the first thing
  * the user asked as its topic (or none, with `autoCount` for a localized label) and the
  * messages as bullets; a written summary keeps its words without markers or injected text.
  */
-export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCount = 0 } = {}) {
+export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCount = 0, modelDigest = false } = {}) {
   topic = String(topic ?? '').slice(0, 2000);
   summary = String(summary ?? '').slice(0, MAX_SUMMARY_IN);
   bullets = (Array.isArray(bullets) ? bullets : []).slice(0, 50).map((b) => String(b ?? '').slice(0, 2000));
@@ -123,10 +191,11 @@ export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCo
   const said = items.map((it) => it.text);
   let cleanTopic = auto ? '' : stripFoldMarkers(String(topic).replace(RANGE_PREFIX_RE, ''));
   if (isFoldNoise(cleanTopic)) cleanTopic = '';
-  if (auto) {
-    const firstUser = items.find((it) => it.role === 'user') || items[0];
-    if (firstUser) cleanTopic = clip(firstUser.text, 40);
-  }
+  // A digest stored before 0.3.2 kept every message strung together with 「；」: read it as messages.
+  const legacyDigest = !auto && keptCount > 0 && !modelDigest && summary.split('；').length >= 3;
+  const digestItems = auto ? items : (legacyDigest ? summary.split('；').map((x) => ({ role: '', text: stripFoldMarkers(x) })).filter((it) => it.text) : null);
+  const digest = digestItems ? digestTopicAndSummary(digestItems) : null;
+  if (auto) cleanTopic = digest.topic;
   const ownBullets = (Array.isArray(bullets) ? bullets : [])
     .map((b) => (isFoldNoise(b) ? '' : stripFoldMarkers(b)))
     .filter((b) => b && /[\p{L}\p{N}]/u.test(b));
@@ -135,7 +204,7 @@ export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCo
   const outBullets = (digestBullets ? said : (ownBullets.length ? ownBullets : said)).map((b) => clip(b, 160)).slice(0, 8);
   return {
     topic: clip(cleanTopic, 120),
-    summary: clip(said.join(digestBullets ? '；' : ' '), 600),
+    summary: clip(digest ? digest.summary : said.join(' '), 600),
     bullets: outBullets,
     ...(keptCount ? { autoCount: keptCount } : {}),
   };
@@ -169,7 +238,10 @@ export function cleanArchiveText(raw, { user = 'User', assistant = 'Assistant', 
       const end = i + 1 < nodes.length ? nodes[i + 1].index : body.length;
       if (kind === 'tool' || kind === 'node' || /^(?:call|tool)/i.test(id)) continue;
       const role = kind === 'user' || kind === 'assistant' ? kind : '';
-      for (const it of foldUtterances(body.slice(start, end), { strict: true })) items.push({ role: it.role || role, text: it.text });
+      const nodeText = body.slice(start, end);
+      // Tool results carry no speaker in the archive: leave out what reads as tool output or code.
+      if (role !== 'user' && looksLikeToolOutput(nodeText)) continue;
+      for (const it of foldUtterances(nodeText, { strict: true })) items.push({ role: it.role || role, text: it.text });
     }
   } else {
     items = foldUtterances(body);

@@ -403,6 +403,11 @@ export function createSlateEngine(ctx, options = {}) {
         failureReason = foldPersistRes?.reason || 'fold-save-failed';
       } else {
         hub?.markDirty();
+        // 0.3.2: an automatic digest gets its topic and summary from the decision model, in the
+        // background, once (never awaited: the fold path stays free of model calls).
+        if (norm.auto !== false && typeof ledgerHooks.onAutoDigest === 'function') {
+          Promise.resolve(ledgerHooks.onAutoDigest(pid, norm)).catch(() => {});
+        }
       }
       if (wasManaged && norm.archiveRef) {
         const attachRes = await managedStore.attachArchiveRef(pid, {

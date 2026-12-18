@@ -115,6 +115,7 @@ function normalizeFoldItem(raw, nowMs = Date.now()) {
     summary: typeof raw.summary === 'string' ? raw.summary.slice(0, 20000) : '',
     bullets: Array.isArray(raw.bullets) ? raw.bullets.slice(0, 50).map((b) => String(b || '').slice(0, 2000).replace(/\s+/g, ' ').trim()) : [],
     autoCount: raw.autoCount,
+    modelDigest: raw.digestBy === 'model',
   });
   const topic = cleaned.topic.slice(0, 120);
   const summary = cleaned.summary.replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -141,6 +142,7 @@ function normalizeFoldItem(raw, nowMs = Date.now()) {
     range,
     auto: raw.auto !== false,
     ...(cleaned.autoCount ? { autoCount: cleaned.autoCount } : {}),
+    ...(raw.digestBy === 'model' ? { digestBy: 'model' } : {}),
     createdAt,
     at,
   };
@@ -3321,11 +3323,14 @@ export function createManagedDocStore(options = {}) {
       let nextFolds;
       if (idx >= 0) {
         const prev = state.folds[idx];
+        // A topic and summary the decision model already wrote for this digest are kept.
+        const keepModel = prev.digestBy === 'model';
         const merged = {
           ...prev,
           ...enriched,
-          topic: enriched.topic || prev.topic,
-          summary: enriched.summary || prev.summary,
+          topic: (keepModel && prev.topic) || enriched.topic || prev.topic,
+          summary: (keepModel && prev.summary) || enriched.summary || prev.summary,
+          ...(keepModel ? { digestBy: 'model' } : {}),
           bullets: enriched.bullets.length ? enriched.bullets : prev.bullets,
           archiveRef: enriched.archiveRef || prev.archiveRef,
         };
@@ -3345,6 +3350,31 @@ export function createManagedDocStore(options = {}) {
         folds: nextFolds,
       });
       return { ok: true, fold: enriched, folds: nextFolds };
+    });
+  }
+
+  /** Cache the decision model's topic and summary for one automatic digest (written once). */
+  async function setFoldDigest(projectId, { foldId, sessionId = '', topic = '', summary = '' } = {}) {
+    return withProjectLock(projectId, async (pid, p) => {
+      const state = await readStateLocked(pid, p);
+      const idx = state.folds.findIndex((f) => f && f.foldId === foldId && (f.sessionId || '') === (sessionId || ''));
+      if (idx < 0) return { ok: false, reason: 'fold-not-found' };
+      if (state.folds[idx].digestBy === 'model') return { ok: true, deduped: true, fold: state.folds[idx] };
+      const next = normalizeFoldItem({ ...state.folds[idx], topic, summary, digestBy: 'model' }, now());
+      if (!next || !next.topic) return { ok: false, reason: 'invalid-digest' };
+      const nextFolds = state.folds.map((f, i) => (i === idx ? next : f));
+      const meta = { ...state.meta, updatedAt: now() };
+      await writeCommittedBundle(p, {
+        folds: { version: DOCS_SCHEMA_VERSION, items: nextFolds },
+        meta,
+      });
+      indexEntry(pid, p.dirName, meta, state.doc, state.rules, {
+        edits: state.edits,
+        handoffs: state.handoffs,
+        todos: state.todos,
+        folds: nextFolds,
+      });
+      return { ok: true, fold: next };
     });
   }
 
@@ -3583,6 +3613,7 @@ export function createManagedDocStore(options = {}) {
     markRulePromotedToMem0,
     unmarkRulePromotedToMem0,
     recordStrataFold,
+    setFoldDigest,
     addTodoItem,
     toggleTodoItem,
     deleteTodoItem,

@@ -24,7 +24,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sanitizeExportText } from '../slate-context.js';
 import { detectVetoText } from '../docs/managed-store.js';
-import { completeCustomLearningJson, completeLearningJson, resolveLlmServicesFromCtx, resolveRuleLearningTarget } from '../learn/llm.js';
+import { completeWithDecisionModel } from '../learn/llm.js';
 
 export const AUTO_LEDGER_MAX_OPS = 3;
 export const AUTO_LEDGER_MIN_CONFIDENCE = 0.75;
@@ -273,54 +273,36 @@ export function validateLedgerOps(rawOps, { memories = [], todos = [], minConfid
 export async function planLedgerOps({ ctx = null, settings = {}, text, memories = [], todos = [], env, fetchImpl, useModel = true } = {}) {
   const pre = prefilterLedgerText(text);
   if (pre.skip) return { ops: [], llmCalls: 0, planner: 'none', skip: pre.skip };
-  let target = null;
-  let services = null;
+  let called = false;
   if (useModel && ctx) {
     try {
-      services = resolveLlmServicesFromCtx(ctx);
-      target = resolveRuleLearningTarget(services, settings, env);
+      const res = await completeWithDecisionModel({
+        ctx,
+        settings,
+        system: LLM_SYSTEM,
+        prompt: buildLlmPrompt({ text: pre.text, memories, todos }),
+        maxTokens: 360,
+        timeoutMs: 20_000,
+        env,
+        fetchImpl,
+      });
+      if (res) {
+        const overall = typeof res?.json?.confidence === 'number' ? res.json.confidence : 1;
+        const ops = validateLedgerOps(res?.json?.ops, { memories, todos, overallConfidence: overall });
+        return { ops, llmCalls: 1, planner: 'model' };
+      }
     } catch {
-      target = null;
-    }
-  }
-  if (target) {
-    try {
-      const prompt = buildLlmPrompt({ text: pre.text, memories, todos });
-      const res = target.kind === 'custom'
-        ? await completeCustomLearningJson({
-            baseUrl: target.baseUrl,
-            model: target.model,
-            apiKey: target.apiKey,
-            system: LLM_SYSTEM,
-            prompt,
-            maxTokens: 360,
-            timeoutMs: 20_000,
-            env,
-            fetchImpl,
-          })
-        : await completeLearningJson(services, {
-            system: LLM_SYSTEM,
-            prompt,
-            maxTokens: 360,
-            temperature: 0,
-            timeoutMs: 20_000,
-            selection: target.kind === 'host' ? { provider: target.provider, model: target.model } : undefined,
-            providerWaitMs: 250,
-          });
-      const overall = typeof res?.json?.confidence === 'number' ? res.json.confidence : 1;
-      const ops = validateLedgerOps(res?.json?.ops, { memories, todos, overallConfidence: overall });
-      return { ops, llmCalls: 1, planner: 'model' };
-    } catch {
-      // Fall through to the deterministic planner.
+      // The call failed: fall through to the keyword rules.
+      called = true;
     }
   }
   // No model (or the call failed): the keyword cues decide. Questions and chit-chat stop here.
   const cls = classifyLedgerCue(text);
-  if (cls.skip) return { ops: [], llmCalls: target ? 1 : 0, planner: 'rules', skip: cls.skip };
+  if (cls.skip) return { ops: [], llmCalls: called ? 1 : 0, planner: 'rules', skip: cls.skip };
   // Fallback ops never reach DSH-Mem0: a guessed replace must not mark a global entry outdated.
   const ops = validateLedgerOps(planLedgerOpsDeterministic({ text: cls.text, cues: cls.cues, memories, todos }), { memories, todos })
     .map((o) => ({ ...o, fallback: true }));
-  return { ops, llmCalls: target ? 1 : 0, planner: 'rules' };
+  return { ops, llmCalls: called ? 1 : 0, planner: 'rules' };
 }
 
 /**

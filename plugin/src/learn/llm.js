@@ -1392,3 +1392,41 @@ export function createDecisionModelService({ ctx = null, services = null, getSet
     },
   };
 }
+
+/**
+ * One out-of-session JSON call to the decision model, in the order custom decision model → Host
+ * decision model → Host default model. Resolves to `null` when no model can be reached (nothing was
+ * called); a failed call throws.
+ */
+export async function completeWithDecisionModel({ ctx = null, settings = {}, system, prompt, maxTokens = 360, timeoutMs = DEFAULT_DECISION_TIMEOUT_MS, env, fetchImpl } = {}) {
+  let target = null;
+  let services = null;
+  try {
+    services = resolveLlmServicesFromCtx(ctx);
+    target = resolveRuleLearningTarget(services, settings, env);
+  } catch {
+    target = null;
+  }
+  if (!target) return null;
+  return target.kind === 'custom'
+    ? completeCustomLearningJson({
+        baseUrl: target.baseUrl,
+        model: target.model,
+        apiKey: target.apiKey,
+        system,
+        prompt,
+        maxTokens,
+        timeoutMs,
+        env,
+        fetchImpl,
+      })
+    : completeLearningJson(services, {
+        system,
+        prompt,
+        maxTokens,
+        temperature: 0,
+        timeoutMs,
+        selection: target.kind === 'host' ? { provider: target.provider, model: target.model } : undefined,
+        providerWaitMs: 250,
+      });
+}

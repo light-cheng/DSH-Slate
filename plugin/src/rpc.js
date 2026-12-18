@@ -34,7 +34,8 @@ import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
 import { ratioThresholds } from './snapshot.js';
-import { cleanArchiveText } from './ledger/fold-text.js';
+import { autoDigestTopic, cleanArchiveText } from './ledger/fold-text.js';
+import { summarizeDigestWithModel } from './ledger/fold-digest.js';
 
 
 export const RPC_PATH = '/api/dsh-slate/rpc';
@@ -1320,9 +1321,45 @@ export function createEngineEndpoints(engine) {
     return run;
   }
   const foldCorrectionSeen = new Set();
+  const autoDigestSeen = new Set();
+  /**
+   * A Strata automatic digest has no summary: the decision model writes a topic and 1–3 sentences
+   * once, in the background (index.js fold handler, never awaited). Without a model nothing is
+   * called and the deterministic text stays.
+   */
+  function runAutoDigest(projectId, fold) {
+    const store = engine.managedStore;
+    if (!store || typeof store.setFoldDigest !== 'function' || !projectId || !fold?.foldId) return Promise.resolve(null);
+    if (!autoDigestTopic(fold.topic) || typeof fold.summary !== 'string' || !fold.summary.trim()) return Promise.resolve(null);
+    const key = `${projectId}:${fold.sessionId || ''}:${fold.foldId}`;
+    if (autoDigestSeen.has(key)) return Promise.resolve(null);
+    autoDigestSeen.add(key);
+    while (autoDigestSeen.size > 500) autoDigestSeen.delete(autoDigestSeen.keys().next().value);
+    const prev = autoLedgerChains.get(projectId) || Promise.resolve();
+    const run = prev.then(async () => {
+      const state = await store.readProject(projectId);
+      const cur = (state.folds || []).find((f) => f && f.foldId === fold.foldId && (f.sessionId || '') === (fold.sessionId || ''));
+      if (!cur || cur.digestBy === 'model') return null;
+      const settings = engine.getSettings ? engine.getSettings() : DEFAULT_SETTINGS;
+      const { digest } = await summarizeDigestWithModel({ ctx: engine.ctx, settings, summary: fold.summary });
+      if (!digest) return null;
+      const res = await store.setFoldDigest(projectId, { foldId: fold.foldId, sessionId: fold.sessionId || '', ...digest });
+      if (res?.ok) {
+        engine.hub?.markDirty?.();
+        engine.hub?.flushNow?.();
+      }
+      return res;
+    }).catch(() => null);
+    autoLedgerChains.set(projectId, run);
+    run.finally(() => {
+      if (autoLedgerChains.get(projectId) === run) autoLedgerChains.delete(projectId);
+    });
+    return run;
+  }
   if (engine.ledgerHooks && typeof engine.ledgerHooks === 'object') {
     engine.ledgerHooks.onUserText = runAutoLedger;
     engine.ledgerHooks.onFoldSummary = runFoldCorrections;
+    engine.ledgerHooks.onAutoDigest = runAutoDigest;
   }
 
   function buildV3Ledger({
