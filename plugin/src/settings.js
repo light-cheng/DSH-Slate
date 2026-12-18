@@ -4,8 +4,6 @@
  * M4 builds the settings page on top of this.
  */
 
-export const REFRESH_SECONDS_CHOICES = Object.freeze([10, 30, 60, 300, 0]);
-export const RECENT_DONE_HOURS_CHOICES = Object.freeze([2, 24, 72]);
 export const AUTONOMY_LEVELS = Object.freeze(['auto', 'default', 'confirm']);
 export const OTHER_SESSION_ACTIONS = Object.freeze(['board', 'send', 'spawn']);
 /** Whole number inside an inclusive [min, max] range. */
@@ -43,10 +41,19 @@ export const LEGACY_LEARN_KEYS = Object.freeze([
   'learnRunOutputCap',
   'learnMonthlyCap',
 ]);
+/**
+ * Keys of the removed 「项目板」 and 「刷新」 settings cards (come-back summary, refresh interval,
+ * how long finished sessions stay recent). They are fixed internal values now (`DEFAULT_SETTINGS`):
+ * a stored value is ignored on read and dropped by the next save or reset.
+ */
+export const LEGACY_BOARD_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'awaySummary']);
 /** Every stored key of a removed settings card. */
-export const LEGACY_SETTINGS_KEYS = Object.freeze([...LEGACY_REMIND_KEYS, ...LEGACY_LEARN_KEYS]);
+export const LEGACY_SETTINGS_KEYS = Object.freeze([...LEGACY_REMIND_KEYS, ...LEGACY_LEARN_KEYS, ...LEGACY_BOARD_KEYS]);
 
-/** Must stay identical to the `config` block in `cordis.patch.yml`. */
+/**
+ * Must stay identical to the `config` block in `cordis.patch.yml`. `refreshSeconds`,
+ * `recentDoneHours` and `awaySummary` are internal values (no setting since 0.3.2).
+ */
 export const DEFAULT_SETTINGS = Object.freeze({
   refreshSeconds: 60,
   recentDoneHours: 24,
@@ -85,15 +92,15 @@ export function resolveSettings(raw) {
   const pickChoice = (key, choices) => (choices.includes(input[key]) ? input[key] : DEFAULT_SETTINGS[key]);
   const pickBool = (key) => (typeof input[key] === 'boolean' ? input[key] : DEFAULT_SETTINGS[key]);
   return {
-    refreshSeconds: pickChoice('refreshSeconds', REFRESH_SECONDS_CHOICES),
-    recentDoneHours: pickChoice('recentDoneHours', RECENT_DONE_HOURS_CHOICES),
+    refreshSeconds: DEFAULT_SETTINGS.refreshSeconds,
+    recentDoneHours: DEFAULT_SETTINGS.recentDoneHours,
     dockEnabled: pickBool('dockEnabled'),
     dockDetails: pickBool('dockDetails'),
     offerSaveToMemory: pickBool('offerSaveToMemory'),
     autonomyLevel: pickChoice('autonomyLevel', AUTONOMY_LEVELS),
     handoffEnabled: pickBool('handoffEnabled'),
     otherSessionAction: pickChoice('otherSessionAction', OTHER_SESSION_ACTIONS),
-    awaySummary: pickBool('awaySummary'),
+    awaySummary: DEFAULT_SETTINGS.awaySummary,
     ...pickCustomDecision(input),
   };
 }
@@ -188,7 +195,7 @@ export function snapshotSettings(settings) {
 export const DECISION_MODEL_KEYS = Object.freeze(['learnDecisionBaseUrl', 'learnDecisionModel', 'learnDecisionApiKey']);
 
 /** Keys the settings page edits, in page order (SPEC §4.9.2); the 决策模型 keys are separate. */
-export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory', 'awaySummary']);
+export const SETTINGS_KEYS = Object.freeze(['dockEnabled', 'dockDetails', 'offerSaveToMemory']);
 
 /**
  * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's
@@ -207,14 +214,14 @@ export function settingsSaveOps(draft, initial) {
 
 /**
  * "Restore defaults": every key unset (the custom 决策模型 too), and any stored key of the removed
- * reminder / rule learning cards.
+ * reminder / rule learning / board / refresh cards.
  */
 export function settingsResetOps() {
   return [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] }));
 }
 
 /**
- * `unset` ops for keys of the removed reminder and rule learning cards still present in the stored
+ * `unset` ops for keys of the removed settings cards still present in the stored
  * config, so the next save drops them. Values are never read.
  * @param {unknown} raw stored config (plain object or volatile reference)
  */

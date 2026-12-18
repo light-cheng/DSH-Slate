@@ -93,6 +93,25 @@ test('auto-ledger deterministic planner and validation', () => {
     assert.ok(cls.skip || !cls.cues.done, `not a confirmation: ${line}`);
   }
   assert.ok(classifyLedgerCue('今天天气不错').skip, 'plain chit-chat is skipped before any model call');
+
+  // A bare 「看完了 / 搞定了 / 做完了 / done」 passes the length gate and, with exactly one open todo, confirms it.
+  const oneTodo = [{ id: 'td_1', text: '补齐 CSV 导出', done: false }];
+  const pOne = (text, list = oneTodo) => {
+    const cls = classifyLedgerCue(text);
+    return cls.skip ? cls.skip : validateLedgerOps(planLedgerOpsDeterministic({ text: cls.text, cues: cls.cues, memories, todos: list }), { memories, todos: list });
+  };
+  for (const line of ['看完了', '搞定了', '做完了', '搞定', 'done', 'Done.', '好的，看完了', 'all done!']) {
+    assert.deepEqual(classifyLedgerCue(line).cues, { rule: false, replace: false, todo: false, done: true }, line);
+    assert.deepEqual(pOne(line), [{ op: 'done_todo', todoId: 'td_1' }], line);
+  }
+  const twoTodos = [...oneTodo, { id: 'td_3', text: '写迁移脚本', done: false }];
+  assert.deepEqual(pOne('看完了', twoTodos), [], 'a bare confirmation with two open todos guesses nothing');
+  assert.deepEqual(pOne('看完了', []), [], 'no open todo: nothing to confirm');
+  for (const line of ['好的', '嗯', 'ok', 'OK!', '好', '收到', '还没看完', 'not done']) {
+    const cls = classifyLedgerCue(line);
+    assert.ok(cls.skip || !cls.cues.done, `short chit-chat is not a done: ${line}`);
+    assert.ok(cls.skip, `short chit-chat is skipped: ${line}`);
+  }
   assert.ok(bigramCoverage('补齐 CSV 导出', 'CSV 导出做完了') >= 0.5);
 
   // Model output is never trusted blindly.

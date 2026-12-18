@@ -39,6 +39,9 @@ const TODO_CUE_RE = /(?:待会(?:儿)?|回头|之后(?:要|再|得)|稍后|记�
 const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|(?:核对|检查|审核|审|看|测试|测|验证|跑)完了|(?:核对|检查|验证)(?:好|过)了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged)|(?:have|has|all)\s+(?:been\s+)?(?:checked|reviewed|verified))/i;
 // Not a confirmation: 「还没核对完」, or 「检查完了，发现两个问题」 / "checked, but it's broken".
 const NOT_DONE_RE = /(?:还没|没有|没|未|尚未)[^，。,.;；]{0,8}(?:完|好|过)|(?:但|不过|可是|发现|还有|仍然|还是)[^。.;；]{0,16}(?:问题|失败|报错|错误|不行|没过|bug)|\b(?:not|n['’]t|haven['’]t|hasn['’]t)\s+(?:yet\s+)?(?:been\s+)?(?:done|finished|fixed|checked|reviewed|verified)\b|\b(?:but|however)\b[^.;]{0,40}\b(?:broken|fail(?:s|ed|ing)?|error|bug|issue)/i;
+// A bare confirmation on its own (「看完了」「搞定」「done」): short, so it bypasses the length gate,
+// and with exactly one open todo it confirms that todo. Short chit-chat (好的 / 嗯 / ok) never matches.
+export const BARE_DONE_RE = /^(?:(?:好的?|嗯|ok(?:ay)?)[，,、\s]*)?(?:我)?(?:(?:都|也|已经)\s*)?(?:(?:核对|检查|审核|审|看|测试|测|验证|跑|做|弄|改|修|写)(?:完|好)了|搞定了?|完成了|完事了?|done|all\s+done|finished|it['’]?s\s+done)(?:\s*了)?[\s.!！。~～]*$/i;
 const QUESTION_RE = /(?:[?？]|要不要|是否|行不行|好不好|可不可以|能不能|怎么|为什么|吗[。.!！\s]*$|\b(?:should\s+(?:we|i)|could\s+(?:we|i)|would\s+(?:you|we)|do\s+we\s+need|why\s+not|is\s+it\s+ok|can\s+(?:we|i|you)|what\s+if|how\s+(?:do|should|can))\b)/i;
 const RULE_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:以后|今后|从现在起|记住|约定|from\s+now\s+on|going\s+forward)[，,:：\s]*(?:都|统一|一律)?[，,:：\s]*/i;
 const TODO_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:待会(?:儿)?|回头|之后|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|next\s+step\s*(?:is|:)?)[，,:：\s]*(?:还)?(?:要|得|再)?[，,:：\s]*/i;
@@ -60,6 +63,7 @@ export function classifyLedgerCue(rawText) {
   if (!raw.trim()) return { skip: 'empty' };
   if (raw.length > MAX_INPUT_CHARS) return { skip: 'too-long' };
   const text = stripNonProse(raw);
+  if (BARE_DONE_RE.test(text)) return { cues: { rule: false, replace: false, todo: false, done: true }, text };
   if (text.length < 4) return { skip: 'too-short' };
   if (QUESTION_RE.test(text)) return { skip: 'question' };
   const cues = {
@@ -141,6 +145,7 @@ export function planLedgerOpsDeterministic({ text, cues, memories = [], todos = 
       const score = bigramCoverage(td.text, text);
       if (score >= 0.6 && (!best || score > best.score)) best = { td, score };
     }
+    if (!best && openTodos.length === 1 && BARE_DONE_RE.test(text)) best = { td: openTodos[0] };
     if (best) ops.push({ op: 'done_todo', todoId: best.td.id, confidence: 0.8 });
   }
   if (cues.replace) {
@@ -171,7 +176,7 @@ const LLM_SYSTEM = [
   'Rules:',
   '- add_memory only for a lasting project agreement or prohibition the user states (not a one-off request).',
   '- replace_memory only when the message clearly changes one existing memory; use its exact id.',
-  '- add_todo only for a concrete follow-up the user explicitly defers; done_todo only when the user confirms an existing open todo is finished; use its exact id.',
+  '- add_todo only for a concrete follow-up the user explicitly defers; done_todo only when the user confirms an existing open todo is finished; use its exact id. A bare confirmation such as "看完了" or "done" with exactly one open todo confirms that todo.',
   '- Chit-chat, questions, thanks or one-off instructions: {"ops":[],"confidence":1}.',
   '- At most 3 ops. Memory text <= 60 Chinese chars or 120 Latin chars, todo text <= 40 Chinese chars or 80 Latin chars, same language as the user, no paths or secrets.',
 ].join('\n');

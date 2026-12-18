@@ -44,19 +44,7 @@ export const en = {
 
   // ---- M4: settings page (SPEC §4.9) ----
   'settings.title': 'Slate',
-  'settings.subtitle': "Watches session status and checks across your workspaces, grouped by project.",
-  'settings.card.refresh': 'Refresh',
-  'settings.refreshSeconds': 'Refresh',
-  'settings.refresh.10': '10 s',
-  'settings.refresh.30': '30 s',
-  'settings.refresh.60': '60 s',
-  'settings.refresh.300': '5 min',
-  'settings.refresh.0': 'Manual',
-  'settings.refreshHint': "Approvals, errors and turn ends update right away; this only sets how often all sessions are checked. Paused while the window is in the background. Watching makes no model calls and uses no conversation tokens; only a reminder adds one short note to that session.",
-  'settings.recentDoneHours': 'Keep done for',
-  'settings.recent.2': '2 hours',
-  'settings.recent.24': '24 hours',
-  'settings.recent.72': '3 days',
+  'settings.subtitle': "Shows each session's status in the status bar. Note as you chat keeps agreements and todos as project memory and carries progress into a new chat.",
   'settings.card.dock': 'Status bar',
   'settings.dockEnabled': 'Show in status bar',
   'settings.dockDetails': 'Show details in the status bar',
@@ -91,16 +79,6 @@ export const en = {
   'settings.loading': 'Loading…',
   // ---- M10: settings page, new cards (SPEC §4.9.2 / §4.9.4) ----
   'settings.typesJoin': "; ",
-  'settings.card.board': "Board",
-  'settings.awaySummary': "Show a summary when you come back",
-  'settings.checklist': "Checklist",
-  'settings.checklistRow': "{project} · {file} › {section}",
-  'settings.checklistRowFile': "{project} · {file}",
-  'settings.checklistClear': "Clear",
-  'settings.checklistHint': "Checklists only count checkboxes (- [ ] / - [x]) and are looked up in the project root and docs/ in this order: your choice → MAINTENANCE.md → PROGRESS.md → SPEC.md.",
-  'settings.checklistRestoreHints': "Restore all checklist hints",
-  'settings.checklistHintsRestored': "Checklist hints restored",
-  'settings.checklistFailed': "That did not work; try again later",
 
   // Shared fallbacks (kept from the 0.2 sidebar block; dock and settings use them).
   'sidebar.detail.retry': 'Retry',

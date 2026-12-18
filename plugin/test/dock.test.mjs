@@ -333,22 +333,23 @@ test('settings page: unset / set semantics like Strata; defaults shared with the
   const { settingsSaveOps, settingsResetOps, SETTINGS_KEYS, DECISION_MODEL_KEYS, LEGACY_SETTINGS_KEYS } = await import('../src/settings.js');
   const initial = { ...DEFAULT_SETTINGS };
   assert.deepEqual(settingsSaveOps(initial, initial), [], 'no change, no ops');
-  assert.deepEqual(settingsSaveOps({ ...initial, refreshSeconds: 10, dockDetails: true }, initial), [
-    { op: 'set', path: ['refreshSeconds'], value: 10 },
+  assert.deepEqual(settingsSaveOps({ ...initial, dockEnabled: false, dockDetails: true }, initial), [
+    { op: 'set', path: ['dockEnabled'], value: false },
     { op: 'set', path: ['dockDetails'], value: true },
   ]);
-  const edited = { ...initial, refreshSeconds: 10, dockEnabled: false };
-  assert.deepEqual(settingsSaveOps({ ...edited, refreshSeconds: 60, dockEnabled: false }, edited), [{ op: 'unset', path: ['refreshSeconds'] }], 'back to default → unset');
-  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset clears 决策模型 and drops stored keys of the removed reminder and rule-learning settings');
-  assert.deepEqual(SETTINGS_KEYS, ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory', 'awaySummary']);
+  const edited = { ...initial, dockDetails: true, dockEnabled: false };
+  assert.deepEqual(settingsSaveOps({ ...edited, dockDetails: false }, edited), [{ op: 'unset', path: ['dockDetails'] }], 'back to default → unset');
+  assert.deepEqual(settingsSaveOps({ ...initial, refreshSeconds: 10, awaySummary: false }, initial), [], 'the removed board / refresh keys are never written');
+  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset clears 决策模型 and drops stored keys of the removed settings cards');
+  assert.deepEqual(SETTINGS_KEYS, ['dockEnabled', 'dockDetails', 'offerSaveToMemory']);
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   assert.equal(/SETTINGS_DEFAULTS\s*=/.test(page), false, 'page uses the shared DEFAULT_SETTINGS');
   assert.match(page, /form\.mutate\(ops, snapshot\.revision\)/);
   assert.equal(zh['settings.dockDetailsHint'], '打开后底部栏一直显示完整详情；关闭时只显示简短状态，新提示会先停留 8 秒，再收进悬停时的浮窗。只影响显示。立即生效。');
   assert.equal(en['settings.dockDetailsHint'], 'On: the status bar always shows the full details. Off: it shows a short status, and a new notice stays for 8 seconds before moving into the hover card. Display only. Applies immediately.');
-  // M10: new-direction wording (§4.9.1).
-  assert.equal(zh['settings.subtitle'], '监控本机各工作区的会话状态与验证记录，按项目归并。');
-  assert.equal(en['settings.subtitle'], 'Watches session status and checks across your workspaces, grouped by project.');
+  // 0.3.2 wording: what the plugin does now (status bar + 边聊边记 + carrying progress).
+  assert.equal(zh['settings.subtitle'], '在底部栏显示各会话的状态；边聊边记把约定和待办写进项目记忆，开新对话时带上进度。');
+  assert.equal(en['settings.subtitle'], "Shows each session's status in the status bar. Note as you chat keeps agreements and todos as project memory and carries progress into a new chat.");
 });
 
 test('dockDetails note equals the sibling DSH-Strata page word for word (when the sibling checkout is present)', async (t) => {

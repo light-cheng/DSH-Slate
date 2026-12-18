@@ -15,8 +15,6 @@
 const SETTINGS_ENTRY_ID = 'dsh-slate';
 const SETTINGS_LOCALE_NS = 'dsh-slate.settings';
 
-const SETTINGS_REFRESH_CHOICES = REFRESH_SECONDS_CHOICES;
-const SETTINGS_RECENT_CHOICES = RECENT_DONE_HOURS_CHOICES;
 /** 决策模型 (the model 边聊边记 uses): a custom endpoint; empty fields are `unset`. */
 const SETTINGS_DECISION_KEYS = DECISION_MODEL_KEYS;
 
@@ -63,34 +61,6 @@ function settingsDecisionUsing(modelEnv, t) {
  * if that check fails, so the page says "takes effect after restarting DSH".
  */
 const SETTINGS_NEEDS_RESTART = false;
-
-function SlateSegments({ label, value, choices, labelOf, onChange, disabled }) {
-  return h(
-    'div',
-    { className: 'slate-field' },
-    h('span', { className: 'slate-label' }, label),
-    h(
-      'div',
-      { className: 'slate-segments', role: 'radiogroup', 'aria-label': label, style: { '--slate-segments': choices.length } },
-      choices.map((choice) =>
-        h(
-          'button',
-          {
-            key: String(choice),
-            type: 'button',
-            role: 'radio',
-            'aria-checked': value === choice,
-            className: 'slate-segment',
-            'data-active': value === choice ? 'true' : 'false',
-            disabled,
-            onClick: () => onChange(choice),
-          },
-          labelOf(choice)
-        )
-      )
-    )
-  );
-}
 
 function SlateToggle({ label, hint, checked, onChange, disabled }) {
   return h(
@@ -264,71 +234,6 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
   );
 }
 
-/** "Board" card (§4.9.2): the come-back summary switch and manually chosen checklists. */
-function SlateBoardCard({ t, draft, set, writable, projects, callRpc }) {
-  const [status, setStatus] = React.useState({});
-  const manual = (projects || []).filter((project) => project?.checklist?.manual === true && project.checklist.file);
-  const clear = async (project) => {
-    try {
-      await callRpc('clearChecklistSource', { projectId: project.projectId, revision: project.revision ?? 0 });
-      setStatus((current) => ({ ...current, [project.projectId]: 'cleared' }));
-    } catch {
-      setStatus((current) => ({ ...current, [project.projectId]: 'failed' }));
-    }
-  };
-  const restore = async () => {
-    try {
-      for (const project of projects || []) {
-        if (project?.projectId) await callRpc('setChecklistHint', { projectId: project.projectId, kind: null, action: 'resetAll' });
-      }
-      setStatus((current) => ({ ...current, hints: 'restored' }));
-    } catch {
-      setStatus((current) => ({ ...current, hints: 'failed' }));
-    }
-  };
-  return h(
-    'section',
-    { className: 'slate-card', 'data-slate-board': 'true' },
-    h('h4', { className: 'slate-card-title' }, t('settings.card.board')),
-    h(SlateToggle, { label: t('settings.awaySummary'), checked: draft.awaySummary, disabled: !writable, onChange: set('awaySummary') }),
-    manual.length
-      ? h(
-          'div',
-          { className: 'slate-field', 'data-slate-checklists': 'true' },
-          h('span', { className: 'slate-label' }, t('settings.checklist')),
-          manual.map((project) =>
-            h(
-              'div',
-              { key: project.projectId, className: 'slate-list-row' },
-              h(
-                'span',
-                null,
-                (() => {
-                  const projectLabel = project.projectId === 'unassigned'
-                    ? t('sidebar.project.unassigned')
-                    : (project.name || ovAnonymousProjectName(project.projectId, t('sidebar.project.unassigned')));
-                  return project.checklist.section
-                    ? t('settings.checklistRow', { project: projectLabel, file: project.checklist.file, section: project.checklist.section })
-                    : t('settings.checklistRowFile', { project: projectLabel, file: project.checklist.file });
-                })()
-              ),
-              status[project.projectId] === 'failed' ? h('span', { className: 'slate-error' }, t('settings.checklistFailed')) : null,
-              h('button', { type: 'button', className: 'slate-secondary', disabled: status[project.projectId] === 'cleared', onClick: () => void clear(project) }, t('settings.checklistClear'))
-            )
-          )
-        )
-      : null,
-    h('p', { className: 'slate-hint' }, t('settings.checklistHint')),
-    h(
-      'div',
-      { className: 'slate-inline' },
-      h('button', { type: 'button', className: 'slate-text-button', 'data-slate-restore-hints': 'true', onClick: () => void restore() }, t('settings.checklistRestoreHints')),
-      status.hints === 'restored' ? h('span', { className: 'slate-ok' }, t('settings.checklistHintsRestored')) : null,
-      status.hints === 'failed' ? h('span', { className: 'slate-error' }, t('settings.checklistFailed')) : null
-    )
-  );
-}
-
 /** A bare switch (card title row). */
 function SlateSwitch({ label, checked, onChange, disabled }) {
   return h(
@@ -440,7 +345,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   // 0.3.2: 决策模型 keys of the 边聊边记 card.
   const [ddraft, setDdraft] = React.useState(null);
   const [dinitial, setDinitial] = React.useState(null);
-  const [projects, setProjects] = React.useState(() => feed.getState().snapshot?.projects || []);
   const [autoLedger, setAutoLedger] = React.useState(() => feed.getState().snapshot?.autoLedger || null);
   const [decisionModel, setDecisionModel] = React.useState(() => feed.getState().snapshot?.decisionModel || null);
   const [savedMinRev, setSavedMinRev] = React.useState(0);
@@ -450,7 +354,6 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     const sync = () => {
       const snap = feed.getState().snapshot;
       setCapabilities(snap?.capabilities || null);
-      setProjects(Array.isArray(snap?.projects) ? snap.projects : []);
       setAutoLedger(snap?.autoLedger || null);
       setDecisionModel(snap?.decisionModel || null);
     };
@@ -510,7 +413,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   const save = async () => {
     const changes = [...settingsSaveOps(draft, initial), ...settingsDecisionSaveOps(ddraft, dinitial)];
     if (!changes.length) return;
-    // Stored keys of the removed reminder and rule-learning settings go with the first save.
+    // Stored keys of removed settings cards go with the first save.
     const ops = settingsDedupeOps([...changes, ...settingsLegacyDropOps(snapshot.value)]);
     setResetState({ phase: 'idle', message: '' });
     setState({ phase: 'saving', message: '' });
@@ -559,31 +462,8 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
-    // Card order (0.3.2): 边聊边记 → board → refresh → status bar → works with.
+    // Card order (0.3.2): 边聊边记 → status bar → works with.
     h(SlateLedgerCard, { t, ddraft, setD, writable, autoLedger, decisionModel, callRpc }),
-    h(SlateBoardCard, { t, draft, set, writable, projects, callRpc }),
-    h(
-      'section',
-      { className: 'slate-card', 'data-slate-refresh': 'true' },
-      h('h4', { className: 'slate-card-title' }, t('settings.card.refresh')),
-      h(SlateSegments, {
-        label: t('settings.refreshSeconds'),
-        value: draft.refreshSeconds,
-        choices: SETTINGS_REFRESH_CHOICES,
-        labelOf: (choice) => t(`settings.refresh.${choice}`),
-        onChange: set('refreshSeconds'),
-        disabled: !writable,
-      }),
-      h('p', { className: 'slate-hint' }, t('settings.refreshHint')),
-      h(SlateSegments, {
-        label: t('settings.recentDoneHours'),
-        value: draft.recentDoneHours,
-        choices: SETTINGS_RECENT_CHOICES,
-        labelOf: (choice) => t(`settings.recent.${choice}`),
-        onChange: set('recentDoneHours'),
-        disabled: !writable,
-      })
-    ),
     h(
       'section',
       { className: 'slate-card', 'data-slate-dock': 'true' },

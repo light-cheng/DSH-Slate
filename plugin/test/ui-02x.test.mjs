@@ -72,7 +72,6 @@ test('Static gates X4, X5, X6, X7, X11 and M5 pass across all T-E UI files', asy
 
   // ---- X4: banned words + 6-key token allowlist ----
   const X4_TOKEN_ALLOWED = new Set([
-    'settings.refreshHint',
     'settings.wake.warn',
     'overlay.initModal.estimatedChars',
   ]);

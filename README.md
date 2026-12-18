@@ -91,15 +91,11 @@ In DSH, **Plugins → Slate**:
 |---|---|---|---|
 | Note as you chat | Note as you chat (switch) | on / off (off: no model calls) | on |
 | | Decision model | The model Note as you chat uses to judge agreements and todos: an OpenAI-compatible address, model ID and API key, with **Check again** and **Test connection**; left empty, DSH's decision model or the default model is used | empty |
-| Board | Show a summary when you come back | on / off | on |
-| | Checklist | Per-project custom checklist file with **Clear**; **Restore all checklist hints** | — |
-| Refresh | Refresh | 10 s / 30 s / 60 s / 5 min / Manual | 60 s |
-| | Keep done for | 2 hours / 24 hours / 3 days | 24 hours |
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
 | Works with | Status lines for DSH-Strata and DSH-Mem0 | Read-only status (**Linked**, Installed, or Not installed) | — |
 
-Changes apply immediately after clicking **Save settings** without restarting DSH.
+Changes apply immediately after clicking **Save settings** without restarting DSH. Slate checks all sessions every 60 seconds (approvals, errors and turn ends show up right away), and a finished session stays marked as done for 24 hours; neither is a setting.
 
 ## Works with DSH-Strata and DSH-Mem0
 

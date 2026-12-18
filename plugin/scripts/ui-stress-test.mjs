@@ -972,14 +972,14 @@ async function main() {
           await page.waitForTimeout(600);
           await page.getByText(/^Slate$/).first().click();
           const sp = page.locator('[data-slate-settings]');
-          await sp.locator('.slate-segment').first().waitFor({ timeout: 15_000 });
+          await sp.locator('[data-slate-dock] [role=switch]').first().waitFor({ timeout: 15_000 });
           const bar = sp.locator('.slate-savebar');
           assert.equal(await bar.count(), 0, `[${combo}] no save bar without changes`);
-          const seconds = sp.locator('[data-slate-refresh] [role=radio]');
+          const details = sp.locator('[data-slate-dock] [role=switch]').last();
           for (const [w, hgt] of [[1600, 1000], [800, 800], [400, 800], [360, 800]]) {
             await page.setViewportSize({ width: w, height: hgt });
             await page.waitForTimeout(250);
-            await seconds.first().click();
+            await details.click();
             await bar.waitFor({ timeout: 3000 });
             const end = await sp.evaluate((el) => {
               el.lastElementChild.scrollIntoView({ block: 'end' });

@@ -5,7 +5,7 @@
 // - New temporary DSH_HOME under .test-runtime/ with a `web` profile; the plugin is
 //   installed from `npm pack` plus @deepseek-ai/schemastery (as in a real profile).
 // - Hot settings: Save on the settings page must reach the Host's snapshot settings
-//   within 1 s, without a restart (refreshSeconds is what M2's timers read).
+//   within 1 s, without a restart.
 // - Dock scenarios use the fixture snapshot through a stand-in EventSource for
 //   `api/dsh-slate/events` only; everything else is the real Host.
 // - Screenshots (Mem0 / Strata stand-ins beside the Slate dock) go to M4_SHOTS_DIR.
@@ -205,7 +205,7 @@ async function main() {
       await page.getByText(/slate/i).first().click();
       const sp = page.locator('[data-slate-settings]');
       await sp.waitFor({ timeout: 15_000 });
-      await sp.locator('.slate-segment').first().waitFor();
+      await sp.locator('[data-slate-dock] [role=switch]').first().waitFor();
       return sp;
     };
 
@@ -217,14 +217,13 @@ async function main() {
       assert.equal(settings0.refreshSeconds, 60);
       assert.equal(settings0.dockDetails, false);
       // Fields and defaults (§4.9.2)
-      const radios = await sp.locator('[data-slate-refresh] [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
-      assert.deepEqual(radios, [['10 s', 'false'], ['30 s', 'false'], ['60 s', 'true'], ['5 min', 'false'], ['Manual', 'false'], ['2 hours', 'false'], ['24 hours', 'true'], ['3 days', 'false']]);
+      assert.equal(await sp.locator('[role=radio]').count(), 0, 'no refresh / keep-done choices (0.3.2: internal values)');
       const toggles = await sp.locator('[role=switch]').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')]));
-      assert.deepEqual(toggles, [['Note as you chat', 'true'], ['Show a summary when you come back', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
-      // M10 (§4.9.2): card order; 边聊边记 (with 决策模型) replaces the rule learning card.
+      assert.deepEqual(toggles, [['Note as you chat', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
+      // 0.3.2: card order; only 边聊边记 (with 决策模型), status bar and Works with are left.
       const cards = await sp.locator('.slate-card-title').allInnerTexts();
-      assert.deepEqual(cards, ['Note as you chat', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
-      note('AC-18 M10: card order (no reminder or rule learning card)');
+      assert.deepEqual(cards, ['Note as you chat', 'Status bar', 'Works with'], 'card order');
+      note('AC-18 0.3.2: card order (no reminder, rule learning, board or refresh card)');
       const text = await sp.innerText();
       // Works with (user 2026-12-01): status only, read from the real Host loader.
       assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: { state: 'absent' }, mem0: { state: 'installed', detail: 'old' } }, 'Host loader: stand-in dsh-mem0 found, no Strata');
@@ -254,7 +253,7 @@ async function main() {
         };
       });
       assert.deepEqual(x11.headerTags, ['H3', 'P']);
-      assert.equal(x11.headerText, 'Slate\nWatches session status and checks across your workspaces, grouped by project.');
+      assert.equal(x11.headerText, "Slate\nShows each session's status in the status bar. Note as you chat keeps agreements and todos as project memory and carries progress into a new chat.");
       assert.equal(x11.images, 0, 'X11: no icon in the page');
       assert.equal(x11.gradients, 0, 'X11: no gradient');
       assert.equal(x11.keyNames, false, 'X11: no internal key names');
@@ -274,31 +273,34 @@ async function main() {
         }
         return null;
       };
-      await sp.getByRole('radio', { name: '10 s' }).click();
       await sp.getByRole('switch', { name: 'Show details in the status bar' }).click();
       assert.equal(await sp.locator('[data-slate-save]').isDisabled(), false);
       const tSave = Date.now();
       await sp.locator('[data-slate-save]').click();
-      const hotMs = await waitSettings((s) => s.refreshSeconds === 10 && s.dockDetails === true);
+      const hotMs = await waitSettings((s) => s.dockDetails === true);
       const hotTotal = hotMs === null ? null : Date.now() - tSave;
       assert.notEqual(hotMs, null, 'saved settings never reached the Host snapshot');
       assert.ok(hotTotal <= 1000, `hot reload took ${hotTotal} ms (> 1 s)`);
       await sp.locator('[data-slate-savebar=ok]').waitFor();
       assert.equal(await sp.locator('[data-slate-savebar=ok]').innerText(), 'Saved');
       let patch = await readFile(patchPath, 'utf8');
-      assert.match(patch, /refreshSeconds: 10/);
       assert.match(patch, /dockDetails: true/);
-      note('hot settings: Save → Host snapshot without restart', `refreshSeconds 60 → 10 and dockDetails on in ${hotTotal} ms after the click`);
+      assert.equal(/refreshSeconds: (?!60\b)|recentDoneHours: (?!24\b)|awaySummary: false/.test(patch), false, `removed settings are never written:\n${patch}`);
+      note('hot settings: Save → Host snapshot without restart', `dockDetails on in ${hotTotal} ms after the click`);
 
       // Back to the default value → `unset` (the key leaves the profile row).
-      await sp.getByRole('radio', { name: '60 s' }).click();
+      await sp.getByRole('switch', { name: 'Show in status bar' }).click();
       await sp.locator('[data-slate-save]').click();
-      assert.notEqual(await waitSettings((s) => s.refreshSeconds === 60), null);
+      assert.notEqual(await waitSettings((s) => s.dockEnabled === false), null);
+      await sp.locator('[data-slate-savebar=ok]').waitFor();
+      await sp.getByRole('switch', { name: 'Show details in the status bar' }).click();
+      await sp.locator('[data-slate-save]').click();
+      assert.notEqual(await waitSettings((s) => s.dockDetails === false), null);
       patch = await readFile(patchPath, 'utf8');
       // The page sends `unset` (unit-tested); the Host's config editor then writes the row back
       // with effective values, so the key is either gone or at its default, never the old value.
-      assert.equal(/refreshSeconds: (?!60\b)/.test(patch), false, `default value must be unset, patch:\n${patch}`);
-      assert.match(patch, /dockDetails: true/, 'other edits untouched');
+      assert.equal(/dockDetails: true/.test(patch), false, `default value must be unset, patch:\n${patch}`);
+      assert.match(patch, /dockEnabled: false/, 'other edits untouched');
       note('unset: back to the default value, other edits untouched (Host writes the row back with effective values)');
 
       // Restore defaults: two clicks, everything unset.
@@ -306,11 +308,11 @@ async function main() {
       await reset.click();
       assert.equal(await reset.innerText(), 'Restore all defaults?');
       await reset.click();
-      assert.notEqual(await waitSettings((s) => s.dockDetails === false), null);
+      assert.notEqual(await waitSettings((s) => s.dockEnabled === true), null);
       await sp.locator('.slate-ok').waitFor();
       assert.equal(await sp.locator('.slate-ok').innerText(), 'Defaults restored');
       patch = await readFile(patchPath, 'utf8');
-      assert.equal(/dockDetails: true|refreshSeconds: (?!60\b)/.test(patch), false, `restore defaults unsets every key:\n${patch}`);
+      assert.equal(/dockDetails: true|dockEnabled: false|refreshSeconds: (?!60\b)/.test(patch), false, `restore defaults unsets every key:\n${patch}`);
       await page.waitForTimeout(600);
       note('restore defaults: confirm step, all keys unset, Host back to defaults');
 
@@ -337,20 +339,20 @@ async function main() {
           await page.waitForTimeout(500);
           return total;
         };
-        // awaySummary (Board card): off → saved → the Host sees it; no reminder keys are written.
-        await sp.getByRole('switch', { name: 'Show a summary when you come back' }).click();
-        const ms = await saveAndWait('away summary off', (s) => s.awaySummary === false);
+        // Status bar switch: off → saved → the Host sees it; no reminder keys are written.
+        await sp.getByRole('switch', { name: 'Show in status bar' }).click();
+        const ms = await saveAndWait('status bar off', (s) => s.dockEnabled === false);
         patch = await readFile(patchPath, 'utf8');
-        assert.match(patch, /awaySummary: false/);
+        assert.match(patch, /dockEnabled: false/);
         assert.equal(/remind[A-Z]/.test(patch), false, `no reminder keys written:\n${patch}`);
         assert.equal('remind' in (await rpc(page, 'getSnapshot')).value.settings, false, 'snapshot carries no settings.remind');
         const reset2 = sp.locator('[data-slate-reset]');
         await reset2.click();
         await reset2.click();
-        assert.notEqual(await waitSettings((s) => s.awaySummary === true), null, 'restore defaults reaches the Host');
+        assert.notEqual(await waitSettings((s) => s.dockEnabled === true), null, 'restore defaults reaches the Host');
         patch = await readFile(patchPath, 'utf8');
-        assert.equal(/awaySummary: false|remind[A-Z]/.test(patch), false, `restore defaults unsets the keys:\n${patch}`);
-        note('hot settings: away summary save and restore defaults reach the Host; no reminder keys', `${ms} ms after Save`);
+        assert.equal(/dockEnabled: false|remind[A-Z]/.test(patch), false, `restore defaults unsets the keys:\n${patch}`);
+        note('hot settings: status bar switch save and restore defaults reach the Host; no reminder keys', `${ms} ms after Save`);
       }
 
       // Screenshots of the settings page (en light here; zh light / dark below).
@@ -415,7 +417,7 @@ async function main() {
     for (const colorScheme of ['light', 'dark']) {
       const page = await newPage({ colorScheme, locale: 'zh', height: 2400 });
       const sp = await openSettings(page);
-      assert.match(await sp.innerText(), /^Slate\n+监控本机各工作区的会话状态与验证记录，按项目归并。/);
+      assert.match(await sp.innerText(), /^Slate\n+在底部栏显示各会话的状态；边聊边记把约定和待办写进项目记忆，开新对话时带上进度。/);
       if (colorScheme === 'dark') assert.equal(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), true, 'host dark theme');
       await shootSettings(page, sp, join(SHOTS_DIR, `settings-zh-${colorScheme}.png`));
       assert.equal(await sp.locator('[data-slate-remind]').count(), 0, 'zh: no reminder card');

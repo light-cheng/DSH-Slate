@@ -137,12 +137,12 @@ test('With connection: RPC + SSE routes, 3 static doc tools, and single pre-step
   assert.equal(calls.sessionPrompt, 0);
 
   plugin.engine?.dispose();
-  assert.equal(plugin.settings.refreshSeconds, 30);
+  assert.equal(plugin.settings.refreshSeconds, 60, 'refresh interval is internal since 0.3.2');
   assert.equal(plugin.settings.dockDetails, true);
 });
 
 test('config: volatile references are unwrapped and re-read on loader/volatile-update; bad values fall back', () => {
-  let current = { refreshSeconds: 10 };
+  let current = { dockDetails: true };
   const volatile = { get: () => current };
   const handlers = new Map();
   const conn = {
@@ -151,12 +151,13 @@ test('config: volatile references are unwrapped and re-read on loader/volatile-u
     connection: { fetch: { register() { return () => {}; } } },
   };
   const plugin = new DshSlate({ inject: (_deps, cb) => cb(conn) }, volatile);
-  assert.equal(plugin.settings.refreshSeconds, 10);
-  current = { refreshSeconds: 7, recentDoneHours: 72, dockEnabled: 'yes' };
+  assert.equal(plugin.settings.dockDetails, true);
+  current = { refreshSeconds: 7, recentDoneHours: 72, dockEnabled: 'yes', dockDetails: false };
   handlers.get('loader/volatile-update')();
-  assert.equal(plugin.settings.refreshSeconds, 60, 'out-of-range value falls back to default');
-  assert.equal(plugin.settings.recentDoneHours, 72);
-  assert.equal(plugin.settings.dockEnabled, true);
+  assert.equal(plugin.settings.dockDetails, false);
+  assert.equal(plugin.settings.refreshSeconds, 60, 'stored value of a removed setting is ignored');
+  assert.equal(plugin.settings.recentDoneHours, 24);
+  assert.equal(plugin.settings.dockEnabled, true, 'bad value falls back to default');
   assert.doesNotThrow(() => new DshSlate({}, null));
   assert.doesNotThrow(() => new DshSlate(null, undefined));
 });
@@ -294,7 +295,7 @@ async function loadConfig() {
 }
 
 test('config: lib/config.js schema has the patch defaults, the allowed choices, and is volatile', async (t) => {
-  const { DEFAULT_SETTINGS, REFRESH_SECONDS_CHOICES, RECENT_DONE_HOURS_CHOICES } = await import('../src/settings.js');
+  const { DEFAULT_SETTINGS, LEGACY_BOARD_KEYS } = await import('../src/settings.js');
   const Config = await loadConfig();
   if (!Config) {
     t.skip('@deepseek-ai/schemastery not resolvable here');
@@ -307,14 +308,14 @@ test('config: lib/config.js schema has the patch defaults, the allowed choices, 
   const { resolveSettings } = await import('../src/settings.js');
   assert.deepEqual(resolveSettings(live({})), { ...DEFAULT_SETTINGS }, 'empty config resolves to the defaults');
   const raw = live({});
-  for (const key of Object.keys(DEFAULT_SETTINGS)) assert.equal(raw[key], DEFAULT_SETTINGS[key], `schema default for ${key}`);
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (LEGACY_BOARD_KEYS.includes(key)) assert.equal(raw[key], undefined, `${key} is internal: not in the schema`);
+    else assert.equal(raw[key], DEFAULT_SETTINGS[key], `schema default for ${key}`);
+  }
   assert.equal(raw.remindLevel, undefined, 'the removed reminder card keys have no schema default');
   for (const action of ['board', 'send', 'spawn']) assert.equal(live({ otherSessionAction: action }).otherSessionAction, action);
   assert.throws(() => live({ otherSessionAction: 'fork' }));
-  for (const value of REFRESH_SECONDS_CHOICES) assert.equal(live({ refreshSeconds: value }).refreshSeconds, value);
-  for (const value of RECENT_DONE_HOURS_CHOICES) assert.equal(live({ recentDoneHours: value }).recentDoneHours, value);
-  assert.throws(() => live({ refreshSeconds: 7 }), 'refreshSeconds outside the choices is rejected');
-  assert.throws(() => live({ recentDoneHours: 5 }));
+  assert.doesNotThrow(() => live({ refreshSeconds: 7, recentDoneHours: 5, awaySummary: 'no' }), 'old values of removed settings never fail the config');
   assert.throws(() => live({ dockDetails: 'yes' }));
   const zhDesc = Config.dict?.dockDetails?.meta?.description;
   if (zhDesc && typeof zhDesc === 'object') assert.match(String(zhDesc.zh || ''), /停留 8 秒/);
@@ -338,7 +339,7 @@ test('config: the Client never reads configForms outside the settings page (§4.
 });
 
 test('config: hot reload listens on the plugin\'s own ctx (the loader never emits on the connection child)', () => {
-  let current = { refreshSeconds: 60 };
+  let current = { dockDetails: false };
   const volatile = { get: () => current };
   const rootHandlers = new Map();
   const childHandlers = new Map();
@@ -355,9 +356,9 @@ test('config: hot reload listens on the plugin\'s own ctx (the loader never emit
   const plugin = new DshSlate(root, volatile);
   assert.equal(childHandlers.has('loader/volatile-update'), false, 'not on the inject child');
   assert.equal(typeof rootHandlers.get('loader/volatile-update'), 'function', 'on the root ctx');
-  current = { refreshSeconds: 10, dockDetails: true };
+  current = { dockEnabled: false, dockDetails: true };
   rootHandlers.get('loader/volatile-update')([[]]);
-  assert.equal(plugin.settings.refreshSeconds, 10);
+  assert.equal(plugin.settings.dockEnabled, false);
   assert.equal(plugin.settings.dockDetails, true);
   disposed.forEach((dispose) => dispose?.());
   assert.equal(rootHandlers.has('loader/volatile-update'), false, 'listener goes away with the connection child');

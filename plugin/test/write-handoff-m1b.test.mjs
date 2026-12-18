@@ -55,9 +55,8 @@ test('settings defaults: no learn or reminder-model keys; autonomyLevel and hand
 
 test('old stored reminder-model keys (0.3.1 and earlier) are ignored on read, never echoed back, and dropped on the next save', () => {
   const stored = {
-    refreshSeconds: 30,
+    dockDetails: true,
     otherSessionAction: 'board',
-    awaySummary: false,
     remindEnabled: true,
     remindLevel: 'active',
     remindTypes: { failing: true, gap: false, loop: true, conflict: false },
@@ -72,9 +71,8 @@ test('old stored reminder-model keys (0.3.1 and earlier) are ignored on read, ne
   assert.doesNotThrow(() => { resolved = resolveSettings(stored); });
   assert.doesNotThrow(() => resolveSettings({ remindLevel: 'loud', remindTypes: 'x', remindWakeMax: -1 }), 'odd old values do not throw either');
   for (const key of LEGACY_REMIND_KEYS) assert.equal(key in resolved, false, `${key} is not echoed back`);
-  assert.equal(resolved.refreshSeconds, 30, 'other keys still resolve');
+  assert.equal(resolved.dockDetails, true, 'other keys still resolve');
   assert.equal(resolved.otherSessionAction, 'board');
-  assert.equal(resolved.awaySummary, false);
   // Also through a volatile reference, as the Host passes it.
   const viaRef = resolveSettings({ get: () => stored });
   for (const key of LEGACY_REMIND_KEYS) assert.equal(key in viaRef, false, key);
@@ -84,7 +82,7 @@ test('old stored reminder-model keys (0.3.1 and earlier) are ignored on read, ne
   for (const key of LEGACY_REMIND_KEYS) assert.equal(key in snap, false, key);
   // The next save (and "restore defaults") unsets every stored key of the removed card.
   assert.deepEqual(settingsLegacyDropOps(stored), LEGACY_REMIND_KEYS.map((key) => ({ op: 'unset', path: [key] })));
-  assert.deepEqual(settingsLegacyDropOps({ refreshSeconds: 30 }), [], 'nothing to drop when none is stored');
+  assert.deepEqual(settingsLegacyDropOps({ dockDetails: true }), [], 'nothing to drop when none is stored');
   assert.deepEqual(settingsLegacyDropOps({ get: () => ({ remindLevel: 'off' }) }), [{ op: 'unset', path: ['remindLevel'] }]);
   const reset = settingsResetOps().map((op) => op.path[0]);
   for (const key of LEGACY_REMIND_KEYS) assert.ok(reset.includes(key), key);

@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 
 import {
   DEFAULT_SETTINGS,
+  LEGACY_BOARD_KEYS,
   LEGACY_LEARN_KEYS,
+  SETTINGS_KEYS,
   resolveSettings,
   sanitizeDecisionBaseUrl,
   settingsLegacyDropOps,
@@ -65,7 +67,24 @@ describe('决策模型 settings & sanitization', () => {
       assert.ok(drop.some((op) => op.op === 'unset' && op.path.join('.') === key), `drop ${key}`);
       assert.ok(reset.some((op) => op.op === 'unset' && op.path.join('.') === key), `reset ${key}`);
     }
-    assert.deepEqual(settingsLegacyDropOps({ ...DEFAULT_SETTINGS }), []);
+    assert.deepEqual(settingsLegacyDropOps({ dockEnabled: true, offerSaveToMemory: false }), []);
+  });
+
+  it('ignores stored keys of the removed 项目板 / 刷新 cards: fixed internal values, unset on save', () => {
+    const stored = { refreshSeconds: 10, recentDoneHours: 72, awaySummary: false, dockDetails: true };
+    assert.deepEqual([...LEGACY_BOARD_KEYS].sort(), ['awaySummary', 'recentDoneHours', 'refreshSeconds']);
+    let resolved;
+    assert.doesNotThrow(() => { resolved = resolveSettings(stored); });
+    assert.equal(resolved.refreshSeconds, DEFAULT_SETTINGS.refreshSeconds);
+    assert.equal(resolved.recentDoneHours, DEFAULT_SETTINGS.recentDoneHours);
+    assert.equal(resolved.awaySummary, DEFAULT_SETTINGS.awaySummary);
+    assert.equal(resolved.dockDetails, true, 'kept settings still resolve');
+    assert.doesNotThrow(() => resolveSettings({ refreshSeconds: 'x', recentDoneHours: -1, awaySummary: 'no' }), 'odd old values do not throw');
+    const drop = settingsLegacyDropOps(stored).map((op) => op.path.join('.')).sort();
+    assert.deepEqual(drop, ['awaySummary', 'recentDoneHours', 'refreshSeconds']);
+    const reset = settingsResetOps().map((op) => op.path.join('.'));
+    for (const key of LEGACY_BOARD_KEYS) assert.ok(reset.includes(key), `reset ${key}`);
+    for (const key of LEGACY_BOARD_KEYS) assert.equal(SETTINGS_KEYS.includes(key), false, `no setting for ${key}`);
   });
 
   it('picks custom → host decision → host default (resolveRuleLearningTarget)', () => {

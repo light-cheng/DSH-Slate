@@ -44,19 +44,7 @@ export const zh = {
 
   // ---- M4: settings page (SPEC §4.9) ----
   'settings.title': 'Slate',
-  'settings.subtitle': "监控本机各工作区的会话状态与验证记录，按项目归并。",
-  'settings.card.refresh': '刷新',
-  'settings.refreshSeconds': '刷新频率',
-  'settings.refresh.10': '10 秒',
-  'settings.refresh.30': '30 秒',
-  'settings.refresh.60': '60 秒',
-  'settings.refresh.300': '5 分钟',
-  'settings.refresh.0': '手动',
-  'settings.refreshHint': "审批、报错、轮次结束会立即更新；这里只决定多久核对一次全部会话。窗口不在前台时暂停。监控本身不调用模型，不占对话 Token；只有触发提醒时才往那个会话追加一条短提醒。",
-  'settings.recentDoneHours': '近期完成保留',
-  'settings.recent.2': '2 小时',
-  'settings.recent.24': '24 小时',
-  'settings.recent.72': '3 天',
+  'settings.subtitle': "在底部栏显示各会话的状态；边聊边记把约定和待办写进项目记忆，开新对话时带上进度。",
   'settings.card.dock': '底部栏',
   'settings.dockEnabled': '在底部栏显示',
   'settings.dockDetails': '底部栏显示详情',
@@ -91,16 +79,6 @@ export const zh = {
   'settings.loading': '正在加载…',
   // ---- M10: settings page, new cards (SPEC §4.9.2 / §4.9.4) ----
   'settings.typesJoin': "、",
-  'settings.card.board': "项目板",
-  'settings.awaySummary': "回来时显示摘要",
-  'settings.checklist': "进度清单",
-  'settings.checklistRow': "{project} · {file} › {section}",
-  'settings.checklistRowFile': "{project} · {file}",
-  'settings.checklistClear': "清除",
-  'settings.checklistHint': "进度清单只认复选框 - [ ] / - [x]，按「手动指定 → MAINTENANCE.md → PROGRESS.md → SPEC.md」查找项目根目录和 docs/。",
-  'settings.checklistRestoreHints': "恢复所有清单提示",
-  'settings.checklistHintsRestored': "已恢复清单提示",
-  'settings.checklistFailed': "没有成功，请稍后重试",
 
   // Shared fallbacks (kept from the 0.2 sidebar block; dock and settings use them).
   'sidebar.detail.retry': '重试',
