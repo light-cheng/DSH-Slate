@@ -374,6 +374,8 @@ test('auto-ledger prefilter: only acknowledgements, commands, code and empty lin
     'by Friday we need the export fixed',
     '看完了',
     '好的，看完了',
+    '/src/app.js 以后别改了',
+    '/Users/me/notes.md 里的规则以后都按这个来',
   ]) {
     assert.equal(prefilterLedgerText(t).skip, undefined, `goes to the model: ${t}`);
   }
@@ -451,4 +453,26 @@ test('auto-ledger turn-end queue: waits for the reply, one run per turn, a line 
   timers.at(-1)();
   assert.equal(runs.length, 3, 'without a turn/end the fallback timer runs it');
   assert.equal(q.pendingCount(), 0);
+});
+
+test('auto-ledger turn-end queue: skipped lines never hide real ones, a replayed line is not judged again', () => {
+  const runs = [];
+  const q = createTurnEndLedgerQueue({
+    run: (sid, text) => { runs.push(text); return []; },
+    setTimer: () => ({ unref() {} }),
+    clearTimer: () => {},
+  });
+  q.push('s1', { id: 'a1', text: '/recap' });
+  q.push('s1', { id: 'a2', text: '明天要补单测' });
+  q.flush('s1');
+  assert.deepEqual(runs, ['明天要补单测'], 'a command first in the turn does not swallow the todo');
+  q.push('s1', { id: 'b1', text: '下周要整理发布说明' });
+  q.push('s1', { id: 'b2', text: 'x'.repeat(700) });
+  q.flush('s1');
+  assert.equal(runs[1], '下周要整理发布说明', 'an over-long paste does not push out the todo');
+  q.push('s1', { id: 'b1', text: '下周要整理发布说明' });
+  assert.equal(q.flush('s1'), null, 'a replayed line after its turn was judged is not queued again');
+  assert.equal(runs.length, 2);
+  q.push('s1', { id: 'c1', text: '/compact' });
+  assert.equal(q.flush('s1'), null, 'a turn of only commands runs nothing');
 });

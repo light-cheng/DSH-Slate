@@ -73,7 +73,8 @@ export function prefilterLedgerText(rawText) {
   const raw = typeof rawText === 'string' ? rawText : '';
   if (!raw.trim()) return { skip: 'empty' };
   if (raw.length > MAX_INPUT_CHARS) return { skip: 'too-long' };
-  if (/^\s*\//.test(raw)) return { skip: 'command' };
+  // A slash command (`/recap`, `/fold now`), not a pasted path like `/src/app.js 以后别改`.
+  if (/^\s*\/[A-Za-z][\w-]*(?=\s|$)/.test(raw)) return { skip: 'command' };
   const text = stripNonProse(raw);
   if (!text || !/[\p{L}\p{N}]/u.test(text)) return { skip: 'code' };
   if (ACK_RE.test(text)) return { skip: 'ack' };
@@ -453,17 +454,21 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
 
 /**
  * Runs 边聊边记 after the reply, not beside it: a chat line waits for its session's `turn/end`
- * (or `fallbackMs` without one), and every line of that turn goes to `run` as one message, so a
- * turn costs at most one model call. A line seen twice (same id / seq) is queued once.
+ * (or `fallbackMs` without one, a backstop for a lost session), and every line of that turn goes
+ * to `run` as one message, so a turn costs at most one model call. Lines the prefilter skips
+ * (commands, acks, pasted code, over-long pastes) are dropped before joining, and a line seen
+ * once (same id / seq) is never queued again, even after its turn was judged.
  */
-export function createTurnEndLedgerQueue({ run, setTimer = setTimeout, clearTimer = clearTimeout, fallbackMs = 120_000, maxChars = MAX_INPUT_CHARS } = {}) {
+export function createTurnEndLedgerQueue({ run, setTimer = setTimeout, clearTimer = clearTimeout, fallbackMs = 600_000, maxChars = MAX_INPUT_CHARS } = {}) {
   const pending = new Map();
+  const seen = new Set();
+  const SEEN_MAX = 500;
   function flush(sessionId) {
     const q = pending.get(sessionId);
     if (!q) return null;
     pending.delete(sessionId);
     if (q.timer) clearTimer(q.timer);
-    const texts = q.entries.map((e) => String(e.text ?? '').trim()).filter(Boolean);
+    const texts = q.entries.map((e) => String(e.text ?? '').trim()).filter((t) => t && !prefilterLedgerText(t).skip);
     if (!texts.length) return null;
     // Keep the newest lines when a turn holds more than one message.
     let text = '';
@@ -485,12 +490,13 @@ export function createTurnEndLedgerQueue({ run, setTimer = setTimeout, clearTime
     if (!sessionId || !entry || typeof entry.text !== 'string' || !entry.text.trim()) return;
     let q = pending.get(sessionId);
     if (!q) {
-      q = { entries: [], keys: new Set(), timer: null };
+      q = { entries: [], timer: null };
       pending.set(sessionId, q);
     }
-    const key = entry.id || (Number.isFinite(entry.seq) ? `s${entry.seq}` : `t${entry.text}`);
-    if (q.keys.has(key)) return;
-    q.keys.add(key);
+    const key = `${sessionId}\u0000${entry.id || (Number.isFinite(entry.seq) ? `s${entry.seq}` : `t${entry.text}`)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
     q.entries.push(entry);
     if (q.timer) clearTimer(q.timer);
     q.timer = setTimer(() => flush(sessionId), fallbackMs);
