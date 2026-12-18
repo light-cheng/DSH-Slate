@@ -111,9 +111,10 @@ function normalizeFoldItem(raw, nowMs = Date.now()) {
   const tier = Number.isInteger(raw.tier) && raw.tier > 0 ? raw.tier : 1;
   // Strata's automatic digests and redaction markers never reach the overlay, search or notices.
   const cleaned = cleanFoldFields({
-    topic: typeof raw.topic === 'string' ? raw.topic.replace(/\s+/g, ' ').trim() : '',
-    summary: typeof raw.summary === 'string' ? raw.summary : '',
-    bullets: Array.isArray(raw.bullets) ? raw.bullets.map((b) => String(b || '').replace(/\s+/g, ' ').trim()) : [],
+    topic: typeof raw.topic === 'string' ? raw.topic.slice(0, 2000).replace(/\s+/g, ' ').trim() : '',
+    summary: typeof raw.summary === 'string' ? raw.summary.slice(0, 20000) : '',
+    bullets: Array.isArray(raw.bullets) ? raw.bullets.slice(0, 50).map((b) => String(b || '').slice(0, 2000).replace(/\s+/g, ' ').trim()) : [],
+    autoCount: raw.autoCount,
   });
   const topic = cleaned.topic.slice(0, 120);
   const summary = cleaned.summary.replace(/\s+/g, ' ').trim().slice(0, 600);

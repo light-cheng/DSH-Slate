@@ -13,13 +13,18 @@ const AUTO_TOPIC_RE = /^(?:s\d+\s*[–—-]\s*s\d+\s+)?automatic digest\s*\((\d+
 const RANGE_PREFIX_RE = /^s\d+\s*[–—-]\s*s\d+\s+/i;
 // Speaker / nested-fold markers that start a new message inside a digest (one line or flattened).
 const SEGMENT_RE = /(?:^|\s)-\s+(?:\[(user|assistant)\s+s\d+\]|\((?:fold|card)\s+[^)]*\))\s*/gi;
-const TOOL_START_RE = /(?:^|\s)(?:→|->)\s+\S/;
+// A tool call: on its own indented line, or (flattened to one line) an arrow followed by a tool
+// name. Prose arrows such as 「从 A -> B 迁移」 are not tool calls.
+const TOOL_START_RE = /(?:^|\n)[ \t]*(?:→|->)\s+\S|\s(?:→|->)\s+(?:read|write|edit|multi_?edit|bash|shell|grep|glob|ls|find|fetch|search|web_search|web_fetch|apply_patch|todo_?write|task|mcp__\S+|[a-z][a-z0-9]*_[a-z0-9_]+)(?=\s|$)/;
+/** Bounds before cleaning: Strata summaries and archives have no length cap of their own. */
+const MAX_SUMMARY_IN = 20000;
+const MAX_ARCHIVE_IN = 200000;
 const MARKER_RES = [
   /\[(?:user|assistant|tool)\s+s\d+\]/gi,
-  /\[(?:temp path|path|home|redacted[^\]]*|secret|email|token|url)\]/gi,
+  /\[(?:temp path|path|home|redacted[^\]\n]{0,40}|secret|email|token|url)\]/gi,
   /<(?:home|tmp|temp|path|user)>(?:\[path\])?/gi,
   /\[\d+\s+lines?\]/gi,
-  /\{\{[A-Z][A-Z0-9_]*(?:_[^}\s]*)?\}\}/g,
+  /\{\{[A-Z][A-Z0-9_]{0,40}(?:_[^}\s]{0,40})?\}\}/g,
   /…\s*\(\d+\s+lines in all;[^)]*\)/gi,
   /\[strata:[^\]]*\]/gi,
   /<\/?(?:system-reminder|compacted-summary|skills?|available_skills)[^>]*>/gi,
@@ -27,14 +32,15 @@ const MARKER_RES = [
 // Text other plugins or the host put into a user message: never the user's own words.
 const NOISE_RES = [
   /\[mem0:[0-9a-f]{4,}/i,
-  /\(score\s+\d(?:\.\d+)?\)/i,
   /\bmem0_(?:update|add|search|delete|get)\b/i,
-  /\bUpdated memory\b/i,
-  /`[a-z0-9][a-z0-9_.:-]*`\s*:\s*Use (?:when|this|for)\b/i,
-  /\b(?:available skills|skill catalog|skills? you can use)\b/i,
+  /\bUpdated memory [0-9a-f]{4,}/i,
+  /`[a-z0-9][a-z0-9_.:-]{0,60}`\s*:\s*Use (?:when|this|for)\b/i,
+  /^\s*(?:available skills|skill catalog|skills? you can use)\s*:/i,
   /【Slate 自动提醒|\[Slate auto-reminder/,
-  /^\s*(?:=|→|->)\s/,
 ];
+// Tool output (`= …`) or a tool call (`→ …`) on its own line: noise in a digest or archive only;
+// a written summary may start a line with an arrow.
+const TOOL_LINE_RE = /^\s*(?:=|→|->)\s/;
 
 /** `{ count }` when the topic is Strata's automatic-digest label, else null. */
 export function autoDigestTopic(topic) {
@@ -48,7 +54,8 @@ export function stripFoldMarkers(text) {
   for (const re of MARKER_RES) out = out.replace(re, ' ');
   return out
     .replace(/`{1,3}\s*`{1,3}/g, ' ')
-    .replace(/\s+([，。；：、,.;:!?！？])/g, '$1')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ([，。；：、,.;:!?！？])/g, '$1')
     .replace(/[ \t]+/g, ' ')
     .replace(/^[\s\-–—•·,，;；:：]+/, '')
     .trim();
@@ -70,13 +77,14 @@ export function foldUtterances(raw, { strict = false } = {}) {
   const out = [];
   const push = (role, body, digest) => {
     // In a digest, a message's own words end where its tool calls begin.
-    const toolAt = digest ? body.search(TOOL_START_RE) : -1;
+    const strictish = digest || strict;
+    const toolAt = strictish ? body.search(TOOL_START_RE) : -1;
     const words = toolAt >= 0 ? body.slice(0, toolAt) : body;
     let lines = words.split(/\n+/).filter((line) => line.trim());
     // A message carrying the skill catalog or Mem0 results was injected, not written: drop it
     // whole. A written summary only loses the offending lines.
-    if ((digest || strict) && lines.some((line) => isFoldNoise(line))) return;
-    lines = lines.filter((line) => !isFoldNoise(line));
+    if (strictish && lines.some((line) => isFoldNoise(line))) return;
+    lines = lines.filter((line) => !isFoldNoise(line) && !(strictish && TOOL_LINE_RE.test(line)));
     const clean = stripFoldMarkers(lines.join(' '));
     if (clean && /[\p{L}\p{N}]/u.test(clean)) out.push({ role, text: clean });
   };
@@ -84,6 +92,8 @@ export function foldUtterances(raw, { strict = false } = {}) {
     push('', text.replace(/^Topic:[^\n]*\n?/i, ''), false);
     return out;
   }
+  // Words before the first speaker marker still belong to the digest.
+  if (marks[0].index > 0) push('', text.slice(0, marks[0].index), true);
   for (let i = 0; i < marks.length; i += 1) {
     const start = marks[i].index + marks[i][0].length;
     const end = i + 1 < marks.length ? marks[i + 1].index : text.length;
@@ -102,8 +112,13 @@ function clip(text, max) {
  * the user asked as its topic (or none, with `autoCount` for a localized label) and the
  * messages as bullets; a written summary keeps its words without markers or injected text.
  */
-export function cleanFoldFields({ topic = '', summary = '', bullets = [] } = {}) {
+export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCount = 0 } = {}) {
+  topic = String(topic ?? '').slice(0, 2000);
+  summary = String(summary ?? '').slice(0, MAX_SUMMARY_IN);
+  bullets = (Array.isArray(bullets) ? bullets : []).slice(0, 50).map((b) => String(b ?? '').slice(0, 2000));
   const auto = autoDigestTopic(topic);
+  // Cleaning runs on every read and write: a count found earlier stays with the fold.
+  const keptCount = auto ? auto.count : (Number.isInteger(autoCount) && autoCount > 0 ? autoCount : 0);
   const items = foldUtterances(summary);
   const said = items.map((it) => it.text);
   let cleanTopic = auto ? '' : stripFoldMarkers(String(topic).replace(RANGE_PREFIX_RE, ''));
@@ -122,7 +137,7 @@ export function cleanFoldFields({ topic = '', summary = '', bullets = [] } = {})
     topic: clip(cleanTopic, 120),
     summary: clip(said.join(digestBullets ? '；' : ' '), 600),
     bullets: outBullets,
-    ...(auto ? { autoCount: auto.count } : {}),
+    ...(keptCount ? { autoCount: keptCount } : {}),
   };
 }
 
@@ -131,7 +146,7 @@ export function cleanFoldFields({ topic = '', summary = '', bullets = [] } = {})
  * by speaker, with tool output and injected text left out.
  */
 export function cleanArchiveText(raw, { user = 'User', assistant = 'Assistant', topic = 'Topic' } = {}) {
-  const text = String(raw ?? '');
+  const text = String(raw ?? '').slice(0, MAX_ARCHIVE_IN);
   const firstLine = /^Topic:\s*([^\n]*)/i.exec(text);
   const head = [];
   if (firstLine) {

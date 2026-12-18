@@ -88,6 +88,10 @@ test('auto-ledger deterministic planner and validation', () => {
     assert.deepEqual(p(line), [{ op: 'done_todo', todoId: 'td_1' }], line);
   }
   assert.deepEqual(p('昨天那部电影看完了'), [], 'chit-chat is not a done');
+  for (const line of ['CSV 导出还没核对完了', 'CSV 导出检查完了，发现两个问题', 'CSV 导出绝对完了', 'I have checked CSV export but it is broken']) {
+    const cls = classifyLedgerCue(line);
+    assert.ok(cls.skip || !cls.cues.done, `not a confirmation: ${line}`);
+  }
   assert.ok(classifyLedgerCue('今天天气不错').skip, 'plain chit-chat is skipped before any model call');
   assert.ok(bigramCoverage('补齐 CSV 导出', 'CSV 导出做完了') >= 0.5);
 

@@ -485,6 +485,15 @@ function SlateStatusOverlay({
     return () => clearTimeout(timer);
   }, [open, searchOpen, searchTerm, selectedProjectId, overlayState?.projectId, api]);
 
+  // The expanded original carries server-localized speaker labels: a language switch folds it
+  // back so the next expand loads it in the new language.
+  React.useEffect(() => {
+    if (foldRawResult && foldRawResult.locale && foldRawResult.locale !== locale) {
+      setFoldRawResult(null);
+      setFoldShowRaw(false);
+    }
+  }, [locale]);
+
   if (!open) return null;
 
   const activePid = selectedProjectId || overlayState?.projectId || null;
@@ -778,10 +787,8 @@ function SlateStatusOverlay({
     : (activeFold?.summary ? [activeFold.summary] : []);
   const activeFoldArchiveRef = activeFold?.archiveRef || foldViewRef?.archiveRef || null;
 
-  const toggleFoldRaw = async () => {
-    const next = !foldShowRaw;
-    setFoldShowRaw(next);
-    if (!next || foldRawResult || !activeFoldArchiveRef || !activePid || !api?.readStrataFoldDetail) return;
+  const loadFoldRaw = async () => {
+    if (!activeFoldArchiveRef || !activePid || !api?.readStrataFoldDetail) return;
     setFoldRawLoading(true);
     try {
       const res = await api.readStrataFoldDetail({
@@ -791,13 +798,21 @@ function SlateStatusOverlay({
         includeRaw: true,
         locale,
       });
-      setFoldRawResult(res?.rawArchive || { ok: false, status: 'unavailable' });
+      // Speaker labels are localized on the server: remember which language they are in.
+      setFoldRawResult({ ...(res?.rawArchive || { ok: false, status: 'unavailable' }), locale });
     } catch {
-      setFoldRawResult({ ok: false, status: 'error' });
+      setFoldRawResult({ ok: false, status: 'error', locale });
     } finally {
       setFoldRawLoading(false);
     }
   };
+  const toggleFoldRaw = async () => {
+    const next = !foldShowRaw;
+    setFoldShowRaw(next);
+    if (!next || (foldRawResult && foldRawResult.locale === locale)) return;
+    await loadFoldRaw();
+  };
+
 
   const renderFoldRawBody = () => {
     if (foldRawLoading) return h('div', { className: 'sl-v3-strata-meta' }, t('ledger.drawer.loadingRaw'));

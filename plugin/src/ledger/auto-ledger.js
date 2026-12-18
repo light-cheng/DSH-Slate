@@ -34,7 +34,9 @@ const REPLACE_CUE_RE = /(?:改成|换成|改为|改用|换用|不再用|别用.{
 const TODO_CUE_RE = /(?:待会(?:儿)?|回头|之后(?:要|再|得)|稍后|记得|别忘了|还(?:要|得|需要)|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|later\s*,?\s*(?:we|i)\s+(?:need|should)|next\s+step\s*(?:is|:))/i;
 // 「核对完了 / 检查完了 / 看完了」 count too; a done cue only acts on a matching open todo, so chit-chat
 // such as 「电影看完了」 still changes nothing.
-const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|(?:核对|检查|审核|审|看|测试|测|验证|跑|对)完了|(?:核对|检查|验证)(?:好|过)了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged)|(?:have|has|all)\s+(?:been\s+)?(?:checked|reviewed|verified))/i;
+const DONE_CUE_RE = /(?:做完了|搞定了?|完成了|已完成|弄好了|(?:核对|检查|审核|审|看|测试|测|验证|跑)完了|(?:核对|检查|验证)(?:好|过)了|已经(?:修|改|加|做|处理|补)好了?|(?:修|改|加|补)好了|done\s+with|(?:is|are)\s+done|finished|(?:has|have)\s+been\s+(?:fixed|done|merged)|already\s+(?:fixed|done|merged)|(?:have|has|all)\s+(?:been\s+)?(?:checked|reviewed|verified))/i;
+// Not a confirmation: 「还没核对完」, or 「检查完了，发现两个问题」 / "checked, but it's broken".
+const NOT_DONE_RE = /(?:还没|没有|没|未|尚未)[^，。,.;；]{0,8}(?:完|好|过)|(?:但|不过|可是|发现|还有|仍然|还是)[^。.;；]{0,16}(?:问题|失败|报错|错误|不行|没过|bug)|\b(?:not|n['’]t|haven['’]t|hasn['’]t)\s+(?:yet\s+)?(?:been\s+)?(?:done|finished|fixed|checked|reviewed|verified)\b|\b(?:but|however)\b[^.;]{0,40}\b(?:broken|fail(?:s|ed|ing)?|error|bug|issue)/i;
 const QUESTION_RE = /(?:[?？]|要不要|是否|行不行|好不好|可不可以|能不能|怎么|为什么|吗[。.!！\s]*$|\b(?:should\s+(?:we|i)|could\s+(?:we|i)|would\s+(?:you|we)|do\s+we\s+need|why\s+not|is\s+it\s+ok|can\s+(?:we|i|you)|what\s+if|how\s+(?:do|should|can))\b)/i;
 const RULE_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:以后|今后|从现在起|记住|约定|from\s+now\s+on|going\s+forward)[，,:：\s]*(?:都|统一|一律)?[，,:：\s]*/i;
 const TODO_PREFIX_RE = /^(?:(?:好的?|嗯|ok(?:ay)?|那)[，,、\s]*)?(?:待会(?:儿)?|回头|之后|稍后|记得|别忘了|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|next\s+step\s*(?:is|:)?)[，,:：\s]*(?:还)?(?:要|得|再)?[，,:：\s]*/i;
@@ -62,7 +64,7 @@ export function classifyLedgerCue(rawText) {
     rule: RULE_CUE_RE.test(text),
     replace: REPLACE_CUE_RE.test(text),
     todo: TODO_CUE_RE.test(text),
-    done: DONE_CUE_RE.test(text),
+    done: DONE_CUE_RE.test(text) && !NOT_DONE_RE.test(text),
   };
   if (!cues.rule && !cues.replace && !cues.todo && !cues.done) return { skip: 'chat' };
   return { cues, text };

@@ -105,3 +105,38 @@ test('fold-text: a dirty Strata fold stays clean in search, parallel sync and th
   assert.ok(hits.results.length > 0, "clean fold still found");
   assert.equal(sync.length, 1, JSON.stringify(sync));
 });
+
+test('fold-text: review round 3 — stable count, prose arrows, narrow noise, bounded input', () => {
+  // Cleaning runs on every read: the count survives a second pass.
+  const once = cleanFoldFields({ topic: 'automatic digest (5 messages)', summary: '- [assistant s00002]\n  → read foo\n    = bar' });
+  assert.equal(once.autoCount, 5);
+  assert.deepEqual(cleanFoldFields(once), once, 'idempotent, autoCount kept');
+  const twice = cleanFoldFields(cleanFoldFields({ topic: 'automatic digest (17 messages)', summary: DIGEST_FLAT }));
+  assert.equal(twice.autoCount, 17);
+
+  // A prose arrow is not a tool call.
+  const arrow = foldUtterances('- [user s00001] 把配置从 A -> B 迁移，然后再测试');
+  assert.equal(arrow[0].text, '把配置从 A -> B 迁移，然后再测试');
+  // A flattened tool call still ends the message.
+  assert.equal(foldUtterances('- [user s00001] 看一下 → read src/a.js = 1: x')[0].text, '看一下');
+
+  // User words that only look like injected text stay.
+  const kept = foldUtterances('- [user s00001] Updated memory limit to 2GB - [user s00002] 跑分 (score 9) 不错 - [user s00003] list available skills please');
+  assert.equal(kept.length, 3);
+
+  // A written summary keeps lines that start with an arrow; the archive drops tool calls.
+  const written = cleanFoldFields({ topic: '订单分页', summary: '决定用 cursor\n→ 下一步：补测试\n= 结论：先不上线' });
+  assert.match(written.summary, /下一步：补测试/);
+  assert.match(written.summary, /结论：先不上线/);
+  assert.doesNotMatch(cleanArchiveText('Topic: x\n[s00002 m2] 原话二 → read x'), /read x/);
+
+  // Words before the first speaker marker are kept.
+  assert.equal(foldUtterances('前言文字\n- [user s00001] 你好')[0].text, '前言文字');
+
+  // Long input stays fast.
+  const t0 = Date.now();
+  cleanFoldFields({ topic: 'x', summary: '[redacted'.repeat(20000) });
+  cleanFoldFields({ topic: 'x', summary: `{{A${'_'.repeat(100000)}` });
+  cleanArchiveText(`${' '.repeat(20000)}a`);
+  assert.ok(Date.now() - t0 < 1500, `bounded: ${Date.now() - t0}ms`);
+});
