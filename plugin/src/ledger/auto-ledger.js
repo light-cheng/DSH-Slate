@@ -9,6 +9,9 @@
  * - done_todo       the user confirms an open todo is done
  *
  * Gates (zero LLM): questions, chit-chat, pastes and code-only messages never reach the planner.
+ * The correction cues of the former 「从纠正里学规则」 (切勿, "stop using", "remember not to", …) are
+ * part of the rule cue; corrections in a manual fold summary arrive through
+ * `learn/project-rules.js`, which writes with `applyLedgerOps` too.
  * Planning uses the out-of-session decision / default model through `learn/llm.js` when one is
  * available and falls back to a deterministic planner otherwise. Every applied op is recorded as a
  * ledger activity so it can be reverted from the overlay.
@@ -17,8 +20,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sanitizeExportText } from '../slate-context.js';
 import { detectVetoText } from '../docs/managed-store.js';
-import { completeCustomLearningJson, completeLearningJson, resolveLlmServicesFromCtx } from '../learn/llm.js';
-import { resolveRuleLearningTarget } from '../learn/project-rules.js';
+import { completeCustomLearningJson, completeLearningJson, resolveLlmServicesFromCtx, resolveRuleLearningTarget } from '../learn/llm.js';
 
 export const AUTO_LEDGER_MAX_OPS = 3;
 export const AUTO_LEDGER_MIN_CONFIDENCE = 0.75;
@@ -29,7 +31,7 @@ export function ledgerMemoryId(text) {
   return `u.${createHash('sha256').update(norm).digest('hex').slice(0, 12)}`;
 }
 
-const RULE_CUE_RE = /(?:(?:以后|今后|从现在起)[^，。,.;；!！?？\n]{1,16}?(?:都|一律|统一|必须|不要|别|不许)|以后(?:都|统一|一律|必须|别|不要|就)?(?:按|用|走|先|别|不要|是)|今后|从现在起|统一(?:用|走|按|改)|一律|约定|默认(?:用|走|按)|记住(?:以后)?|不要(?:再|默认|使用|直接)|别(?:再|用|默认|动)|禁止|严禁|必须先|始终(?:用|使用|先|走)|from\s+now\s+on|going\s+forward|always\s+(?:use|run|check|keep)|never\s+(?:use|run|commit|modify)|don['’]?t\s+(?:use|default|run|modify|edit)|do\s+not\s+(?:use|default|run|modify|edit)|let['’]?s\s+(?:always|standardi[sz]e\s+on)|we\s+(?:will|['’]ll)\s+use)/i;
+const RULE_CUE_RE = /(?:(?:以后|今后|从现在起)[^，。,.;；!！?？\n]{1,16}?(?:都|一律|统一|必须|不要|别|不许)|以后(?:都|统一|一律|必须|别|不要|就)?(?:按|用|走|先|别|不要|是)|今后|从现在起|统一(?:用|走|按|改)|一律|约定|默认(?:用|走|按)|记住(?:以后)?|不要(?:再|默认|使用|直接)|别(?:再|用|默认|动)|禁止|严禁|必须先|切勿|始终(?:用|使用|先|走)|from\s+now\s+on|going\s+forward|always\s+(?:use|run|check|keep)|never\s+(?:use|run|commit|modify)|stop\s+(?:using|running)|remember\s+not\s+to|don['’]?t\s+(?:use|default|run|modify|edit|assume)|do\s+not\s+(?:use|default|run|modify|edit|assume)|let['’]?s\s+(?:always|standardi[sz]e\s+on)|we\s+(?:will|['’]ll)\s+use)/i;
 const REPLACE_CUE_RE = /(?:改成|换成|改为|改用|换用|不再用|别用.{1,20}了|不用.{1,20}了|instead\s+of|switch(?:ed)?\s+to|change\s+.{1,40}\s+to|replace\s+.{1,40}\s+with|no\s+longer\s+use)/i;
 const TODO_CUE_RE = /(?:待会(?:儿)?|回头|之后(?:要|再|得)|稍后|记得|别忘了|还(?:要|得|需要)|下一步(?:要|是)?|TODO\s*[:：]|todo\s*[:：]|need\s+to|remember\s+to|later\s*,?\s*(?:we|i)\s+(?:need|should)|next\s+step\s*(?:is|:))/i;
 // 「核对完了 / 检查完了 / 看完了」 count too; a done cue only acts on a matching open todo, so chit-chat

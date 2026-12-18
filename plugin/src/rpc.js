@@ -19,10 +19,7 @@ import { archivedSessionIds, getLiveSession, listHostSessions } from './discover
 import { isMachineSession } from './state-machine.js';
 import { runnerSigOf } from './observer.js';
 import { PROJECT_MODES } from './project-mode.js';
-import { quickRulesForReminder } from './rules/compiler.js';
-import { learnedRuleId, userRuleId, validateRule } from './rules/schema.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
-import { buildDecisionSetupPrompt, listAssistWorkspaces } from './dispatch.js';
 import { isProjectId } from './store.js';
 import { detectVetoText, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
@@ -33,6 +30,7 @@ import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelPa
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
 import { classifyLedgerCue, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
+import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
 import { ratioThresholds } from './snapshot.js';
@@ -63,8 +61,9 @@ export function createEmptySnapshot(options = {}) {
     eventAt: null,
     userActedAt: null,
     settings: snapshotSettings({ ...DEFAULT_SETTINGS, ...(options.settings || {}) }),
-    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, learnLlm: false, mem0ExcludesSlate: null, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, hostVersion: null },
-    learnSummary: null,
+    capabilities: { strata: false, strataLines: false, mem0Context: false, mem0Milestone: false, ledgerLlm: false, mem0ExcludesSlate: null, family: { strata: { state: 'absent' }, mem0: { state: 'absent' } }, coldHistory: false, dispatch: false, hostVersion: null },
+    decisionModel: null,
+    autoLedger: { enabled: true },
     projects: [],
     sessions: [],
   };
@@ -1286,8 +1285,44 @@ export function createEngineEndpoints(engine) {
     });
     return run;
   }
+  /**
+   * Corrections in a manual Strata fold summary → 边聊边记 memories (index.js fold handler).
+   * Runs in the same per-project chain as chat lines, so a correction that both the chat line and
+   * the fold summary state is checked against the memory the chat line already wrote.
+   */
+  function runFoldCorrections(projectId, sessionId, summary) {
+    const store = engine.managedStore;
+    if (!store || !projectId || typeof summary !== 'string' || !summary.trim()) return Promise.resolve({ ok: true, skipped: 'empty' });
+    if (store.getPrefsSync?.().autoLedger === false) return Promise.resolve({ ok: true, skipped: 'auto-ledger-off' });
+    const prev = autoLedgerChains.get(projectId) || Promise.resolve();
+    const run = prev.then(async () => {
+      const settings = engine.getSettings ? engine.getSettings() : DEFAULT_SETTINGS;
+      const res = await extractProjectRulesFromText({
+        ctx: engine.ctx,
+        settings,
+        projectId,
+        text: summary,
+        managedStore: store,
+        sessionId: typeof sessionId === 'string' ? sessionId : '',
+        deps: autoLedgerDeps,
+        seenHashes: foldCorrectionSeen,
+      });
+      if (res?.activities?.length) {
+        engine.hub?.markDirty?.();
+        engine.hub?.flushNow?.();
+      }
+      return res;
+    }).catch(() => ({ ok: false, reason: 'learn-failed' }));
+    autoLedgerChains.set(projectId, run);
+    run.finally(() => {
+      if (autoLedgerChains.get(projectId) === run) autoLedgerChains.delete(projectId);
+    });
+    return run;
+  }
+  const foldCorrectionSeen = new Set();
   if (engine.ledgerHooks && typeof engine.ledgerHooks === 'object') {
     engine.ledgerHooks.onUserText = runAutoLedger;
+    engine.ledgerHooks.onFoldSummary = runFoldCorrections;
   }
 
   function buildV3Ledger({
@@ -2132,7 +2167,7 @@ export function createEngineEndpoints(engine) {
       return { acknowledged: true, state: engine.effectiveState(rec) };
     },
 
-    // ---- 0.2.x endpoints (SPEC §3.2): project mode, feedback, rules, suggestions, learning ----
+    // ---- 0.2.x endpoints (SPEC §3.2): project mode and the declarative rules layer ----
 
     async setProjectMode(payload) {
       const meta = requireProject(payload.projectId);
@@ -2152,110 +2187,6 @@ export function createEngineEndpoints(engine) {
       return { projectId: payload.projectId, mode: saved.mode, detectedMode, effectiveMode };
     },
 
-    async reportWrongReminder(payload) {
-      const rec = requireSession(payload.sessionId);
-      if (typeof payload.causeId !== 'string' || !/^c[0-9a-f]{16}$/.test(payload.causeId)) {
-        throw rpcError('slate/invalid-params', 'causeId is invalid');
-      }
-      const projectId = typeof payload.projectId === 'string' && payload.projectId ? payload.projectId : rec.projectId;
-      if (projectId !== rec.projectId) {
-        throw rpcError('slate/session-workspace-mismatch', 'Session does not belong to this project');
-      }
-      const ALLOWED_REASONS = new Set(['not-code', 'is-check', 'expected-fail', 'not-same', 'wrong-mode', 'other']);
-      const reason = typeof payload.reason === 'string' && ALLOWED_REASONS.has(payload.reason) ? payload.reason : 'other';
-      const rawNote = typeof payload.note === 'string' ? payload.note.trim() : '';
-      const note = rawNote ? Array.from(engine.redact ? engine.redact(rawNote) : rawNote).slice(0, 200).join('') : '';
-
-      let feedbackId = '';
-      if (engine.learnStore) {
-        const saved = await engine.learnStore.appendFeedback({
-          projectId,
-          sessionId: rec.id,
-          causeId: payload.causeId,
-          kind: '',
-          causeKey: '',
-          reason,
-          note,
-          at: now(),
-        });
-        feedbackId = saved.id;
-      }
-
-      let appliedRule;
-      if (payload.quickRule && typeof payload.quickRule === 'object' && engine.rulesStore) {
-        const draft = payload.quickRule.rule && typeof payload.quickRule.rule === 'object'
-          ? payload.quickRule.rule
-          : payload.quickRule;
-        const candidateRule = {
-          ...draft,
-          enabled: draft.enabled !== false,
-          source: { ...(draft.source || {}), kind: 'user' },
-        };
-        if (!candidateRule.id) candidateRule.id = userRuleId(candidateRule);
-        const checked = validateRule(candidateRule, { scope: 'project' });
-        if (!checked.ok) throw rpcError('slate/invalid-rule', checked.error);
-        const written = await engine.rulesStore.writeRule('project', projectId, checked.rule, { by: 'user' });
-        if (checked.rule.type === 'projectMode' && typeof engine.onProjectModeRuleApplied === 'function') {
-          await engine.onProjectModeRuleApplied(projectId);
-        }
-        await engine.recompileRules?.(projectId);
-        await engine.learnRunner?.refreshCache?.();
-        appliedRule = written.rule;
-      }
-
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return {
-        feedbackId,
-        ...(appliedRule ? { appliedRule } : {}),
-      };
-    },
-
-    getQuickRules(payload) {
-      if (payload.projectId !== undefined && payload.projectId !== 'unassigned') {
-        requireProject(payload.projectId);
-      }
-      if (typeof payload.kind !== 'string' || !payload.kind.trim()) {
-        throw rpcError('slate/invalid-params', 'kind is required');
-      }
-      const lang = payload.locale === 'en' ? 'en' : 'zh';
-      const quickRules = quickRulesForReminder(
-        {
-          kind: payload.kind,
-          causeKey: typeof payload.causeKey === 'string' ? payload.causeKey : '',
-          params: payload.params && typeof payload.params === 'object' ? payload.params : {},
-        },
-        lang
-      );
-      return { quickRules };
-    },
-
-    async applyQuickRule(payload) {
-      requireProject(payload.projectId);
-      if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
-      const rawRule = payload.rule && typeof payload.rule === 'object'
-        ? (payload.rule.rule && typeof payload.rule.rule === 'object' ? payload.rule.rule : payload.rule)
-        : null;
-      if (!rawRule) throw rpcError('slate/invalid-params', 'rule is required');
-      const candidateRule = {
-        ...rawRule,
-        enabled: rawRule.enabled !== false,
-        source: { ...(rawRule.source || {}), kind: 'user' },
-      };
-      if (!candidateRule.id) candidateRule.id = userRuleId(candidateRule);
-      const checked = validateRule(candidateRule, { scope: 'project' });
-      if (!checked.ok) throw rpcError('slate/invalid-rule', checked.error);
-      const saved = await engine.rulesStore.writeRule('project', payload.projectId, checked.rule, { by: 'user' });
-      if (checked.rule.type === 'projectMode' && typeof engine.onProjectModeRuleApplied === 'function') {
-        await engine.onProjectModeRuleApplied(payload.projectId);
-      }
-      await engine.recompileRules?.(payload.projectId);
-      await engine.learnRunner?.refreshCache?.();
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return { rule: saved.rule, version: saved.version, rulesVersion: saved.version };
-    },
-
     async getRules(payload) {
       if (!engine.rulesStore) throw rpcError('slate/unavailable', 'Rules store is not available');
       const projectNameOf = (pid) => {
@@ -2263,26 +2194,14 @@ export function createEngineEndpoints(engine) {
         const name = engine.projects.get(pid)?.name;
         return typeof name === 'string' && name.trim() ? name.trim() : null;
       };
-      const withCandidateScope = (cand, fallbackPid = null) => {
-        const isGlobal = cand?.scope === 'global';
-        const cpid = isGlobal ? null : (cand?.projectId || fallbackPid || null);
-        return {
-          ...cand,
-          scope: isGlobal ? 'global' : 'project',
-          projectId: cpid,
-          projectName: isGlobal ? null : projectNameOf(cpid),
-        };
-      };
       const hasPid = typeof payload.projectId === 'string' && payload.projectId.trim().length > 0;
       if (hasPid) {
         const pid = payload.projectId.trim();
         requireProject(pid);
-        const [projectDoc, globalDoc, candidates, history, allBugs] = await Promise.all([
+        const [projectDoc, globalDoc, history] = await Promise.all([
           engine.rulesStore.readProject(pid),
           engine.rulesStore.readGlobal(),
-          engine.learnStore ? engine.learnStore.readCandidates(pid) : [],
           engine.rulesStore.readHistory({ projectId: pid, limit: 100 }),
-          engine.learnStore ? engine.learnStore.readBugs(50) : [],
         ]);
         const query = engine.ruleCompiler?.queryFor?.(pid) || null;
         const pName = projectNameOf(pid);
@@ -2290,9 +2209,6 @@ export function createEngineEndpoints(engine) {
           ...(projectDoc.rules || []).map((r) => ({ ...r, scope: 'project', projectId: pid, projectName: pName })),
           ...(globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null, projectName: null })),
         ];
-        const suggestions = candidates.filter((c) => c.status === 'suggestion').map((c) => withCandidateScope(c, pid));
-        const watching = candidates.filter((c) => c.status === 'watching').map((c) => withCandidateScope(c, pid));
-        const bugs = allBugs.filter((b) => !b.projectId || b.projectId === pid);
         const version = projectDoc.version || 0;
         return {
           projectId: pid,
@@ -2300,18 +2216,13 @@ export function createEngineEndpoints(engine) {
           rulesVersion: version,
           fileError: Boolean(query?.fileError || projectDoc.fileError || globalDoc.fileError),
           rules,
-          suggestions,
-          watching,
           history,
-          bugs,
         };
       }
 
-      const [globalDoc, candidates, history, bugs] = await Promise.all([
+      const [globalDoc, history] = await Promise.all([
         engine.rulesStore.readGlobal(),
-        engine.learnStore ? engine.learnStore.readCandidates() : [],
         engine.rulesStore.readHistory({ limit: 100 }),
-        engine.learnStore ? engine.learnStore.readBugs(50) : [],
       ]);
       const rules = (globalDoc.rules || []).map((r) => ({ ...r, scope: 'global', projectId: null, projectName: null }));
       let fileError = Boolean(globalDoc.fileError);
@@ -2326,8 +2237,6 @@ export function createEngineEndpoints(engine) {
         const pName = projectNameOf(pid);
         for (const r of pDoc.rules || []) rules.push({ ...r, scope: 'project', projectId: pid, projectName: pName });
       }
-      const suggestions = candidates.filter((c) => c.status === 'suggestion').map((c) => withCandidateScope(c));
-      const watching = candidates.filter((c) => c.status === 'watching').map((c) => withCandidateScope(c));
       const version = globalDoc.version || 0;
       return {
         projectId: null,
@@ -2335,10 +2244,7 @@ export function createEngineEndpoints(engine) {
         rulesVersion: version,
         fileError,
         rules,
-        suggestions,
-        watching,
         history,
-        bugs,
       };
     },
 
@@ -2351,7 +2257,6 @@ export function createEngineEndpoints(engine) {
       if (!ruleId) throw rpcError('slate/invalid-params', 'ruleId is required');
       const res = await engine.rulesStore.disableRule(scope, scope === 'project' ? payload.projectId : null, ruleId, { by: 'user' });
       await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
-      await engine.learnRunner?.refreshCache?.();
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return { ok: true, version: res.version, rulesVersion: res.version };
@@ -2366,7 +2271,6 @@ export function createEngineEndpoints(engine) {
       if (!ruleId) throw rpcError('slate/invalid-params', 'ruleId is required');
       const res = await engine.rulesStore.enableRule(scope, scope === 'project' ? payload.projectId : null, ruleId, { by: 'user' });
       await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
-      await engine.learnRunner?.refreshCache?.();
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return { ok: true, version: res.version, rulesVersion: res.version };
@@ -2383,178 +2287,27 @@ export function createEngineEndpoints(engine) {
       }
       const res = await engine.rulesStore.revertTo(scope, scope === 'project' ? payload.projectId : null, targetVersion, { by: 'user' });
       await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
-      await engine.learnRunner?.refreshCache?.();
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return { ok: true, version: res.version, rulesVersion: res.version };
     },
 
-    async acceptSuggestion(payload) {
-      requireProject(payload.projectId);
-      if (!engine.learnStore || !engine.rulesStore) throw rpcError('slate/unavailable', 'Learning store is not available');
-      const candidateId = typeof payload.candidateId === 'string' ? payload.candidateId.trim() : '';
-      if (!candidateId) throw rpcError('slate/invalid-params', 'candidateId is required');
-      const list = await engine.learnStore.readCandidates(payload.projectId);
-      const idx = list.findIndex((c) => c.id === candidateId && (c.status === 'suggestion' || c.status === 'watching'));
-      if (idx < 0) throw rpcError('slate/candidate-not-found', 'Suggestion not found');
-      const cand = list[idx];
-      const scope = cand.scope === 'global' ? 'global' : 'project';
-      const baseRule = cand.rule && typeof cand.rule === 'object'
-        ? { ...cand.rule, enabled: true }
-        : {
-            enabled: true,
-            type: cand.type,
-            match: cand.match,
-            effect: cand.effect,
-            ...(cand.reason ? { note: cand.reason } : {}),
-          };
-      if (!baseRule.id) baseRule.id = learnedRuleId(baseRule);
-      baseRule.source = { ...(baseRule.source || {}), kind: 'user', by: 'user' };
-      const checked = validateRule(baseRule, { scope });
-      if (!checked.ok) throw rpcError('slate/invalid-rule', checked.error);
+    // ---- 0.3.2 settings page: 决策模型 (the model 边聊边记 uses) ----
 
-      const saved = await engine.rulesStore.writeRule(scope, scope === 'project' ? payload.projectId : null, checked.rule, { by: 'user' });
-      if (checked.rule.type === 'projectMode' && scope === 'project' && typeof engine.onProjectModeRuleApplied === 'function') {
-        await engine.onProjectModeRuleApplied(payload.projectId);
-      }
-      const nextList = list.slice();
-      nextList[idx] = { ...cand, status: 'accepted', updatedAt: now() };
-      await engine.learnStore.saveCandidates(payload.projectId, nextList);
-      await engine.recompileRules?.(scope === 'project' ? payload.projectId : null);
-      await engine.learnRunner?.refreshCache?.();
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return { rule: saved.rule, version: saved.version, rulesVersion: saved.version };
-    },
-
-    async dismissSuggestion(payload) {
-      requireProject(payload.projectId);
-      if (!engine.learnStore) throw rpcError('slate/unavailable', 'Learning store is not available');
-      const candidateId = typeof payload.candidateId === 'string' ? payload.candidateId.trim() : '';
-      if (!candidateId) throw rpcError('slate/invalid-params', 'candidateId is required');
-      const list = await engine.learnStore.readCandidates(payload.projectId);
-      const idx = list.findIndex((c) => c.id === candidateId);
-      if (idx < 0) throw rpcError('slate/candidate-not-found', 'Suggestion not found');
-      const nextList = list.slice();
-      nextList[idx] = { ...list[idx], status: 'dismissed', updatedAt: now() };
-      await engine.learnStore.saveCandidates(payload.projectId, nextList);
-      await engine.learnRunner?.refreshCache?.();
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return { ok: true };
-    },
-
-    async learnNow(payload) {
-      if (!engine.learnRunner) throw rpcError('slate/unavailable', 'Rule learning is not available');
-      let pid;
-      if (typeof payload.projectId === 'string' && payload.projectId.trim()) {
-        pid = payload.projectId.trim();
-        requireProject(pid);
-      }
-      const res = await engine.learnRunner.runNow({ projectId: pid, trigger: 'manual', force: true });
-      engine.hub.markDirty();
-      engine.hub.flushNow?.();
-      return {
-        runId: res.runId,
-        status: res.status,
-        ...(res.engine ? { engine: res.engine } : {}),
-        ...(Number.isFinite(Number(res.durationMs)) ? { durationMs: Number(res.durationMs) } : {}),
-        ...(Number.isFinite(Number(res.classifications)) ? { classifications: Number(res.classifications) } : {}),
-        ...(res.fallbackUsed === true ? { fallbackUsed: true } : {}),
-        ...(res.fallbackReason ? { fallbackReason: String(res.fallbackReason) } : {}),
-        applied: Number(res.applied) || 0,
-        suggestions: Number(res.suggestions) || 0,
-        watching: Number(res.watching) || 0,
-        inputTokens: Number(res.inputTokens) || 0,
-        outputTokens: Number(res.outputTokens) || 0,
-        batchesDone: Number(res.batchesDone) || 0,
-        ...(res.errorCode ? { errorCode: res.errorCode } : {}),
-        ...(res.error ? { error: res.error } : {}),
-      };
-    },
-
-    async getLearnState() {
-      if (!engine.learnRunner || !engine.learnStore) throw rpcError('slate/unavailable', 'Rule learning is not available');
-      await engine.learnRunner.refreshCache();
-      const [runs, bugs] = await Promise.all([
-        engine.learnStore.readRuns(50),
-        engine.learnStore.readBugs(50),
-      ]);
-      return {
-        summary: engine.learnRunner.getSummary(),
-        runs,
-        bugs,
-      };
-    },
-
-    async detectLearnModels() {
-      if (!engine.learnRunner) throw rpcError('slate/unavailable', 'Rule learning is not available');
-      const modelEnv = typeof engine.learnRunner.refreshModelEnv === 'function'
-        ? await engine.learnRunner.refreshModelEnv()
-        : (engine.learnRunner.getModelEnv?.() || null);
+    async detectDecisionModels() {
+      if (!engine.decisionModel) throw rpcError('slate/unavailable', 'Decision model is not available');
+      const modelEnv = await engine.decisionModel.refreshModelEnv();
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return { modelEnv };
     },
 
     async testDecisionModel(payload) {
-      if (!engine.learnRunner || typeof engine.learnRunner.testDecisionModel !== 'function') {
-        throw rpcError('slate/unavailable', 'Rule learning is not available');
-      }
-      return engine.learnRunner.testDecisionModel({
+      if (!engine.decisionModel) throw rpcError('slate/unavailable', 'Decision model is not available');
+      return engine.decisionModel.testDecisionModel({
         baseUrl: typeof payload.baseUrl === 'string' ? payload.baseUrl.trim() : '',
         model: typeof payload.model === 'string' ? payload.model.trim() : '',
         apiKey: typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '',
-      });
-    },
-
-    async prepareDecisionAssist(payload) {
-      const lang = payload?.locale === 'en' ? 'en' : 'zh';
-      const { workspaces, defaultWorkspaceId } = typeof engine.dispatch?.listAssistWorkspaces === 'function'
-        ? engine.dispatch.listAssistWorkspaces(engine.ctx)
-        : listAssistWorkspaces(engine.ctx);
-      let models = null;
-      if (typeof engine.learnRunner?.listModelCatalog === 'function') {
-        try {
-          models = await engine.learnRunner.listModelCatalog();
-        } catch {
-          models = null;
-        }
-      }
-      const prompt = typeof engine.dispatch?.buildDecisionSetupPrompt === 'function'
-        ? engine.dispatch.buildDecisionSetupPrompt(lang)
-        : buildDecisionSetupPrompt(lang);
-      const canDispatch = Boolean(
-        typeof engine.dispatch?.triggerDecisionSetupSession === 'function'
-        && typeof engine.ctx?.get?.('typertGateway')?.invoke === 'function'
-      );
-      return {
-        canDispatch,
-        workspaces,
-        defaultWorkspaceId,
-        models,
-        prompt,
-        title: lang === 'en' ? 'Set up decision model' : '配置决策模型',
-      };
-    },
-
-    async assistDecisionModelSetup(payload) {
-      if (typeof engine.dispatch?.triggerDecisionSetupSession !== 'function') {
-        throw rpcError('slate/unavailable', 'Session dispatch is not available');
-      }
-      const lang = payload?.locale === 'en' ? 'en' : 'zh';
-      const workspaceId = typeof payload?.workspaceId === 'string' ? payload.workspaceId.trim() : '';
-      const workspacePath = typeof payload?.workspacePath === 'string' ? payload.workspacePath.trim() : '';
-      const rawModel = payload?.model && typeof payload.model === 'object' ? payload.model : null;
-      const model = rawModel && typeof rawModel.provider === 'string' && typeof rawModel.model === 'string'
-        && rawModel.provider.trim() && rawModel.model.trim()
-        ? { provider: rawModel.provider.trim(), model: rawModel.model.trim() }
-        : null;
-      return engine.dispatch.triggerDecisionSetupSession(engine.ctx, {
-        lang,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(workspacePath ? { workspacePath } : {}),
-        ...(model ? { model } : {}),
       });
     },
 

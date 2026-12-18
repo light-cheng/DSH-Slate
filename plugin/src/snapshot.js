@@ -238,7 +238,6 @@ export function buildSnapshotBody(input) {
       detectedMode,
       effectiveMode,
       rulesCount: unassigned ? 0 : (Number.isInteger(pMeta.rulesCount) ? pMeta.rulesCount : 0),
-      suggestionsCount: unassigned ? 0 : (Number.isInteger(pMeta.suggestionsCount) ? pMeta.suggestionsCount : 0),
       rulesFileError: unassigned ? false : Boolean(pMeta.rulesFileError),
       ledgerSeq: unassigned ? 0 : (Number.isInteger(pMeta.ledgerSeq) && pMeta.ledgerSeq > 0 ? pMeta.ledgerSeq : 0),
       ...m9ProjectFields(projectId, unassigned, m9, input),
@@ -255,7 +254,9 @@ export function buildSnapshotBody(input) {
     truncated: false,
     settings: snapshotSettings(settings),
     capabilities: { ...capabilities },
-    learnSummary: input.learnSummary && typeof input.learnSummary === 'object' ? input.learnSummary : null,
+    decisionModel: input.decisionModel && typeof input.decisionModel === 'object' ? input.decisionModel : null,
+    // 0.3.2: the 边聊边记 switch (a Slate preference, shared with the overlay), for the settings page.
+    autoLedger: { enabled: input.autoLedgerEnabled !== false },
     projects,
     sessions,
   };

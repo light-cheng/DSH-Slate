@@ -77,13 +77,9 @@ DSH-Strata 的折叠摘要在浮窗里逐段翻看，可按需展开原文，并
 
 ## 设置
 
-![设置页「规则学习」卡片（中文浅色）：决策模型选择器、整理频率与人话版「Slate 学到了什么」](plugin/assets/screenshots/11-settings-learn-zh-light.png)
+![设置页「边聊边记」卡片（中文浅色）：开关，以及决策模型正在用哪个模型、地址、模型 ID 与 API 密钥](plugin/assets/screenshots/11-settings-ledger-zh-light.png)
 
-![设置页「规则学习」卡片（中文深色）：决策模型选择器、整理频率与人话版「Slate 学到了什么」](plugin/assets/screenshots/12-settings-learn-zh-dark.png)
-
-![「让 DSH 帮我配决策模型」确认弹窗（中文浅色）：选择新建会话工作区、模型与提示词预览](plugin/assets/screenshots/13-settings-learn-assist-zh-light.png)
-
-![「让 DSH 帮我配决策模型」确认弹窗（中文深色）：选择新建会话工作区、模型与提示词预览](plugin/assets/screenshots/14-settings-learn-assist-zh-dark.png)
+![设置页「边聊边记」卡片（中文深色）：开关，以及决策模型正在用哪个模型、地址、模型 ID 与 API 密钥](plugin/assets/screenshots/12-settings-ledger-zh-dark.png)
 
 ![设置页底部与悬浮保存条（中文浅色）：底部栏与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条](plugin/assets/screenshots/15-settings-savebar-zh-light.png)
 
@@ -93,9 +89,8 @@ DSH-Strata 的折叠摘要在浮窗里逐段翻看，可按需展开原文，并
 
 | 卡片 | 设置 | 取值 | 默认 |
 |---|---|---|---|
-| 规则学习 | 开启规则学习（开关） | 开 / 关（关闭时不调用模型） | 关 |
-| | 整理频率 | 每天 / 每 3 天 / 每周 / 仅手动 | 每天 |
-| | 现在整理与暂停学到的规则 | 立即触发整理、暂停开关，以及 **Slate 学到了什么**（**撤销** / **恢复**、**采纳** / **忽略**） | — |
+| 边聊边记 | 边聊边记（开关） | 开 / 关（关闭时不调用模型） | 开 |
+| | 决策模型 | 边聊边记用哪个模型判断约定和待办：OpenAI 兼容地址、模型 ID、API 密钥，可「重新检测」「测试连接」；不填就用 DSH 的决策模型或默认模型 | 不填 |
 | 项目板 | 回来时显示摘要 | 开 / 关 | 开 |
 | | 进度清单 | 各项目手动指定的文件，可「清除」；「恢复所有清单提示」 | — |
 | 刷新 | 刷新频率 | 10 秒 / 30 秒 / 60 秒 / 5 分钟 / 手动 | 60 秒 |
@@ -137,7 +132,7 @@ dsh plugin --profile web add ./lightcheng-dsh-slate-0.3.1.tgz
 
 ## 工作原理
 
-状态与托管项目文档保存在 `$DSH_HOME/storages/dsh-slate/v3/`（`docs/<projectId>/` 下保存 `Spec`、`Context`、`Decision`、`Progress` 及对应的 `rules.json`、`edits.json`、`handoffs.json`、`injections.json`；`learn/` 保存可选规则学习状态，另存会话与提醒记录）。默认不改写工作区文件；选择开启仓库 `docs/` 模式的工程，会在 `docs/.slate.json`、`docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` 和 `docs/adr/` 的 Slate 管理区块内同步，同时保留手写正文不覆盖。状态栏与浮窗通过 DSH 已登录的 `/api` 路由通信。
+状态与托管项目文档保存在 `$DSH_HOME/storages/dsh-slate/v3/`（`docs/<projectId>/` 下保存 `Spec`、`Context`、`Decision`、`Progress` 及对应的 `rules.json`、`edits.json`、`handoffs.json`、`injections.json`；另存会话与提醒记录）。默认不改写工作区文件；选择开启仓库 `docs/` 模式的工程，会在 `docs/.slate.json`、`docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` 和 `docs/adr/` 的 Slate 管理区块内同步，同时保留手写正文不覆盖。状态栏与浮窗通过 DSH 已登录的 `/api` 路由通信。
 
 ## 开发
 

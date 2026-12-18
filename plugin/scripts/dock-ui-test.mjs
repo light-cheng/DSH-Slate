@@ -220,11 +220,11 @@ async function main() {
       const radios = await sp.locator('[data-slate-refresh] [role=radio]').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('aria-checked')]));
       assert.deepEqual(radios, [['10 s', 'false'], ['30 s', 'false'], ['60 s', 'true'], ['5 min', 'false'], ['Manual', 'false'], ['2 hours', 'false'], ['24 hours', 'true'], ['3 days', 'false']]);
       const toggles = await sp.locator('[role=switch]').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')]));
-      assert.deepEqual(toggles, [['Enable rule learning', 'false'], ['Pause learned rules for now (kept)', 'false'], ['Show a summary when you come back', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
-      // M10 (§4.9.2) + 0.2.x FR-38: card order, rule learning card.
+      assert.deepEqual(toggles, [['Note as you chat', 'true'], ['Show a summary when you come back', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
+      // M10 (§4.9.2): card order; 边聊边记 (with 决策模型) replaces the rule learning card.
       const cards = await sp.locator('.slate-card-title').allInnerTexts();
-      assert.deepEqual(cards, ['Rule learning', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
-      note('AC-18 M10: card order (no reminder card)');
+      assert.deepEqual(cards, ['Note as you chat', 'Board', 'Refresh', 'Status bar', 'Works with'], 'card order');
+      note('AC-18 M10: card order (no reminder or rule learning card)');
       const text = await sp.innerText();
       // Works with (user 2026-12-01): status only, read from the real Host loader.
       assert.deepEqual((await rpc(page, 'getSnapshot')).value.capabilities.family, { strata: { state: 'absent' }, mem0: { state: 'installed', detail: 'old' } }, 'Host loader: stand-in dsh-mem0 found, no Strata');
@@ -423,555 +423,73 @@ async function main() {
     }
     note('settings page screenshots', 'settings-{en-light,zh-light,zh-dark}.png');
 
-    // Phase 2: verify the 3-state decision model settings card on the real Host (detected / none / forced_thinking).
+    // 边聊边记 card: the switch, the 决策模型 line for each source (custom → host decision → host default
+    // → none), and the rescan button that asks the Host again.
     {
-      const makeLearnSnap = (modelEnv) => snapshotWith((snap) => ({
-        ...snap,
-        learnSummary: {
-          ...(snap.learnSummary || {}),
-          model: modelEnv.activeModel || { provider: 'local-dummy', model: 'dummy-model' },
-          modelEnv,
-        },
-      }));
-      const states = [
-        {
-          name: 'detected',
-          env: {
-            mode: 'auto',
-            envState: 'detected',
-            activeSource: 'host-decision',
-            activeModel: { provider: 'host', model: 'decision-1', name: 'Decision 1' },
-            detectedDecision: { provider: 'host', model: 'decision-1', name: 'Decision 1' },
-            defaultModel: { provider: 'local-dummy', model: 'dummy-model', hasReasoning: false, lowestEffort: null, canDisableThinking: true, forcedThinking: false },
-            customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
-          },
-        },
-        {
-          name: 'none',
-          env: {
-            mode: 'auto',
-            envState: 'none',
-            activeSource: 'host-default',
-            activeModel: { provider: 'local-dummy', model: 'dummy-model', name: 'dummy-model' },
-            detectedDecision: null,
-            defaultModel: { provider: 'local-dummy', model: 'dummy-model', hasReasoning: false, lowestEffort: null, canDisableThinking: true, forcedThinking: false },
-            customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
-          },
-        },
-        {
-          name: 'forced_thinking',
-          env: {
-            mode: 'auto',
-            envState: 'forced_thinking',
-            activeSource: 'host-default',
-            activeModel: { provider: 'local-dummy', model: 'reasoner-only', name: 'reasoner-only' },
-            detectedDecision: null,
-            defaultModel: { provider: 'local-dummy', model: 'reasoner-only', hasReasoning: true, lowestEffort: 'low', canDisableThinking: false, forcedThinking: true },
-            customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
-          },
-        },
+      const env = (activeSource, model) => ({
+        mode: activeSource === 'custom-decision' ? 'custom' : 'auto',
+        activeSource,
+        activeModel: model ? { provider: 'p', model, name: model } : null,
+        customDecision: { configured: activeSource === 'custom-decision', baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
+      });
+      const cases = [
+        ['custom', env('custom-decision', 'decision-mini'), '现在用：decision-mini'],
+        ['host', env('host-decision', 'decision-1'), '现在用：decision-1'],
+        ['default', env('host-default', 'chat-model'), '现在用：chat-model'],
+        ['none', env('none', null), '现在没有可用的模型'],
       ];
       const page = await newPage({ colorScheme: 'light', locale: 'zh', fakeSse: true, height: 2400 });
-      let currentEnv = states[0].env;
+      let rescans = 0;
       await page.route('**/api/dsh-slate/rpc', async (route) => {
         const body = JSON.parse(route.request().postData() || '{}');
-        if (body.endpoint === 'getLearnState') {
-          return route.fulfill({
-            json: {
-              ok: true,
-              value: {
-                summary: {
-                  model: currentEnv.activeModel,
-                  modelEnv: currentEnv,
-                  monthTokens: 0,
-                  monthlyCap: 2000000,
-                  appliedCount: 0,
-                  suggestionCount: 0,
-                  watchingCount: 0,
-                  bugCount: 0,
-                  running: false,
-                  lastRun: null,
-                },
-                runs: [],
-                bugs: [],
-              },
-            },
-          });
+        if (body.endpoint === 'detectDecisionModels') {
+          rescans += 1;
+          return route.fulfill({ json: { ok: true, value: { modelEnv: env('host-decision', 'decision-2') } } });
         }
         return route.continue();
       });
       const sp = await openSettings(page);
-      for (const st of states) {
-        currentEnv = st.env;
-        await page.evaluate((snap) => window.__slateEmit(snap), makeLearnSnap(st.env));
-        await page.waitForFunction(
-          (want) => document.querySelector('[data-slate-learn-model-box]')?.dataset.envState === want,
-          st.name,
-          { timeout: 10_000 },
-        );
-        if (st.name === 'detected') {
-          assert.equal(await sp.locator('[data-slate-learn-rec-banner]').count(), 1, 'detected: recommendation banner visible');
-          assert.equal(await sp.locator('[data-slate-learn-model-cards] [role=radio]').count(), 2, 'detected: two radio cards');
-          await sp.locator('[data-slate-learn-opt="default"]').click();
-          assert.equal(await sp.locator('[data-slate-learn-use-rec]').count(), 1, 'detected: switch-to-recommended button appears on default');
-          await sp.locator('[data-slate-learn-use-rec]').click();
-        } else if (st.name === 'none') {
-          assert.equal(await sp.locator('[data-slate-learn-ask-dsh]').count(), 1, 'none: Ask DSH button visible');
-          assert.equal(await sp.locator('[data-slate-learn-manual-toggle]').count(), 1, 'none: manual toggle visible');
-          await sp.locator('[data-slate-learn-manual-toggle]').click();
-          assert.equal(await sp.locator('[data-slate-learn-manual-form]').count(), 1, 'none: manual form opens');
-          await sp.locator('[data-slate-learn-manual-toggle]').click();
-        } else if (st.name === 'forced_thinking') {
-          assert.equal(await sp.locator('[data-slate-learn-forced-warn]').count(), 1, 'forced_thinking: warning banner visible');
-          assert.equal(await sp.locator('[data-slate-learn-ask-dsh]').count(), 1, 'forced_thinking: Ask DSH button visible');
-        }
+      const card = sp.locator('[data-slate-ledger]');
+      assert.equal(await card.locator('.slate-card-title').innerText(), '边聊边记');
+      assert.equal(await card.getByRole('switch', { name: '边聊边记' }).count(), 1, 'ledger: one switch');
+      assert.match(await card.innerText(), /决策模型\n+边聊边记用哪个模型判断约定和待办；不填就用默认模型。/);
+      for (const [kind, modelEnv, text] of cases) {
+        await page.evaluate((snap) => window.__slateEmit(snap), snapshotWith((snap) => ({ ...snap, decisionModel: { modelEnv } })));
+        await page.waitForFunction((want) => document.querySelector('[data-slate-decision-using]')?.dataset.slateDecisionUsing === want, kind, { timeout: 10_000 });
+        assert.ok((await card.locator('[data-slate-decision-using]').innerText()).startsWith(text), `using line (${kind})`);
       }
+      await card.locator('[data-slate-decision-rescan]').click();
+      await page.waitForFunction(() => document.querySelector('[data-slate-decision-using]')?.textContent.includes('decision-2'), null, { timeout: 5000 });
+      assert.equal(rescans, 1, 'rescan asks the Host once');
+      assert.equal(await card.locator('[data-slate-decision-test]').isDisabled(), true, 'test button needs an address and a model');
       await page.unroute('**/api/dsh-slate/rpc');
       await page.context().close();
-      note('Phase 2 decision model settings card: all 3 states (detected / none / forced_thinking) verified on real Host');
+      note('边聊边记 card: switch, 决策模型 line for custom / host / default / none, rescan');
     }
 
-    // ================================================================ Phase 2: Decision-model assist dialog E2E
-    // Verifies workspace selection, grouped model selection, confirm & send, copy fallback on error,
-    // and debounced focus / visibilitychange auto-recheck on the real Host.
-    {
-      const page = await newPage({ colorScheme: 'light', locale: 'en', fakeSse: true, height: 1200, deviceScaleFactor: 2 });
-      let assistSent = null;
-      let failAssist = false;
-      let detectCount = 0;
-      let detectReturnsFound = false;
-
-      await page.route('**/api/dsh-slate/rpc', async (route) => {
-        const { endpoint, payload } = JSON.parse(route.request().postData() || '{}');
-        if (endpoint === 'getLearnState') {
-          return route.fulfill({
-            json: {
-              ok: true,
-              value: {
-                summary: {
-                  model: { provider: 'deepseek', model: 'deepseek-chat' },
-                  modelEnv: {
-                    envState: 'none',
-                    activeSource: 'default',
-                    detectedDecision: null,
-                    defaultModel: { provider: 'deepseek', model: 'deepseek-chat', forcedThinking: false },
-                  },
-                  monthTokens: 0,
-                  monthlyCap: 2000000,
-                  appliedCount: 0,
-                  suggestionCount: 0,
-                  watchingCount: 0,
-                  bugCount: 0,
-                  lastRun: null,
-                  running: false,
-                },
-                runs: [],
-                bugs: [],
-              },
-            },
-          });
-        }
-        if (endpoint === 'prepareDecisionAssist') {
-          return route.fulfill({
-            json: {
-              ok: true,
-              value: {
-                canDispatch: true,
-                defaultWorkspaceId: 'ws-alpha',
-                workspaces: [
-                  { workspaceId: 'ws-alpha', title: 'demo-app', path: '/workspace/demo-app' },
-                  { workspaceId: 'ws-beta', title: 'docs-site', path: '/workspace/docs-site' },
-                ],
-                models: {
-                  defaultKey: 'deepseek/deepseek-chat',
-                  defaultModel: { provider: 'deepseek', model: 'deepseek-chat' },
-                  groups: [
-                    {
-                      id: 'deepseek',
-                      name: 'DeepSeek',
-                      models: [
-                        { id: 'deepseek-chat', name: 'DeepSeek Chat', provider: 'deepseek', value: 'deepseek/deepseek-chat' },
-                        { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', provider: 'deepseek', value: 'deepseek/deepseek-reasoner' },
-                      ],
-                    },
-                    {
-                      id: 'openai',
-                      name: 'OpenAI',
-                      models: [
-                        { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'openai', value: 'openai/gpt-4o-mini' },
-                      ],
-                    },
-                  ],
-                  options: [
-                    { value: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', group: 'DeepSeek', groupId: 'deepseek', selection: { provider: 'deepseek', model: 'deepseek-chat' } },
-                    { value: 'deepseek/deepseek-reasoner', label: 'DeepSeek Reasoner', group: 'DeepSeek', groupId: 'deepseek', selection: { provider: 'deepseek', model: 'deepseek-reasoner' } },
-                    { value: 'openai/gpt-4o-mini', label: 'GPT-4o mini', group: 'OpenAI', groupId: 'openai', selection: { provider: 'openai', model: 'gpt-4o-mini' } },
-                  ],
-                },
-                prompt: 'Please help me configure a dedicated decision model in DSH (NEVER read raw API keys).',
-                title: 'Set up decision model',
-              },
-            },
-          });
-        }
-        if (endpoint === 'assistDecisionModelSetup') {
-          assistSent = payload;
-          if (failAssist) {
-            return route.fulfill({ json: { ok: false, error: { code: 'slate/dispatch-unavailable', message: 'gateway busy' } } });
-          }
-          return route.fulfill({ json: { ok: true, value: { sessionId: 'ses-assist-demo', renamed: true, workspaceId: payload?.workspaceId || 'ws-alpha', modelApplied: true } } });
-        }
-        if (endpoint === 'detectLearnModels') {
-          detectCount += 1;
-          return route.fulfill({
-            json: {
-              ok: true,
-              value: {
-                modelEnv: detectReturnsFound
-                  ? {
-                      envState: 'detected',
-                      activeSource: 'auto-decision',
-                      detectedDecision: { provider: 'openai', model: 'decision-1' },
-                      defaultModel: { provider: 'deepseek', model: 'deepseek-chat', forcedThinking: false },
-                    }
-                  : {
-                      envState: 'none',
-                      activeSource: 'default',
-                      detectedDecision: null,
-                      defaultModel: { provider: 'deepseek', model: 'deepseek-chat', forcedThinking: false },
-                    },
-              },
-            },
-          });
-        }
-        return route.continue();
-      });
-
-      const sp = await openSettings(page);
-      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
-        ...s,
-        capabilities: { ...s.capabilities, learnLlm: true, dispatch: true },
-        learnSummary: {
-          model: { provider: 'deepseek', model: 'deepseek-chat' },
-          modelEnv: {
-            envState: 'none',
-            activeSource: 'default',
-            detectedDecision: null,
-            defaultModel: { provider: 'deepseek', model: 'deepseek-chat', forcedThinking: false },
-          },
-          monthTokens: 0,
-          monthlyCap: 2000000,
-          appliedCount: 0,
-          suggestionCount: 0,
-          watchingCount: 0,
-          bugCount: 0,
-          lastRun: null,
-          running: false,
-        },
-      })));
-
-      // 1. Failure fallback first: open dialog, verify workspace + grouped model + prompt preview,
-      // trigger error -> copy prompt button + error message appear; close dialog.
-      failAssist = true;
-      await sp.locator('[data-slate-learn-ask-dsh]').waitFor({ timeout: 5000 });
-      await sp.locator('[data-slate-learn-ask-dsh]').focus();
-      await sp.locator('[data-slate-learn-ask-dsh]').click();
-      const dlg = page.locator('[data-slate-assist-dialog]');
-      await dlg.waitFor({ state: 'visible', timeout: 5000 });
-      await page.waitForTimeout(80);
-      const assistPortalInfo = await page.evaluate(() => {
-        const bd = document.querySelector('[data-slate-assist-backdrop]');
-        const dialog = document.querySelector('[data-slate-assist-dialog]');
-        const r = bd?.getBoundingClientRect();
-        return {
-          inBody: bd?.parentElement === document.body,
-          lang: bd?.getAttribute('lang') || '',
-          vw: window.innerWidth,
-          vh: window.innerHeight,
-          w: r?.width ?? 0,
-          h: r?.height ?? 0,
-          focusedInside: Boolean(dialog?.contains(document.activeElement)),
-        };
-      });
-      assert.equal(assistPortalInfo.inBody, true, 'assist dialog portaled to document.body');
-      assert.ok(assistPortalInfo.lang.length > 0, 'assist dialog preserves lang attribute');
-      assert.ok(Math.abs(assistPortalInfo.w - assistPortalInfo.vw) <= 2 && Math.abs(assistPortalInfo.h - assistPortalInfo.vh) <= 2, 'assist backdrop covers full viewport');
-      assert.equal(assistPortalInfo.focusedInside, true, 'assist dialog moves focus inside on open');
-      await page.evaluate(() => {
-        const dialog = document.querySelector('[data-slate-assist-dialog]');
-        const focusables = [...dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-        focusables[focusables.length - 1]?.focus();
-      });
-      await page.keyboard.press('Tab');
-      assert.equal(await page.evaluate(() => {
-        const dialog = document.querySelector('[data-slate-assist-dialog]');
-        const focusables = [...dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-        return document.activeElement === focusables[0];
-      }), true, 'Tab from last assist control wraps to first');
-      await page.keyboard.press('Shift+Tab');
-      assert.equal(await page.evaluate(() => {
-        const dialog = document.querySelector('[data-slate-assist-dialog]');
-        const focusables = [...dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-        return document.activeElement === focusables[focusables.length - 1];
-      }), true, 'Shift+Tab from first assist control wraps to last');
-      assert.equal(await dlg.locator('[data-slate-assist-workspace]').inputValue(), 'ws-alpha', 'default workspace selected');
-      assert.equal(await dlg.locator('[data-slate-assist-model]').inputValue(), 'deepseek/deepseek-chat', 'default model selected');
-      assert.equal(await dlg.locator('[data-slate-assist-model] optgroup').count(), 2, 'models grouped by provider');
-      assert.ok((await dlg.locator('[data-slate-assist-prompt]').innerText()).includes('NEVER read'), 'prompt preview visible');
-
-      await dlg.locator('[data-slate-assist-start]').click();
-      await dlg.locator('[data-slate-assist-copy]').waitFor({ state: 'visible', timeout: 5000 });
-      assert.ok((await dlg.locator('[data-slate-assist-error]').innerText()).includes('gateway busy'), 'error message shown');
-      await page.keyboard.press('Escape');
-      await dlg.waitFor({ state: 'hidden', timeout: 5000 });
-      await page.waitForTimeout(80);
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-slate-learn-ask-dsh')), 'true', 'closing assist dialog restores focus to trigger');
-
-      // 2. Success flow: pick 2nd workspace & non-default model, confirm & send.
-      failAssist = false;
-      await sp.locator('[data-slate-learn-ask-dsh]').click();
-      await dlg.waitFor({ state: 'visible', timeout: 5000 });
-      await dlg.locator('[data-slate-assist-workspace]').selectOption('ws-beta');
-      await dlg.locator('[data-slate-assist-model]').selectOption('openai/gpt-4o-mini');
-      await dlg.locator('[data-slate-assist-start]').click();
-      await dlg.waitFor({ state: 'hidden', timeout: 5000 });
-      assert.equal(assistSent?.workspaceId, 'ws-beta', 'selected workspace forwarded');
-      assert.deepEqual(assistSent?.model, { provider: 'openai', model: 'gpt-4o-mini' }, 'selected model forwarded');
-
-      // 3. Return to Settings (reopen if openSession closed it) and verify focus / visibilitychange auto-recheck
-      // (deduped to 1 call & updates envState to detected).
-      const sp2 = (await sp.isVisible().catch(() => false)) ? sp : await openSettings(page);
-      detectCount = 0;
-      detectReturnsFound = true;
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event('focus'));
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      await sp2.locator('[data-slate-learn-env="detected"]').waitFor({ state: 'visible', timeout: 5000 });
-      assert.equal(detectCount, 1, 'focus + visibilitychange debounced/deduped to 1 detectLearnModels call');
-
-      await page.unroute('**/api/dsh-slate/rpc');
-      await page.context().close();
-      note('Phase 2 assist dialog E2E: workspace/model selection, error copy fallback, and focus auto-recheck verified on real Host');
-    }
-    // README_SHOTS_DIR (optional): the 0.2.7 Rule learning card
-    // (3-state decision model + v2 plain-language rules + assist dialog), zh / en × light / dark.
+    // README_SHOTS_DIR (optional): the settings page shots, zh / en × light / dark.
     if (process.env.README_SHOTS_DIR) {
       const dir = process.env.README_SHOTS_DIR;
       await mkdir(dir, { recursive: true });
-      // Rule learning card (decision model detected + v2 plain-language "What Slate learned" + expanded tech detail).
+      // 边聊边记 card with the 决策模型 line (zh / en × light / dark).
       for (const locale of ['zh', 'en']) {
         for (const colorScheme of ['light', 'dark']) {
           const page = await newPage({ colorScheme, locale, fakeSse: true, height: 2400, deviceScaleFactor: 2 });
-          const detectedEnv = {
-            envState: 'detected',
-            activeSource: 'auto-decision',
-            detectedDecision: { provider: 'openai', model: 'decision-1' },
-            defaultModel: { provider: 'deepseek', model: 'deepseek-chat', forcedThinking: false },
-          };
-          const learnSummary = {
-            model: { provider: 'deepseek', model: 'deepseek-chat' },
-            modelEnv: detectedEnv,
-            monthTokens: 0,
-            monthlyCap: 2000000,
-            appliedCount: 1,
-            suggestionCount: 1,
-            watchingCount: 1,
-            bugCount: 0,
-            lastRun: {
-              at: Date.UTC(2026, 11, 10, 10, 15, 0),
-              engine: 'decision',
-              durationMs: 800,
-              classifications: 14,
-            },
-            running: false,
-          };
-          await page.route('**/api/dsh-slate/rpc', async (route) => {
-            const { endpoint } = JSON.parse(route.request().postData() || '{}');
-            if (endpoint === 'getLearnState') {
-              return route.fulfill({ json: { ok: true, value: { summary: learnSummary, runs: [], bugs: [] } } });
-            }
-            if (endpoint === 'getRules') {
-              return route.fulfill({
-                json: {
-                  ok: true,
-                  value: {
-                    projectId: 'p5c0e7a91b2d34f60',
-                    version: 2,
-                    fileError: false,
-                    rules: [
-                      {
-                        id: 'l.demo01',
-                        scope: 'project',
-                        projectId: 'p5c0e7a91b2d34f60',
-                        projectName: 'demo-app',
-                        type: 'pathClass',
-                        match: { glob: ['reports/**/*.pdf'] },
-                        effect: { class: 'doc' },
-                        source: {
-                          kind: 'learned',
-                          reason: locale === 'zh' ? '你连续 3 次标记“文档报告不需要跑测试”' : 'Marked as non-code docs 3 times',
-                        },
-                        enabled: true,
-                      },
-                    ],
-                    suggestions: [
-                      {
-                        id: 'cand.demo01',
-                        projectId: 'p5c0e7a91b2d34f60',
-                        projectName: 'docs-site',
-                        status: 'suggestion',
-                        confidence: 0.78,
-                        reason: locale === 'zh' ? '最近 5 次改动都是 Markdown 与素材，无测试脚本' : 'Last 5 edits were Markdown and assets with no test suite',
-                        rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'general' } },
-                      },
-                    ],
-                    watching: [{ id: 'w.demo01' }],
-                    bugs: [],
-                  },
-                },
-              });
-            }
-            return route.continue();
-          });
           const sp = await openSettings(page);
           await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
             ...s,
-            settings: {
-              ...s.settings,
-              learn: { enabled: false, modelMode: 'auto', frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 16000, monthlyCap: 2000000 },
+            decisionModel: {
+              modelEnv: {
+                mode: 'auto',
+                activeSource: 'host-decision',
+                activeModel: { provider: 'openai', model: 'decision-1', name: 'decision-1' },
+                customDecision: { configured: false, baseUrl: '', model: '', hasApiKey: false, apiKeyKind: 'none' },
+              },
             },
-            capabilities: { ...s.capabilities, learnLlm: true, mem0ExcludesSlate: true },
-            learnSummary,
           })));
-          await sp.locator('[data-slate-learn-env="detected"]').waitFor({ timeout: 5000 });
-          await sp.locator('[data-slate-learned-toggle]').click();
-          await sp.locator('[data-slate-learned] .slate-learn-item').first().waitFor({ state: 'visible', timeout: 5000 });
-          // Expand the first item's collapsible tech detail so the shot demonstrates v2 plain-language + tech detail.
-          const detailBtn = sp.locator('[data-slate-learn-detail-toggle]').first();
-          if (await detailBtn.count()) await detailBtn.click();
+          await page.waitForFunction(() => document.querySelector('[data-slate-decision-using]')?.dataset.slateDecisionUsing === 'host', null, { timeout: 5000 });
           await page.waitForTimeout(300);
-          await shootSettings(page, sp, join(dir, `settings-learn-${locale}-${colorScheme}.png`), '[data-slate-learn]');
-          await page.context().close();
-        }
-      }
-      // Decision-model assist dialog shot (zh / en × light / dark): workspace + grouped model + prompt preview.
-      for (const locale of ['zh', 'en']) {
-        for (const colorScheme of ['light', 'dark']) {
-          const page = await newPage({ colorScheme, locale, fakeSse: true, height: 900, deviceScaleFactor: 2 });
-          const noneEnv = {
-            envState: 'none',
-            activeSource: 'default',
-            detectedDecision: null,
-            defaultModel: { provider: 'deepseek', model: 'deepseek-chat', forcedThinking: false },
-          };
-          const assistSummary = {
-            model: { provider: 'deepseek', model: 'deepseek-chat' },
-            modelEnv: noneEnv,
-            monthTokens: 0,
-            monthlyCap: 2000000,
-            appliedCount: 0,
-            suggestionCount: 0,
-            watchingCount: 0,
-            bugCount: 0,
-            lastRun: null,
-            running: false,
-          };
-          const demoPrompt = locale === 'en'
-            ? [
-                'Please help me configure a dedicated decision model (for fast closed-set classification) in DSH so DSH-Slate rule learning can auto-detect and use it.',
-                '',
-                'Guidelines:',
-                '1. Check what OpenAI-compatible decision model providers or model entries are currently registered in DSH (read-only check; NEVER read, print, or echo any raw API key or secret value).',
-                '2. Guide me step-by-step to add a decision model entry and reference my API key via a DSH credential or environment variable name.',
-                '3. Once configured, let me know so I can return to DSH-Slate settings and click "Re-detect".',
-              ].join('\n')
-            : [
-                '请帮我在 DSH 中接入一个决策模型（用于毫秒级闭合分类），让 DSH-Slate 的「规则学习」能够自动感知并启用它。',
-                '',
-                '要求：',
-                '1. 先帮我检查当前 DSH 里已有哪些模型配置方向（严格遵守安全边界：绝不读取、打印或要求我发送任何 API Key / 密钥原文）。',
-                '2. 一步步引导我添加一个 OpenAI 兼容的决策模型配置，并通过环境变量名 / DSH 本地凭证库引用密钥。',
-                '3. 配好后告诉我，我回到 DSH-Slate 设置页点「重新检测」即可自动识别并切换。',
-              ].join('\n');
-          await page.route('**/api/dsh-slate/rpc', async (route) => {
-            const { endpoint } = JSON.parse(route.request().postData() || '{}');
-            if (endpoint === 'getLearnState') {
-              return route.fulfill({ json: { ok: true, value: { summary: assistSummary, runs: [], bugs: [] } } });
-            }
-            if (endpoint === 'prepareDecisionAssist') {
-              return route.fulfill({
-                json: {
-                  ok: true,
-                  value: {
-                    canDispatch: true,
-                    defaultWorkspaceId: 'ws-demo',
-                    workspaces: [
-                      { workspaceId: 'ws-demo', title: 'demo-app', path: '/workspace/demo-app' },
-                      { workspaceId: 'ws-docs', title: 'docs-site', path: '/workspace/docs-site' },
-                    ],
-                    models: {
-                      defaultKey: 'deepseek/deepseek-chat',
-                      defaultModel: { provider: 'deepseek', model: 'deepseek-chat' },
-                      groups: [
-                        {
-                          id: 'deepseek',
-                          name: 'DeepSeek',
-                          models: [
-                            { id: 'deepseek-chat', name: 'DeepSeek Chat', provider: 'deepseek', value: 'deepseek/deepseek-chat' },
-                            { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', provider: 'deepseek', value: 'deepseek/deepseek-reasoner' },
-                          ],
-                        },
-                        {
-                          id: 'openai',
-                          name: 'OpenAI',
-                          models: [
-                            { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'openai', value: 'openai/gpt-4o-mini' },
-                          ],
-                        },
-                      ],
-                      options: [
-                        { value: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', group: 'DeepSeek', groupId: 'deepseek', selection: { provider: 'deepseek', model: 'deepseek-chat' } },
-                        { value: 'deepseek/deepseek-reasoner', label: 'DeepSeek Reasoner', group: 'DeepSeek', groupId: 'deepseek', selection: { provider: 'deepseek', model: 'deepseek-reasoner' } },
-                        { value: 'openai/gpt-4o-mini', label: 'GPT-4o mini', group: 'OpenAI', groupId: 'openai', selection: { provider: 'openai', model: 'gpt-4o-mini' } },
-                      ],
-                    },
-                    prompt: demoPrompt,
-                    title: locale === 'en' ? 'Set up decision model' : '配置决策模型',
-                  },
-                },
-              });
-            }
-            return route.continue();
-          });
-          const sp = await openSettings(page);
-          await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
-            ...s,
-            settings: {
-              ...s.settings,
-              learn: { enabled: false, modelMode: 'auto', frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 16000, monthlyCap: 2000000 },
-            },
-            capabilities: { ...s.capabilities, learnLlm: true, dispatch: true, mem0ExcludesSlate: true },
-            learnSummary: assistSummary,
-          })));
-          await sp.locator('[data-slate-learn-ask-dsh]').waitFor({ timeout: 5000 });
-          await sp.locator('[data-slate-learn-ask-dsh]').click();
-          const dlg = page.locator('[data-slate-assist-dialog]');
-          await dlg.waitFor({ state: 'visible', timeout: 5000 });
-          await page.waitForTimeout(300);
-          const box = await dlg.boundingBox();
-          assert.ok(box && box.width > 100 && box.height > 100, 'assist dialog bounding box');
-          const pad = 28;
-          const vp = page.viewportSize() || { width: 1280, height: 900 };
-          await page.screenshot({
-            path: join(dir, `settings-learn-assist-${locale}-${colorScheme}.png`),
-            clip: {
-              x: Math.max(0, box.x - pad),
-              y: Math.max(0, box.y - pad),
-              width: Math.min(vp.width - Math.max(0, box.x - pad), box.width + pad * 2),
-              height: Math.min(vp.height - Math.max(0, box.y - pad), box.height + pad * 2),
-            },
-          });
+          await shootSettings(page, sp, join(dir, `settings-ledger-${locale}-${colorScheme}.png`), '[data-slate-ledger]');
           await page.context().close();
         }
       }
@@ -1022,215 +540,6 @@ async function main() {
         }
       }
       note('README settings shots', dir);
-    }
-
-    // ================================================================ Learn UI: i18n errorCode + learned-only scope + 16k default cap
-    {
-      const page = await newPage({ fakeSse: true, locale: 'zh', height: 2400 });
-      let rulesFixture = [
-        { id: 'r.user00000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['docs/**'] }, effect: { class: 'non-code' }, source: { kind: 'user' } },
-        { id: 'r.repo00000001', scope: 'project', projectId: 'p5c0e7a91b2d34f60', enabled: true, type: 'pathClass', match: { glob: ['notes/**'] }, effect: { class: 'non-code' }, source: { kind: 'repo' } },
-      ];
-      let learnCallIndex = 0;
-      let suggestionsFixture = [];
-      await page.route('**/api/dsh-slate/rpc', async (route) => {
-        const body = route.request().postDataJSON?.() || {};
-        if (body.endpoint === 'getLearnState') {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              ok: true,
-              value: {
-                summary: {
-                  model: { provider: 'mock', model: 'reasoning-model' },
-                  monthTokens: 9747,
-                  monthlyCap: 2000000,
-                  appliedCount: 0,
-                  suggestionCount: suggestionsFixture.length,
-                  watchingCount: 0,
-                  bugCount: 0,
-                  lastRun: { runId: 'run-1', at: new Date().toISOString(), status: 'error', inputTokens: 9747, outputTokens: 4000, errorCode: 'MAX_TOKENS', error: 'model answer was cut off (max tokens)' },
-                  running: false,
-                },
-                runs: [],
-                bugs: [],
-              },
-            }),
-          });
-        }
-        if (body.endpoint === 'getRules') {
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              ok: true,
-              value: { rules: rulesFixture, suggestions: suggestionsFixture, watching: [], bugs: [] },
-            }),
-          });
-        }
-        if (body.endpoint === 'learnNow') {
-          learnCallIndex += 1;
-          if (learnCallIndex === 1) {
-            return route.fulfill({
-              status: 200,
-              contentType: 'application/json',
-              body: JSON.stringify({
-                ok: true,
-                value: {
-                  runId: 'run-max',
-                  status: 'error',
-                  applied: 0,
-                  suggestions: 0,
-                  watching: 0,
-                  batchesDone: 0,
-                  inputTokens: 9747,
-                  outputTokens: 4000,
-                  errorCode: 'MAX_TOKENS',
-                  error: 'model answer was cut off (max tokens)',
-                },
-              }),
-            });
-          }
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              ok: true,
-              value: {
-                runId: 'run-partial',
-                status: 'budget-cap',
-                applied: 1,
-                suggestions: 1,
-                watching: 0,
-                batchesDone: 1,
-                inputTokens: 4200,
-                outputTokens: 13000,
-                errorCode: 'TOKEN_CAP',
-                error: 'token-cap-reached',
-              },
-            }),
-          });
-        }
-        return route.continue();
-      });
-
-      const sp = await openSettings(page);
-      await page.evaluate((s) => window.__slateEmit(s), snapshotWith((s) => ({
-        ...s,
-        settings: {
-          ...s.settings,
-          learn: { enabled: true, frequency: 'daily', onSessionEnd: false, disableApplied: false, runInputCap: 60000, runOutputCap: 16000, monthlyCap: 2000000 },
-        },
-        capabilities: { ...s.capabilities, learnLlm: true, mem0ExcludesSlate: true },
-        learnSummary: {
-          model: { provider: 'mock', model: 'reasoning-model' },
-          monthTokens: 9747,
-          monthlyCap: 2000000,
-          appliedCount: 0,
-          suggestionCount: 0,
-          watchingCount: 0,
-          bugCount: 0,
-          lastRun: null,
-          running: false,
-        },
-      })));
-
-      const learnCard = sp.locator('[data-slate-learn]');
-      await learnCard.locator('[data-slate-learn-model]').waitFor({ timeout: 5000 });
-      const cardText = await learnCard.innerText();
-      assert.match(cardText, /16k\s*输出/, 'default output cap shows 16k');
-      assert.match(cardText, /已记住\s*0/, 'manual/repo rules do not inflate 已记住 count');
-
-      // 1. Trigger learnNow -> MAX_TOKENS shows localized Chinese copy, never raw English
-      await learnCard.locator('[data-slate-learn-run]').click();
-      const errAlert = learnCard.locator('.slate-error[role="alert"]');
-      await errAlert.waitFor({ state: 'visible', timeout: 5000 });
-      const errText = await errAlert.innerText();
-      assert.match(errText, /深度思考|推理模型/, `MAX_TOKENS must show Chinese reasoning hint (got: ${errText})`);
-      assert.doesNotMatch(errText, /model answer was cut off/i, 'must not expose raw English error text');
-
-      // 1b. Second learnNow -> partial completion (batchesDone >= 1 + budget-cap) shows neutral/ok copy, NOT red error
-      await learnCard.locator('[data-slate-learn-run]').click();
-      const partialStatus = learnCard.locator('.slate-ok[role="status"]');
-      await partialStatus.waitFor({ state: 'visible', timeout: 5000 });
-      const partialText = await partialStatus.innerText();
-      assert.match(partialText, /已整理部分内容/, `partial budget-cap must show neutral partial copy (got: ${partialText})`);
-      assert.doesNotMatch(partialText, /整理未完成/, 'partial budget-cap must not show failure copy');
-
-      // 2. Expand 「Slate 学到了什么」 with only manual/repo rules -> empty state, 0 items
-      await learnCard.locator('[data-slate-learned-toggle]').click();
-      const learnedBody = learnCard.locator('[data-slate-learned]');
-      await learnedBody.waitFor({ state: 'visible', timeout: 5000 });
-      await learnedBody.getByText('还没有学到的规则').waitFor({ state: 'visible', timeout: 5000 });
-      assert.equal(await learnedBody.locator('.slate-learn-item').count(), 0, 'manual/repo rules must not appear in learned list');
-
-      // 3. Add learned project rule, global rule, and project suggestion -> scope badges, human-friendly text, and reasons render
-      rulesFixture = [
-        ...rulesFixture,
-        {
-          id: 'r.lrn000000001',
-          scope: 'project',
-          projectId: 'p5c0e7a91b2d34f60',
-          projectName: 'DemoRepo',
-          enabled: true,
-          type: 'pathClass',
-          match: { glob: ['scripts/tmp/**'] },
-          effect: { class: 'ignore' },
-          note: '临时脚本目录无需触发代码测试提醒',
-          source: { kind: 'learned', reason: '临时脚本目录无需触发代码测试提醒' },
-        },
-        {
-          id: 'r.lrn000000002',
-          scope: 'global',
-          projectId: null,
-          projectName: null,
-          enabled: true,
-          type: 'probeCommand',
-          match: { exe: 'custom-probe' },
-          effect: { probe: true },
-          note: '只读探测工具失败不影响代码验证',
-          source: { kind: 'learned', reason: '只读探测工具失败不影响代码验证' },
-        },
-      ];
-      suggestionsFixture = [
-        {
-          id: 'cand-demo001',
-          scope: 'project',
-          projectId: 'p5c0e7a91b2d34f60',
-          projectName: 'DemoRepo',
-          status: 'suggestion',
-          reason: '该项目为文档整理仓库',
-          rule: { type: 'projectMode', match: { project: true }, effect: { mode: 'general' } },
-        },
-      ];
-      await learnCard.locator('[data-slate-learned-toggle]').click();
-      await learnedBody.waitFor({ state: 'hidden', timeout: 5000 });
-      await learnCard.locator('[data-slate-learned-toggle]').click();
-      await learnedBody.locator('.slate-learn-item').first().waitFor({ state: 'visible', timeout: 5000 });
-      assert.equal(await learnedBody.locator('.slate-learn-item').count(), 3, '2 learned rules + 1 suggestion render, manual/repo filtered out');
-      const learnedText = await learnedBody.innerText();
-      assert.match(learnedText, /需要你点一下确认/, 'v2 confirmation section title');
-      assert.match(learnedText, /好的，记住/, 'v2 remember button');
-      assert.match(learnedText, /不用/, 'v2 skip button');
-      assert.match(learnedText, /在 DemoRepo 里改 scripts\/tmp 文件夹时，别再提醒我“没跑测试”/, 'v2 zero-jargon pathClass headline');
-      assert.match(learnedText, /把 DemoRepo 当作通用任务项目，关闭“改代码后提醒跑测试”/, 'v2 zero-jargon projectMode headline');
-      assert.match(learnedText, /在所有项目里运行 custom-probe 只当查看信息，失败不报错/, 'v2 zero-jargon global probe headline');
-      assert.match(learnedText, /临时脚本目录无需触发代码测试提醒/, 'learned rule reason renders');
-      assert.match(learnedText, /该项目为文档整理仓库/, 'suggestion reason renders');
-      assert.equal(await learnedBody.locator('[data-slate-learn-detail]').count(), 0, 'technical details collapsed by default');
-      assert.doesNotMatch(learnedText, /scripts\/tmp\/\*\*/, 'raw glob hidden until technical details expanded');
-
-      // Expand technical details on the project pathClass rule -> reveals scope & underlying rule expression
-      await learnedBody.locator('[data-slate-learn-detail-toggle]').nth(1).click();
-      const techDetail = learnedBody.locator('[data-slate-learn-detail]').first();
-      await techDetail.waitFor({ state: 'visible', timeout: 5000 });
-      const techText = await techDetail.innerText();
-      assert.match(techText, /DemoRepo/, 'tech detail shows project scope');
-      assert.match(techText, /pathClass\(scripts\/tmp\/\*\*\) → ignore/, 'tech detail shows underlying rule expression');
-
-      await page.context().close();
-      note('Learn UI: 16k default cap, MAX_TOKENS zh i18n copy, partial budget-cap neutral notice, v2 plain-language copy, collapsible tech details, and learned-only list scope verified');
     }
 
     // ================================================================ Dock (fixture-driven)

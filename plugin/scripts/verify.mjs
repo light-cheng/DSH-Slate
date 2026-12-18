@@ -133,10 +133,6 @@ for (const [rel, text] of gateSources) {
 // M4: the refresh note on the settings page is the plugin's only mention of tokens (SPEC §4.9.2).
 const X4_TOKEN_ALLOWED_KEYS = new Set([
   'settings.refreshHint',
-  'settings.learn.caps',
-  'settings.learn.lastRun',
-  'settings.learn.monthUsed',
-  'settings.learn.hint',
   'overlay.initModal.estimatedChars',
 ]);
 const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
@@ -384,7 +380,6 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
     join('src', 'store.js'),
     join('src', 'remind', 'store.js'),
     join('src', 'rules', 'store.js'),
-    join('src', 'learn', 'store.js'),
     join('src', 'docs', 'repo-docs.js'),
   ]);
   for (const [rel, text] of gateSources) {
@@ -405,8 +400,6 @@ assert.deepEqual(gateFailures, [], `SPEC §4.12 static gates failed:\n${gateFail
   if (!/join\(base, 'storages', 'dsh-slate'\)/.test(storeText)) m9Failures.push('X19 src/store.js: storage root must stay under storages/dsh-slate');
   const rulesStoreText = gateSources.find(([rel]) => rel === join('src', 'rules', 'store.js'))?.[1] || '';
   if (rulesStoreText && !/resolveStorageRoot/.test(rulesStoreText)) m9Failures.push('X23 src/rules/store.js: must root under resolveStorageRoot');
-  const learnStoreText = gateSources.find(([rel]) => rel === join('src', 'learn', 'store.js'))?.[1] || '';
-  if (learnStoreText && !/resolveStorageRoot/.test(learnStoreText)) m9Failures.push('X23 src/learn/store.js: must root under resolveStorageRoot');
   assert.deepEqual(m9Failures, [], `M9 gates (X7 whitelist / X19) failed:\n${m9Failures.join('\n')}`);
 }
 

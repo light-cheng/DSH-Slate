@@ -1,5 +1,5 @@
 {
-  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project. M8 (SPEC §5.3): settings carries otherSessionAction and awaySummary (the per-session and per-project reminder fields were removed in 0.3.2). capabilities.strataLines = Strata v2 lines() present. Each session has verified (done, last check passed, no code change after it). M11 (additive): sessions carry an optional `elsewhere: true` when the session is running in another DSH process; capabilities carry `hostVersion` (the DSH version the Host read from its own package, or null), which pins the in-place approval adapter (src/inbox.js). Come-back summary (additive, user 2026-12-01): userActedAt = ISO time the user last acted in a live session of this Host (a message with source.kind user outside machine sessions, an approval allowed/rejected, an answered question; null since the Host started); the Client hides the banner once it is later than the return. Settings family card (additive, user 2026-12-01): capabilities.family = { strata, mem0 }, each linked (contract service present: strataBudget v1/v2, mem0Context v1), installed (in the profile per the Host loader and on, but no contract; Mem0 0.5.0) or absent (not in the profile, or turned off). Family detail (family spec, 2026-12-03): each family entry is { state, detail }; linked detail v1 / v2 (contract version), installed detail old (no contract or an older one) / new (newer than this Slate accepts) / off (mem0Context available() false) / error (reading it threw), absent has no detail. Clients also accept the older bare state string.",
+  "$comment": "DSH-Slate 0.2.0 snapshot schema fixture (SPEC §5.3). Synthetic data, frozen at M0, revised in M2. Covers all 8 states, sessions with and without ratio (ratio only present when >= 0.65), the unassigned project, and truncated. No absolute paths. M2 contract notes: projects carry `revision` (the v3 state revision, pass it back to setGoal / clearGoal for the optimistic check; 0 when no state exists). Host text is locale-neutral: line2.text is the bare payload and the Client adds the localized prefix by line2.kind (approval → 待审批：, error → 报错：, milestone → 阶段：, interrupted → 上次运行未结束); an empty title means no title is known and the Client shows 会话 <短ID> (id without the session- prefix, first 8 characters); the unassigned project has name '' and the Client shows 未归属项目 / No project. M8 (SPEC §5.3): settings carries otherSessionAction and awaySummary (the per-session and per-project reminder fields were removed in 0.3.2; 0.3.2 also replaced settings.learn / learnSummary / capabilities.learnLlm / projects[].suggestionsCount of the removed rule learning with settings.decisionModel, decisionModel (the 决策模型 environment), autoLedger { enabled } and capabilities.ledgerLlm). capabilities.strataLines = Strata v2 lines() present. Each session has verified (done, last check passed, no code change after it). M11 (additive): sessions carry an optional `elsewhere: true` when the session is running in another DSH process; capabilities carry `hostVersion` (the DSH version the Host read from its own package, or null), which pins the in-place approval adapter (src/inbox.js). Come-back summary (additive, user 2026-12-01): userActedAt = ISO time the user last acted in a live session of this Host (a message with source.kind user outside machine sessions, an approval allowed/rejected, an answered question; null since the Host started); the Client hides the banner once it is later than the return. Settings family card (additive, user 2026-12-01): capabilities.family = { strata, mem0 }, each linked (contract service present: strataBudget v1/v2, mem0Context v1), installed (in the profile per the Host loader and on, but no contract; Mem0 0.5.0) or absent (not in the profile, or turned off). Family detail (family spec, 2026-12-03): each family entry is { state, detail }; linked detail v1 / v2 (contract version), installed detail old (no contract or an older one) / new (newer than this Slate accepts) / off (mem0Context available() false) / error (reading it threw), absent has no detail. Clients also accept the older bare state string.",
   "v": 3,
   "revision": 1287,
   "reconciledAt": "2026-11-28T05:59:15.000Z",
@@ -14,14 +14,10 @@
     "offerSaveToMemory": true,
     "otherSessionAction": "send",
     "awaySummary": true,
-    "learn": {
-      "enabled": false,
-      "frequency": "daily",
-      "onSessionEnd": false,
-      "disableApplied": false,
-      "runInputCap": 60000,
-      "runOutputCap": 16000,
-      "monthlyCap": 2000000
+    "decisionModel": {
+      "customBaseUrl": "",
+      "customModel": "",
+      "customHasApiKey": false
     }
   },
   "capabilities": {
@@ -29,7 +25,7 @@
     "strataLines": false,
     "mem0Context": false,
     "mem0Milestone": false,
-    "learnLlm": false,
+    "ledgerLlm": false,
     "mem0ExcludesSlate": null,
     "family": {
       "strata": { "state": "linked", "detail": "v1" },
@@ -39,7 +35,8 @@
     "dispatch": true,
     "hostVersion": "0.2.2-rc.5"
   },
-  "learnSummary": null,
+  "decisionModel": null,
+  "autoLedger": { "enabled": true },
   "projects": [
     {
       "projectId": "p3f9a1c0d2e4b6a8c",
@@ -51,7 +48,6 @@
       "detectedMode": "code",
       "effectiveMode": "code",
       "rulesCount": 0,
-      "suggestionsCount": 0,
       "rulesFileError": false,
       "ledgerSeq": 0,
       "counts": {
@@ -115,7 +111,6 @@
       "detectedMode": "general",
       "effectiveMode": "general",
       "rulesCount": 0,
-      "suggestionsCount": 0,
       "rulesFileError": false,
       "ledgerSeq": 0,
       "counts": {
@@ -148,7 +143,6 @@
       "detectedMode": "general",
       "effectiveMode": "general",
       "rulesCount": 0,
-      "suggestionsCount": 0,
       "rulesFileError": false,
       "ledgerSeq": 0,
       "counts": {

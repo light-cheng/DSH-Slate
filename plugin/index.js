@@ -13,8 +13,7 @@ import { createRootResolver } from './src/files.js';
 import { detectProjectMode, effectiveProjectMode } from './src/project-mode.js';
 import { createRulesStore } from './src/rules/store.js';
 import { createRuleCompiler } from './src/rules/compiler.js';
-import { createLearnStore } from './src/learn/store.js';
-import { createLearnRunner } from './src/learn/runner.js';
+import { createDecisionModelService } from './src/learn/llm.js';
 import { createSessionFacts } from './src/remind/engine.js';
 import { createDeliverer, mountStepHooks } from './src/remind/deliver.js';
 import { createRemindStore } from './src/remind/store.js';
@@ -32,7 +31,6 @@ import { createManagedDocStore } from './src/docs/managed-store.js';
 import { mountWriteTools } from './src/docs/write-tools.js';
 import { createExternalEditNoticePlanner, createHandoffPlanner, createRelayHandoffStager, createRuleNoticePlanner, detectParallelFileConflicts, isConflictDismissed } from './src/handoff/brief.js';
 import { parseTestCounts } from './src/evidence.js';
-import { extractProjectRulesFromText, looksLikeRuleCorrection } from './src/learn/project-rules.js';
 import { createSlateContext, SLATE_CONTEXT_SERVICE } from './src/slate-context.js';
 
 // The settings page's Config. Loaded apart so a schemastery failure leaves the
@@ -154,13 +152,14 @@ export function createSlateEngine(ctx, options = {}) {
     return [...new Set([...mains, ...trees])].slice(0, CHECKLIST_ROOTS_MAX);
   }
 
-  // ---- 0.2.x: project mode, declarative rules layer, and optional rule learning ----
+  // ---- 0.2.x: project mode and the declarative rules layer ----
   const rulesStore = options.rulesStore || createRulesStore({ dshHome: options.dshHome, now });
+  // 0.3.2: the rule learning that wrote `learned` rules was removed; rules it left on disk are
+  // kept as they are and no longer applied.
   const ruleCompiler = options.ruleCompiler || createRuleCompiler({
     store: rulesStore,
-    disableLearned: () => Boolean(getSettings()?.learnDisableApplied),
+    disableLearned: () => true,
   });
-  const learnStore = options.learnStore || createLearnStore({ dshHome: options.dshHome, now });
   /** projectId -> 'code' | 'general' (0-token local manifest detection). */
   const detectedModes = new Map();
   /** projectId -> 'auto' | 'code' | 'general' (persisted user override). */
@@ -336,26 +335,15 @@ export function createSlateEngine(ctx, options = {}) {
     onChange: () => hub?.markDirty(),
   });
 
-  const learnRunner = createLearnRunner({
+  /** The settings page's 决策模型 item (model 边聊边记 uses): what is in use, rescan, connection test. */
+  const decisionModel = createDecisionModelService({
     ctx,
-    learnStore,
-    rulesStore,
-    ruleCompiler,
-    index,
-    projects,
-    coldlog,
+    services: typeof options.llmServices === 'function' ? options.llmServices : (options.llmServices || null),
     getSettings,
-    projectRootsOf,
-    projectModeOf: effectiveModeOf,
-    detectedModeOf,
-    llmServices: options.llmServices,
-    now,
-    onChange: () => hub?.markDirty(),
   });
 
   const inFlightFolds = new Set();
   const seenFoldIds = new Set();
-  const seenRuleTextHashes = new Set();
   const FOLD_DECISION_CUE_RE = /(?:决定(?:使用|采用|改用)|已确定|确认(?:采用|使用|改用)|decided\s+to\s+(?:use|switch|adopt)|confirmed\s+(?:using|switching|to))/i;
   const relayStager = createRelayHandoffStager({
     ctx,
@@ -443,20 +431,11 @@ export function createSlateEngine(ctx, options = {}) {
 
       const isFoldWriteOk = (res) => Boolean(res && (res.ok !== false || res.deduped === true || res.reason === 'duplicate'));
       const settings = getSettings();
-      const snap = managedStore.getSnapshot(pid);
-      if (settings?.learnEnabled === true && norm.summary && looksLikeRuleCorrection(norm.summary)) {
-        const learnRes = await extractProjectRulesFromText({
-          ctx,
-          settings,
-          projectId: pid,
-          text: norm.summary,
-          existingRules: snap?.rules || [],
-          source: 'fold-learned',
-          managedStore,
-          seenHashes: seenRuleTextHashes,
-          now,
-        });
-        if (!learnRes || (learnRes.ok === false && !learnRes.skipped && learnRes.reason !== 'duplicate')) {
+      // 0.3.2: corrections in a manual fold summary become 边聊边记 project memories (same switch,
+      // same undo bar, one memory per correction); see src/learn/project-rules.js.
+      if (norm.summary && typeof ledgerHooks.onFoldSummary === 'function') {
+        const learnRes = await ledgerHooks.onFoldSummary(pid, norm.sessionId, norm.summary);
+        if (!learnRes || (learnRes.ok === false && !learnRes.skipped)) {
           hadFailure = true;
           failureReason ||= learnRes?.reason || 'learn-failed';
         }
@@ -578,31 +557,10 @@ export function createSlateEngine(ctx, options = {}) {
     onTurnDiff: (rec, paths) => facts.onTurnDiff(rec, paths),
     onUserMessage: (sessionId, entry) => {
       userMessageCache.record(sessionId, entry);
-      const settings = getSettings();
-      // 0.3.2 ④: the auto ledger owns project memory while it is on; the older opt-in rule learning
-      // only runs when the user switched 边聊边记 off, so one line never lands twice.
+      // 0.3.2 ④: 边聊边记 is the only path from a chat line to project memory (corrections included).
       const autoLedgerOn = managedStore.getPrefsSync?.().autoLedger !== false;
       if (autoLedgerOn && entry?.text && typeof ledgerHooks.onUserText === 'function') {
         ledgerHooks.onUserText(sessionId, entry.text, entry).catch?.(() => {});
-      }
-      if (!autoLedgerOn && settings?.learnEnabled === true && entry?.text && looksLikeRuleCorrection(entry.text)) {
-        const pid = resolveSessionManagedProjectId(sessionId);
-        if (pid) {
-          const snap = managedStore.getSnapshot(pid);
-          extractProjectRulesFromText({
-            ctx,
-            settings,
-            projectId: pid,
-            text: entry.text,
-            existingRules: snap?.rules || [],
-            source: 'decision-learned',
-            managedStore,
-            seenHashes: seenRuleTextHashes,
-            now,
-          }).then((r) => {
-            if (r?.added?.length) hub?.markDirty();
-          }, () => {});
-        }
       }
     },
     onUserAction: (at) => {
@@ -680,10 +638,6 @@ export function createSlateEngine(ctx, options = {}) {
         await refreshChecklist(pid, grouped);
         await refreshProjectModeAndRules(pid, grouped);
       }
-      await learnRunner.refreshCache();
-      if (getSettings()?.learnEnabled === true) {
-        learnRunner.maybeRunIdle().catch(() => {});
-      }
     },
   });
 
@@ -721,14 +675,15 @@ export function createSlateEngine(ctx, options = {}) {
         settings,
         capabilities: {
           ...interop,
-          learnLlm: learnRunner.hasLlm(),
+          ledgerLlm: decisionModel.hasLlm(),
           mem0ExcludesSlate,
           coldHistory: coldlog.available,
           dispatch: typeof gateway?.invoke === 'function',
           // M11: pins the in-place approval adapter (src/inbox.js) to verified host versions.
           hostVersion: options.hostVersion !== undefined ? options.hostVersion : hostVersion(),
         },
-        learnSummary: learnRunner.getSummary(),
+        decisionModel: { modelEnv: decisionModel.getModelEnv() },
+        autoLedgerEnabled: managedStore.getPrefsSync?.().autoLedger !== false,
         projectMetaFor: (pid) => {
           const q = ruleCompiler.queryFor(pid);
           const mode = manualModeOf(pid);
@@ -743,7 +698,6 @@ export function createSlateEngine(ctx, options = {}) {
             detectedMode,
             effectiveMode,
             rulesCount: Array.isArray(q?.rules) ? q.rules.length : 0,
-            suggestionsCount: learnRunner.suggestionsCountFor(pid),
             rulesFileError: Boolean(q?.fileError),
             persistedName: persistedProjectNames.get(pid) || '',
             name: snap?.meta?.name || '',
@@ -803,8 +757,7 @@ export function createSlateEngine(ctx, options = {}) {
     managedStore,
     rulesStore,
     ruleCompiler,
-    learnStore,
-    learnRunner,
+    decisionModel,
     projectRootsOf,
     recompileRules,
     detectedModeOf,
@@ -1020,8 +973,7 @@ export function createSlateEngine(ctx, options = {}) {
     remindStore,
     rulesStore,
     ruleCompiler,
-    learnStore,
-    learnRunner,
+    decisionModel,
     refreshProjectModeAndRules,
     effectiveModeOf,
     detectedModeOf,
@@ -1040,7 +992,7 @@ export function createSlateEngine(ctx, options = {}) {
       });
       scheduler.start();
       facts.load().catch(() => {});
-      learnRunner.refreshCache().catch(() => {});
+      decisionModel.refreshModelEnv().catch(() => {});
     },
     whenReady: () => preloadPromise,
     dispose() {

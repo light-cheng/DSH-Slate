@@ -37,8 +37,8 @@ function makeFakeRepo(baseDir) {
   return repo;
 }
 
-test('settings defaults: learn off by default, autonomyLevel and handoff kept; no reminder-model keys', () => {
-  assert.equal(DEFAULT_SETTINGS.learnEnabled, false);
+test('settings defaults: no learn or reminder-model keys; autonomyLevel and handoff kept', () => {
+  assert.equal('learnEnabled' in DEFAULT_SETTINGS, false);
   assert.equal(DEFAULT_SETTINGS.autonomyLevel, 'default');
   assert.equal(DEFAULT_SETTINGS.handoffEnabled, true);
   for (const key of LEGACY_REMIND_KEYS) assert.equal(key in DEFAULT_SETTINGS, false, key);
@@ -48,7 +48,7 @@ test('settings defaults: learn off by default, autonomyLevel and handoff kept; n
     autonomyLevel: 'confirm',
     handoffEnabled: false,
   });
-  assert.equal(legacy.learnEnabled, true);
+  assert.equal('learnEnabled' in legacy, false, 'old learnEnabled is ignored on read');
   assert.equal(legacy.autonomyLevel, 'confirm');
   assert.equal(legacy.handoffEnabled, false);
 });

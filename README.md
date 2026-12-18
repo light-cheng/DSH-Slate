@@ -77,13 +77,9 @@ Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`,
 
 ## Settings
 
-![Settings page, Rule learning card in English light mode: decision model selector, frequency picker, and plain-language What Slate learned](plugin/assets/screenshots/11-settings-learn-en-light.png)
+![Settings page in English light mode: the Note as you chat card with its switch and the Decision model in use, address, model ID and API key](plugin/assets/screenshots/11-settings-ledger-en-light.png)
 
-![Settings page, Rule learning card in English dark mode: decision model selector, frequency picker, and plain-language What Slate learned](plugin/assets/screenshots/12-settings-learn-en-dark.png)
-
-![Decision-model setup dialog in English light mode: workspace selector, grouped model picker, and prompt preview](plugin/assets/screenshots/13-settings-learn-assist-en-light.png)
-
-![Decision-model setup dialog in English dark mode: workspace selector, grouped model picker, and prompt preview](plugin/assets/screenshots/14-settings-learn-assist-en-dark.png)
+![Settings page in English dark mode: the Note as you chat card with its switch and the Decision model in use, address, model ID and API key](plugin/assets/screenshots/12-settings-ledger-en-dark.png)
 
 ![Settings page in English light mode: Status bar and Works with cards, Restore defaults button, and floating save bar](plugin/assets/screenshots/15-settings-savebar-en-light.png)
 
@@ -93,9 +89,8 @@ In DSH, **Plugins → Slate**:
 
 | Card | Setting | Values | Default |
 |---|---|---|---|
-| Rule learning | Enable rule learning (switch) | on / off (no model calls when off) | off |
-| | Frequency | Daily / Every 3 days / Weekly / Manual only | Daily |
-| | Run now & Pause learned rules | Manual trigger, pause switch, and expandable **What Slate learned** (**Undo** / **Restore**, **Apply** / **Dismiss**) | — |
+| Note as you chat | Note as you chat (switch) | on / off (off: no model calls) | on |
+| | Decision model | The model Note as you chat uses to judge agreements and todos: an OpenAI-compatible address, model ID and API key, with **Check again** and **Test connection**; left empty, DSH's decision model or the default model is used | empty |
 | Board | Show a summary when you come back | on / off | on |
 | | Checklist | Per-project custom checklist file with **Clear**; **Restore all checklist hints** | — |
 | Refresh | Refresh | 10 s / 30 s / 60 s / 5 min / Manual | 60 s |
@@ -137,7 +132,7 @@ If `dsh` is not on your `PATH`: macOS `"/Applications/DeepSeek Harness.app/Conte
 
 ## How it works
 
-State and project documents live under `$DSH_HOME/storages/dsh-slate/v3/` (`docs/<projectId>/` for managed `Spec` / `Context` / `Decision` / `Progress` alongside `rules.json`, `edits.json`, `handoffs.json`, and `injections.json`; `learn/` for optional rule-learning state; plus session and reminder logs). By default Slate never writes into your workspace directory; projects that opt into repository `docs/` mode keep `docs/.slate.json` and Slate-managed blocks inside `docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` and `docs/adr/` while leaving your handwritten Markdown sections intact. The status bar icon and overlay communicate with DSH through signed-in `/api` routes.
+State and project documents live under `$DSH_HOME/storages/dsh-slate/v3/` (`docs/<projectId>/` for managed `Spec` / `Context` / `Decision` / `Progress` alongside `rules.json`, `edits.json`, `handoffs.json`, and `injections.json`; plus session and reminder logs). By default Slate never writes into your workspace directory; projects that opt into repository `docs/` mode keep `docs/.slate.json` and Slate-managed blocks inside `docs/{SPEC,CONTEXT,PROGRESS,RULES}.md` and `docs/adr/` while leaving your handwritten Markdown sections intact. The status bar icon and overlay communicate with DSH through signed-in `/api` routes.
 
 ## Development
 

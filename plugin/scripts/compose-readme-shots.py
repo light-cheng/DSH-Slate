@@ -33,12 +33,8 @@ for L in ['zh','en']:
     copy(f'{R}/settings-strength-{L}-light.png', f'{R}/08-settings-strength-{L}-light.png')
     copy(f'{R}/settings-strength-{L}-dark.png', f'{R}/09-settings-strength-{L}-dark.png')
     stack([f'{R}/rules-card-{L}-light.png', f'{R}/wrong-box-{L}-light.png'], f'{R}/10-rules-wrong-{L}-light.png')
-    copy(f'{R}/settings-learn-{L}-light.png', f'{R}/11-settings-learn-{L}-light.png')
-    copy(f'{R}/settings-learn-{L}-dark.png', f'{R}/12-settings-learn-{L}-dark.png')
-    if os.path.exists(f'{R}/settings-learn-assist-{L}-light.png'):
-        copy(f'{R}/settings-learn-assist-{L}-light.png', f'{R}/13-settings-learn-assist-{L}-light.png')
-    if os.path.exists(f'{R}/settings-learn-assist-{L}-dark.png'):
-        copy(f'{R}/settings-learn-assist-{L}-dark.png', f'{R}/14-settings-learn-assist-{L}-dark.png')
+    copy(f'{R}/settings-ledger-{L}-light.png', f'{R}/11-settings-ledger-{L}-light.png')
+    copy(f'{R}/settings-ledger-{L}-dark.png', f'{R}/12-settings-ledger-{L}-dark.png')
     if os.path.exists(f'{R}/settings-savebar-{L}-light.png'):
         copy(f'{R}/settings-savebar-{L}-light.png', f'{R}/15-settings-savebar-{L}-light.png')
     if os.path.exists(f'{R}/settings-savebar-{L}-dark.png'):

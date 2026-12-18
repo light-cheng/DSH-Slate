@@ -35,9 +35,7 @@ Slate keeps a per-project ledger (progress recap, project memory, todos) in mana
 
 ![Status bar icon states, English, light](assets/screenshots/06-dock-states-en-light.png)
 
-![Settings page Rule learning card with decision model selector and plain-language What Slate learned, English, light](assets/screenshots/11-settings-learn-en-light.png)
-
-![Decision-model setup dialog with workspace selector, grouped model picker and prompt preview, English, light](assets/screenshots/13-settings-learn-assist-en-light.png)
+![Settings page Note as you chat card with its switch and the Decision model in use, English, light](assets/screenshots/11-settings-ledger-en-light.png)
 
 ![Settings page Status bar and Works with cards, Restore defaults and the floating save bar on unsaved changes, English, light](assets/screenshots/15-settings-savebar-en-light.png)
 
@@ -45,7 +43,8 @@ Dark mode screenshots are in the [repository README](https://github.com/light-ch
 
 ## Tokens
 
-- **No model calls by default:** Watching makes 0 model calls and leaves the system prompt and conversation untouched. Optional **Rule learning** is off by default and can be turned on under **Plugins → Slate**.
+- **Watching makes no model calls** and leaves the system prompt and conversation untouched.
+- **Note as you chat** asks the decision model only about a message that states an agreement, a change of mind or a todo; small talk, questions and pasted code are skipped without a call. Turn it off under **Plugins → Slate** and it makes no model calls.
 
 ## Works with DSH-Strata and DSH-Mem0
 

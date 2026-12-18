@@ -13,6 +13,7 @@ import { readRelay } from '../interop.js';
 import { UNASSIGNED_ID } from '../identity.js';
 import { classifyCheckKind } from '../observer.js';
 import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../notice.js';
+import { ledgerMemoryId } from '../ledger/auto-ledger.js';
 
 export const HANDOFF_MAX_CHARS = 800;
 export const BACKFILL_STALE_MS = 24 * 3600 * 1000;
@@ -269,7 +270,7 @@ export function buildHandoffBrief({
     return null;
   }
   const doc = snap?.doc || { spec: [], context: [], decision: [], progress: [] };
-  const rules = Array.isArray(snap?.rules) ? snap.rules.filter((r) => r && r.active !== false) : [];
+  const rules = uniqueActiveMemories(snap?.rules);
   const privateNames = [
     snap?.meta?.name,
     projects?.get?.(projectId)?.name,
@@ -823,6 +824,48 @@ function extractRuleMatchTokens(text) {
   return tokens;
 }
 
+/**
+ * Active project memories, one per normalized text (`ledgerMemoryId`): a memory written by the
+ * former correction learner and the same line from 边聊边记 reach the AI once.
+ */
+export function uniqueActiveMemories(rules) {
+  const seen = new Set();
+  const out = [];
+  for (const r of Array.isArray(rules) ? rules : []) {
+    if (!r || r.active === false || typeof r.text !== 'string' || !r.text.trim()) continue;
+    const key = ledgerMemoryId(r.text);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
+}
+
+function noticeTextKey(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Text of every Slate / plugin notice already in the conversation (handoff, relay, cross-sync, …). */
+function deliveredNoticeText(messages = []) {
+  const parts = [];
+  for (const m of messages) {
+    if (!m || !(m.source && typeof m.source === 'object' && m.source.form === 'notice')) continue;
+    const c = m.content;
+    if (typeof c === 'string') parts.push(c);
+    else if (Array.isArray(c)) {
+      for (const p of c) if (p && p.type === 'text' && typeof p.text === 'string') parts.push(p.text);
+    }
+  }
+  return noticeTextKey(parts.join('\n'));
+}
+
+/** True when a notice in this conversation already carried the memory's text. */
+function memoryAlreadyDelivered(rule, deliveredText) {
+  if (!deliveredText) return false;
+  const key = noticeTextKey(sanitizeExportText(rule.text, 140)).slice(0, 60);
+  return key.length >= 4 && deliveredText.includes(key);
+}
+
 function lastRealUserText(messages = []) {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i];
@@ -848,8 +891,9 @@ function realUserTurnCount(messages = []) {
 }
 
 /**
- * M3 gentle silent project-rule reminder planner.
- * Runs only in pre-step when no other notice is present, skips muted rules via
+ * M3 gentle silent project-memory reminder planner (边聊边记 memories, including those the former
+ * correction learner wrote). Runs only in pre-step when no other notice is present, never repeats a
+ * memory an earlier notice in the same chat already carried, skips muted rules via
  * `managedStore.isNoticeSuppressed`, caps output at 800 chars, and performs zero LLM calls.
  */
 export function createRuleNoticePlanner(deps) {
@@ -891,8 +935,11 @@ export function createRuleNoticePlanner(deps) {
     const resolvedPid = snap?.projectId || projectId || '';
     if (!resolvedPid || !managedStore?.isManaged?.(resolvedPid)) return null;
 
-    const activeRules = (Array.isArray(snap?.rules) ? snap.rules : []).filter((r) => r && r.active !== false && r.text);
+    const activeRules = uniqueActiveMemories(snap?.rules);
     if (activeRules.length === 0) return null;
+    // A memory the first-turn handoff, a relay pack or a cross-chat sync already carried in this
+    // conversation is not sent again.
+    const deliveredText = deliveredNoticeText(list);
 
     const userText = lastRealUserText(list);
     if (!userText) return null;
@@ -901,6 +948,10 @@ export function createRuleNoticePlanner(deps) {
     let matchedRule = null;
     for (const r of activeRules) {
       if (sentBySessionRule.has(`${sid}::${r.id}`)) continue;
+      if (memoryAlreadyDelivered(r, deliveredText)) {
+        sentBySessionRule.add(`${sid}::${r.id}`);
+        continue;
+      }
       if (managedStore.isNoticeSuppressed?.(resolvedPid, {
         ruleId: r.id,
         reason: 'project-rule-reminder',

@@ -8,11 +8,6 @@ export const REFRESH_SECONDS_CHOICES = Object.freeze([10, 30, 60, 300, 0]);
 export const RECENT_DONE_HOURS_CHOICES = Object.freeze([2, 24, 72]);
 export const AUTONOMY_LEVELS = Object.freeze(['auto', 'default', 'confirm']);
 export const OTHER_SESSION_ACTIONS = Object.freeze(['board', 'send', 'spawn']);
-export const LEARN_FREQUENCIES = Object.freeze(['daily', '3days', 'weekly', 'manual']);
-export const LEARN_MODEL_MODES = Object.freeze(['auto', 'default', 'custom']);
-export const LEARN_RUN_INPUT_CAP_RANGE = Object.freeze([1000, 1000000]);
-export const LEARN_RUN_OUTPUT_CAP_RANGE = Object.freeze([500, 100000]);
-export const LEARN_MONTHLY_CAP_RANGE = Object.freeze([50000, 50000000]);
 /** Whole number inside an inclusive [min, max] range. */
 export function inRange(value, [min, max]) {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -33,6 +28,23 @@ export const LEGACY_REMIND_KEYS = Object.freeze([
   'remindWakeMaxHours',
   'remindWakeMax',
 ]);
+/**
+ * Keys of the removed 「规则学习」 settings card (switch, how often, model mode, token caps,
+ * 先不用学到的规则). Same handling as the reminder keys: ignored on read, dropped by the next save
+ * or reset. The custom decision model keys (`learnDecision*`) stay: they back 决策模型.
+ */
+export const LEGACY_LEARN_KEYS = Object.freeze([
+  'learnEnabled',
+  'learnModelMode',
+  'learnFrequency',
+  'learnOnSessionEnd',
+  'learnDisableApplied',
+  'learnRunInputCap',
+  'learnRunOutputCap',
+  'learnMonthlyCap',
+]);
+/** Every stored key of a removed settings card. */
+export const LEGACY_SETTINGS_KEYS = Object.freeze([...LEGACY_REMIND_KEYS, ...LEGACY_LEARN_KEYS]);
 
 /** Must stay identical to the `config` block in `cordis.patch.yml`. */
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -45,14 +57,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   handoffEnabled: true,
   otherSessionAction: 'send',
   awaySummary: true,
-  learnEnabled: false,
-  learnModelMode: 'auto',
-  learnFrequency: 'daily',
-  learnOnSessionEnd: false,
-  learnDisableApplied: false,
-  learnRunInputCap: 60000,
-  learnRunOutputCap: 16000,
-  learnMonthlyCap: 2000000,
 });
 
 /**
@@ -80,7 +84,6 @@ export function resolveSettings(raw) {
   const input = unwrapConfig(raw);
   const pickChoice = (key, choices) => (choices.includes(input[key]) ? input[key] : DEFAULT_SETTINGS[key]);
   const pickBool = (key) => (typeof input[key] === 'boolean' ? input[key] : DEFAULT_SETTINGS[key]);
-  const pickRange = (key, range) => (inRange(input[key], range) ? input[key] : DEFAULT_SETTINGS[key]);
   return {
     refreshSeconds: pickChoice('refreshSeconds', REFRESH_SECONDS_CHOICES),
     recentDoneHours: pickChoice('recentDoneHours', RECENT_DONE_HOURS_CHOICES),
@@ -91,14 +94,6 @@ export function resolveSettings(raw) {
     handoffEnabled: pickBool('handoffEnabled'),
     otherSessionAction: pickChoice('otherSessionAction', OTHER_SESSION_ACTIONS),
     awaySummary: pickBool('awaySummary'),
-    learnEnabled: pickBool('learnEnabled'),
-    learnModelMode: pickChoice('learnModelMode', LEARN_MODEL_MODES),
-    learnFrequency: pickChoice('learnFrequency', LEARN_FREQUENCIES),
-    learnOnSessionEnd: pickBool('learnOnSessionEnd'),
-    learnDisableApplied: pickBool('learnDisableApplied'),
-    learnRunInputCap: pickRange('learnRunInputCap', LEARN_RUN_INPUT_CAP_RANGE),
-    learnRunOutputCap: pickRange('learnRunOutputCap', LEARN_RUN_OUTPUT_CAP_RANGE),
-    learnMonthlyCap: pickRange('learnMonthlyCap', LEARN_MONTHLY_CAP_RANGE),
     ...pickCustomDecision(input),
   };
 }
@@ -168,8 +163,8 @@ export function sanitizeDecisionBaseUrl(raw) {
 }
 
 /**
- * The `settings` object of the snapshot (§5.3): display keys, the other-session action and
- * the away summary switch.
+ * The `settings` object of the snapshot (§5.3): display keys, the other-session action, the away
+ * summary switch and the custom 决策模型 (address and ID only; never the API key).
  */
 export function snapshotSettings(settings) {
   const s = settings && typeof settings === 'object' ? settings : DEFAULT_SETTINGS;
@@ -181,37 +176,18 @@ export function snapshotSettings(settings) {
     offerSaveToMemory: s.offerSaveToMemory,
     otherSessionAction: OTHER_SESSION_ACTIONS.includes(s.otherSessionAction) ? s.otherSessionAction : DEFAULT_SETTINGS.otherSessionAction,
     awaySummary: s.awaySummary !== false,
-    learn: {
-      enabled: s.learnEnabled === true,
-      modelMode: LEARN_MODEL_MODES.includes(s.learnModelMode) ? s.learnModelMode : DEFAULT_SETTINGS.learnModelMode,
+    decisionModel: {
       customBaseUrl: sanitizeDecisionBaseUrl(s.learnDecisionBaseUrl),
       customModel: typeof s.learnDecisionModel === 'string' ? s.learnDecisionModel.trim() : '',
       customHasApiKey: typeof s.learnDecisionApiKey === 'string' && s.learnDecisionApiKey.trim().length > 0,
-      frequency: LEARN_FREQUENCIES.includes(s.learnFrequency) ? s.learnFrequency : DEFAULT_SETTINGS.learnFrequency,
-      onSessionEnd: s.learnOnSessionEnd === true,
-      disableApplied: s.learnDisableApplied === true,
-      runInputCap: inRange(s.learnRunInputCap, LEARN_RUN_INPUT_CAP_RANGE) ? s.learnRunInputCap : DEFAULT_SETTINGS.learnRunInputCap,
-      runOutputCap: inRange(s.learnRunOutputCap, LEARN_RUN_OUTPUT_CAP_RANGE) ? s.learnRunOutputCap : DEFAULT_SETTINGS.learnRunOutputCap,
-      monthlyCap: inRange(s.learnMonthlyCap, LEARN_MONTHLY_CAP_RANGE) ? s.learnMonthlyCap : DEFAULT_SETTINGS.learnMonthlyCap,
     },
   };
 }
 
-export const LEARN_SETTINGS_KEYS = Object.freeze([
-  'learnEnabled',
-  'learnModelMode',
-  'learnDecisionBaseUrl',
-  'learnDecisionModel',
-  'learnDecisionApiKey',
-  'learnFrequency',
-  'learnOnSessionEnd',
-  'learnDisableApplied',
-  'learnRunInputCap',
-  'learnRunOutputCap',
-  'learnMonthlyCap',
-]);
+/** The custom 决策模型 (address, model ID, API key or env var name); empty means not set. */
+export const DECISION_MODEL_KEYS = Object.freeze(['learnDecisionBaseUrl', 'learnDecisionModel', 'learnDecisionApiKey']);
 
-/** Keys the settings page edits, in page order (SPEC §4.9.2); rule learning keys are separate. */
+/** Keys the settings page edits, in page order (SPEC §4.9.2); the 决策模型 keys are separate. */
 export const SETTINGS_KEYS = Object.freeze(['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory', 'awaySummary']);
 
 /**
@@ -229,17 +205,20 @@ export function settingsSaveOps(draft, initial) {
   return ops;
 }
 
-/** "Restore defaults": every key unset, and any stored key of the removed reminder card. */
+/**
+ * "Restore defaults": every key unset (the custom 决策模型 too), and any stored key of the removed
+ * reminder / rule learning cards.
+ */
 export function settingsResetOps() {
-  return [...SETTINGS_KEYS, ...LEGACY_REMIND_KEYS].map((key) => ({ op: 'unset', path: [key] }));
+  return [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] }));
 }
 
 /**
- * `unset` ops for keys of the removed reminder card still present in the stored config,
- * so the next save drops them. Values are never read.
+ * `unset` ops for keys of the removed reminder and rule learning cards still present in the stored
+ * config, so the next save drops them. Values are never read.
  * @param {unknown} raw stored config (plain object or volatile reference)
  */
 export function settingsLegacyDropOps(raw) {
   const input = unwrapConfig(raw);
-  return LEGACY_REMIND_KEYS.filter((key) => Object.prototype.hasOwnProperty.call(input, key)).map((key) => ({ op: 'unset', path: [key] }));
+  return LEGACY_SETTINGS_KEYS.filter((key) => Object.prototype.hasOwnProperty.call(input, key)).map((key) => ({ op: 'unset', path: [key] }));
 }

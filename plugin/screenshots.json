@@ -17,8 +17,8 @@
       "alt": "Status bar icon states next to the composer, English light mode: ready, running, new error, waiting for you, a reminder for you, done in ice blue and unavailable"
     },
     {
-      "path": "assets/screenshots/11-settings-learn-en-light.png",
-      "alt": "Settings page Rule learning card in English light mode: decision model selector (detected decision model vs DSH default), frequency picker, pause switch, and expanded What Slate learned with plain-language headlines and collapsible technical details"
+      "path": "assets/screenshots/11-settings-ledger-en-light.png",
+      "alt": "Settings page in English light mode: the Note as you chat card with its switch and the Decision model in use, address, model ID and API key"
     }
   ]
 }

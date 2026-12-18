@@ -35,9 +35,7 @@ Slate 默认在托管目录里按项目记下进度回顾、项目记忆和待�
 
 ![底部栏图标各状态，中文浅色](assets/screenshots/06-dock-states-zh-light.png)
 
-![设置页「规则学习」卡片：决策模型选择与人话版「Slate 学到了什么」，中文浅色](assets/screenshots/11-settings-learn-zh-light.png)
-
-![「让 DSH 帮我配决策模型」确认弹窗：选工作区、选模型与提示词预览，中文浅色](assets/screenshots/13-settings-learn-assist-zh-light.png)
+![设置页「边聊边记」卡片：开关与决策模型正在用哪个模型，中文浅色](assets/screenshots/11-settings-ledger-zh-light.png)
 
 ![设置页底部栏与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条，中文浅色](assets/screenshots/15-settings-savebar-zh-light.png)
 
@@ -45,7 +43,8 @@ Slate 默认在托管目录里按项目记下进度回顾、项目记忆和待�
 
 ## Token
 
-- **默认不调用模型：** 监控本身不调用模型，也不改系统提示词或对话内容。可选的 **规则学习** 默认关闭，需要时在 **插件 → Slate** 打开。
+- **监控不调用模型**，也不改系统提示词或对话内容。
+- **边聊边记**只在一句话说到约定、改主意或待办时才问决策模型；闲聊、提问和贴代码直接跳过，不调用模型。在 **插件 → Slate** 关掉后不调用模型。
 
 ## 与 DSH-Strata、DSH-Mem0 联动
 

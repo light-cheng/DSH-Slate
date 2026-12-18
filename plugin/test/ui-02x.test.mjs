@@ -1,4 +1,4 @@
-// DSH-Slate 0.2.x UI, Settings Page & Bilingual Dictionary tests (FR-33, FR-36, FR-38, AC-45, AC-50).
+// DSH-Slate 0.2.x UI, Settings Page & Bilingual Dictionary tests (FR-33, AC-45, AC-50; 0.3.2 边聊边记 card).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -13,42 +13,32 @@ function extractPlaceholders(template) {
   return [...new Set(Array.from(String(template).matchAll(/\{([a-zA-Z0-9_]+)\}/g), (m) => m[1]))].sort();
 }
 
-test('0.2.x i18n keys exist in both zh and en with exact placeholder parity', () => {
+test('0.2.x / 0.3.2 i18n keys exist in both zh and en with exact placeholder parity', () => {
   const required = [
     'project.mode.general',
     'project.mode.code',
     'project.mode.switchToGeneral',
     'project.mode.switchToCode',
     'project.mode.resetAuto',
-    'project.rules.undo',
-    'project.rules.restore',
-    'settings.learn.title',
-    'settings.learn.hint',
-    'settings.learn.enabled',
-    'settings.learn.model',
-    'settings.learn.modelDefault',
-    'settings.learn.modelNone',
-    'settings.learn.frequency',
-    'settings.learn.freq.daily',
-    'settings.learn.freq.3days',
-    'settings.learn.freq.weekly',
-    'settings.learn.freq.manual',
-    'settings.learn.caps',
-    'settings.learn.lastRun',
-    'settings.learn.neverRun',
-    'settings.learn.monthUsed',
-    'settings.learn.runNow',
-    'settings.learn.running',
-    'settings.learn.disableApplied',
-    'settings.learn.learnedHeader',
-    'settings.learn.summary',
-    'settings.learn.bugs',
-    'settings.learn.copyBugs',
-    'settings.learn.copied',
-    'settings.learn.mem0Note',
-    'settings.learn.empty',
+    'settings.card.ledger',
+    'settings.ledger.hint',
+    'settings.decision.title',
+    'settings.decision.desc',
+    'settings.decision.using.custom',
+    'settings.decision.using.host',
+    'settings.decision.using.default',
+    'settings.decision.using.none',
+    'settings.decision.test',
+    'settings.decision.testOk',
+    'settings.decision.testFail',
   ];
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
+  // 0.3.2: the old rule-learning card and its assist dialog are gone from both dictionaries.
+  assert.deepEqual(Object.keys(zh).filter((k) => k.startsWith('settings.learn') || k.startsWith('project.rules.')), []);
+  assert.equal(zh['settings.decision.desc'], '边聊边记用哪个模型判断约定和待办；不填就用默认模型。');
+  assert.equal(en['settings.decision.desc'], 'The model Note as you chat uses to judge agreements and todos; leave it empty to use the default model.');
+  assert.equal(en['settings.card.ledger'], en['ledger.auto.switch']);
+  assert.equal(zh['settings.card.ledger'], '边聊边记');
   for (const key of required) {
     assert.equal(typeof zh[key], 'string', `missing zh['${key}']`);
     assert.equal(typeof en[key], 'string', `missing en['${key}']`);
@@ -58,26 +48,15 @@ test('0.2.x i18n keys exist in both zh and en with exact placeholder parity', ()
   }
 });
 
-test('client.js exposes all 12 new 0.2.x RPC helpers', async () => {
+test('client.js exposes the kept rule and 决策模型 RPC helpers, and none of the removed learn ones', async () => {
   const clientSrc = await readFile(join(root, 'src', 'client.js'), 'utf8');
-  const endpoints = [
-    'setProjectMode',
-    'reportWrongReminder',
-    'getQuickRules',
-    'applyQuickRule',
-    'getRules',
-    'revokeRule',
-    'restoreRule',
-    'revertRules',
-    'acceptSuggestion',
-    'dismissSuggestion',
-    'learnNow',
-    'getLearnState',
-  ];
-  for (const ep of endpoints) {
+  const kept = ['setProjectMode', 'getRules', 'revokeRule', 'restoreRule', 'revertRules', 'detectDecisionModels', 'testDecisionModel'];
+  for (const ep of kept) {
     assert.ok(clientSrc.includes(`${ep}:`), `client.js missing helper ${ep}`);
     assert.ok(clientSrc.includes(`'${ep}'`), `client.js missing RPC endpoint '${ep}'`);
   }
+  const removed = ['reportWrongReminder', 'getQuickRules', 'applyQuickRule', 'acceptSuggestion', 'dismissSuggestion', 'learnNow', 'getLearnState', 'detectLearnModels', 'prepareDecisionAssist', 'assistDecisionModelSetup'];
+  for (const ep of removed) assert.equal(clientSrc.includes(`'${ep}'`), false, `client.js still calls '${ep}'`);
 });
 
 test('Static gates X4, X5, X6, X7, X11 and M5 pass across all T-E UI files', async () => {
@@ -95,10 +74,6 @@ test('Static gates X4, X5, X6, X7, X11 and M5 pass across all T-E UI files', asy
   const X4_TOKEN_ALLOWED = new Set([
     'settings.refreshHint',
     'settings.wake.warn',
-    'settings.learn.caps',
-    'settings.learn.lastRun',
-    'settings.learn.monthUsed',
-    'settings.learn.hint',
     'overlay.initModal.estimatedChars',
   ]);
   const X4_BANNED = [/0\s*Token/i, /零\s*Token/i, /\btight\b/i, /\bcritical\b/i, /紧/, /危/, /自动状态机/, /本日省/, /已省/, /倒计时/];
@@ -182,35 +157,12 @@ test('Static gates X4, X5, X6, X7, X11 and M5 pass across all T-E UI files', asy
   assert.deepEqual(failures, [], `Static gates failed:\n${failures.join('\n')}`);
 });
 
-test('Learn error codes have bilingual zh/en copy and settings-page filters learned rules strictly', async () => {
-  const codes = ['MAX_TOKENS', 'TIMEOUT', 'BAD_JSON', 'ABORTED', 'NO_MODEL', 'NO_SERVICE', 'MONTHLY_CAP', 'TOKEN_CAP', 'LLM_FAILED', 'INSECURE_URL'];
-  for (const code of codes) {
-    const key = `settings.learn.err.${code}`;
-    assert.equal(typeof zh[key], 'string', `missing zh key ${key}`);
-    assert.equal(typeof en[key], 'string', `missing en key ${key}`);
-    assert.ok(zh[key].trim().length > 0, `empty zh key ${key}`);
-    assert.ok(en[key].trim().length > 0, `empty en key ${key}`);
-  }
-  assert.match(zh['settings.learn.err.MAX_TOKENS'], /思考|推理/);
-  assert.match(en['settings.learn.err.MAX_TOKENS'], /reasoning|thinking/i);
-  assert.match(zh['settings.learn.err.MAX_TOKENS'], /插件配置文件/);
-  assert.match(en['settings.learn.err.MAX_TOKENS'], /plugin config file/i);
-  assert.equal(zh['settings.learn.err.MAX_TOKENS'].includes('learnRunOutputCap'), false);
-  assert.equal(en['settings.learn.err.MAX_TOKENS'].includes('learnRunOutputCap'), false);
-  assert.ok(zh['settings.learn.runPartial'] && en['settings.learn.runPartial']);
-  assert.ok(zh['settings.learn.scopeGlobal'] && en['settings.learn.scopeGlobal']);
-
+test('settings page (0.3.2): the 边聊边记 card has only the switch and 决策模型; the learn card and assist dialog are gone', async () => {
   const pageSrc = await readFile(join(root, 'src', 'settings-page.js'), 'utf8');
-  assert.ok(
-    pageSrc.includes(".filter((r) => r?.source?.kind === 'learned')"),
-    'settings-page.js must filter learned list to source.kind === learned',
-  );
-  assert.ok(
-    pageSrc.includes("r.enabled !== false && r.source?.kind === 'learned'"),
-    'appliedCount fallback must only count enabled learned rules',
-  );
-  assert.ok(
-    pageSrc.includes('settingsFormatLearnError(t, res.errorCode, res.error)'),
-    'runNow must format structured errorCode via settingsFormatLearnError',
-  );
+  for (const gone of ['SlateLearnCard', 'SlateAssistDialog', 'learnNow', 'prepareDecisionAssist', 'assistDecisionModelSetup', 'learnFrequency', 'learnDisableApplied', 'settings.learn.']) {
+    assert.equal(pageSrc.includes(gone), false, `settings-page.js still mentions ${gone}`);
+  }
+  assert.ok(pageSrc.includes("callRpc('setAutoLedger'"), 'the 边聊边记 switch writes through setAutoLedger');
+  assert.ok(pageSrc.includes("'data-slate-decision-model'"), '决策模型 item is on the card');
+  assert.ok(pageSrc.includes("t('settings.decision.desc')"), '决策模型 shows its description');
 });

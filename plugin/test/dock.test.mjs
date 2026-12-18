@@ -330,7 +330,7 @@ test('X10 (static): dock has no border / background, no bold product name, ice b
 });
 
 test('settings page: unset / set semantics like Strata; defaults shared with the Host; Strata wording', async () => {
-  const { settingsSaveOps, settingsResetOps, SETTINGS_KEYS, LEGACY_REMIND_KEYS } = await import('../src/settings.js');
+  const { settingsSaveOps, settingsResetOps, SETTINGS_KEYS, DECISION_MODEL_KEYS, LEGACY_SETTINGS_KEYS } = await import('../src/settings.js');
   const initial = { ...DEFAULT_SETTINGS };
   assert.deepEqual(settingsSaveOps(initial, initial), [], 'no change, no ops');
   assert.deepEqual(settingsSaveOps({ ...initial, refreshSeconds: 10, dockDetails: true }, initial), [
@@ -339,7 +339,7 @@ test('settings page: unset / set semantics like Strata; defaults shared with the
   ]);
   const edited = { ...initial, refreshSeconds: 10, dockEnabled: false };
   assert.deepEqual(settingsSaveOps({ ...edited, refreshSeconds: 60, dockEnabled: false }, edited), [{ op: 'unset', path: ['refreshSeconds'] }], 'back to default → unset');
-  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...LEGACY_REMIND_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset also drops stored keys of the removed reminder card');
+  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset clears 决策模型 and drops stored keys of the removed reminder and rule-learning settings');
   assert.deepEqual(SETTINGS_KEYS, ['refreshSeconds', 'recentDoneHours', 'dockEnabled', 'dockDetails', 'offerSaveToMemory', 'awaySummary']);
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   assert.equal(/SETTINGS_DEFAULTS\s*=/.test(page), false, 'page uses the shared DEFAULT_SETTINGS');
