@@ -444,7 +444,7 @@ export function mem0CanRecordDecision(ctx) {
 
 /**
  * Copy one newly recorded project decision to Mem0 via `mem0Sync.recordDecision` (0.3.3).
- * Fail-open: never throws; returns `{ ok: true, event, id? }` or `{ ok: false, reason }` with
+ * Fail-open: never throws; returns `{ ok: true, event, id?, eventId? }` or `{ ok: false, reason }` with
  * `reason` limited to SAFE_RECORD_DECISION_REASONS. Text is sanitized (secrets, local paths) to 500 chars.
  */
 export async function recordDecisionToMem0(ctx, { decisionId, projectId, text, at = Date.now(), kind } = {}) {
@@ -478,6 +478,7 @@ export async function recordDecisionToMem0(ctx, { decisionId, projectId, text, a
         ok: true,
         event: res.event,
         ...(typeof res.id === 'string' && SAFE_SYNC_ID_RE.test(res.id) ? { id: res.id } : {}),
+        ...(typeof res.eventId === 'string' && SAFE_SYNC_ID_RE.test(res.eventId) ? { eventId: res.eventId } : {}),
       };
     }
     return {

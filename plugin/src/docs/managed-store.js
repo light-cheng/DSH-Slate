@@ -440,6 +440,7 @@ function normalizeRecordedMem0Decisions(raw) {
     out[did] = {
       event: rec.event,
       ...(typeof rec.id === 'string' && rec.id ? { id: rec.id } : {}),
+      ...(typeof rec.eventId === 'string' && rec.eventId ? { eventId: rec.eventId } : {}),
       at: typeof rec.at === 'number' && Number.isFinite(rec.at) ? rec.at : 0,
     };
   }
@@ -2490,7 +2491,12 @@ export function createManagedDocStore(options = {}) {
       const { [did]: _prev, ...rest } = prevMap;
       const nextMap = normalizeRecordedMem0Decisions({
         ...rest,
-        [did]: { event: ev, ...(typeof mem0Res.id === 'string' && mem0Res.id ? { id: mem0Res.id } : {}), at: t },
+        [did]: {
+          event: ev,
+          ...(typeof mem0Res.id === 'string' && mem0Res.id ? { id: mem0Res.id } : {}),
+          ...(typeof mem0Res.eventId === 'string' && mem0Res.eventId ? { eventId: mem0Res.eventId } : {}),
+          at: t,
+        },
       });
       const meta = { ...state.meta, recordedMem0Decisions: nextMap, updatedAt: t };
       await writeAtomicJson(p.meta, meta);

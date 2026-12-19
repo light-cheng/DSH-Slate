@@ -111,6 +111,10 @@ test('recordDecisionToMem0: final 5 reasons pass through, anything else (and bad
     reply = { ok: true, event, id: '../../etc/passwd' };
     assert.deepEqual(await call(), { ok: true, event }, 'unsafe id dropped');
   }
+  reply = { ok: true, event: 'QUEUED', eventId: 'evt_q_1' };
+  assert.deepEqual(await call(), { ok: true, event: 'QUEUED', eventId: 'evt_q_1' }, 'safe eventId kept (Mem0 PR #121)');
+  reply = { ok: true, event: 'QUEUED', eventId: 'evt /Users/alice' };
+  assert.deepEqual(await call(), { ok: true, event: 'QUEUED' }, 'unsafe eventId dropped');
   reply = () => { throw new Error('boom /Users/alice'); };
   assert.deepEqual(await call(), { ok: false, reason: 'error' });
   reply = null;

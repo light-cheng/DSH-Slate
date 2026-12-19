@@ -265,6 +265,16 @@ test('0.3.3 Mem0 with recordDecision: Slate calls it with the contract payload a
     const again = await t.slate.recordDecisionToMem0(ctx, input);
     assert.ok(again.ok === true && ['DEDUP', 'QUEUED', 'ADD'].includes(again.event), 'same decisionId again is safe');
     assert.deepEqual(await t.slate.recordDecisionToMem0(ctx, { ...input, decisionId: 'bad id!' }), { ok: false, reason: 'invalid-id' });
+    // Mem0's own guards answer with the 5 final reasons only, and never throw.
+    const reasons = new Set(t.slate.SAFE_RECORD_DECISION_REASONS);
+    for (const bad of [{ ...input, decisionId: 'bad id!' }, { ...input, kind: 'rule' }, { ...input, at: 'yesterday' }, { ...input, text: '' }, null]) {
+      const r = await real.recordDecision(bad);
+      assert.equal(r.ok, false);
+      assert.ok(reasons.has(r.reason), `real reason ${r.reason}`);
+    }
+    assert.deepEqual(await real.recordDecision({ ...input, at: 'yesterday' }), { ok: false, reason: 'invalid-request' });
+    assert.deepEqual(await real.recordDecision({ ...input, kind: 'rule' }), { ok: false, reason: 'invalid-request' });
+    assert.deepEqual(await real.recordDecision({ ...input, projectId: '' }), { ok: false, reason: 'invalid-id' });
   }
   // The real mem0Sync with a contract-shaped recordDecision added: the reader table still links it
   // and Slate sends exactly { decisionId, projectId, text, at, kind? }.
