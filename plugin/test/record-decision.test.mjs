@@ -301,3 +301,31 @@ test('engine: Mem0 without recordDecision (or switched off) gets nothing and not
     });
   }
 });
+
+test('engine: Mem0 answering unavailable (partitions off / platform backend) is a silent skip: the decision lands, no meta is kept', async () => {
+  await withTemp(async (dir) => {
+    let calls = 0;
+    const ctx = fakeCtx({ mem0Sync: mem0SyncWith(async () => { calls += 1; return { ok: false, reason: 'unavailable' }; }) });
+    const engine = createSlateEngine(ctx, { dshHome: dir });
+    await engine.managedStore.preloadAll();
+    await engine.managedStore.ensureProject(PID, { name: 'Demo' });
+    const pending = await engine.managedStore.recordPendingEdit(PID, {
+      targetPath: 'decision',
+      op: 'add:decision',
+      updater: (doc) => {
+        doc.decision.push({ id: 'dec_skip', text: 'Use SQLite for local cache', status: 'active', source: 'agent', createdAt: 1, updatedAt: 1 });
+        return doc;
+      },
+    });
+    const editId = pending.edit?.id || (await engine.managedStore.readProject(PID)).edits.find((e) => e.status === 'pending')?.id;
+    const approved = await engine.endpoints.approvePendingEdit({ projectId: PID, editId });
+    assert.equal(approved.ok, true, 'the decision write itself succeeds');
+    assert.ok(await until(() => calls === 1), 'recordDecision was asked once');
+    await new Promise((r) => setTimeout(r, 50));
+    const state = await engine.managedStore.readProject(PID);
+    assert.ok(state.doc.decision.some((d) => d.id === 'dec_skip' && d.status === 'active'), 'decision recorded locally');
+    assert.deepEqual(state.meta.recordedMem0Decisions || {}, {}, 'no meta for an unavailable answer');
+    assert.deepEqual(await engine.ledgerHooks.onDecisionRecorded(PID, 'u.skip001', '统一用 pnpm'), { ok: false, reason: 'unavailable' });
+    assert.deepEqual(engine.managedStore.getSnapshot(PID)?.meta?.recordedMem0Decisions || {}, {});
+  });
+});

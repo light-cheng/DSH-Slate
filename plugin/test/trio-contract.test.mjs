@@ -276,6 +276,21 @@ test('0.3.3 Mem0 with recordDecision: Slate calls it with the contract payload a
     assert.deepEqual(await real.recordDecision({ ...input, kind: 'rule' }), { ok: false, reason: 'invalid-request' });
     assert.deepEqual(await real.recordDecision({ ...input, projectId: '' }), { ok: false, reason: 'invalid-id' });
   }
+  // Mem0 #121 review: with project partitions off (or the platform backend) Mem0 answers
+  // `unavailable` and writes nothing; Slate passes that through as a skip.
+  const added = [];
+  const noPartitions = createMem0Sync({
+    config: { enabled: true, backend: 'oss', projectPartitions: false },
+    client: { async search() { return { results: [] }; }, async add(...a) { added.push(a); return { results: [{ id: 'mem_x' }] }; }, async update() {} },
+  });
+  if (typeof noPartitions.recordDecision === 'function') {
+    const direct = await noPartitions.recordDecision({ ...input, at: new Date(input.at).toISOString() });
+    if (direct.ok === false && direct.reason === 'unavailable') {
+      const ctxOff = t.ctxOf({ mem0Sync: noPartitions });
+      assert.deepEqual(await t.slate.recordDecisionToMem0(ctxOff, input), { ok: false, reason: 'unavailable' });
+      assert.equal(added.length, 0, 'nothing written without project partitions');
+    }
+  }
   // The real mem0Sync with a contract-shaped recordDecision added: the reader table still links it
   // and Slate sends exactly { decisionId, projectId, text, at, kind? }.
   const seen = [];
