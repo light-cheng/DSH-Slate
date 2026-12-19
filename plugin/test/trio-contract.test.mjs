@@ -212,3 +212,67 @@ test('slate/decision-superseded event formatted by Slate satisfies Mem0 normaliz
   assert.equal(sourceIndex.includes('slate/milestone-accepted'), false);
   assert.equal(sourceRpc.includes('slate/milestone-accepted'), false);
 });
+
+// 0.3.3: `mem0Sync.recordDecision` is additive (compat stays 1, not part of shapeOk). Both a Mem0
+// that has it and one that does not must keep linking; Slate only calls it when it is there.
+function realMem0Sync(createMem0Sync, added = []) {
+  return createMem0Sync({
+    config: { enabled: true, backend: 'oss', projectPartitions: true },
+    client: {
+      async search() { return { results: [] }; },
+      async add(...args) { added.push(args); return { results: [{ id: `mem_${added.length}`, event: 'ADD' }] }; },
+      async update() {},
+    },
+  });
+}
+
+test('0.3.3 Mem0 without recordDecision: mem0Sync still links, Slate records nothing, superseded kind/ruleId still accepted', { skip }, async () => {
+  const t = await trio();
+  const { createMem0Sync, normalizeSupersededEvent } = await load(MEM0, 'lib/slate-sync.js');
+  const real = realMem0Sync(createMem0Sync);
+  const { recordDecision: _drop, ...withoutRecord } = real;
+  const mem0Sync = typeof real.recordDecision === 'function' ? withoutRecord : real;
+  const ctx = t.ctxOf({ mem0Sync });
+  assert.deepEqual(t.slate.interopContracts(ctx).mem0Sync, { state: 'linked', detail: 'v1' });
+  assert.equal(t.slate.mem0CanRecordDecision(ctx), false);
+  assert.deepEqual(
+    await t.slate.recordDecisionToMem0(ctx, { decisionId: 'dec_1', projectId: 'p1111222233334444', text: 'Use cursor pagination', kind: 'decision' }),
+    { ok: false, reason: 'unavailable' },
+  );
+
+  const { formatDecisionSupersededEvent } = await load(PLUGIN, 'src/slate-context.js');
+  for (const kind of ['decision', 'rule']) {
+    const formatted = formatDecisionSupersededEvent({ projectId: 'p1111222233334444', decisionId: 'u.abc123', oldSummary: 'Use npm', at: 1734300000000, kind });
+    assert.equal(formatted.kind, kind);
+    assert.equal(formatted.ruleId, kind === 'rule' ? 'u.abc123' : undefined);
+    const accepted = normalizeSupersededEvent(formatted);
+    assert.ok(accepted && accepted.decisionId === 'u.abc123', `Mem0 accepts a ${kind} superseded event`);
+  }
+});
+
+test('0.3.3 Mem0 with recordDecision: Slate calls it with the contract payload and keeps only whitelisted results', { skip }, async () => {
+  const t = await trio();
+  const { createMem0Sync } = await load(MEM0, 'lib/slate-sync.js');
+  const real = realMem0Sync(createMem0Sync);
+  const input = { decisionId: 'dec_1', projectId: 'p1111222233334444', text: 'Use cursor pagination in /Users/alice/app', at: 1734300000000, kind: 'decision' };
+  if (typeof real.recordDecision === 'function') {
+    // The real Mem0 (its 0.3.3 branch or later main).
+    const ctx = t.ctxOf({ mem0Sync: real });
+    assert.equal(t.slate.mem0CanRecordDecision(ctx), true);
+    const res = await t.slate.recordDecisionToMem0(ctx, input);
+    assert.equal(res.ok, true, `real recordDecision: ${JSON.stringify(res)}`);
+    assert.ok(['ADD', 'DEDUP', 'QUEUED'].includes(res.event));
+    const again = await t.slate.recordDecisionToMem0(ctx, input);
+    assert.ok(again.ok === true && ['DEDUP', 'QUEUED', 'ADD'].includes(again.event), 'same decisionId again is safe');
+    assert.deepEqual(await t.slate.recordDecisionToMem0(ctx, { ...input, decisionId: 'bad id!' }), { ok: false, reason: 'invalid-id' });
+  }
+  // The real mem0Sync with a contract-shaped recordDecision added: the reader table still links it
+  // and Slate sends exactly { decisionId, projectId, text, at, kind? }.
+  const seen = [];
+  const ctx = t.ctxOf({ mem0Sync: { ...real, recordDecision: async (p) => { seen.push(p); return { ok: true, event: 'ADD', id: 'mem_1' }; } } });
+  assert.deepEqual(t.slate.interopContracts(ctx).mem0Sync, { state: 'linked', detail: 'v1' });
+  assert.deepEqual(await t.slate.recordDecisionToMem0(ctx, input), { ok: true, event: 'ADD', id: 'mem_1' });
+  assert.deepEqual(Object.keys(seen[0]).sort(), ['at', 'decisionId', 'kind', 'projectId', 'text']);
+  assert.equal(seen[0].at, new Date(1734300000000).toISOString());
+  assert.equal(seen[0].text.includes('/Users/alice'), false);
+});
