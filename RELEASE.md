@@ -14,7 +14,7 @@ When Slate works alongside DSH-Mem0, the decisions it notes while you chat now a
 
 #### What changes for you
 
-- **Decisions are copied to Mem0 (PR #68).** When Slate is linked to DSH-Mem0, each decision it records while you chat (and each decision written into the project documents) is also saved to Mem0, so other projects and tools that read Mem0 can see it. This needs DSH-Mem0 0.6.5 or later with project partitions turned on; otherwise nothing is sent. If copying to Mem0 fails, Slate's own ledger is unaffected and nothing is shown as an error.
+- **Decisions are copied to Mem0 (PR #68).** When Slate is linked to DSH-Mem0, each decision it records while you chat (and each decision written into the project documents) is also saved to Mem0, so Mem0 keeps it with this project's memories. This needs DSH-Mem0 0.6.5 or later with project partitions turned on; otherwise Mem0 does not store it and Slate simply skips it. If copying to Mem0 fails, Slate's own ledger is unaffected and nothing is shown as an error.
 - **Changing your mind updates Mem0 exactly (PR #68).** When you replace, undo or delete a decision that was copied to Mem0, Slate tells Mem0 which entry it was by its id, so Mem0 finds that exact old entry and marks it as outdated instead of guessing by text.
 - **Steadier tests on Windows (PR #68).** Two tests that sometimes failed on Windows (temporary-folder cleanup and many writers waiting on one file lock) now retry briefly and wait longer. Product behavior is unchanged.
 
@@ -454,7 +454,7 @@ Slate 与 DSH-Mem0 联动时，边聊边记下的决策会同步一份到 Mem0�
 
 #### 你能看到的变化
 
-- **决策同步到 Mem0（PR #68）。** 联动 DSH-Mem0 时，Slate 边聊边记下的每条决策（以及写进项目文档的决策）会同步一份到 Mem0，其他项目和读 Mem0 的工具也能看到。这需要 DSH-Mem0 0.6.5 及以上，并且 Mem0 开了项目分区；不满足时不发送。同步失败不影响 Slate 自己记账，也不会报错打扰你。
+- **决策同步到 Mem0（PR #68）。** 联动 DSH-Mem0 时，Slate 边聊边记下的每条决策（以及写进项目文档的决策）会同步一份到 Mem0，Mem0 会把它记进这个项目的记忆。这需要 DSH-Mem0 0.6.5 及以上，并且 Mem0 开了项目分区；不满足时 Mem0 不写入，Slate 直接跳过。同步失败不影响 Slate 自己记账，也不会报错打扰你。
 - **改主意时 Mem0 精确更新（PR #68）。** 你替换、撤回或删除一条已同步的决策时，Slate 会把这条的 id 告诉 Mem0，Mem0 按 id 精确找到旧条并标成过期，不再靠文字去猜。
 - **Windows 上的测试更稳（PR #68）。** 两项在 Windows 上偶尔失败的测试（清理临时目录、大量写入同时等一把文件锁）改为短暂重试、等得更久。产品行为不变。
 

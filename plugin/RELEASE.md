@@ -14,7 +14,7 @@ Copies the decisions Slate notes to DSH-Mem0 and lets Mem0 retire the exact old 
 
 #### What changes for you
 
-- **Decisions copied to Mem0.** With DSH-Mem0 linked (0.6.5 or later, project partitions on), each decision Slate records while you chat, or writes into project documents, is also saved to Mem0. A failed copy never affects Slate's own ledger.
+- **Decisions copied to Mem0.** With DSH-Mem0 linked (0.6.5 or later, project partitions on), each decision Slate records while you chat, or writes into project documents, is also saved to Mem0, so Mem0 keeps it with this project's memories; otherwise Mem0 does not store it and Slate simply skips it. A failed copy never affects Slate's own ledger.
 - **Changed decisions retired by id.** Replacing, undoing or deleting a copied decision tells Mem0 its id, so Mem0 marks that exact old entry as outdated.
 - **Steadier Windows tests.** Temporary-folder cleanup retries briefly and the busy file-lock test waits longer; product behavior is unchanged.
 - **Checked by** `npm run verify` (516 pass / 0 fail, 12 skipped across 59 suites, 470 i18n keys) and `TRIO_REQUIRED=1 npm run verify` (526 pass / 0 fail, 2 skipped).
@@ -320,7 +320,7 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 #### 你能看到的变化
 
-- **决策同步到 Mem0。** 联动 DSH-Mem0（0.6.5 及以上，且开了项目分区）时，Slate 边聊边记下的、或写进项目文档的每条决策都会同步一份到 Mem0。同步失败不影响 Slate 自己记账。
+- **决策同步到 Mem0。** 联动 DSH-Mem0（0.6.5 及以上，且开了项目分区）时，Slate 边聊边记下的、或写进项目文档的每条决策都会同步一份到 Mem0，Mem0 会把它记进这个项目的记忆；不满足时 Mem0 不写入，Slate 直接跳过。同步失败不影响 Slate 自己记账。
 - **改主意按 id 更新。** 替换、撤回或删除一条已同步的决策时，Slate 把它的 id 告诉 Mem0，Mem0 精确找到旧条并标成过期。
 - **Windows 测试更稳。** 清理临时目录时短暂重试，多写入抢文件锁的测试等得更久；产品行为不变。
 - **验证：** `npm run verify`（516 通过 / 0 失败，12 跳过，59 组测试，470 个 i18n 键）、`TRIO_REQUIRED=1 npm run verify`（526 通过 / 0 失败，2 跳过）。
