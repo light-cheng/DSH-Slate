@@ -302,10 +302,10 @@ test('engine: Mem0 without recordDecision (or switched off) gets nothing and not
   }
 });
 
-test('engine: Mem0 answering unavailable (partitions off / platform backend) is a silent skip: the decision lands, no meta is kept', async () => {
+for (const reason of ['unavailable', 'error']) test(`engine: Mem0 answering ${reason} is a silent skip: the decision lands, no meta is kept`, async () => {
   await withTemp(async (dir) => {
     let calls = 0;
-    const ctx = fakeCtx({ mem0Sync: mem0SyncWith(async () => { calls += 1; return { ok: false, reason: 'unavailable' }; }) });
+    const ctx = fakeCtx({ mem0Sync: mem0SyncWith(async () => { calls += 1; return { ok: false, reason }; }) });
     const engine = createSlateEngine(ctx, { dshHome: dir });
     await engine.managedStore.preloadAll();
     await engine.managedStore.ensureProject(PID, { name: 'Demo' });
@@ -324,8 +324,8 @@ test('engine: Mem0 answering unavailable (partitions off / platform backend) is 
     await new Promise((r) => setTimeout(r, 50));
     const state = await engine.managedStore.readProject(PID);
     assert.ok(state.doc.decision.some((d) => d.id === 'dec_skip' && d.status === 'active'), 'decision recorded locally');
-    assert.deepEqual(state.meta.recordedMem0Decisions || {}, {}, 'no meta for an unavailable answer');
-    assert.deepEqual(await engine.ledgerHooks.onDecisionRecorded(PID, 'u.skip001', '统一用 pnpm'), { ok: false, reason: 'unavailable' });
+    assert.deepEqual(state.meta.recordedMem0Decisions || {}, {}, `no meta for ${reason}`);
+    assert.deepEqual(await engine.ledgerHooks.onDecisionRecorded(PID, 'u.skip001', '统一用 pnpm'), { ok: false, reason });
     assert.deepEqual(engine.managedStore.getSnapshot(PID)?.meta?.recordedMem0Decisions || {}, {});
   });
 });

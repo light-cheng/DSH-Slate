@@ -215,12 +215,30 @@ test('slate/decision-superseded event formatted by Slate satisfies Mem0 normaliz
 
 // 0.3.3: `mem0Sync.recordDecision` is additive (compat stays 1, not part of shapeOk). Both a Mem0
 // that has it and one that does not must keep linking; Slate only calls it when it is there.
-function realMem0Sync(createMem0Sync, added = []) {
+function realMem0Sync(createMem0Sync, added = [], { failAdd = false } = {}) {
+  // A writable local store (project partitions on, listPartition / addMetadata present), the
+  // configuration in which Mem0 #121 (742bf5e) writes decisions; anything else answers unavailable.
+  const rows = [];
   return createMem0Sync({
     config: { enabled: true, backend: 'oss', projectPartitions: true },
     client: {
       async search() { return { results: [] }; },
-      async add(...args) { added.push(args); return { results: [{ id: `mem_${added.length}`, event: 'ADD' }] }; },
+      async listPartition({ projectId } = {}) { return { results: rows.filter((r) => r.projectId === projectId) }; },
+      async addMetadata(id, patch) {
+        const row = rows.find((r) => r.id === id);
+        if (!row) return { conflicts: ['missing'] };
+        const clash = Object.keys(patch).filter((k) => row.metadata[k] !== undefined && row.metadata[k] !== patch[k]);
+        if (clash.length) return { conflicts: clash };
+        Object.assign(row.metadata, patch);
+        return { conflicts: [] };
+      },
+      async add(messages, opts = {}) {
+        if (failAdd) throw new Error('disk full');
+        added.push([messages, opts]);
+        const row = { id: `mem_${rows.length + 1}`, memory: messages?.[0]?.content ?? '', projectId: opts.projectId, metadata: { ...(opts.metadata || {}) } };
+        rows.push(row);
+        return { results: [{ id: row.id, event: 'ADD' }] };
+      },
       async update() {},
     },
   });
@@ -261,9 +279,18 @@ test('0.3.3 Mem0 with recordDecision: Slate calls it with the contract payload a
     assert.equal(t.slate.mem0CanRecordDecision(ctx), true);
     const res = await t.slate.recordDecisionToMem0(ctx, input);
     assert.equal(res.ok, true, `real recordDecision: ${JSON.stringify(res)}`);
-    assert.ok(['ADD', 'DEDUP', 'QUEUED'].includes(res.event));
+    assert.equal(res.event, 'ADD');
+    assert.match(res.id, /^mem_/);
     const again = await t.slate.recordDecisionToMem0(ctx, input);
-    assert.ok(again.ok === true && ['DEDUP', 'QUEUED', 'ADD'].includes(again.event), 'same decisionId again is safe');
+    assert.deepEqual(again, { ok: true, event: 'DEDUP', id: res.id }, 'same decisionId → DEDUP to the same memory');
+    // Same text under another decision id: that memory already carries dec_1, so Mem0 stores a new one.
+    const other = await t.slate.recordDecisionToMem0(ctx, { ...input, decisionId: 'dec_2' });
+    assert.equal(other.ok, true);
+    assert.equal(other.event, 'ADD');
+    assert.notEqual(other.id, res.id);
+    // A failing write is { ok: false, reason: 'error' } and Slate keeps it so (no meta is written for it).
+    const failing = t.ctxOf({ mem0Sync: realMem0Sync(createMem0Sync, [], { failAdd: true }) });
+    assert.deepEqual(await t.slate.recordDecisionToMem0(failing, input), { ok: false, reason: 'error' });
     assert.deepEqual(await t.slate.recordDecisionToMem0(ctx, { ...input, decisionId: 'bad id!' }), { ok: false, reason: 'invalid-id' });
     // Mem0's own guards answer with the 5 final reasons only, and never throw.
     const reasons = new Set(t.slate.SAFE_RECORD_DECISION_REASONS);
