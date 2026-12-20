@@ -2,7 +2,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { homedir } from 'node:os';
-import { clampLine, homeToTilde, redactBlock, redactLine, redactSecrets, stripHostTempPaths, HOST_TEMP_FILE, TEMP_PATH } from '../src/redact.js';
+
+// redact.js reads the home directory once, at import. Pin it to a fixed fake home first, so
+// the expected `~/…` does not depend on the machine: a HOME under /tmp or /private/tmp (a
+// sandboxed run) would otherwise be taken by the temp-path rules before home → ~.
+const FAKE_HOME = process.platform === 'win32' ? 'C:\\Users\\demo' : '/Users/demo';
+const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+process.env.HOME = FAKE_HOME;
+process.env.USERPROFILE = FAKE_HOME;
+const { clampLine, homeToTilde, redactBlock, redactLine, redactSecrets, stripHostTempPaths, HOST_TEMP_FILE, TEMP_PATH } = await import('../src/redact.js');
+const home = homedir();
+for (const [key, value] of Object.entries(savedHome)) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
 
 const CASES = [
   ['OpenAI key', 'key sk-proj-abcdefghijklmnop1234', 'sk-proj-abcdefghijklmnop1234'],
@@ -105,7 +118,7 @@ test('plain text is left alone', () => {
 });
 
 test('home directory shows as ~; lines are collapsed and clamped; blocks are byte-capped', () => {
-  const home = homedir();
+  assert.equal(home, FAKE_HOME);
   assert.equal(homeToTilde(`cd ${home}/proj && ls`), 'cd ~/proj && ls');
   assert.equal(homeToTilde('x', '/'), 'x');
   assert.equal(redactLine(`  ran\n\n tests in ${home}/a `, 120), 'ran tests in ~/a');
@@ -196,7 +209,6 @@ test('file:// URIs naming a temp directory: the whole URI is replaced, line:col 
 });
 
 test('ordinary paths, URLs and text are not touched by the temp-path rules', () => {
-  const home = homedir();
   for (const text of [
     'npm test', 'src/app/tmp/x.js', './tmp/x', 'a/tmp/b', '~/tmp/d', 'cd /tmp && ls', '/tmpfoo/bar',
     'http://host/tmp/x', 'https://h/var/folders/x', 'file:///etc/hosts', 'file:///tmpfoo/x', 'file:///C:/Temp2/x',
@@ -208,6 +220,8 @@ test('ordinary paths, URLs and text are not touched by the temp-path rules', () 
   }
   // Home → ~ is unchanged.
   assert.equal(redactLine(`tests in ${home}/a`, 120), 'tests in ~/a');
+  // A home under a temp root (sandboxed runs only) is hidden as a temp path, never left in the text.
+  assert.equal(homeToTilde(stripHostTempPaths('tests in /private/tmp/ci/home/a'), '/private/tmp/ci/home'), `tests in ${TEMP_PATH}`);
   assert.equal(stripHostTempPaths(null), '');
   assert.equal(stripHostTempPaths(''), '');
 });
