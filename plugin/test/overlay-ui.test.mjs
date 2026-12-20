@@ -12,7 +12,6 @@ import {
   ovActionFailureSpec,
   ovActiveRulesCount,
   ovAnonymousProjectName,
-  ovAttentionCount,
   ovDetectHandoffToast,
   ovDocCounts,
   ovFamilyRowInfo,
@@ -27,7 +26,6 @@ import {
   ovSafeErrorKey,
   ovSortedEdits,
   ovSortedInjections,
-  ovUnsyncedBackfills,
 } from '../src/ui/overlay-model.js';
 import { buildSnapshotBody } from '../src/snapshot.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
@@ -115,9 +113,7 @@ test('overlay-model: attention counts, sorted lists, doc counts, and reinject ta
 
   assert.equal(ovPendingEdits(state).length, 2);
   assert.deepEqual(ovSortedEdits(state).map((e) => e.id), ['ed2', 'ed3', 'ed1']);
-  assert.deepEqual(ovUnsyncedBackfills(state).map((h) => h.id), ['ho1']);
   assert.equal(ovLatestHandoff(state)?.id, 'ho2');
-  assert.equal(ovAttentionCount(state), 4);
   assert.deepEqual(ovDocCounts(state), { spec: 1, context: 1, decision: 2, progress: 0, total: 4 });
   assert.equal(ovActiveRulesCount(state), 1);
   assert.deepEqual(ovSortedInjections(state).map((i) => i.id), ['i2', 'i1']);
@@ -242,7 +238,6 @@ test('snapshot.js omits retired m1Attention while preserving latestHandoff', () 
     m1Attention: { pendingEdits: 0, conflicts: 0, unsyncedBackfills: 0, externalEdits: 2 },
   });
   assert.equal('m1Attention' in withExternal, false);
-  assert.equal(ovAttentionCount({ externalEdits: [{ relPath: 'docs/SPEC.md' }] }), 1);
   assert.deepEqual(ovActionFailureSpec({ reason: 'evidence-mismatch', expectedPassCount: 3, observedPassed: 5 }), {
     key: 'overlay.notice.evidenceMismatch',
     params: { expected: 3, observed: 5 },

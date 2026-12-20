@@ -369,13 +369,6 @@ export function ovSortedEdits(overlayState) {
   return edits;
 }
 
-export function ovUnsyncedBackfills(overlayState) {
-  const handoffs = Array.isArray(overlayState?.handoffs) ? overlayState.handoffs : [];
-  // 0.3.2: relay pre-saves (`relayPrepared`) are an internal step of 带着进度开新对话, not a
-  // decision for the user, so they never count as 待确认.
-  return handoffs.filter((h) => h && h.backfilled && !h.synced && !h.relayPrepared);
-}
-
 export function ovLatestHandoff(overlayState) {
   const handoffs = Array.isArray(overlayState?.handoffs) ? overlayState.handoffs : [];
   if (handoffs.length === 0) return null;
@@ -387,15 +380,6 @@ export function ovSortedInjections(overlayState) {
   const list = Array.isArray(overlayState?.injections) ? [...overlayState.injections] : [];
   list.sort((a, b) => (Number(b?.at) || 0) - (Number(a?.at) || 0));
   return list;
-}
-
-export function ovAttentionCount(overlayState) {
-  if (!overlayState || typeof overlayState !== 'object') return 0;
-  const pending = ovPendingEdits(overlayState).length;
-  const conflicts = Array.isArray(overlayState.conflicts) ? overlayState.conflicts.length : 0;
-  const backfills = ovUnsyncedBackfills(overlayState).length;
-  const externalEdits = Array.isArray(overlayState.externalEdits) ? overlayState.externalEdits.length : 0;
-  return pending + conflicts + backfills + externalEdits;
 }
 
 export function ovDocCounts(overlayState) {

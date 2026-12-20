@@ -8,6 +8,22 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.3.4 — 2026-12-20
+
+A small fix release. Thanks to external contributor @Rogerhub212 for PR #70, which fixes the dock that kept showing one pending item with nothing to confirm when opened. Upgrading from 0.3.3 needs no manual steps.
+
+#### What changes for you
+
+- **The dock no longer shows a phantom "1 pending" (PR #70, thanks @Rogerhub212).** The 0.3.2 ledger rewrite retired the old attention counter, but part of it still counted, so the dock could stay on "1 pending" while opening it showed nothing to confirm. The leftover count is gone.
+- **Steadier tests under a sandbox or temporary HOME (PR #71).** The redaction tests now use a fixed fake home folder, so they pass in sandboxes and under a temporary HOME. Product behavior is unchanged.
+- **Leftover code removed.** The unused code of the retired counter is deleted. You will not notice any difference.
+
+#### How it was checked
+
+- `cd plugin && npm run build && npm run verify`: `517/529` tests passed (`12` optional host/sibling checks skipped, 0 failed) across 59 suites and 468 i18n keys.
+- `TRIO_REQUIRED=1 npm run verify` with DSH-Strata and DSH-Mem0 (`main`) checkouts: `527/529` passed (`2` skipped, 0 failed); `trio-contract` `10/10`.
+- GitHub Actions CI (`ubuntu-latest`, `macos-latest`, `windows-latest`, `trio-contract`) passed.
+
 ### v0.3.3 — 2026-12-19
 
 When Slate works alongside DSH-Mem0, the decisions it notes while you chat now also land in Mem0, and a changed mind there is handled precisely. Windows test runs are steadier (PR #68). Upgrading from 0.3.2 needs no manual steps.
@@ -447,6 +463,22 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.3.4 — 2026-12-20
+
+小修复版本。感谢外部贡献者 @Rogerhub212 提交 PR #70，修好了「dock 一直显示 1 个待确认、点开却什么也没有」的问题。从 0.3.3 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **dock 不再卡在「1 待确认」（PR #70，感谢 @Rogerhub212）。** 0.3.2 重写账本时退役了旧的待确认计数，但还有一处在计数，所以 dock 会一直显示「1 待确认」，点开却没有要确认的东西。这处残留的计数已删除。
+- **在沙箱或临时 HOME 下测试也稳定（PR #71）。** 脱敏测试改用固定的假 home 目录，在沙箱和临时 HOME 下也能通过。产品行为不变。
+- **清理残留代码。** 删掉了退役计数留下的无用代码，你感受不到任何变化。
+
+#### 怎么验证的
+
+- `cd plugin && npm run build && npm run verify`：`529` 项测试中 `517` 项通过（`12` 项可选的宿主 / 兄弟插件检查跳过，0 失败），覆盖 59 组测试与 468 个 i18n 键。
+- 带 DSH-Strata 和 DSH-Mem0 检出（`main`）跑 `TRIO_REQUIRED=1 npm run verify`：`527/529` 通过（`2` 项跳过，0 失败）；`trio-contract` `10/10`。
+- GitHub Actions CI（`ubuntu-latest`、`macos-latest`、`windows-latest`、`trio-contract`）通过。
 
 ### v0.3.3 — 2026-12-19
 
