@@ -8,6 +8,21 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.3.4 — 2026-12-20
+
+Fixes the dock stuck on "1 pending" (PR #70, thanks to external contributor @Rogerhub212); steadier redaction tests (PR #71); leftover code removed. No manual steps when upgrading from 0.3.3.
+
+#### What changes for you
+
+- **No more phantom "1 pending".** Thanks @Rogerhub212 for PR #70: the dock no longer shows one pending item that is empty when opened.
+- **Steadier tests.** Redaction tests use a fixed fake home, so they pass under a sandbox or temporary HOME; product behavior is unchanged (PR #71).
+- **Leftover code removed.** The retired counter's unused code is deleted; nothing you will notice.
+- **Checked by** `npm run verify` (517 pass / 0 fail, 12 skipped across 59 suites, 468 i18n keys) and `TRIO_REQUIRED=1 npm run verify` (527 pass / 0 fail, 2 skipped).
+
+#### Included PRs
+
+#70 remove the retired m1Attention dock counter (by @Rogerhub212) · #71 pin a fake home in the redaction tests · dead-code cleanup after #70
+
 ### v0.3.3 — 2026-12-19
 
 Copies the decisions Slate notes to DSH-Mem0 and lets Mem0 retire the exact old entry when you change your mind; steadier Windows tests (PR #68). No manual steps when upgrading from 0.3.2.
@@ -313,6 +328,21 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.3.4 — 2026-12-20
+
+修好 dock 卡在「1 待确认」（PR #70，感谢外部贡献者 @Rogerhub212）；脱敏测试更稳（PR #71）；清理残留代码。从 0.3.3 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **不再有幽灵「1 待确认」。** 感谢 @Rogerhub212 提交 PR #70：dock 不会再显示一个点开却是空的待确认。
+- **测试更稳。** 脱敏测试改用固定的假 home，在沙箱或临时 HOME 下也能通过；产品行为不变（PR #71）。
+- **清理残留代码。** 删掉了退役计数留下的无用代码，你感受不到变化。
+- **验证：** `npm run verify`（517 通过 / 0 失败，12 跳过，59 组测试，468 个 i18n 键）、`TRIO_REQUIRED=1 npm run verify`（527 通过 / 0 失败，2 跳过）。
+
+#### 包含的 PR
+
+#70 删除退役的 m1Attention dock 计数（@Rogerhub212 提交）· #71 脱敏测试固定假 home · #70 之后的死代码清理
 
 ### v0.3.3 — 2026-12-19
 
