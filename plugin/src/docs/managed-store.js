@@ -605,8 +605,6 @@ export function createManagedDocStore(options = {}) {
 
   /** @type {Map<string, { dirName: string, meta: ReturnType<typeof normalizeMeta>, doc: ReturnType<typeof normalizeManagedDoc>, rules: Array<object> }>} */
   const cache = new Map();
-  /** @type {Map<string, { pendingEdits: number, unsyncedBackfills: number, externalEdits: number }>} */
-  const attentionCache = new Map();
   /** @type {Map<string, string>} */
   const aliasToId = new Map();
   /** @type {Map<string, { hasDocsSlate: boolean, docsPath: string | null, repoRoot?: string | null, paths?: object | null, checkedAt: number }>} */
@@ -681,15 +679,6 @@ export function createManagedDocStore(options = {}) {
     return null;
   }
 
-  function countPendingEdits(edits) {
-    return Array.isArray(edits) ? edits.filter((e) => e && e.status === 'pending').length : 0;
-  }
-
-  function countUnsyncedBackfills(handoffs) {
-    // Relay pre-saves are internal (0.3.2): they are never a 待确认 item.
-    return Array.isArray(handoffs) ? handoffs.filter((h) => h && h.backfilled && !h.synced && !h.relayPrepared).length : 0;
-  }
-
   function indexEntry(projectId, dirName, meta, doc, rules, extra = null) {
     const prev = cache.get(projectId);
     if (prev?.meta?.aliases) {
@@ -704,15 +693,6 @@ export function createManagedDocStore(options = {}) {
       ? extra.folds
       : (Array.isArray(prev?.folds) ? prev.folds : []);
     cache.set(projectId, { dirName, meta, doc, rules, todos, folds });
-    const prevAttn = attentionCache.get(projectId) || { pendingEdits: 0, unsyncedBackfills: 0, externalEdits: 0 };
-    const extCount = extra && 'externalEdits' in extra
-      ? (Array.isArray(extra.externalEdits) ? extra.externalEdits.length : Number(extra.externalEdits) || 0)
-      : (Array.isArray(meta.externalEdits) ? meta.externalEdits.length : prevAttn.externalEdits || 0);
-    attentionCache.set(projectId, {
-      pendingEdits: extra && 'edits' in extra ? countPendingEdits(extra.edits) : prevAttn.pendingEdits,
-      unsyncedBackfills: extra && 'handoffs' in extra ? countUnsyncedBackfills(extra.handoffs) : prevAttn.unsyncedBackfills,
-      externalEdits: extCount,
-    });
     for (const a of meta.aliases || []) {
       if (a && a !== projectId) aliasToId.set(a, projectId);
     }
@@ -1271,8 +1251,6 @@ export function createManagedDocStore(options = {}) {
               docsPaths: cfg.paths,
               externalEdits,
             };
-            const prevAttn = attentionCache.get(canonicalId) || { pendingEdits: 0, unsyncedBackfills: 0, externalEdits: 0 };
-            attentionCache.set(canonicalId, { ...prevAttn, externalEdits: externalEdits.length });
           }
         }
         return info;
@@ -2871,7 +2849,6 @@ export function createManagedDocStore(options = {}) {
               await removeStoragePath(root, oldPaths[fKey]).catch(() => {});
             }
             cache.delete(oldId);
-            attentionCache.delete(oldId);
             indexEntry(pid, newPaths.dirName, mergedMeta, mergedDoc, mergedRules, { edits: mergedEdits, handoffs: mergedHandoffs });
             migrated.push(oldId);
           }
@@ -3145,8 +3122,6 @@ export function createManagedDocStore(options = {}) {
     }));
     if (entry) {
       entry.meta = { ...entry.meta, externalEdits };
-      const prevAttn = attentionCache.get(pid) || { pendingEdits: 0, unsyncedBackfills: 0, externalEdits: 0 };
-      attentionCache.set(pid, { ...prevAttn, externalEdits: externalEdits.length });
     }
     return sanitizeExternalEdits(externalEdits);
   }
@@ -3680,26 +3655,9 @@ export function createManagedDocStore(options = {}) {
     recordConflictDismissal,
     migrateByAliases,
     resolveId,
-    getM1AttentionSummary() {
-      let pendingEdits = 0;
-      let unsyncedBackfills = 0;
-      let externalEdits = 0;
-      const byProject = new Map();
-      for (const [pid, counts] of attentionCache.entries()) {
-        const pe = Number(counts?.pendingEdits) || 0;
-        const ub = Number(counts?.unsyncedBackfills) || 0;
-        const ee = Number(counts?.externalEdits) || 0;
-        pendingEdits += pe;
-        unsyncedBackfills += ub;
-        externalEdits += ee;
-        if (pe > 0 || ub > 0 || ee > 0) byProject.set(pid, { pendingEdits: pe, unsyncedBackfills: ub, externalEdits: ee });
-      }
-      return { pendingEdits, unsyncedBackfills, externalEdits, byProject };
-    },
     /** Test/inspection helper */
     clearCache: () => {
       cache.clear();
-      attentionCache.clear();
       aliasToId.clear();
       docsPresence.clear();
       rootPresence.clear();

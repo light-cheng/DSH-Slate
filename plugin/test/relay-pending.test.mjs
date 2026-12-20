@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { createManagedDocStore } from '../src/docs/managed-store.js';
-import { ovAttentionCount, ovUnsyncedBackfills } from '../src/ui/overlay-model.js';
+
+// A handoff the user still has to confirm: backfilled, not yet synced, and not an internal relay
+// pre-save. Read straight from what the store persisted, so the guard does not depend on any
+// retired counter helper.
+async function unsyncedBackfillIds(store, pid) {
+  const { handoffs } = await store.readProject(pid);
+  return handoffs.filter((h) => h && h.backfilled && !h.synced && !h.relayPrepared).map((h) => h.id);
+}
 
 test('relay pre-saves never count as pending (待确认) items', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'slate-relay-pending-'));
@@ -24,11 +31,10 @@ test('relay pre-saves never count as pending (待确认) items', async () => {
       items: [{ section: 'stage', text: `stage ${i}`, isBackfill: true }],
     });
   }
-  assert.equal(store.getM1AttentionSummary().unsyncedBackfills, 0, 'relay pre-saves add no pending count');
-
-  const relayOnly = { handoffs: [{ id: 'r', backfilled: true, synced: false, relayPrepared: true }] };
-  assert.equal(ovUnsyncedBackfills(relayOnly).length, 0);
-  assert.equal(ovAttentionCount(relayOnly), 0);
+  const stored = (await store.readProject(pid)).handoffs;
+  assert.equal(stored.length, 3);
+  assert.ok(stored.every((h) => h.relayPrepared === true), 'relay flag survives persistence');
+  assert.deepEqual(await unsyncedBackfillIds(store, pid), [], 'relay pre-saves add no pending count');
 
   // An ordinary backfilled handoff still counts, and sync never picks a relay pre-save.
   await store.appendHandoff(pid, {
@@ -38,9 +44,11 @@ test('relay pre-saves never count as pending (待确认) items', async () => {
     synced: false,
     items: [{ section: 'stage', text: 'plain backfill', isBackfill: true }],
   });
-  assert.equal(store.getM1AttentionSummary().unsyncedBackfills, 1);
+  assert.deepEqual(await unsyncedBackfillIds(store, pid), ['ho-plain']);
   const synced = await store.syncBackfillHandoff(pid);
   assert.equal(synced.ok, true);
   assert.equal(synced.handoff.id, 'ho-plain');
-  assert.equal(store.getM1AttentionSummary().unsyncedBackfills, 0);
+  assert.deepEqual(await unsyncedBackfillIds(store, pid), [], 'count returns to 0 after confirm');
+  const after = (await store.readProject(pid)).handoffs;
+  assert.ok(after.filter((h) => h.relayPrepared).every((h) => !h.synced), 'relay pre-saves are never synced');
 });
