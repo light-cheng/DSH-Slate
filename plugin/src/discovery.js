@@ -50,6 +50,27 @@ export function archivedSessionIds(ctx) {
 }
 
 /**
+ * Whether one session is archived, without copying the registry's set (the live track asks
+ * this on every event).
+ * @param {object} ctx
+ * @param {string} sessionId
+ */
+export function isArchivedSession(ctx, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) return false;
+  try {
+    const raw = ctx.get?.('workspaceRegistry')?.archivedSessionIds;
+    if (!raw) return false;
+    if (typeof raw.has === 'function') return Boolean(raw.has(sessionId));
+    if (typeof raw[Symbol.iterator] === 'function') {
+      for (const id of raw) if (id === sessionId) return true;
+    }
+  } catch {
+    // an unreadable registry archives nothing
+  }
+  return false;
+}
+
+/**
  * Call `session/list` through `typertGateway` and index the items by session id.
  * Returns an empty Map when the gateway is not ready yet or the call fails.
  * @param {object} ctx

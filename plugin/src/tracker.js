@@ -19,6 +19,7 @@ import { applyEvent, applyPending, createRecord, firstSentence, isSubagentSessio
 import { createShellPairer } from './observer.js';
 import { samplePressure, normalizeFoldLanded } from './interop.js';
 import { redactBlock, redactLine } from './redact.js';
+import { isArchivedSession } from './discovery.js';
 
 /** POSIX `/…`, Windows `C:\\…` / `C:/…`, UNC `\\\\host\\…`, or a home-relative `~` path. */
 function isAbsoluteAnyPlatform(p) {
@@ -224,6 +225,15 @@ export function createTracker(ctx, deps) {
         }
         return;
       }
+      // An archived session is off the board (SPEC §2.5 filter): a late event, such as a
+      // pending approval sent again, must not rebuild its record until it is unarchived.
+      if (isArchivedSession(ctx, id)) {
+        if (index.has(id)) {
+          index.delete(id);
+          onChange(null, { type: 'session/archived', at: 0 });
+        }
+        return;
+      }
       const isNew = !index.has(id);
       const rec = index.ensure(id);
       rec.live = true;
@@ -331,7 +341,7 @@ export function createTracker(ctx, deps) {
     const t = now();
     let any = false;
     for (const rec of index.values()) {
-      if (!rec.live) continue;
+      if (!rec.live || isArchivedSession(ctx, rec.id)) continue;
       const pending = bySession.get(rec.id) || { question: false, approval: false };
       if (applyPending(rec, pending, t)) {
         any = true;

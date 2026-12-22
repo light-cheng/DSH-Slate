@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { dockAttentionTotal, dockCounts, dockOthers } from '../src/dock-model.js';
-import { ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
+import { appendSessionEvents, ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const WATCH_MS = 20;
@@ -54,7 +54,7 @@ async function setup(home, state, { watchMs = WATCH_MS } = {}) {
     interrupted: [ev.turnStart(1, t), ev.bash('c1', 'npm run build', t)],
   };
   const events = byState[state];
-  await writeSessionLog(home, repo, 's1', events);
+  const logFile = await writeSessionLog(home, repo, 's1', events);
   await writeSessionLog(home, repo, 's2', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
   const s1 = { id: 's1', header: { cwd: repo } };
   const s2 = { id: 's2', header: { cwd: repo } };
@@ -77,7 +77,7 @@ async function setup(home, state, { watchMs = WATCH_MS } = {}) {
   if (state === 'question') engine.tracker.pollPending();
   const stateOf = (id = 's1') => engine.hub.current().sessions.find((s) => s.id === id)?.state;
   assert.equal(await waitFor(() => stateOf() === state), true, `s1 starts as ${state}`);
-  return { host, engine, s1, s2, stateOf, repo };
+  return { host, engine, s1, s2, stateOf, repo, logFile };
 }
 
 function dockAttention(snapshot) {
@@ -142,9 +142,10 @@ test('unarchive: a still-pending approval shows again without a manual refresh',
 
 test('unarchive: an approval answered before the archive does not come back', async () => {
   await withHome(async (home) => {
-    const { host, engine, s1, stateOf } = await setup(home, 'approval');
-    engine.tracker.handleEvent(s1, ev.decided('a1', 'allowed-once', Date.now()));
-    engine.tracker.handleEvent(s1, ev.turnEnd({ kind: 'completed' }, Date.now()));
+    const { host, engine, s1, stateOf, logFile } = await setup(home, 'approval');
+    const answered = [ev.decided('a1', 'allowed-once', Date.now()), ev.turnEnd({ kind: 'completed' }, Date.now())];
+    await appendSessionEvents(logFile, answered);
+    for (const e of answered) engine.tracker.handleEvent(s1, e);
     assert.equal(await waitFor(() => stateOf() === 'done'), true);
     host.state.archived = ['s1'];
     assert.equal(await waitFor(() => stateOf() === undefined), true);
