@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
 import * as redact from '../src/redact.js';
 import { summarizeOutput } from '../src/evidence.js';
+import { buildRelayPack, createRelayPackStore, relayPackDir } from '../src/handoff/relay.js';
 import { firstSentence } from '../src/state-machine.js';
 import { normalizeFoldLanded } from '../src/interop.js';
 import { planLedgerOps, validateLedgerOps } from '../src/ledger/auto-ledger.js';
@@ -400,6 +401,105 @@ test('nor does one in the output of a command: the summary in the session cache'
       engine.dispose();
       await new Promise((r) => setTimeout(r, 50));
       rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  }
+});
+
+// ---- relay packs: `v3/state/relay/*.json` ----
+
+const RELAY_SHAPES = { ...SHAPES, prefixed: 'dbPassword: "Zq8kfake"', 'yaml, nested': 'db:\n  password: |\n    Zq8kfake\n    Zq8kmore', 'yaml, nested, with Markdown': 'run `npm`:\n  password: |\n    Zq8kfake' };
+const relayFile = (home) => {
+  const dir = join(home, 'storages', 'dsh-slate', 'v3', 'state', 'relay');
+  const files = readdirSync(dir).filter((n) => n.endsWith('.json'));
+  assert.equal(files.length, 1);
+  return readFileSync(join(dir, files[0]), 'utf8');
+};
+
+// The word before `after…`: a stored fold drops its [REDACTED] marks, and what follows `password:`
+// is then taken for the value when it is redacted again.
+/** Title, stage, memory and todo through the entries a user's text takes, then "New chat with progress". */
+async function relayedFile({ title, stage, memory, todo }, { rawMemory = false } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-slate-redact-relay-')));
+  const home = join(root, 'dsh-home');
+  const repo = join(root, 'orders');
+  mkdirSync(repo);
+  const services = {
+    typertGateway: { invoke: async (req) => (req.method === 'create' ? { sessionId: 'sess-new' } : {}) },
+    workspaceRegistry: { list: () => [] },
+  };
+  const engine = createSlateEngine({ get: (name) => services[name], on: () => () => {}, emit() {} }, { dshHome: home, getSettings: () => ({ ...DEFAULT_SETTINGS }), archiveWatchMs: 0 });
+  try {
+    await engine.managedStore.preloadAll();
+    const { projectId } = await engine.identity.resolveCwd(repo, { sessionId: 's1' });
+    await engine.managedStore.ensureProject(projectId, { name: 'orders', repoRoot: repo });
+    Object.assign(engine.index.ensure('s1'), { projectId, cwd: repo, live: true, turn: 1 });
+    engine.tracker.handleEvent({ id: 's1', cwd: repo }, { type: 'session/title', id: 't1', seq: 1, time: Date.now(), data: { title } });
+    assert.ok(engine.index.get('s1').eventTitle, 'the title was taken');
+    // The store keeps the line breaks of a memory as it gets it.
+    if (rawMemory) await engine.managedStore.addRule(projectId, { id: 'm1', text: memory, active: true, source: 'manual' });
+    else await engine.endpoints.addLedgerMemory({ projectId, text: memory });
+    await engine.endpoints.addLedgerTodo({ projectId, text: todo });
+    await engine.handleFoldLandedM3({ sessionId: 's1', foldId: 'f1', tier: 1, topic: 'Paging', summary: stage, auto: false, archiveRef: 'strata://archive/s1/f1', createdAt: new Date().toISOString() });
+    const res = await engine.endpoints.startRelaySession({ sessionId: 's1' });
+    assert.equal(res.persisted, true);
+    return relayFile(home);
+  } finally {
+    engine.dispose();
+    await engine.relayPacks.flush?.();
+    await new Promise((r) => setTimeout(r, 50));
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+}
+
+const FIELDS = ['title', 'stage', 'memory', 'todo'];
+const PLAIN = Object.fromEntries(FIELDS.map((f) => [f, `${f}mark one\n  two "three"\nfour`]));
+
+test('relay file: no secret from any field', async () => {
+  for (const [shape, secret] of Object.entries(RELAY_SHAPES)) {
+    for (const field of FIELDS) {
+      const file = await relayedFile({ ...PLAIN, [field]: `${secret}\nand after${field}` });
+      assert.doesNotMatch(file, /Zq8k/, `${shape}: ${field}`);
+      // A title has 40 characters, too few for what follows a long one.
+      assert.match(file, field === 'title' ? /REDACTED/ : new RegExp(`after${field}`), `${shape}: ${field} was carried`);
+    }
+  }
+});
+
+test('relay file: a memory stored without redaction is redacted before its Markdown is taken out', async () => {
+  for (const [shape, secret] of Object.entries(RELAY_SHAPES)) {
+    const file = await relayedFile({ ...PLAIN, memory: `${secret}\nand aftermemory` }, { rawMemory: true });
+    assert.doesNotMatch(file, /Zq8k/, shape);
+    assert.match(file, /aftermemory/, shape);
+  }
+});
+
+test('relay file: ordinary text over several lines is carried as it is', async () => {
+  const { pack } = JSON.parse(await relayedFile(PLAIN));
+  assert.equal(pack.fromTitle, 'titlemark one two "three" four');
+  assert.match(pack.stageText, /^stagemark one two "three" four/);
+  assert.deepEqual(pack.memories, ['memorymark one two "three" four']);
+  assert.deepEqual(pack.todos, ['todomark one two "three" four']);
+});
+
+test('relay file: raw fields handed straight to the pack', async () => {
+  for (const [shape, secret] of Object.entries(RELAY_SHAPES)) {
+    const text = `${secret}\nafter`;
+    for (const strataOn of [true, false]) {
+      const home = mkdtempSync(join(tmpdir(), 'dsh-slate-redact-pack-'));
+      const store = createRelayPackStore({ dir: relayPackDir(home), writeWaitMs: 60_000 });
+      try {
+        const pack = buildRelayPack({
+          fromSessionId: 's1', fromTitle: text, projectId: 'p0123456789abcdef', at: Date.now(), strataOn,
+          fold: { topic: text, summary: text }, recap: { now: text, next: text }, memories: [{ text }], todos: [{ text }],
+        });
+        assert.equal((await store.put('sess-new', pack)).persisted, true);
+        const file = relayFile(home);
+        assert.doesNotMatch(file, /Zq8k/, `${shape}, strata ${strataOn}`);
+        assert.equal(file.match(/after/g).length, 5, `${shape}: every field was carried`);
+      } finally {
+        await store.dispose();
+        rmSync(home, { recursive: true, force: true });
+      }
     }
   }
 });
