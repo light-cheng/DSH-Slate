@@ -38,6 +38,23 @@ const SLATE_SHELL_PRE_PATTERNS = [
   [/((?<![A-Za-z0-9])(?:[A-Za-z_][A-Za-z0-9_]*)?_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(?!(?:["']?)\[REDACTED\](?:["']?)(?:$|[\s;]))(?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*')*/g, '$1[REDACTED]'],
 ];
 
+// Key names whose quoted value is a secret, for one line and for several.
+const SECRET_KEY = 'api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?';
+
+/**
+ * One of those names, bare or quoted. Whatever comes before the word counts as its prefix
+ * (`db_password`, `"spring.datasource.password"`), as for the Mem0 patterns; what comes after it
+ * makes another name (`password_hint`). A closing quote needs its opening one right before the
+ * name, so that `"enter the password": "x"` is no key. The prefix stops at the next quote, which
+ * keeps the search linear.
+ */
+const QUOTED_KEY = String.raw`(?:(?<kq>["'])[\w.-]*?)?(?:${SECRET_KEY})\k<kq>`;
+
+export const QUOTED_VALUE_PATTERN = [
+  new RegExp(String.raw`(${QUOTED_KEY}\s*[:=]\s*)(["'])(?!\[REDACTED\])((?:(?!\3)[^\\\r\n]|\\.)+)\3`, 'gi'),
+  '$1$3[REDACTED]$3',
+];
+
 const SLATE_SECRET_PATTERNS = [
   // URL credentials including empty-username (`redis://:pass@host`), empty-password (`https://token:@host`), token-only userinfo (`https://token@github.com`), and underscore-prefixed (`demo_https://...`) forms.
   [/(?<![A-Za-z0-9])([a-z][a-z0-9+.-]*:\/\/(?:[^\s:/@]+)?:)[^\s@/]+(@)/gi, '$1[REDACTED]$2'],
@@ -53,10 +70,7 @@ const SLATE_SECRET_PATTERNS = [
   [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])xoxa-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   // Quoted keys or values (JSON, YAML, .env, code): `"password": "x"`, `'api_key':'x'`, `token = "x"`.
-  [
-    /((?<![A-Za-z0-9_-])(["']?)(?:api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?)\2\s*[:=]\s*)(["'])(?!\[REDACTED\])((?:(?!\3)[^\\\r\n]|\\.)+)\3/gi,
-    '$1$3[REDACTED]$3',
-  ],
+  QUOTED_VALUE_PATTERN,
   // Vendor token prefixes: Stripe, GitLab, npm, Hugging Face, GitHub OAuth / app / user / refresh.
   [/(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g, '[REDACTED]'],
@@ -75,9 +89,6 @@ const SLATE_SECRET_PATTERNS = [
   // Azure connection strings.
   [/(\b(?:AccountKey|SharedAccessKey)=)(?!\[REDACTED\])[^;\s"']+/g, '$1[REDACTED]'],
 ];
-
-// Words of the quoted-value pattern above, for the values that run over several lines.
-const SECRET_KEY = 'api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?';
 
 /**
  * `password: |` and the deeper-indented block below it (YAML block scalars).
@@ -140,7 +151,7 @@ function redactYamlBlocks(text) {
  * the words that follow, so the value ends at a blank line, after 64 lines or 4096 characters at
  * the latest; without a closing quote by then the text stays as it is.
  */
-const QUOTED_VALUE_HEAD = new RegExp(String.raw`(?<![A-Za-z0-9_-])(["']?)(?:${SECRET_KEY})\1[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?(["'])`, 'gi');
+const QUOTED_VALUE_HEAD = new RegExp(String.raw`${QUOTED_KEY}[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?(["'])`, 'gi');
 const QUOTED_MAX_LINES = 64;
 const QUOTED_MAX_CHARS = 4096;
 
@@ -178,7 +189,7 @@ function multilineQuoteEnd(text, start, quote) {
   return -1;
 }
 
-function redactMultilineQuotes(text) {
+export function redactMultilineQuotes(text) {
   let out = '';
   let done = 0;
   QUOTED_VALUE_HEAD.lastIndex = 0;
