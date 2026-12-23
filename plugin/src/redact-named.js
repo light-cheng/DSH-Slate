@@ -1,0 +1,553 @@
+/**
+ * Redaction of values by the name of their key (SPEC §5.6): `password: x`, `"dbToken": "x"`,
+ * `数据库密码＝x`, YAML blocks, table cells, XML elements.
+ *
+ * Shared with DSH-Mem0 as a whole file: it imports nothing. `redactYamlBlocks` goes before every
+ * other rule, `redactNamedValues` after the ones for `Bearer x` and URLs and before the ones for
+ * token shapes. Both keep to one pass over the text; what looks ahead is bounded or stops at the
+ * next quote, so the cost grows with the length of the text.
+ *
+ * When a value and ordinary text look the same the value goes. What stays has a shape of its own:
+ *  - a whole value that stands for another one: `null`, `true`, `$TOKEN`, `${TOKEN}`, `<token>`;
+ *  - a type after a colon (`password: string;`), a call, a property (`config.db.password`), an
+ *    object, a comparison;
+ *  - `required`, `optional`, and a sentence that starts with a function word (`the one from …`);
+ *  - numbers up to 12 digits for names that end in `token` / `令牌`: usage. For passwords they go;
+ *  - values in Chinese only, without quotes: `忘记密码：点这里重置`. `密码：芝麻开门` stays with them,
+ *    nothing tells it from a note. In quotes it goes;
+ *  - a length: 1 to 3 digits and a measure word, `至少 8 位`, `8 characters`. `芝麻开门123` has no
+ *    measure word and goes.
+ */
+
+const MARK = '[REDACTED]';
+
+// Longest first. `credentials`, but no other plural: `max_tokens`, `passwords` are other names.
+const LATIN_KEY = 'api[ _-]?key|(?:secret|private)[ _-]?(?:access[ _-]?)?key|access[ _-]?key|passphrase|passcode|password|passwd|pwd|secret|token|credentials?';
+const CHINESE_KEY = '密码|口令|密钥|秘钥|令牌|凭证';
+const KEY = new RegExp(`${LATIN_KEY}|${CHINESE_KEY}`, 'gi');
+
+const HAN = /[\u3400-\u9fff]/;
+const LETTER_OR_DIGIT = /[A-Za-z0-9]/;
+const NAME_CHAR = /[\w.\u3400-\u9fff-]/;
+const CLOSERS = { '"': '"', "'": "'", '`': '`', '“': '”', '‘': '’', '「': '」', '『': '』' };
+const OPENERS = { '"': '"', "'": "'", '`': '`', '”': '“', '’': '‘', '」': '「', '』': '『' };
+/** Marks that end a value without quotes wherever they stand. */
+const CHINESE_END = /[，。；、！？：）】」』》”“‘「『]/;
+const NAME_LOOK = 1000;
+const QUOTE_LOOK = 1000;
+const LONG_WORD = 2000;
+const VALUE_LOOK = 256;
+
+/** `match` of a sticky pattern at `at`, else ''. */
+function matchAt(pattern, text, at) {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0] ?? '';
+}
+
+/** Letters and digits, at least `min` characters, ASCII only. */
+const looksSecret = (value, min) => value.length >= min && /^[!-~]+$/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
+
+/** The same for values in which other characters are fine: `芝麻123`. */
+const isMixed = (value, min) => value.length >= min && /[A-Za-z\u3400-\u9fff]/.test(value) && /\d/.test(value);
+
+// ---- values that stay ----
+
+const VALUE_END = String.raw`(?=$|[\s,;)}\]&"'\x60|，。；、！？）】」』》”’]|\\+["'\x60]|\/?>)`;
+const VARIABLE = new RegExp(
+  String.raw`(?:null|undefined|true|false|none|nil|\$[A-Za-z_]\w*|\$\d|\$env:\w+|%\w+%|\$?\{[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\}|\$?\{\{[^{}\r\n]{1,80}\}\}|<[A-Za-z_][\w-]*(?: [\w-]+){0,5}>)` + VALUE_END,
+  'iy',
+);
+const FIXED_WORD = new RegExp(`(?:required|optional)${VALUE_END}`, 'iy');
+const TYPE = new RegExp(
+  String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|never|void|object|symbol|bigint|date|varchar|text|uint8array|arraybuffer|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option)(?:<[^\r\n]{1,80}?>|\[[^\r\n]{1,80}?\]))(?:\(\d+\))?(?:\[\])?\??` + VALUE_END,
+  'iy',
+);
+/** `typeof x`, `await f`, `new X(`. */
+const EXPRESSION = /(?:(?:typeof|await)[ \t]+[A-Za-z_$]|new[ \t]+[A-Z][\w$.]*\()/y;
+/** `id-token: write` in a GitHub workflow. */
+const PERMISSION = new RegExp(`(?:read|write)${VALUE_END}`, 'y');
+/** `getToken(…)`, `$(…)`, `(…)`: something in brackets that is closed on the line. */
+const CALL = /(?:[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)?\([^\r\n\u3400-\u9fff]{0,200}?\)/y;
+const OBJECT = /(?:[[{(]+(?=$|[\s"'`])|\{[A-Za-z_]\w*\??:)/y;
+const INDEXED = /\$?[A-Za-z_][\w$.]*\[(?:["'][^"'\r\n]{1,80}["']|\d{1,4})\]/y;
+const PROPERTY = new RegExp(String.raw`[A-Za-z_$][\w$]*(?:[?!]?\.[A-Za-z_$][\w$]*)+[!?]?` + VALUE_END, 'y');
+/** What a property is read from, or a last name that is about secrets. Else it may be a token. */
+const PROPERTY_ROOT = /^\$?(?:this|self|args?|argv|params?|props|state|config\w*|conf|cfg|env\w*|process|req|request|res|response|body|headers?|query|options?|opts|settings?|user|account|data|input|form|event|e|ctx|context|app|db|os|import|window|document|vars?|secrets?|values?|result|session|auth|client|server|module|item|row|payload|creds?|credentials?|import_meta)[?!]?\./i;
+const PROPERTY_LEAF = /(?:pass(?:word|wd|phrase)?|pwd|token|secret|key|credentials?|auth)[!?]?$/i;
+const SENTENCE = /(?:at|the|an?|see|must|should|shall|can|cannot|may|might|will|would|is|are|was|were|be|been|has|have|had|not|no|if|when|where|while|for|from|to|in|on|of|by|with|without|and|or|but|as|this|that|these|those|it|its|your|our|their|you|we|they|please|use|used|enter|leave|same|between|minimum|maximum|min|max|only|any|each|every|needs?|contains?)[ \t]+(?:[A-Za-z][a-z]*|\d+)(?=$|[\s,.;:!?)])/iy;
+const CHINESE_ONLY = /^[\p{Script=Han}（《〈【—·…]+$/u;
+const LENGTH = /[\u3400-\u9fff]*[ \t]*\d{1,3}(?:[ \t]*(?:[-~–—到至]|to)[ \t]*\d{1,3})?\+?[ \t]*(?:[位个字天年月周日次]|小时|分钟|(?:characters?|chars?|digits?|letters?|symbols?)\b)[\u3400-\u9fff]*(?=$|[\s,.;:!?)，。；：、！？（）])/iy;
+const COUNT = /^[\d,._]*\d[\d,._]*$/;
+/** `/Users/x`, `~/x`, `./x`, `C:\x`. */
+const PATH = /(?:~|\.{1,2})?\/|\.{1,2}\\|[A-Za-z]:[\\/]|~(?=$|\s)/y;
+
+/** Long parts with digits belong to a token rather than to a name. */
+const looksRandom = (name) => name.split('.').some((part) => part.length >= 20 && /\d/.test(part));
+
+/** `$ecret9`, `{abc123}`, `x7Kq(9)`: digits without `_`, capitals only or a key in it are no name. */
+const isName = (name) => !/\d/.test(name) || /^\$\d$|_/.test(name) || !/[a-z]/.test(name) || new RegExp(KEY.source, 'i').test(name);
+/** Functions with digits in their names. */
+const CODEC = /(?:sha|md|base|b|utf|v|oauth|hs|rs|es|ed|aes|int|uint|s)\d+/gi;
+
+/** `token: 1200`, `"1,200"`. */
+const isCount = (kind, value) => kind.token && COUNT.test(value) && value.replace(/\D/g, '').length <= 12;
+
+/** The working directory: only for the bare name, and not for one short name with digits in it. */
+function isDirectory(kind, text, at, value) {
+  return kind.directory && matchAt(PATH, text, at) !== '' && (kind.upper || !/^\/[^/\\]*\d[^/\\]*$/.test(value));
+}
+
+/** Whether the text at `at` is a stand-in, code or a note, not a value. */
+function stays(text, at, kind, colon) {
+  const variable = matchAt(VARIABLE, text, at);
+  if (variable && !looksRandom(variable) && isName(variable)) return true;
+  if (matchAt(FIXED_WORD, text, at) || matchAt(EXPRESSION, text, at) || matchAt(OBJECT, text, at) || matchAt(INDEXED, text, at)) return true;
+  if (colon && (matchAt(TYPE, text, at) || (kind.token && matchAt(PERMISSION, text, at)))) return true;
+  const call = matchAt(CALL, text, at);
+  if (call && isName(call.slice(0, call.indexOf('(')).replace(CODEC, '')) && !LETTER_OR_DIGIT.test(text[at + call.length] ?? '')) return true;
+  const property = matchAt(PROPERTY, text, at);
+  if (property && !looksRandom(property) && (PROPERTY_ROOT.test(property) || PROPERTY_LEAF.test(property))) return true;
+  if (matchAt(LENGTH, text, at)) return true;
+  return matchAt(SENTENCE, text, at) !== '';
+}
+
+// ---- where a value without quotes ends ----
+
+const NEXT_KEY = /[,;]["'“]?[A-Za-z_\u3400-\u9fff][\w.\u3400-\u9fff-]{0,40}["'”]?[ \t]*(?:[:：＝]|=(?!=))/y;
+const BRACKETS = { ')': '(', '}': '{', ']': '[' };
+
+/**
+ * End of the value that starts at `start`. `wide`: names whose values have always been taken up to
+ * the next space or quote, brackets and next keys included (`password=x)`).
+ */
+function bareEnd(text, start, wide, chinese) {
+  const open = { '(': 0, '{': 0, '[': 0 };
+  let i = start;
+  for (; i < text.length; i += 1) {
+    const ch = text[i];
+    if (/\s/.test(ch) || CHINESE_END.test(ch)) break;
+    if (ch === '"' || ch === "'" || ch === '`' || ch === '’') {
+      // `O'Neil1`, `ab"cd`: a quote inside a word.
+      if ((ch === "'" || ch === '’' || chinese) && LETTER_OR_DIGIT.test(text[i - 1] ?? '') && i > start && LETTER_OR_DIGIT.test(text[i + 1] ?? '')) continue;
+      break;
+    }
+    if (ch === '\\' && /^\\+["'`]/.test(text.slice(i, i + 9))) break;
+    if (ch === ',' || ch === ';') {
+      const next = text[i + 1] ?? ' ';
+      if (/[\s"'`“‘)}\]]/.test(next) || CHINESE_END.test(next)) break;
+      if (!(wide && !chinese) && matchAt(NEXT_KEY, text, i)) break;
+    } else if (!wide) {
+      if (ch === '&') break;
+      if (ch in open) open[ch] += 1;
+      else if (ch in BRACKETS) {
+        if (open[BRACKETS[ch]] === 0) break;
+        open[BRACKETS[ch]] -= 1;
+      }
+    }
+  }
+  return i;
+}
+
+const KEY_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})["'*]{0,2}(?:[ \\t]*(?::=|=>|={1,3}|[:：＝是为]))?$`, 'i');
+
+const KEY_THEN_EQUALS = new RegExp(`(?:${LATIN_KEY})=`, 'i');
+
+/** `x|token:"y"`, `x(token = y`: the name before the next value is not part of this one. */
+export function beforeNextKey(text, start, end) {
+  const from = Math.max(start, end - 80);
+  const key = KEY_AT_END.exec(text.slice(from, end));
+  if (!key || (!/[:：=＝>是为]$/.test(key[0]) && !/^["'*]{0,2}[ \t]*(?:[:：=＝]|[是为][ \t]*["'`“‘「『])/.test(text.slice(end, end + 20)))) return end;
+  const at = from + key.index;
+  // `x9密码：y`: nothing but the script changes.
+  const name = HAN.test(key[0]) && LETTER_OR_DIGIT.test(text[at - 1] ?? '') ? at : nameStart(text, at);
+  if (name <= start + 1) return end;
+  return NAME_CHAR.test(text[name - 1]) ? name : name - 1; // the mark before the name stays
+}
+
+// ---- quoted values ----
+
+/** The quote at `at` with the backslashes before it: JSON in a string has 1, a layer deeper 3, 7. */
+const QUOTE = /(?:\\{7}|\\{3}|\\)?["'`]|[“‘「『]/y;
+
+/** What may follow a closing quote at once: the end, a space, a mark, a bracket. */
+const AFTER_VALUE = /[\s,;.:!?)}\]>|"'`\\，。；：、！？）】」』》”’]/;
+
+/** Whether an odd number of the same quotes follows on the line: then one of them opens. */
+function opensAnother(text, at, quote) {
+  let odd = false;
+  for (let i = at; i < text.length && i < at + QUOTE_LOOK && text[i] !== '\n'; i += 1) {
+    if (text[i] === '\\') i += 1;
+    else if (text[i] === quote) odd = !odd;
+  }
+  return odd;
+}
+
+/**
+ * Index of the closing quote for a value that starts at `start`, else -1. The first quote of the
+ * kind decides: text after a quote that was never closed is not searched any further. `once` is
+ * set when there was one on the line but it did not fit.
+ */
+function closingQuote(text, start, close, depth, lines) {
+  let slashes = 0;
+  let breaks = 0;
+  let blank = false;
+  let gap = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') {
+      slashes += 1;
+      blank = false;
+      continue;
+    }
+    if (ch === '\n') {
+      if (!lines) return -1;
+      breaks += 1;
+      gap ||= blank;
+      blank = true;
+    } else if (ch === close) {
+      if (slashes < depth) return -1;
+      // Unescaping `depth` layers leaves an even number for a closing quote, an odd one for a
+      // quote inside the value.
+      const closes = close === '"' || close === "'" || close === '`' ? (slashes - depth) % (2 * depth + 2) === 0 : slashes % 2 === 0;
+      if (closes) {
+        const next = text[i + 1] ?? '\n';
+        const letters = (close === "'" || close === '’') && /[A-Za-z]/.test(text[i - 1] ?? '') && /[A-Za-z]/.test(next);
+        if (!letters) {
+          if (depth > 0 || close === '”' || close === '」' || close === '』') return i - depth;
+          if (breaks > 0 && (gap || breaks > 64 || i - start > 4096)) {
+            // Far away: only where nothing goes on after it, and not a quote that opens.
+            return /[\r\n,;)}\]]/.test(next) && !/[=:(,[{]\s*$/.test(text.slice(Math.max(start, i - 8), i)) ? i : -1;
+          }
+          // `token="x y, secret="z"`: this one opens.
+          if ((breaks > 0 ? /[=:：([{]\s*$/ : /[\w\u3400-\u9fff][ \t]*[=:：＝][ \t]*$/).test(text.slice(Math.max(start, i - 8), i)) && !AFTER_VALUE.test(next)) return -1;
+          // `"x y"（旧）`: a mark on the outside and none on the inside.
+          if (!/[\w\u3400-\u9fff]/.test(next) && !/\s/.test(text[i - 1])) return i;
+          return AFTER_VALUE.test(next) || /^\S{1,200}$/.test(text.slice(start, Math.min(i, start + 201))) || !opensAnother(text, i + 1, close) ? i : -1;
+        }
+      }
+      blank = false;
+    } else if (OPENERS[close] !== close && ch === OPENERS[close]) {
+      return -1; // `“aaa … “bbb”`
+    } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      blank = false;
+    }
+    slashes = 0;
+  }
+  return -1;
+}
+
+/** Whether the text ends on this line without another quote of the kind. */
+function isCutOff(text, from, close) {
+  for (let i = from; i < text.length; i += 1) if (text[i] === '\n' || text[i] === close) return false;
+  return from < text.length && !text.startsWith(MARK, from);
+}
+
+/**
+ * Tells whether a position is inside a quoted text of its line, for positions that only grow.
+ * Then the quote after `密码：` in `"请输入密码："，…` ends that text and opens no value.
+ */
+function quoteTracker(text) {
+  let at = 0;
+  let odd = {};
+  return (position, open) => {
+    for (; at < position; at += 1) {
+      const ch = text[at];
+      if (ch === '\n') odd = {};
+      else if (ch === '"' || ch === "'" || ch === '`') {
+        if (ch === "'" && /\w/.test(text[at - 1] ?? '') && /\w/.test(text[at + 1] ?? '')) continue;
+        let slashes = 0;
+        while (slashes < 8 && text[at - 1 - slashes] === '\\') slashes += 1;
+        const quote = '\\'.repeat(slashes) + ch;
+        odd[quote] = !odd[quote];
+      }
+    }
+    return Boolean(odd[open]);
+  };
+}
+
+const LABEL_NEXT = /[\s,;:)\]}>，。；：、！？）】」]|\/>/y;
+
+// ---- the names ----
+
+const SEPARATOR = /\s*(?::=|=>|[:：]|[=＝](?![=~]))\s*/y;
+const KEEPS_WIDE = /(?:api[_-]?key|secret|secret[_-]?access[_-]?key|(?:access|refresh|session)[_-]?token|password|passwd|credential|密码|口令)$/i;
+
+/** What the name says about its value. `name` includes what is before the key: `db_password`. */
+function kindOf(name, key) {
+  const chinese = HAN.test(key);
+  return {
+    chinese,
+    token: /(?:token|令牌)$/i.test(name),
+    password: /(?:pass(?:word|wd|phrase|code)|pwd|密码|口令)$/i.test(name),
+    directory: /^-*(?:old)?pwd$/i.test(name),
+    upper: /^(?:OLD)?PWD$/.test(name),
+    wide: KEEPS_WIDE.test(name),
+    // `token`, `credentials`, `api key` alone are words of prose too: `token: 用完了`.
+    weak: /^(?:token|credentials)$/i.test(name) || / /.test(key),
+  };
+}
+
+/** Start of the name that ends at `end`; the key starts at `keyStart`. */
+function nameStart(text, keyStart) {
+  let i = keyStart;
+  while (i > 0 && keyStart - i < NAME_LOOK && NAME_CHAR.test(text[i - 1])) i -= 1;
+  return i;
+}
+
+/** Whether the closing quote after a key has its partner right before the name. */
+function hasOpeningQuote(text, keyStart, start, quote, chinese) {
+  const open = OPENERS[quote.at(-1)];
+  const slashes = quote.slice(0, -1);
+  let i = start;
+  // Before a Chinese key any text without quotes is part of the name: `"Wi-Fi 密码"`.
+  if (chinese) while (i > 0 && keyStart - i < NAME_LOOK && !/["'`“”‘’「」『』\\\r\n]/.test(text[i - 1])) i -= 1;
+  if (text[i - 1] !== open || text.slice(i - 1 - slashes.length, i - 1) !== slashes) return false;
+  // `ok ? "请输入密码" : "取消"`
+  return !/\?\s*$/.test(text.slice(Math.max(0, i - 12 - slashes.length), i - 1 - slashes.length));
+}
+
+const KEY_QUOTE = /(?:\\{7}|\\{3}|\\)?["'`]|[”’」』]/y;
+/** What can follow a name that has a value. */
+const AFTER_NAME = /[\s:=：＝是为>|\\"'`”’」』*~_]/;
+const EMPHASIS_BEFORE = /(?:\*{1,3}|~~|__)(?=\s*(?::=|=>|[:：=＝]))/y;
+const EMPHASIS_AFTER = /(?:\*{1,3}|~~|__)[ \t]+/y;
+const CELL = /[ \t]*\|[ \t]*(["'`]?)([^\s|"'`]+)\1[ \t]*\|/y;
+
+/** `password="x"`, `"dbToken": "x"`, `密码：x`, `<password>x</password>`: quotes stay, values go. */
+export function redactNamedValues(text) {
+  // A value that is gone can change which quotes of its line belong together.
+  let before = text;
+  let after = redactOnce(text);
+  for (let i = 0; i < 3 && after !== before; i += 1) {
+    before = after;
+    after = redactOnce(before);
+  }
+  return after;
+}
+
+function redactOnce(text) {
+  let out = '';
+  let done = 0;
+  const inQuotes = quoteTracker(text);
+  const cut = (from, to) => {
+    out += text.slice(done, from) + MARK;
+    done = to;
+    KEY.lastIndex = Math.max(to, KEY.lastIndex);
+  };
+  // `token:token:…`: names inside one long word share its end.
+  const ends = {};
+  const endOf = (start, wide, chinese) => {
+    const mode = `${wide}${chinese}`;
+    if (!(ends[mode] - start > LONG_WORD)) ends[mode] = bareEnd(text, start, wide, chinese);
+    return beforeNextKey(text, start, ends[mode]);
+  };
+  KEY.lastIndex = 0;
+  for (let m = KEY.exec(text); m; m = KEY.exec(text)) {
+    const key = m[0];
+    let at = m.index + key.length;
+    const next = text[at];
+    // Most names are words of a sentence: go on at once.
+    if (next === undefined || !AFTER_NAME.test(next) || (next === '_' && /\w/.test(text[at + 1] ?? '') && text[at + 1] !== '_')) continue;
+
+    const begin = nameStart(text, m.index);
+    if (text.startsWith('://', begin - 3)) continue; // `https://token:x@host` is up to the rules for URLs
+    const kind = kindOf(text.slice(begin, at), key);
+    if (next === '>' && text[begin - 1] === '<') {
+      const end = text.indexOf('<', at + 1);
+      const name = text.slice(begin, at);
+      if (end > at + 1 && text.startsWith(`</${name}>`, end)) {
+        const value = text.slice(at + 1, end).trim();
+        if (value && !value.startsWith(MARK) && !isCount(kind, value) && !(matchAt(VARIABLE, value, 0) === value)) cut(at + 1, end);
+      }
+      continue;
+    }
+    const quote = matchAt(KEY_QUOTE, text, at);
+    if (quote && hasOpeningQuote(text, m.index, begin, quote, kind.chinese)) at += quote.length;
+    else at += matchAt(EMPHASIS_BEFORE, text, at).length;
+
+    let separator = matchAt(SEPARATOR, text, at);
+    let tight = separator === '=' || separator === '＝';
+    let loose = 0; // how long a value without quotes must be when only words lead to it
+    const compared = separator ? '' : matchAt(/[ \t]*={2,3}[ \t]*/y, text, at);
+    if (compared) {
+      separator = compared;
+      loose = 6;
+    }
+    if (!separator) {
+      if (kind.chinese && !quote) {
+        separator = matchAt(/\s*[是为][ \t]*(?=[!-~“‘「『])/y, text, at);
+        if (!separator) {
+          separator = matchAt(/[ \t]+(?=[A-Za-z0-9])/y, text, at);
+          loose = 8;
+        }
+      } else if (/--[\w-]*$/.test(text.slice(begin, m.index))) {
+        separator = matchAt(/[ \t]+(?!-)/y, text, at);
+        tight = true;
+      } else {
+        separator = matchAt(/[ \t]+is[ \t]+|[ \t]*[是为][ \t]*(?=[!-~“‘「『])/iy, text, at);
+        loose = kind.password || /[是为]/.test(separator) ? 6 : 8;
+      }
+      if (!separator) {
+        // `| password | Zq8kfake1 |`
+        const cell = matchAt(CELL, text, at);
+        if (cell && /\|[ \t]*$/.test(text.slice(Math.max(0, begin - 40), begin))) {
+          const [, , value] = /\|[ \t]*(["'`]?)([^\s|"'`]+)/.exec(cell);
+          const from = at + cell.indexOf(value, cell.indexOf('|'));
+          if (looksSecret(value, kind.password ? 6 : 8) && !stays(text, from, kind, false)) cut(from, from + value.length);
+        }
+        continue;
+      }
+    }
+    const colon = /[:：]/.test(separator) && !separator.includes('=');
+    const arrow = separator.includes('=>');
+    let start = at + separator.length;
+    start += matchAt(EMPHASIS_AFTER, text, start).length;
+    const breaks = separator.split('\n').length - 1;
+
+    const open = matchAt(QUOTE, text, start);
+    if (open) {
+      const mark = open.at(-1);
+      const depth = open.length - 1;
+      const inside = depth < 8 && mark in OPENERS && inQuotes(start, open);
+      const from = start + open.length;
+      if (inside && (from >= text.length || matchAt(LABEL_NEXT, text, from))) continue;
+      const opens = !inside || LETTER_OR_DIGIT.test(text[from]);
+      const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && breaks < 2);
+      if (end === from) continue; // empty
+      if (end > from) {
+        const value = text.slice(from, Math.min(end, from + NAME_LOOK));
+        if ((compared && !isMixed(value, 6)) || isCount(kind, value) || isDirectory(kind, text, from, value) || (mark === '`' && (matchAt(VARIABLE, text, from) === value || (kind.token && /^--[a-z][\w{},-]*$/.test(value))))) {
+          KEY.lastIndex = end;
+          continue;
+        }
+        // `"aaa"bbb`: one word in a shell.
+        let rest = depth === 0 ? matchAt(/_*[A-Za-z0-9$@#%^+=][\w$@#%^+=]*/y, text, end + 1) : '';
+        if (/^["'*]{0,2}[ \t]*[:：＝]/.test(text.slice(end + 1 + rest.length, end + 21 + rest.length)) && !isMixed(rest, 8)) rest = '';
+        if (KEY_THEN_EQUALS.test(rest) || (KEY_AT_END.test(rest) && /^["'`]?[ \t]*[=:：＝]/.test(text.slice(end + 1 + rest.length, end + 21 + rest.length)))) rest = '';
+        if (value === MARK && !rest) {
+          KEY.lastIndex = end;
+          continue;
+        }
+        if (rest) {
+          out += `${text.slice(done, from)}${MARK}${text[end]}`;
+          done = end + 1 + rest.length;
+          KEY.lastIndex = done;
+        } else cut(from, end);
+        continue;
+      }
+      // Never closed. Cut off at the end of the text: all of it goes. Else the first word goes, the
+      // text after it stays.
+      if (breaks < 2 && opens && isCutOff(text, from, CLOSERS[mark])) {
+        out += `${text.slice(done, from)}${MARK}${open.slice(0, -1)}${CLOSERS[mark]}`;
+        done = text.length;
+        break;
+      }
+      const wordEnd = endOf(from, kind.wide, kind.chinese);
+      const word = text.slice(from, Math.min(wordEnd, from + VALUE_LOOK));
+      const more = /^[ \t]*\S/.test(text.slice(wordEnd, wordEnd + NAME_LOOK));
+      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (breaks === 0 && !arrow && !compared && (kind.chinese || (more && kind.wide && depth === 0))))) cut(start, wordEnd);
+      continue;
+    }
+
+    const scheme = matchAt(/bearer[ \t]+(?=\S)/iy, text, start);
+    start += scheme.length;
+    const first = text[start];
+    if (first === undefined || first === '=' || first === '>' || arrow) continue;
+    if (text.startsWith(MARK, start) && !/[\w,;]/.test(text[start + MARK.length] ?? '')) continue;
+    if (first === ':' && !kind.wide) continue;
+    const end = endOf(start, kind.wide && !quote, kind.chinese);
+    if (end <= start) continue;
+    const value = text.slice(start, Math.min(end, start + VALUE_LOOK));
+    if (/^(?:[|>][-+\d]*|[-*•])$/.test(value)) continue;
+    if (value === MARK) continue;
+    // `Basic [REDACTED]`: done by the rule for it.
+    if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
+    if (CHINESE_ONLY.test(value) || isCount(kind, value) || isDirectory(kind, text, start, value) || stays(text, start, kind, colon)) continue;
+    // `idToken: IdToken`, `userToken: token`
+    if (colon && !kind.wide && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
+    if (loose) {
+      if (!(/^\s*is\s|^\s+$/i.test(separator) ? looksSecret : isMixed)(value, loose)) continue;
+    } else if (breaks > 0) {
+      // On the next line: a word alone on it, or one that looks like a secret; not the next key.
+      const lineEnd = text.indexOf('\n', end);
+      const rest = text.slice(end, lineEnd < 0 ? text.length : Math.min(lineEnd, end + NAME_LOOK));
+      const name = value.replace(/[:：]$/, '');
+      const isKey = name !== value || /^[ \t]*[:：=＝]/.test(rest);
+      if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
+      if (!isMixed(value, 6) && (!kind.wide || !/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest) || breaks > 1)) continue;
+    } else if (!tight && kind.weak && !isMixed(value, 8)) continue;
+    cut(start, end);
+  }
+  return done ? out + text.slice(done) : text;
+}
+
+// ---- YAML blocks ----
+
+/**
+ * `password: |` and the deeper-indented block below it (YAML block scalars), also in a Markdown
+ * quote (`> password: |`). Before every other rule: later ones cannot tell a block from
+ * `password: x` over indented prose. `=` goes with `|` only: `password =>` is an arrow.
+ */
+const YAML_BLOCK_HEAD = new RegExp(
+  String.raw`((?:${LATIN_KEY}|${CHINESE_KEY})["']?[ \t]*(?:[:：]|=(?=[ \t]*\|))[ \t]*(?:\r?\n[ \t]+)?)`
+  + String.raw`(?:[!&][^\s]*[ \t]+){0,2}[|>](?:[+-][1-9]?|[1-9][+-]?)?([ \t]+#[^\r\n]*)?[ \t]*(?=\r?\n)`,
+  'gi',
+);
+const QUOTE_MARKS = /^(?:[ \t]{0,3}>[ \t]?)+/;
+
+/** Columns `text` takes up at the start of a line; a tab runs to the next multiple of 8. */
+function columnsOf(text) {
+  let columns = 0;
+  for (const ch of text) columns = ch === '\t' ? columns - (columns % 8) + 8 : columns + 1;
+  return columns;
+}
+
+/** Index after `levels` Markdown quote marks at the start of the line at `at`, else -1. */
+function afterQuoteMarks(text, at, levels) {
+  let i = at;
+  for (let n = 0; n < levels; n += 1) {
+    while (text[i] === ' ' || text[i] === '\t') i += 1;
+    if (text[i] !== '>') return -1;
+    i += 1;
+    if (text[i] === ' ') i += 1;
+  }
+  return i;
+}
+
+export function redactYamlBlocks(text) {
+  let out = '';
+  let done = 0;
+  YAML_BLOCK_HEAD.lastIndex = 0;
+  for (let m = YAML_BLOCK_HEAD.exec(text); m; m = YAML_BLOCK_HEAD.exec(text)) {
+    const headEnd = YAML_BLOCK_HEAD.lastIndex;
+    const line = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index);
+    const marks = QUOTE_MARKS.exec(line)?.[0] ?? '';
+    // The block may leave the quote marks out.
+    const levels = afterQuoteMarks(text, text.indexOf('\n', headEnd) + 1, marks.split('>').length - 1) < 0 ? 0 : marks.split('>').length - 1;
+    const before = levels || !marks ? line.slice(marks.length) : '';
+    if (/^[ \t]*\|/.test(before)) continue; // a table row
+    // The block is deeper than its key, not than its line: in `- password: |` the key starts at
+    // column 2. After other words on the line, the line's own indentation counts.
+    const base = columnsOf((/^[ \t]*(?:-[ \t]+)*(?=["']?[\w.\u3400-\u9fff-]*$)/.exec(before) || /^[ \t]*/.exec(before))[0]);
+    // End of the last line of the block; blank lines belong to it only with more of it after them.
+    let end = headEnd;
+    for (let at = text.indexOf('\n', headEnd) + 1; at > 0 && at < text.length;) {
+      const next = text.indexOf('\n', at);
+      const lineEnd = next < 0 ? text.length : next;
+      const from = afterQuoteMarks(text, at, levels);
+      if (from < 0) break;
+      let i = from;
+      while (text[i] === ' ' || text[i] === '\t') i += 1;
+      if (i < lineEnd && text[i] !== '\r') {
+        if (columnsOf(text.slice(from, i)) <= base) break;
+        end = text[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
+      }
+      at = next + 1;
+    }
+    if (end === headEnd) continue;
+    out += `${text.slice(done, m.index)}${m[1]}${MARK}${m[2] ? ` ${m[2].trim()}` : ''}`;
+    done = end;
+    YAML_BLOCK_HEAD.lastIndex = end;
+  }
+  return done ? out + text.slice(done) : text;
+}

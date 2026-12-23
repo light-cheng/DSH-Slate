@@ -127,6 +127,11 @@ const REDACTED = {
   'unclosed, quoted words later': ['password="aaa then he said "hello" to me', 'password=[R] then he said "hello" to me'],
   'unclosed, Chinese': ['密码: "aaa 见 "(附录)" 里', '密码: [R] 见 "(附录)" 里'],
   'scheme before the token': ['access_token: Bearer abcdef1234567890xyz b', 'access_token: Bearer [R] b'],
+  'Chinese is/为 after an English key': ['password是Zq7fakeA9 token 为 Zq7fakeA9', 'password是[R] token 为 [R]'],
+  'a literal in a comparison': ['if (password == "hunter2") token==Zq7fakeA9', 'if (password == "[R]") token==[R]'],
+  'the next key right after a value': ['密码：hunter2|{token: "aaa\nbbb"}', '密码：[R]{token: "[R]"}'],
+  'cut off at the end': ['a password: "aaa bbb ccc', 'a password: "[R]"'],
+  'shell, a scheme': ['DB_PASSWORD=Bearer abcdef1234567890xyz --token = "aaa bbb" b', 'DB_PASSWORD=Bearer [R] --token = "[R]" b'],
   'braces inside': ['token=${TOKEN}abc-9 b', 'token=[R] b'],
 };
 
@@ -144,6 +149,8 @@ const KEPT = {
   types: 'password: string | null; token: Uint8Array; secret?: string; password: Optional[str] = None, idToken: IdToken',
   variables: 'password=%PASSWORD% password=$env:DB_PASSWORD password={{password}} password: <your password> password=$1 password: ${{ secrets.DB }}',
   properties: "password: process.env.DB_PASSWORD, password = ENV['X'] password=$_POST['password'] password: this.password",
+  expressions: "const initToken = typeof x === 'string' ? x : ''; token = await load(); apiKey: new Key(x)",
+  'workflow, CSS': 'id-token: write\n颜色 token：`--dsw-label-{1,2}`',
   comparisons: 'password==x password !== y password === "x"',
   arrow: 'const f = password =>\n  check(password)',
   object: 'password: { type: "text" }, {"password": {"min": 8}} password: [',
@@ -190,7 +197,7 @@ test('cost is linear in long names and repeated words', () => {
     }
     return best;
   };
-  for (const unit of ['a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
+  for (const unit of ['a.', 'a+', 'password=“a', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
     const n = 200_000;
     const small = Math.max(2, cost(unit.repeat(n / 8 / unit.length)));
     const big = cost(unit.repeat(n / unit.length));
