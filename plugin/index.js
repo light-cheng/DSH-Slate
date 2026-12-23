@@ -46,6 +46,8 @@ export const name = 'dsh-slate';
 export const inject = [];
 /** How often the engine re-reads the registry's archived set and session ids (in memory). */
 export const ARCHIVE_WATCH_MS = 2000;
+/** Retries of a failed session-set reconcile, after 1, 2, 4, … watches. */
+export const SESSION_SET_MAX_RETRIES = 5;
 
 /**
  * Assemble the collection engine (SPEC §2.1) on a context that has `connection`.
@@ -636,6 +638,12 @@ export function createSlateEngine(ctx, options = {}) {
     onUserMessages: (sessionId, entries) => userMessageCache.recordBatch(sessionId, entries, { persist: false }),
     onChange: () => {
       hub.markDirty();
+      // End of every cycle (backlog follow-ups included): a session it seeded may be waiting
+      // on you in a way only the pending poll knows (a question or an approval with nothing in
+      // the log yet, such as one just unarchived). Read it now and keep polling while anything
+      // runs. Both are no-ops once the tracker is disposed.
+      tracker.pollPending();
+      tracker.ensurePolling();
     },
     // Per cycle: one grouping pass, then a stat-only stamp check per project; a project's
     // directories are re-read only when a stamp moved (src/checklist.js `refresh`).
@@ -740,39 +748,52 @@ export function createSlateEngine(ctx, options = {}) {
   const archiveWatchMs = Number.isFinite(options.archiveWatchMs) ? options.archiveWatchMs : ARCHIVE_WATCH_MS;
   const sessionSetSignature = () => {
     try {
+      // An unreadable registry list (throws, not an array) is no change: a hiccup must not
+      // read as every session deleted.
+      const registry = get('workspaceRegistry');
+      if (registry && typeof registry.list === 'function' && !Array.isArray(registry.list())) return sessionSetSig;
       const archived = [...archivedSessionIds(ctx)].sort().join(',');
       const listed = [...registrySessions(ctx).keys()].sort().join(',');
       return `${archived}|${listed}`;
     } catch {
-      return '';
+      return sessionSetSig;
     }
   };
-  let sessionSetSig = sessionSetSignature();
-  /**
-   * Run a session-set reconcile on the next watch even if the signature did not move: a
-   * reconcile for a change failed, or the tracker dropped a record the watcher has not seen.
-   */
+  let sessionSetSig = '';
+  sessionSetSig = sessionSetSignature();
+  /** Run a session-set reconcile on the next watch even if the signature did not move. */
   let sessionSetForceNext = false;
+  // A session-set reconcile that failed (or whose `session/list` failed) is retried after
+  // 1, 2, 4, 8 and 16 watches, then given up until the next change: never every watch.
+  let watchTick = 0;
+  let retryAtTick = 0;
+  let retryCount = 0;
+  let sessionSetDisposed = false;
+  const scheduleSessionSetRetry = () => {
+    if (retryCount >= SESSION_SET_MAX_RETRIES) return;
+    retryCount += 1;
+    retryAtTick = watchTick + 2 ** (retryCount - 1);
+  };
   const reconcileSessionSet = () => {
     // Through the scheduler (backlog follow-up), as a cycle that starts after the change: one
-    // already in flight read the old archived set and must not stand in for it.
+    // already in flight read the old archived set and must not stand in for it. The pending
+    // poll runs at the end of every cycle (reconciler onChange).
     scheduler.runFresh().then((result) => {
-      if (result?.error) {
-        sessionSetForceNext = true;
-        return;
-      }
-      // An unarchived session may still be waiting on you in a way only the pending poll
-      // knows (a question or an approval with nothing in the log yet): read it now, and keep
-      // polling while anything runs.
-      tracker.pollPending();
-      tracker.ensurePolling();
+      if (sessionSetDisposed || result?.disposed) return;
+      if (result?.error || result?.listFailed) scheduleSessionSetRetry();
+      else retryCount = 0;
     }, () => {
-      sessionSetForceNext = true;
+      if (!sessionSetDisposed) scheduleSessionSetRetry();
     });
   };
   const checkSessionSet = () => {
+    watchTick += 1;
     const sig = sessionSetSignature();
-    if (sig === sessionSetSig && !sessionSetForceNext) return false;
+    const changed = sig !== sessionSetSig;
+    const retryDue = retryAtTick > 0 && watchTick >= retryAtTick;
+    if (!changed && !sessionSetForceNext && !retryDue) return false;
+    if (changed) retryCount = 0;
+    retryAtTick = 0;
     sessionSetSig = sig;
     sessionSetForceNext = false;
     let archived;
@@ -1083,6 +1104,8 @@ export function createSlateEngine(ctx, options = {}) {
       checklistTimers.clear();
       tracker.dispose();
       scheduler.dispose();
+      reconciler.dispose();
+      sessionSetDisposed = true;
       if (archiveWatch) clearInterval(archiveWatch);
       facts.flush().catch(() => {});
       userMessageCache.flush().catch(() => {});

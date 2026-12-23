@@ -304,10 +304,15 @@ export function createTracker(ctx, deps) {
     }
   }
 
-  /** Whether the workspace registry still lists `id` (true when there is no registry to ask). */
+  /**
+   * Whether the workspace registry still lists `id`. Only a list read successfully that
+   * lacks it says no: no registry, a list that throws or one that is not an array say yes.
+   */
   function inRegistry(id) {
     try {
-      if (!get('workspaceRegistry')) return true;
+      const registry = get('workspaceRegistry');
+      if (!registry || typeof registry.list !== 'function') return true;
+      if (!Array.isArray(registry.list())) return true;
       return registrySessions(ctx).has(id);
     } catch {
       return true;
@@ -336,6 +341,7 @@ export function createTracker(ctx, deps) {
 
   /** One read of the pending remote events (P18). Exposed for tests. */
   function pollPending() {
+    if (disposed) return false;
     const gateway = get('typertGateway');
     if (typeof gateway?.getPendingRemoteEvents !== 'function') return false;
     let list = [];

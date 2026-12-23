@@ -210,7 +210,9 @@ export function createReconciler(deps) {
   const now = deps.now || Date.now;
   const onChange = deps.onChange || (() => {});
   const branchOf = deps.branchOf || collectGitSnapshot;
-  const listSessions = deps.listSessions || listHostSessions;
+  /** Set by the default `session/list` read when the gateway call failed (this cycle). */
+  let listFailedThisCycle = false;
+  const listSessions = deps.listSessions || ((c) => listHostSessions(c, { onFailure: () => { listFailedThisCycle = true; } }));
   const locator = deps.locator || createLogLocator(dshHome);
   const maxDecodes = deps.maxDecodes ?? MAX_COLD_DECODES_PER_CYCLE;
 
@@ -563,7 +565,9 @@ export function createReconciler(deps) {
     await loadCache();
     const registry = registrySessions(ctx);
     const archived = archivedSessionIds(ctx);
+    listFailedThisCycle = false;
     const list = await listSessions(ctx);
+    const listFailed = listFailedThisCycle;
     // The locator rebuilds itself when older than its TTL or asked for an unknown id, so a
     // cycle does not force a full rebuild of the sessions tree.
     pcNames = await listProjcacheNames();
@@ -574,7 +578,13 @@ export function createReconciler(deps) {
       ids.delete(id);
       index.delete(id);
     }
-    const order = [...ids].sort((a, b) => (list.get(b)?.updatedAt || index.get(b)?.updatedAt || 0) - (list.get(a)?.updatedAt || index.get(a)?.updatedAt || 0));
+    // A live session not seeded yet (new, or just unarchived) goes first: until its log is
+    // read it reads idle, and the pending poll ignores an idle session's question or approval,
+    // so a decode budget spent on older sessions would hide it for whole cycles.
+    const liveUnseededIds = new Set([...ids].filter((id) => getLiveSession(ctx, id) && !index.get(id)?.seeded));
+    const liveUnseeded = (id) => (liveUnseededIds.has(id) ? 1 : 0);
+    const order = [...ids].sort((a, b) => (liveUnseeded(b) - liveUnseeded(a))
+      || ((list.get(b)?.updatedAt || index.get(b)?.updatedAt || 0) - (list.get(a)?.updatedAt || index.get(a)?.updatedAt || 0)));
     const budget = { left: maxDecodes, backlog: 0 };
     const t = now();
 
@@ -673,11 +683,14 @@ export function createReconciler(deps) {
     stats.lastCpuMs = (cpu.user + cpu.system) / 1000;
     stats.lastReconciledAt = now();
     onChange();
-    return { backlog: budget.backlog };
+    return listFailed ? { backlog: budget.backlog, listFailed: true } : { backlog: budget.backlog };
   }
+
+  let disposed = false;
 
   /** Run a cycle, or join the one in flight. */
   function run() {
+    if (disposed) return Promise.resolve({ backlog: 0, disposed: true });
     if (!inFlight) {
       inFlight = cycle()
         .catch((error) => {
@@ -705,6 +718,7 @@ export function createReconciler(deps) {
     if (!followUp) {
       followUp = inFlight.then(() => {
         followUp = null;
+        // Disposed while queued: the follow-up cycle is cancelled (run() is a no-op).
         return run();
       });
     }
@@ -714,6 +728,10 @@ export function createReconciler(deps) {
   return {
     run,
     runFresh,
+    /** Engine dispose: no new cycle starts, a queued follow-up included. */
+    dispose() {
+      disposed = true;
+    },
     isRunning: () => Boolean(inFlight),
     stats,
     locator,

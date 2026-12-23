@@ -99,8 +99,14 @@ export async function listHostSessions(ctx, options = {}) {
         listMap.set(sid, item);
       }
     }
-  } catch {
-    // session/list unavailable: callers fall back to other sources.
+  } catch (error) {
+    // session/list unavailable: callers fall back to other sources. A missing gateway (above)
+    // is not a failure; a call that throws or rejects is, for callers that want to retry.
+    try {
+      options.onFailure?.(error);
+    } catch {
+      // never throws into the caller
+    }
   }
   return listMap;
 }
