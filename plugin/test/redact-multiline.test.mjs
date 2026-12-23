@@ -2,11 +2,12 @@
 // must stay untouched around them, the paths that flatten text, and the cost on long text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
 import * as redact from '../src/redact.js';
 import { summarizeOutput } from '../src/evidence.js';
 import { firstSentence } from '../src/state-machine.js';
@@ -50,6 +51,48 @@ for (const [key, sep] of [
     PREFIXED[name] = [`a\n${key}${sep}${q}aaa bbb${q} c`, `a\n${key}${sep}${q}[REDACTED]${q} c`];
     PREFIXED[`${name}, lines`] = [`a\n${key}${sep}${q}aaa\nbbb${q} c`, `a\n${key}${sep}${q}[REDACTED]${q} c`];
   }
+}
+
+// Camel case and acronyms are a boundary too; the word itself is found in any case.
+for (const key of ['DBPassword', 'awsSecretAccessKey', 'db.Password', 'db_PassWord', 'db2Password', 'x-api-key', 'MYSQL.PASSWORD', '密码token']) {
+  PREFIXED[`boundary ${key}`] = [`${key}: "aaa" b`, `${key}: "[REDACTED]" b`];
+}
+
+// JSON inside a string: the quotes carry backslashes, one more layer doubles them.
+const raw = String.raw;
+const ESCAPED = {
+  'bare word': [raw`{\"password\": \"aaa\"}`, raw`{\"password\": \"[REDACTED]\"}`],
+  prefixed: [raw`{\"db_password\": \"aaa\"}`, raw`{\"db_password\": \"[REDACTED]\"}`],
+  'camel case': [raw`{\"dbPassword\":\"aaa\"}`, raw`{\"dbPassword\":\"[REDACTED]\"}`],
+  'next key stays': [raw`{\"password\": \"aaa\", \"user\": \"bob\"}`, raw`{\"password\": \"[REDACTED]\", \"user\": \"bob\"}`],
+  'escaped quote inside': [raw`{\"password\": \"a\\\"b\", \"user\": \"bob\"}`, raw`{\"password\": \"[REDACTED]\", \"user\": \"bob\"}`],
+  'backslash at the end': [raw`{\"password\": \"ab\\\\\", \"user\": \"bob\"}`, raw`{\"password\": \"[REDACTED]\", \"user\": \"bob\"}`],
+  'written-out line break': [raw`{\"password\": \"aaa\nbbb\\nccc\", \"user\": \"bob\"}`, raw`{\"password\": \"[REDACTED]\", \"user\": \"bob\"}`],
+  'in a JSON string': [raw`{"body":"{\"token\":\"aaa\"}","user":"bob"}`, raw`{"body":"{\"token\":\"[REDACTED]\"}","user":"bob"}`],
+  'one more layer': [raw`{\\\"password\\\": \\\"aaa\\\", \\\"user\\\": \\\"bob\\\"}`, raw`{\\\"password\\\": \\\"[REDACTED]\\\", \\\"user\\\": \\\"bob\\\"}`],
+  'one more layer, escaped quote inside': [raw`\\\"password\\\": \\\"a\\\\\\\"b\\\", \\\"user\\\": 1`, raw`\\\"password\\\": \\\"[REDACTED]\\\", \\\"user\\\": 1`],
+  'bare key': [raw`"export token=\"aaa bbb\" && go"`, raw`"export token=\"[REDACTED]\" && go"`],
+  'bare value': [raw`{\"cmd\": \"token=aaa\", \"user\": \"bob\"}`, raw`{\"cmd\": \"token=[REDACTED]\", \"user\": \"bob\"}`],
+};
+
+const BARE = {
+  'end of the value: space': ['a token=aaa b', 'a token=[REDACTED] b'],
+  'end of the value: line': ['token=aaa\r\nb', 'token=[REDACTED]\r\nb'],
+  'end of the value: brackets': ['f(token=aaa) [token=aaa] {token=aaa}', 'f(token=[REDACTED]) [token=[REDACTED]] {token=[REDACTED]}'],
+  'end of the value: next parameter': ['token=aaa&user=bob', 'token=[REDACTED]&user=bob'],
+  'end of the value: comma, semicolon': ['token=aaa,user=bob;pwd=bbb;x', 'token=[REDACTED],user=bob;pwd=[REDACTED];x'],
+  'end of the value: quotes': ['"token=aaa" \'token=aaa\' `token=aaa`', '"token=[REDACTED]" \'token=[REDACTED]\' `token=[REDACTED]`'],
+  'end of the value: Chinese marks': ['先用 token=aaa，再试（pwd=bbb）。好', '先用 token=[REDACTED]，再试（pwd=[REDACTED]）。好'],
+  'digits, not a token': ['pwd=123456 access_key=123456', 'pwd=[REDACTED] access_key=[REDACTED]'],
+  'digits, copied rules': ['password="123456" password=123456', 'password="[REDACTED]" password=[REDACTED]'],
+  colon: ['token: abcd1234, b', 'token: [REDACTED], b'],
+  'colon, prefixed': ['db_pwd: abcd1234 b', 'db_pwd: [REDACTED] b'],
+  'colon, quoted key': ['{"userToken": abcd1234}', '{"userToken": [REDACTED]}'],
+  'spaces around the equals sign': ['token = abcd1234; b', 'token = [REDACTED]; b'],
+  'flag upper case': ['USER_TOKEN=aaa b', 'USER_TOKEN=[REDACTED] b'],
+};
+for (const key of ['token', 'user_token', 'auth_token', 'authToken', 'id_token', 'private_key', 'access_key', 'pwd', 'db_pwd', 'credentials', 'apikey', 'client-secret', 'my.sessionToken']) {
+  BARE[`${key}=`] = [`a ${key}=aaa b`, `a ${key}=[REDACTED] b`];
 }
 
 const YAML = {
@@ -104,6 +147,19 @@ const UNTOUCHED = {
   'the word and a colon, a quote after a blank line': same('about the password:\n\n"a quoted\nsentence"\nend'),
   'the word without a separator': same('the password\n"a quoted\nsentence"'),
   'a longer word': same('passwordless="aaa\nbbb"'),
+  'not the end of the name': same('tokenizer="x" max_tokens: "4096" token_count="12" passwordless="true" secretary: "x"'),
+  'not the end of the name, no quotes': same('tokenizer=x1 max_tokens=x1 token_count=x1 secretary: abcd1234 secretaries=x1'),
+  'not the end of the name, escaped': same(raw`{\"tokenizer\": \"x\", \"max_tokens\": \"4096\", \"passwordless\": \"true\"}`),
+  'no boundary before the word': same('dbpassword="x" MYSQLPASSWORD="x" usertoken=abcd1234 mytoken: abcd1234'),
+  'usage numbers': same('max_tokens: 4096, token: 1200, token=1200, "token": 1200, tokens: "850", total_token: 850'),
+  'usage numbers, quoted': same('token: "850" user_token="1,200" "token": "1_200.5" token=1,200'),
+  'usage numbers, escaped': same(raw`{\"token\": 1200, \"token\": \"850\"}`),
+  'types': same('token: string; token?: string; token: string | null, id_token: number'),
+  'calls': same('const token = getToken(); token=getToken2(); token: auth2.getToken(a1), token = $(cat file1234)'),
+  'properties': same('token = args.token; token=args.token, token: process.env.AUTH0_TOKEN'),
+  'comparisons and arrows': same('if (token==abcd1234 || token === abcd1234) token=>abcd1234(x)'),
+  'prose': same('token: 用完了，credentials: include, token = short1, token: abcdefghijkl, pwd: 12345678'),
+  'unclosed, escaped': same(raw`"token=\"aaa" bbb "ccc"`),
   'words after the keyword': same('passwordless="x" token_count="5" password_hint="x" dbPasswordHint: "x" "db_password_hint": "x"'),
   'words after the keyword, lines': same('token_count="5\n6" db_password_hint="x\ny" "user_token_id": "x\ny"'),
   'a sentence in quotes, not a key': same('ok ? "enter the password" : "cancel"'),
@@ -122,6 +178,20 @@ test('quoted secrets over several lines are redacted, the text around them stays
 
 test('a prefixed key counts like the bare word, on one line and over several', () => {
   for (const [name, [input, want]] of Object.entries(PREFIXED)) assert.equal(redactSecrets(input), want, name);
+});
+
+test('JSON inside a string: the value ends at the quote of its own layer', () => {
+  for (const [name, [input, want]] of Object.entries(ESCAPED)) assert.equal(redactSecrets(input), want, name);
+});
+
+test('values without quotes are redacted when they look like one', () => {
+  for (const [name, [input, want]] of Object.entries(BARE)) assert.equal(redactSecrets(input), want, name);
+});
+
+test('what the copied rules redact stays as it was', () => {
+  assert.equal(redactSecrets('password: string;'), 'password: [REDACTED]');
+  assert.equal(redactSecrets('accessToken: string;'), 'accessToken: [REDACTED]');
+  assert.equal(redactSecrets('access_token: 1200'), 'access_token: [REDACTED]');
 });
 
 test('YAML block secrets go up to the end of their indentation, and no further', () => {
@@ -151,7 +221,7 @@ test('a quoted value past the limits is left as it was, not half redacted', () =
 });
 
 test('redacting twice changes nothing more', () => {
-  for (const [name, [input]] of Object.entries({ ...QUOTED, ...PREFIXED, ...YAML, ...UNTOUCHED })) {
+  for (const [name, [input]] of Object.entries({ ...QUOTED, ...PREFIXED, ...ESCAPED, ...BARE, ...YAML, ...UNTOUCHED })) {
     const once = redactSecrets(input);
     assert.equal(redactSecrets(once), once, name);
   }
@@ -193,28 +263,45 @@ test('cost grows with the length of the text, not with its square', () => {
     'a quote before every name': '"a_a.a-a '.repeat(n / 9),
     'keywords run together': `"${'token'.repeat(n / 5)}`,
     'prefixed keywords, unclosed': 'db_password="aaa\n'.repeat(n / 17),
+    'token= repeated': 'token='.repeat(n / 6),
+    'token= lines': 'token=aaa\n'.repeat(n / 10),
+    'one long value': `token=${'a'.repeat(n)}`,
+    'escaped JSON': '{\\"token\\": \\"aaa\\"} '.repeat(n / 23),
     'spaces after keywords': `password${' '.repeat(n)}x`,
   });
   assertLinear(redactSecrets, inputs);
 });
 
-test('looking for the prefix of a quoted key is linear in the length of the name', () => {
-  // The two rules on their own: URL and env patterns, older than them, are slow on such names.
-  const [pattern, replacement] = redact.QUOTED_VALUE_PATTERN;
-  const inputs = (n) => ({
+test('looking for named values is linear in names, repeats and one long value', () => {
+  // On its own: URL and env patterns, older than this step, are slow on long names.
+  assertLinear(redact.redactNamedValues, (n) => ({
     'one word': 'a'.repeat(n),
     'one word, quoted': `"${'a'.repeat(n)}`,
     underscores: 'a_'.repeat(n / 2),
+    'underscores, then a value': `${'a_'.repeat(n / 2)}token=aaa`,
     'dots, quoted': `"${'a.'.repeat(n / 2)}`,
     'dots, quoted, a keyword at the end': `"${'a.'.repeat(n / 2)}password`,
     'keywords, quoted': `"${'token_'.repeat(n / 6)}`,
     quotes: '"\''.repeat(n / 2),
-  });
-  assertLinear((text) => text.replace(pattern, replacement), inputs);
-  assertLinear((text) => redact.redactMultilineQuotes(`${text}\n`), inputs);
+    backslashes: '\\'.repeat(n),
+    'escaped quotes': '\\"'.repeat(n / 2),
+    'escaped, unclosed': 'token=\\"aaa '.repeat(n / 12),
+    'escaped, unclosed, no space': '\\"token\\":\\\\\\"a'.repeat(n / 15),
+    'token= repeated': 'token='.repeat(n / 6),
+    'token: repeated': 'token:'.repeat(n / 6),
+    'token = repeated': 'token = '.repeat(n / 8),
+    'calls': 'token=f('.repeat(n / 8),
+    'properties': 'token=a.'.repeat(n / 8),
+    'one long value': `token=${'a'.repeat(n)}`,
+    'one long value, spaces': `token = ${'a'.repeat(n)}1`,
+    'one long property': `token = ${'a.'.repeat(n / 2)}a`,
+    'one long number': `token=${'1'.repeat(n)}`,
+    'one long quoted value': `token="${'a'.repeat(n)}`,
+  }));
 });
 
-const SHAPES = { quoted: 'password="Zq8kfake\nZq8kmore"', yaml: 'password: |\n  Zq8kfake\n  Zq8kmore', prefixed: 'db_password: "Zq8kfake"', 'prefixed, lines': '"dbPassword": "Zq8kfake\nZq8kmore"' };
+const SHAPES = { quoted: 'password="Zq8kfake\nZq8kmore"', yaml: 'password: |\n  Zq8kfake\n  Zq8kmore', prefixed: 'db_password: "Zq8kfake"', 'prefixed, lines': '"dbPassword": "Zq8kfake\nZq8kmore"',
+  escaped: raw`{\"db_password\": \"Zq8kfake\", \"user\": \"bob\"}`, bare: 'user_token=Zq8kfake' };
 
 test('paths that flatten or cut text redact it first', async () => {
   for (const [shape, secret] of Object.entries(SHAPES)) {
@@ -263,6 +350,35 @@ test('nothing of a multi-line secret reaches the disk: message cache, todos, fol
       engine.dispose();
       await new Promise((r) => setTimeout(r, 50));
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  }
+});
+
+test('nor does one in the output of a command: the summary in the session cache', async () => {
+  for (const [shape, secret] of Object.entries(SHAPES)) {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-slate-redact-output-')));
+    const repo = join(home, 'repos', 'orders');
+    mkdirSync(repo, { recursive: true });
+    const at = Date.now() - 3600_000;
+    await writeSessionLog(home, repo, 's1', [
+      ev.user('test it', 'user', at),
+      ev.turnStart(1, at),
+      ev.bash('c1', 'npm test', at),
+      ev.result('c1', `outputmark\n${secret}\n${'line of output\n'.repeat(80)}\n[exit code: 1]`, { time: at }),
+      ev.turnEnd({ kind: 'completed' }, at + 1000),
+    ]);
+    const host = fakeHost({ list: [{ sessionId: 's1', updatedAt: at, running: false, cwd: repo, projections: { values: { title: null } } }] });
+    const engine = createSlateEngine(host.ctx, { dshHome: home, getSettings: () => ({ ...DEFAULT_SETTINGS }), git: async () => ({ stdout: '', error: 'failed' }) });
+    try {
+      await engine.reconciler.run();
+      await engine.reconciler.writeCache();
+      const cache = readFileSync(engine.store.paths.sessionsCachePath, 'utf8');
+      assert.match(cache, /outputmark/, `${shape}: the summary was written`);
+      assert.doesNotMatch(cache, /Zq8k/, shape);
+    } finally {
+      engine.dispose();
+      await new Promise((r) => setTimeout(r, 50));
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   }
 });
