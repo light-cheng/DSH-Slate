@@ -20,7 +20,7 @@ import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
-import { listWorkspaces, workspacePathOf } from './src/discovery.js';
+import { archivedSessionIds, isArchivedSession, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 import { createRelayPackStore } from './src/handoff/relay.js';
 import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
@@ -44,6 +44,8 @@ try {
 export const name = 'dsh-slate';
 /** No hard dependency on any service (SPEC §1.5 / §2.3). */
 export const inject = [];
+/** How often the engine re-reads the registry's archived set and session ids (in memory). */
+export const ARCHIVE_WATCH_MS = 2000;
 
 /**
  * Assemble the collection engine (SPEC §2.1) on a context that has `connection`.
@@ -51,7 +53,7 @@ export const inject = [];
  * ready seconds after the plugin starts (§2.3).
  *
  * @param {object} ctx
- * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, remindStore?: ReturnType<typeof createRemindStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function, env?: object, defer?: Function }} options
+ * @param {{ getSettings: () => ReturnType<typeof resolveSettings>, store?: ReturnType<typeof createSlateStore>, remindStore?: ReturnType<typeof createRemindStore>, dshHome?: string, now?: () => number, coldlog?: object, git?: Function, branchOf?: Function, listSessions?: Function, env?: object, defer?: Function, archiveWatchMs?: number }} options
  */
 export function createSlateEngine(ctx, options = {}) {
   const now = options.now || Date.now;
@@ -713,11 +715,39 @@ export function createSlateEngine(ctx, options = {}) {
         extraProjectIds: liveMountedProjects(),
         checklistFor,
         latestHandoff,
+        isArchived: (id) => isArchivedSession(ctx, id),
       });
     },
   });
 
   const scheduler = createScheduler({ reconciler, presence, getSettings, now });
+
+  // Archive, unarchive and delete reach Slate through no event: watch the registry's archived
+  // set and session ids (a cheap in-memory read), and on any change drop archived records at
+  // once and run a reconcile, so the dock and the overlay never keep a session that left the
+  // sidebar until the next timed pass, and an unarchived one comes back right away.
+  const archiveWatchMs = Number.isFinite(options.archiveWatchMs) ? options.archiveWatchMs : ARCHIVE_WATCH_MS;
+  const sessionSetSignature = () => {
+    try {
+      const archived = [...archivedSessionIds(ctx)].sort().join(',');
+      const listed = [...registrySessions(ctx).keys()].sort().join(',');
+      return `${archived}|${listed}`;
+    } catch {
+      return '';
+    }
+  };
+  let sessionSetSig = sessionSetSignature();
+  const checkSessionSet = () => {
+    const sig = sessionSetSignature();
+    if (sig === sessionSetSig) return false;
+    sessionSetSig = sig;
+    for (const rec of [...index.values()]) if (isArchivedSession(ctx, rec.id)) index.delete(rec.id);
+    hub.markDirty();
+    reconciler.run().catch(() => {});
+    return true;
+  };
+  const archiveWatch = archiveWatchMs > 0 ? setInterval(checkSessionSet, archiveWatchMs) : null;
+  archiveWatch?.unref?.();
 
   const baseEndpoints = createEngineEndpoints({
     ctx,
@@ -998,6 +1028,7 @@ export function createSlateEngine(ctx, options = {}) {
       checklistTimers.clear();
       tracker.dispose();
       scheduler.dispose();
+      if (archiveWatch) clearInterval(archiveWatch);
       facts.flush().catch(() => {});
       userMessageCache.flush().catch(() => {});
       hub.dispose();

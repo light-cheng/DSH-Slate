@@ -109,6 +109,7 @@ function scrubEntryText(entry) {
  *   reconciledAt: number,
  *   eventAt: number,
  *   userActedAt?: number,
+ *   isArchived?: (sessionId: string) => boolean,
  *   facts?: { verified: (rec: object, state: string) => boolean, turnFailCount?: (rec: object, sig: string) => number, stateAckOf?: (rec: object) => { state: string, stateAt: number, at: number } | null },
  * }} input
  */
@@ -120,6 +121,8 @@ export function buildSnapshotBody(input) {
   const cwdByPid = new Map();
   for (const rec of input.records) {
     if (!rec || !rec.projectId || rec.hidden) continue;
+    // Archived since the last reconcile: off the board (dock counts, overlay list) at once.
+    if (typeof input.isArchived === 'function' && input.isArchived(rec.id)) continue;
     if (rec.cwd && !cwdByPid.has(rec.projectId)) cwdByPid.set(rec.projectId, rec.cwd);
     // AC-06 backstop (user 2026-12-02): a record marked as a subagent never reaches the board.
     if (rec.subagent) continue;
