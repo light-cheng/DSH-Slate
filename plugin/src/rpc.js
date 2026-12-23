@@ -1632,6 +1632,7 @@ export function createEngineEndpoints(engine) {
       strataOn && curRec?.live && typeof curRatio === 'number' && curRatio >= ratioThresholds(curRec.ratio).showMin
     );
     const incomingPack = currentSessionId ? engine.relayPacks?.get?.(currentSessionId) || null : null;
+    const goneNotice = currentSessionId && !incomingPack ? engine.relayPacks?.notice?.(currentSessionId) || null : null;
     const relay = {
       strataOn,
       canStart: Boolean(curRec && typeof engine.dispatch?.triggerRelaySession === 'function'),
@@ -1648,6 +1649,10 @@ export function createEngineEndpoints(engine) {
             todos: incomingPack.todos.map((m) => cleanOverlayText(m, 120, privateNames)).filter(Boolean),
             delivered: Boolean(incomingPack.delivered),
           }
+        : null,
+      // This chat was to carry progress, but the pack expired or was lost before it was used.
+      gone: goneNotice && (!goneNotice.projectId || goneNotice.projectId === projectId)
+        ? { reason: goneNotice.reason, fromSessionId: goneNotice.fromSessionId, at: goneNotice.at }
         : null,
     };
 
@@ -3152,16 +3157,29 @@ export function createEngineEndpoints(engine) {
       });
       const title = body.locale === 'en' ? `New chat · continuing "${fromTitle}"` : `新对话 · 接着「${fromTitle}」`;
       const created = await d.triggerRelaySession(engine.ctx, { workspacePath, sessionId: rec.id, title });
-      engine.relayPacks.put(created.sessionId, pack);
+      // The chat exists and the pack works from memory either way: a failed write is not a failure.
+      const { persisted } = await engine.relayPacks.put(created.sessionId, pack);
       engine.hub?.markDirty?.();
       return {
         ok: true,
         sessionId: created.sessionId,
         renamed: Boolean(created.renamed),
+        persisted,
         stageKind: pack.stageKind,
         memoryCount: pack.memories.length,
         todoCount: pack.todos.length,
       };
+    },
+
+    /** 知道了 on "the progress pack expired / is gone": not shown again for this chat. */
+    async dismissRelayNotice(payload) {
+      const body = requirePayloadObject(payload);
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      if (!sessionId || sessionId.length > 200) throw rpcError('slate/invalid-params', 'sessionId is required');
+      if (!engine.relayPacks) throw rpcError('slate/unavailable', 'Relay is not available');
+      await engine.relayPacks.dismissNotice(sessionId);
+      engine.hub?.markDirty?.();
+      return { ok: true };
     },
 
     async searchLedger(payload) {

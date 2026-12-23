@@ -589,6 +589,8 @@ export function createHandoffPlanner(deps) {
   const onHandoff = typeof deps.onHandoff === 'function' ? deps.onHandoff : null;
   const isReady = typeof deps.isReady === 'function' ? deps.isReady : () => true;
   const getRelay = typeof deps.getRelay === 'function' ? deps.getRelay : () => null;
+  /** The chat was started with a pack that expired or was lost: the overlay says so. */
+  const isRelayGone = typeof deps.isRelayGone === 'function' ? deps.isRelayGone : () => false;
   /** Session ids already settled so later steps cost O(1). */
   const settled = new Set();
   /** Session ids that began turn 1 and yielded for another plugin notice; retried on same user turn. */
@@ -616,6 +618,11 @@ export function createHandoffPlanner(deps) {
   return function planStepHandoff(sid, session, messages, stepOpts = {}) {
     if (!sid || settled.has(sid)) return null;
     if (!isReady()) return null;
+    // The automatic handoff never quietly stands in for progress the user asked to carry.
+    if (isRelayGone(sid)) {
+      markSettled(sid);
+      return null;
+    }
     // The user's own "New chat with progress" click outranks the automatic-handoff switch.
     if (getSettings?.()?.handoffEnabled === false && !getRelay(sid)) return null;
     const rec = index ? index.get(sid) : null;

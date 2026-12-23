@@ -385,7 +385,12 @@ test('only a session that is really gone takes its pack along', async () => {
     await disposed();
     assert.ok(has(), 'an unloaded chat keeps its pack');
 
-    ids.delete('sess-new');
+    ids.clear();
+    noteNew(h, pid);
+    await disposed();
+    assert.ok(has(), 'a registry emptied by a shutdown deletes nothing');
+
+    ids.add('sess-1');
     noteNew(h, pid);
     await disposed();
     assert.ok(!has(), 'a deleted chat does not');
