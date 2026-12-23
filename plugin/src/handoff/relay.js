@@ -15,7 +15,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { plainClip } from '../plain-text.js';
@@ -42,8 +42,20 @@ const WRITE_RETRY_MS = Object.freeze([5_000, 30_000, 120_000, 600_000]);
 export const RELAY_MEMORY_MAX = 5;
 export const RELAY_TODO_MAX = 5;
 
+/** A quoted secret or key block whose end was already cut off: no shared pattern matches it. */
+const UNCLOSED_SECRETS = [
+  /((?:api[_-]?key|secret|private[_-]?key|access[_-]?key|token|password|passwd|pwd|credentials?)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])(?:(?!\2)[\s\S])*$/i,
+  /()-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*$/,
+];
+
+/**
+ * Secrets go from the whole text first, and only then is it cut: a cut inside a secret would
+ * leave a half that no pattern knows. Again after Markdown is gone, which can hide one.
+ */
 function cleanLine(text, max) {
-  return plainClip(text, max);
+  let s = plainClip(sanitizeExportText(text), 0);
+  for (const re of UNCLOSED_SECRETS) s = s.replace(re, '$1[REDACTED]');
+  return plainClip(sanitizeExportText(s), max);
 }
 
 /**
@@ -109,10 +121,10 @@ function redactPack(p) {
   if (!pack) return null;
   return {
     ...pack,
-    fromTitle: sanitizeExportText(pack.fromTitle, 60),
-    stageText: sanitizeExportText(pack.stageText, 300),
-    memories: pack.memories.map((m) => sanitizeExportText(m, 150)).filter(Boolean),
-    todos: pack.todos.map((m) => sanitizeExportText(m, 120)).filter(Boolean),
+    fromTitle: cleanLine(pack.fromTitle, 60),
+    stageText: cleanLine(pack.stageText, 300),
+    memories: pack.memories.map((m) => cleanLine(m, 150)).filter(Boolean),
+    todos: pack.todos.map((m) => cleanLine(m, 120)).filter(Boolean),
   };
 }
 
@@ -146,6 +158,23 @@ function normalizeGone(g) {
 const NONE = Object.freeze({ kind: 'none' });
 const sentFlagOf = (file) => `${file}.sent`;
 
+/** The file's text, or '' (no pack) when it is larger than any pack: it is never read whole. */
+function readCapped(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(RELAY_FILE_MAX_BYTES + 1);
+    let size = 0;
+    while (size < buf.length) {
+      const n = readSync(fd, buf, size, buf.length - size, null);
+      if (n === 0) break;
+      size += n;
+    }
+    return size > RELAY_FILE_MAX_BYTES ? '' : buf.toString('utf8', 0, size);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Read one pack file, synchronously: the first turn of a session asks inside a host hook, and
  * there is nothing to preload and so nothing to miss right after a start. Never throws.
@@ -155,7 +184,7 @@ function readPackFile(file) {
   let text = null;
   for (let attempt = 0; text === null; attempt += 1) {
     try {
-      text = readFileSync(file, 'utf8');
+      text = readCapped(file);
     } catch (error) {
       if (error?.code === 'ENOENT') return NONE;
       // Windows: the file is being replaced right now; that is over within milliseconds.
@@ -166,12 +195,13 @@ function readPackFile(file) {
       break;
     }
   }
-  if (text !== null && text.length <= RELAY_FILE_MAX_BYTES) {
+  if (text) {
     try {
       const raw = JSON.parse(text);
       if (raw?.version === RELAY_FILE_VERSION) {
         const pack = normalizePack(raw.pack);
-        if (pack) {
+        // One without content says nothing to the new chat: damaged, unless it was delivered.
+        if (pack && (pack.delivered || hasContent(pack))) {
           // The flag is written first: a stop before the pack file was rewritten is a delivery too.
           if (!pack.delivered && existsSync(sentFlagOf(file))) {
             pack.delivered = true;
