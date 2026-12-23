@@ -748,14 +748,17 @@ export function createSlateEngine(ctx, options = {}) {
     }
   };
   let sessionSetSig = sessionSetSignature();
-  /** A reconcile for a session-set change failed: try again on the next watch. */
-  let sessionSetRetry = false;
+  /**
+   * Run a session-set reconcile on the next watch even if the signature did not move: a
+   * reconcile for a change failed, or the tracker dropped a record the watcher has not seen.
+   */
+  let sessionSetForceNext = false;
   const reconcileSessionSet = () => {
     // Through the scheduler (backlog follow-up), as a cycle that starts after the change: one
     // already in flight read the old archived set and must not stand in for it.
     scheduler.runFresh().then((result) => {
       if (result?.error) {
-        sessionSetRetry = true;
+        sessionSetForceNext = true;
         return;
       }
       // An unarchived session may still be waiting on you in a way only the pending poll
@@ -764,14 +767,14 @@ export function createSlateEngine(ctx, options = {}) {
       tracker.pollPending();
       tracker.ensurePolling();
     }, () => {
-      sessionSetRetry = true;
+      sessionSetForceNext = true;
     });
   };
   const checkSessionSet = () => {
     const sig = sessionSetSignature();
-    if (sig === sessionSetSig && !sessionSetRetry) return false;
+    if (sig === sessionSetSig && !sessionSetForceNext) return false;
     sessionSetSig = sig;
-    sessionSetRetry = false;
+    sessionSetForceNext = false;
     let archived;
     try {
       archived = archivedSessionIds(ctx);
@@ -785,10 +788,11 @@ export function createSlateEngine(ctx, options = {}) {
   };
   sessionSetHooks = {
     // The tracker dropped an archived record on a late event, before the watcher saw the
-    // archive: take the archived set as seen now, so an unarchive before the next watch
-    // still reads as a change and brings the session back.
+    // archive: the next watch reconciles whatever the signature says, so an unarchive of
+    // that session before then still brings it back. The signature is left alone: taking it
+    // as seen now would also swallow other changes made since the last watch.
     trackerDroppedArchived: () => {
-      sessionSetSig = sessionSetSignature();
+      sessionSetForceNext = true;
     },
     // The tracker dropped a deleted session at its dispose: re-enumerate at once (a session
     // still listed by `session/list` comes back).
