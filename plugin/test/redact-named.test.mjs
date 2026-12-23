@@ -197,7 +197,7 @@ test('cost is linear in long names and repeated words', () => {
     }
     return best;
   };
-  for (const unit of ['a.', 'a+', 'password=“a', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
+  for (const unit of ['密码是', '密码为', 'password是', '密码改', '密码（', 'password (', 'a.', 'a+', 'password=“a', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
     const n = 200_000;
     const small = Math.max(2, cost(unit.repeat(n / 8 / unit.length)));
     const big = cost(unit.repeat(n / unit.length));
@@ -208,3 +208,30 @@ test('cost is linear in long names and repeated words', () => {
 test('vendor prefixes that Mem0 has', () => {
   assert.equal(redactSecrets(`a gsk_${'a1'.repeat(12)} hf_${'a1'.repeat(10)} b`), 'a [REDACTED] [REDACTED] b');
 });
+
+const REVIEW_REDACTED = {
+  'tilde first': ['password=~Zq8k! x', 'password=[R] x'],
+  'a digit and a measure word inside': ['password=8Characters! password: 8Characters! password=8chars', 'password=[R] password: [R] password=[R]'],
+  'single quotes, the next key right after': ["token='Aq8x'password='Zq8k bb'", "token='[R]'password='[R]'"],
+  'single quotes, other keys right after': ["secret='Aq8x'db_password: 'Zq8k bb' 密码='Aq8x'口令='b b'", "secret='[R]'db_password: '[R]' 密码='[R]'口令='[R]'"],
+  'dots, letters and digits': ['password=app.Zq8kfake b password=user.password9x b', 'password=[R] b password=[R] b'],
+  'is, quoted': ['password is "hunter2" b', 'password is "[R]" b'],
+  'a word for a password': ['password = mytoken', 'password = [R]'],
+  'is and a colon': ['my password is: hunter2 b', 'my password is: [R] b'],
+  'a note in brackets': ['Password (temporary): Zq8kfake1 密码（临时）：Zq8kfake1', 'Password (temporary): [R] 密码（临时）：[R]'],
+  'changed to': ['密码改成 Zq8kfake1，密码改为：Zq8kfake1，密码改为Zq8kfake1', '密码改成 [R]，密码改为：[R]，密码改为[R]'],
+  arrow: ['新密码 → Zq8kfake1', '新密码 → [R]'],
+  'environment, _PASS': ['DB_PASS=Zq8kfake1 b DB_PASS="aaa bbb"', 'DB_PASS=[R] b DB_PASS="[R]"'],
+};
+const REVIEW_KEPT = {
+  'regular expression': 'if (token =~ /x/) [[ $token =~ ^a ]] password =~ "a"',
+  'length, Chinese': '密码：8位 密码是8位数字 password: 8 characters',
+  properties: 'password=config.db.password token = req.body.token password=process.env.DB_X password: cfg.db1.password',
+  'call that goes on': 'const nextToken = sourceCode.getTokenAfter(\n  node)',
+  identifiers: 'prevToken = token; previousItemToken = currentItemToken; exports.isArrowToken = isArrowToken;',
+  'is, words': 'token is `in` or `of`, token is "of"',
+  'index, generic, function': 'rightToken = right[i]; lastToken = tokensAndComments[leftIndex + 1]; token is ArrowToken$1; options.onToken = function (token) {',
+  'said in passing': 'password (optional): string, 密码（至少 8 位）：必填 密码改成功 密码改为空 bypass=Zq8kfake1 pass=Zq8kfake1 TESTS_PASS=3 tests_pass=Zq8kfake1',
+};
+test('review: values that are redacted', table(REVIEW_REDACTED));
+test('review: text that stays', table(Object.fromEntries(Object.entries(REVIEW_KEPT).map(([k, v]) => [k, [v]]))));
