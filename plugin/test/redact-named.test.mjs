@@ -48,7 +48,7 @@ const AGREED = {
   38: ['passphrase=x passcode=x', 'passphrase=[R] passcode=[R]'],
   39: ['pass=x'],
   40: ['{"token": 12345678}'],
-  41: ['{"password": 12345678}', '{"password": [R]}'],
+  41: ['{"password": 12345678}', '{"password": "[R]"}'],
   42: ['db_password=getPwd(1)'],
   43: ['db_password=config.db.pwd'],
   44: ['凭证=x 密钥=x', '凭证=[R] 密钥=[R]'],
@@ -397,7 +397,7 @@ test('strings in strings: seven layers, and linear', () => {
     assert.ok(!out.includes('Zq7'), out);
     assert.equal(redactSecrets(out), out);
   }
-  for (const unit of [raw`{"a":"password:\n x9","b":1},`, raw`"\\\"password`, raw`"password: |\n  a9\n",`, '"password=“a9",', raw`"\u5bc6\u7801：x9",`, raw`"" token\n`, raw`password:\n  `, '\\']) {
+  for (const unit of [raw`{"a":"password:\n x9","b":1},`, raw`"\\\"password`, raw`"password: |\n  a9\n",`, '"password=“a9",', raw`"\u5bc6\u7801：x9",`, raw`"" token\n`, raw`password:\n  `, '"password":[1,', '"password":["a9",', '"password":[{', '"password":12,', 'password=a"', 'DB_PASSWORD=a"b', '\\']) {
     for (const end of ['', '\n', '"}\nand “more” "text"']) {
       const time = (n) => {
         const t = performance.now();

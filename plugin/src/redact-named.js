@@ -312,6 +312,8 @@ function stays(text, at, kind, { colon = false, tight = false, spaced = false, q
 // ---- where a value without quotes ends ----
 
 const NEXT_KEY = /[,;]["'“]?[A-Za-z_\u3400-\u9fff][\w.\u3400-\u9fff-]{0,40}["'”]?[ \t]*(?:[:：＝]|=(?!=))/y;
+/** `"next":` */
+const FIELD_NAME = /["'`][\w.\u3400-\u9fff-]{1,40}["'`][ \t]*[:：]/y;
 const NEXT_NAME = /[A-Za-z_][\w.-]{0,40}[ \t]*[:：=＝]/y;
 const CLOSE = { '(': ')', '（': '）' };
 const BRACKETS = { ')': '(', '}': '{', ']': '[' };
@@ -334,6 +336,7 @@ function bareEnd(text, start, wide, chinese) {
     if (ch === '"' || ch === "'" || ch === '`' || ch === '’') {
       // `O'Neil1`, `ab"cd`: a quote inside a word.
       if ((ch === "'" || ch === '’' || chinese) && LETTER_OR_DIGIT.test(text[i - 1] ?? '') && i > start && LETTER_OR_DIGIT.test(text[i + 1] ?? '')) continue;
+      if (i > start && /[\w$@#%^+!]/.test(text[i - 1]) && /[\w$@#%^+]/.test(text[i + 1] ?? '') && !matchAt(FIELD_NAME, text, i)) continue;
       break;
     }
     if (ch === '\\' && /^\\+["'`]/.test(text.slice(i, i + 9))) break;
@@ -474,7 +477,7 @@ function closingQuote(text, start, close, depth, lines) {
 function beforeField(text, from, quote) {
   let i = from;
   while (i < text.length && i < from + QUOTE_LOOK && text[i] !== '\n' && text[i] !== quote) i += 1;
-  if (text[i] !== quote || !matchAt(/["'`][\w.\u3400-\u9fff-]{1,40}["'`][ \t]*[:：]/y, text, i)) return -1;
+  if (text[i] !== quote || !matchAt(FIELD_NAME, text, i)) return -1;
   while (i > from && /[ \t]/.test(text[i - 1])) i -= 1;
   return text[i - 1] === ',' ? i - 1 : -1;
 }
@@ -518,6 +521,46 @@ function quoteTracker(text) {
 }
 
 const LABEL_NEXT = /[\s,;:)\]}>，。；：、！？）】」]|\/>/y;
+
+// ---- numbers in JSON ----
+
+const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?=\s*(?:[,}\]]|$))/y;
+const LITERAL = /(?:true|false|null)(?=\s*(?:[,}\]]|$))/y;
+const JSON_STRING = /"(?:[^"\\\r\n]|\\[^\r\n])*"/y;
+
+/**
+ * The value of `"password": 12345` or `"password": [1, 2]` with every number as `"[REDACTED]"`, for
+ * JSON that still parses; in a list the strings that look like a secret go too. `{ end, value }`, or
+ * undefined when it is no such value. Up to the first object in a list: its names speak for themselves.
+ */
+function redactNumbers(text, start, quote, kind) {
+  const hidden = `${quote}${MARK}${quote}`;
+  const one = (at) => {
+    const number = matchAt(NUMBER, text, at);
+    return number && { end: at + number.length, value: isCount(kind, number, false) ? number : hidden };
+  };
+  if (text[start] !== '[') return one(start) || undefined;
+  let value = '';
+  let depth = 0;
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i];
+    const item = one(i);
+    if (item) {
+      value += item.value;
+      i = item.end;
+      continue;
+    }
+    const kept = matchAt(LITERAL, text, i) || (ch === '"' ? matchAt(JSON_STRING, text, i) : '') || (/[[\],\s]/.test(ch) ? ch : '');
+    if (!kept) return ch === '{' ? { end: i, value } : undefined;
+    const inner = kept.slice(1, -1);
+    value += ch === '"' && looksSecret(inner, 6) && !/^[A-Za-z_-]+[:=|]/.test(inner) && !isCount(kind, inner, true) && inner !== MARK ? hidden : kept;
+    i += kept.length;
+    if (ch === '[') depth += 1;
+    else if (ch === ']' && (depth -= 1) === 0) break;
+  }
+  return { end: i, value };
+}
 
 // ---- the names ----
 
@@ -825,6 +868,18 @@ function redactOnce(text) {
       continue;
     }
 
+    if (quote.endsWith('"') && colon && matchAt(/\{\s*\}/y, text, start)) continue;
+    if (quote.endsWith('"') && colon && /[[\d-]/.test(text[start] ?? '')) {
+      const found = redactNumbers(text, start, quote, kind);
+      if (found) {
+        if (found.value !== text.slice(start, found.end)) {
+          out += text.slice(done, start) + found.value;
+          done = found.end;
+        }
+        KEY.lastIndex = Math.max(found.end, KEY.lastIndex);
+        continue;
+      }
+    }
     const scheme = matchAt(/bearer[ \t]+(?=\S)/iy, text, start);
     start += scheme.length;
     const first = text[start];
@@ -888,7 +943,7 @@ const ESCAPES = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', '"': '"', '\\': '
 const WRITTEN_PATH = /(?<![A-Za-z\\])[A-Za-z]:\\[A-Za-z]|(?<!\\)(?:\\\\)*\\token/i;
 
 /** A name at the end of a line whose value is still to come, or is in a quote that is still open. */
-const OPEN_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?:(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*(?:[|>][-+\\d]*[ \\t]*|\\\\*(["'\x60])(?:(?!\\1)[^\\r\\n])*|[“‘「『][^”’」』\\r\\n]*)?)?$`, 'i');
+const OPEN_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?:(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*([|>][-+\\d]*[ \\t]*|\\\\*(["'\x60])(?:(?!\\2)[^\\r\\n])*|[“‘「『][^”’」』\\r\\n]*)?)?$`, 'i');
 
 /** How much of the source of a string is well written: a cut can go through an escape. */
 function wellWritten(source) {
@@ -995,9 +1050,10 @@ function stringsOf(text) {
       source = source.slice(0, wellWritten(source));
       // `"… password:` with the value on the next line: the name stays with it.
       const last = end < text.length ? OPEN_AT_END.exec(source.slice(-QUOTE_LOOK)) : null;
-      if (last) {
+      // Not when it starts here, after an escape: JSON has no line breaks, the rest was cut.
+      if (last && !(last[1]?.includes('\\') && HAS_TEXT.test(last[1].replace(/\\+[nrt]/g, '')))) {
         const name = nameStart(source, Math.max(0, source.length - QUOTE_LOOK) + last.index);
-        source = source.slice(0, name && /["'`]/.test(source[name - 1]) ? beforeMark(source, name) : name).replace(/[\s,;，；{(<]{1,20}$/, '');
+        source = source.slice(0, name && /["'`]/.test(source[name - 1]) ? beforeMark(source, name) : name).replace(/[\s,;，；。、！？{}(<|]{1,20}$/, '');
       }
       source = source.slice(0, wellWritten(source));
     }

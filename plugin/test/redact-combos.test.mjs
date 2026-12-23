@@ -89,3 +89,54 @@ test('in JSON the same goes and the same stays, one layer or two', () => {
   assert.ok(count > 15_000);
   assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} texts`);
 });
+
+test('a quote inside a value: no piece of it stays, in JSON neither', () => {
+  const shown = [];
+  for (const key of KEYS) {
+    for (const separator of ['=', ': ', '：', ' = ']) {
+      for (const value of ['fake"mid9', "fake'mid9", 'fake`mid9', 'fake”mid9', 'fake"mid"com9', 'Zq7"fakeA9"b8', 'fake"$mid9', 'fake!"mid9']) {
+        for (const context of [(x) => x, (x) => `${x} next`, (x) => `${x}\nnext`, (x) => `${x};next`]) {
+          const text = context(`${key}${separator}${value}`);
+          for (const input of [text, JSON.stringify({ text, k: 1 }), JSON.stringify({ text: JSON.stringify({ text }), k: 1 })]) {
+            const out = redactSecrets(input);
+            if (/fake|mid|com9|Zq7|b8/.test(out)) shown.push(`${input} -> ${out}`);
+            if (input !== text) assert.equal(JSON.parse(out).k, 1);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(shown.slice(0, 20), [], `${shown.length} texts`);
+});
+
+test('values in JSON that are no strings: it still parses, the fields beside them stay', () => {
+  const values = [12345, 0, -12345, 12.5, -0.5, 1.5e30, 12345678901234, true, false, null, [], {}, [12345], [12345, 678], [-1, 2.5, 'abc'], ['fakeA9', 'b8fake'],
+    [true, null, 12345], [[1, 2], [345]], [{ a: 1 }, 5], [1, { password: 678, a: 1 }], { a: 12345 }, [' ', '"', 'a,b]'], [''], '12345', ['required', 'min:8']];
+  const digits = /12345|678|12\.5|345/;
+  for (const key of [...KEYS, 'passwords', 'userToken', 'a "password"']) {
+    for (const value of values) {
+      for (const indent of [0, 2, '\t']) {
+        for (const make of [(o) => o, (o) => [o, o], (o) => ({ o, z: [1] })]) {
+          const json = JSON.stringify(make({ a: 1, [key]: value, k: 'keep' }), null, indent);
+          for (const input of [json, JSON.stringify({ json, k: 2 }), `body ${json}\nnext`, json.replace(/[\u4e00-\u9fff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16)}`)]) {
+            const out = redactSecrets(input);
+            const named = redactNamedValues(redactYamlBlocks(input));
+            for (const done of [out, named]) {
+              let parsed = JSON.parse(done.replace(/^body |\nnext$/g, ''));
+              if (parsed.json) parsed = JSON.parse(parsed.json);
+              const object = parsed.o ?? parsed[0] ?? parsed;
+              assert.equal(object.k, 'keep', done);
+              assert.equal(object.a, 1, done);
+              assert.equal(Array.isArray(object[key]), Array.isArray(value), done);
+              // Below an object the names count for themselves.
+              if (/password$|pwd|secret|api_key|private_key|密码/i.test(key) && !/^a /.test(key) && !JSON.stringify(value).includes('{')) assert.doesNotMatch(JSON.stringify(object[key]), digits, input);
+            }
+            assert.equal(redactSecrets(out), out);
+          }
+        }
+      }
+    }
+  }
+  assert.equal(redactSecrets('password: 12345'), 'password: [REDACTED]');
+  assert.equal(redactSecrets('{"password":12345'), '{"password":"[REDACTED]"');
+});

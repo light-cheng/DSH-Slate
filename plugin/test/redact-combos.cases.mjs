@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const KEYS = ['password', 'pwd', 'dbPassword', 'secret', 'api_key', 'access_token', 'accessToken', 'auth_token', 'token', 'private_key', '密码', '令牌', '--password'];
+export const KEYS = ['password', 'pwd', 'dbPassword', 'secret', 'api_key', 'access_token', 'accessToken', 'auth_token', 'token', 'private_key', '密码', '令牌', '--password', 'DB_PASSWORD'];
 /** `":` closes a quote that opens before the key. */
 export const SEPARATORS = ['=', ': ', ' = ', '：', ':\n  ', '": ', ' => '];
 export const QUOTES = ['', '""', "''", '``', '“”', '「」', '**', '()', '（）', '"'];
