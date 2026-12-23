@@ -8,15 +8,19 @@
  * next quote, so the cost grows with the length of the text.
  *
  * When a value and ordinary text look the same the value goes. What stays has a shape of its own:
- *  - a whole value that stands for another one: `null`, `true`, `$TOKEN`, `${TOKEN}`, `<token>`;
+ *  - a whole value that stands for another one: `null`, `true`, `$TOKEN`, `${x}`, `<token>`, by a name in
+ *    capitals or with a key in it: `$summer`, `%summer%`, `{summer}`, `<summer>` go;
  *  - a type after a colon (`password: string;`), a call, a property (`config.db.password`), an
  *    object, a comparison; for `token` names a variable or an index too: `prevToken = token;`;
- *  - `required`, `optional`, and a sentence that starts with a function word (`the one from …`);
+ *  - `required`, `optional`, and a sentence that starts with a function word (`the one from …`) or, on
+ *    the line below the name, with an instruction (`explain how …`). Of other words below the name
+ *    the first goes;
  *  - numbers for names that end in `token` / `令牌`: usage. Up to 7 digits in quotes or after
  *    `access_token`, `refresh_token`, `session_token`, else up to 12. For passwords they go;
- *  - values in Chinese only, without quotes, that read like a note: the whole value is a word like
- *    `空`, it starts with `至少`, `请`, `点击`…, or `忘记密码：` and the like go before `联系管理员`.
- *    Any other goes: `密码：芝麻开门`, `重置密码：芝麻开门`;
+ *  - values in Chinese only, without quotes, that are a note as a whole: a word like `空`, a length
+ *    (`至少八位`), or a first word like `请`, `必须`, `点击` with a word about accounts, characters or
+ *    pages after it (`请在设置里改`; after `忘记密码：` also `联系管理员`). Any other goes: `至少还有你`,
+ *    `密码：芝麻开门`, `重置密码：芝麻开门`;
  *  - a length: 1 to 3 digits and a measure word, `至少 8 位`, `8 characters`, not right after `=`. `芝麻开门123` has no
  *    measure word and goes.
  */
@@ -60,6 +64,8 @@ const VARIABLE = new RegExp(
   String.raw`(?:null|undefined|true|false|none|nil|\$[A-Za-z_]\w*|\$\d|\$env:\w+|%\w+%|\$?\{[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\}|\$?\{\{[^{}\r\n]{1,80}\}\}|<[A-Za-z_][\w-]*(?: [\w-]+){0,5}>)` + VALUE_END,
   'iy',
 );
+/** `<your password>`, `<value>`: what stands in the angle brackets says that something goes there. */
+const PLACEHOLDER = /^<(?:your|the|an?|some|any|enter|insert|value|placeholder|example|redacted|hidden|masked|removed|omitted)(?![A-Za-z])/i;
 const FIXED_WORD = new RegExp(`(?:required|optional)${VALUE_END}`, 'iy');
 const TYPE = new RegExp(
   String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|never|void|object|symbol|bigint|date|varchar|text|uint8array|arraybuffer|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option)(?:<[^\r\n]{1,80}?>|\[[^\r\n]{1,80}?\]))(?:\(\d+\))?(?:\[\])?\??` + VALUE_END,
@@ -92,18 +98,25 @@ const PROPERTY = new RegExp(String.raw`[A-Za-z_$][\w$]*(?:[?!]?\.[A-Za-z_$][\w$]
 const PROPERTY_ROOT = /^\$?(?:this|self|args?|argv|params?|props|state|config\w*|conf|cfg|env\w*|process|req|request|res|response|body|headers?|query|options?|opts|settings?|user|account|data|input|form|event|e|ctx|context|app|db|os|import|window|document|vars?|secrets?|values?|result|session|auth|client|server|module|item|row|payload|creds?|credentials?|import_meta)[?!]?\./i;
 const PROPERTY_LEAF = /(?:pass(?:word|wd|phrase)?|pwd|token|secret|key|credentials?|auth)[!?]?$/i;
 const SENTENCE = /(?:at|the|an?|see|must|should|shall|can|cannot|may|might|will|would|is|are|was|were|be|been|has|have|had|not|no|if|when|where|while|for|from|to|in|on|of|by|with|without|and|or|but|as|this|that|these|those|it|its|your|our|their|you|we|they|please|use|used|enter|leave|same|between|minimum|maximum|min|max|only|any|each|every|needs?|contains?)[ \t]+(?:[A-Za-z][a-z]*|\d+)(?=$|[\s,.;:!?)])/iy;
+/** `explain how to reset it`, `ask the administrator`: on the line below the name. */
+const INSTRUCTION = /(?:(?:explain|describe|ask|contact)[ \t]+[A-Za-z]|(?:click|choose|pick|set|reset|change|create|type|check|read|find|get|go|open|run|copy|paste|store|keep|make|follow|visit|call|send|add|update|generate|provide|specify|remember|request|select|write|do|how|what|why|which|who)[ \t]+(?:the|an?|to|it|its|your|our|this|that|these|those|one|on|in|at|for|from|with|if|is|not|how|where|when|what)(?=$|[\s,.;:!?)]))/iy;
 const CHINESE_ONLY = /^[\p{Script=Han}（《〈【—·…]+$/u;
 /** `密码：空`: the whole value. `密码：空山新雨` is one. */
-const CHINESE_WORD = /^(?:空|无|暂无|没有|未设置|已设置|必填|必填项|选填|选填项|可选)(?:（.*)?$/;
+const CHINESE_WORD = /^(?:空|无|暂无|没有|未设置|已设置|必填|必填项|选填|选填项|可选|请输入|请填写?|请?点(?:击|此|这里|这儿|击?此处|击这里)|(?:请?(?:参见|详见|参考|参阅|见))(?:上文|下文|上面|下面|上方|下方|附表|备注)?|请?(?:勿|不要)(?:外传|泄露|分享|共享)|(?:请|请?(?:妥善|自行|务必))(?:保管|保存|牢记|记住)|(?:流程|方法|步骤|方式|入口|教程)如下)(?:（.*)?$/;
 /**
- * `密码：至少 8 位`, `密码：请在这里输入`: how a note starts. Whole words, or a character with what
- * follows it: `请君入瓮`, `点石成金`, `不可思议` are passwords.
+ * What a note about a password speaks of. A first word alone does not make a note: `至少还有你`,
+ * `请在我身边`, `点击心动`, `打开心门` are as good a password as any.
  */
-const CHINESE_NOTE = /^(?:至少|最少|最多|不少于|不超过|必填|选填|不(?:能|可|可以|得|允许|要)(?:为|少于|多于|低于|超过|小于|大于|包含|含|与|和|使用|重复|相同|泄露|外传|告诉)|必须|请(?:输入|填|联系|咨询|在|到|去|向|从|用|使用|先|点|按|见|看|查看|参考|参见|前往|打开|进入|登录|通过|设置|修改|重置|更换|确认|妥善|务必|牢记|记住|保管|勿|不要|自行|尽快|及时|找|问)|点(?:击|此|这|右上|右下|左上|左下|上方|下方|一下)|见(?:文档|说明|上文|下文|上面|下面|上方|下方|附件|附录)|参见|详见)/;
-/** After `忘记密码：` and the like more words start a note: `联系管理员`, `方法如下`. */
-const CHINESE_HELP = /^(?:点开|联系|前往|进入|打开|通过|登录|可以|需要|参见|参考|发送|扫码|跳转|返回|流程|方法|步骤|方式|入口|教程|(?:找|去|到|在|按|先|见|向|从).*?(?:设置|页面|后台|官网|管理员|客服|邮箱|短信|手机|链接|按钮|这里|此处|上方|下方|上角|下角|菜单|里|步骤|提示|说明|文档|要求|验证|登录|修改|重置|申请|首页|账号|账户|系统|平台))/;
+const TOPIC = String.raw`(?:密码|口令|密钥|令牌|凭证|账号|帐号|账户|帐户|用户名|手机号|数字|字母|大写|小写|字符|符号|英文|空格|长度|为空|留空|相同|一致|重复|他人|别人|管理员|客服|运维|设置|页面|后台|官网|邮箱|邮件|短信|链接|按钮|菜单|步骤|提示|说明(?!白)|文档|手册|附录|附件|登录|注册|输入|填写|修改|重置|更改|更换|找回|申请|验证|首页|系统|平台|配置|环境变量|(?:右上|右下|左上|左下)角)`;
+const CHINESE_NUMBER = '[一二两三四五六七八九十百]{1,4}';
+/** `至少八位`, `不少于八个字符`, `至少一个大写字母`, not `最多三天`. */
+const CHINESE_LENGTH = new RegExp(`^(?:长度)?(?:至少|最少|最多|不少于|不多于|不超过|不低于|不(?:能|可|可以|得|要)(?:少于|多于|低于|超过|小于|大于)|必须|需要|需)?(?:是|为|有|要)?${CHINESE_NUMBER}(?:[到至—]${CHINESE_NUMBER})?(?:位|个?(?:字符|字母|数字|符号|汉字|(?:大写|小写|英文|特殊)(?:字母|字符|符号)))(?:以上|以内|以下|左右|之间|之内|或|和|与|加|及|的|数字|字母|字符|符号|大小写|英文|组合|密码|口令|长度)*(?:（.*)?$`);
+/** `密码：请在这里输入`: how a note starts; a word of TOPIC has to follow. */
+const CHINESE_NOTE = new RegExp(`^(?:至少|最少|最多|必填|选填|不(?:能|可|可以|得|允许|要|支持)|必须|请|勿|点(?:击|此|这|右上|右下|左上|左下|上方|下方|一下)|见|参见|详见|参考).*?${TOPIC}`);
+/** After `忘记密码：` and the like more words start a note: `联系管理员`, `流程见文档`. */
+const CHINESE_HELP = new RegExp(`^联系(?:我们|我)$|^(?:点开|联系|前往|进入|打开|通过|登录|可以|需要|发送|扫码|跳转|返回|流程|方法|步骤|方式|入口|教程|找|去|到|在|按|先|向|从).*?${TOPIC}`);
 const HELP_BEFORE = /(?:忘记|忘了|重置|修改|更改|找回|设置)(?:了|你的|您的|我的)?(?:登录)?$/;
-const LENGTH = /(?:(?:长度|至少|最少|最多|不少于|不超过|不低于|必须|需要|需|应|要|为|是|有|满|大于|小于)[ \t]*)*\d{1,3}(?:[ \t]*(?:[-~–—到至]|to)[ \t]*\d{1,3})?\+?(?:[ \t]*(?:[位个字天年月周日次]|小时|分钟)|[ \t]+(?:characters?|chars?|digits?|letters?|symbols?)\b)(?:以上|以内|以下|左右|之间|之内|内|后|前|或|和|与|加|及|的|数字|字母|字符|符号|大小写|英文|组合|密码|口令|长度|过期|有效|更多)*(?=$|[\s,.;:!?)，。；：、！？（）])/iy;
+const LENGTH = /(?:(?:长度|至少|最少|最多|不少于|不超过|不低于|必须|需要|需|应|要|为|是|有|满|大于|小于)[ \t]*)*\d{1,3}(?:[ \t]*(?:[-~–—到至]|to)[ \t]*\d{1,3})?\+?(?:[ \t]*(?:[位字]|个(?=[ \t]*(?:字|数字|符号|大写|小写|英文|特殊))|(?:[天年月周日次]|个月|小时|分钟)(?=[ \t]*(?:以内|之内|内|后|有效|过期|失效|更换)))|[ \t]+(?:characters?|chars?|digits?|letters?|symbols?)\b)(?:以上|以内|以下|左右|之间|之内|内|后|前|或|和|与|加|及|的|数字|字母|字符|符号|大小写|英文|组合|密码|口令|长度|过期|有效|更多)*(?=$|[\s,.;:!?)，。；：、！？（）])/iy;
 const COUNT = /^[\d,._]*\d[\d,._]*$/;
 /** `/Users/x`, `~/x`, `./x`, `C:\x`. */
 const PATH = /(?:~|\.{1,2})?\/|\.{1,2}\\|[A-Za-z]:[\\/]|~(?=$|\s)/y;
@@ -112,7 +125,27 @@ const PATH = /(?:~|\.{1,2})?\/|\.{1,2}\\|[A-Za-z]:[\\/]|~(?=$|\s)/y;
 const looksRandom = (name) => name.split('.').some((part) => part.length >= 20 && /\d/.test(part));
 
 /** `$ecret9`, `{abc123}`, `x7Kq(9)`: digits without `_`, capitals only or a key in it are no name. */
+const SECRET_NAME = new RegExp(`${LATIN_KEY}|(?:^|[_-])(?:pass|pw)(?:$|[_-])|[a-z]Pass(?:$|[A-Z])`, 'i');
 const isName = (name) => !/\d/.test(name) || /^\$\d$|_/.test(name) || !/[a-z]/.test(name) || new RegExp(KEY.source, 'i').test(name);
+function isVariable(text, at) {
+  const found = matchAt(VARIABLE, text, at);
+  return found !== '' && !looksRandom(found) && isName(found);
+}
+
+/**
+ * A stand-in for another value at `at`, or ''. A single name in lower case has to be about secrets:
+ * `$db_password`, `{token}`; `$summer`, `%summer%`, `<summer>` may be the password itself. Names in
+ * capitals, `${x}`, `$1`, paths (`{config.db}`) and expressions have a form of their own.
+ */
+function standIn(text, at) {
+  if (!isVariable(text, at)) return '';
+  const found = matchAt(VARIABLE, text, at);
+  if (!/^[$%{<]/.test(found) || /^\$(?:\d|\{)/.test(found) || PLACEHOLDER.test(found)) return found;
+  const name = found.replace(/^\$env:/i, '').replace(/^[${%<\s]+|[}%>\s]+$/g, '');
+  if (!/[a-z]/.test(name) || SECRET_NAME.test(name)) return found;
+  return found[0] === '{' && /[^\w$-]/.test(name) ? found : '';
+}
+
 /** Functions with digits in their names. */
 const CODEC = /(?:^|(?<=[._$])|(?<=[a-z])(?=[A-Z]))(?:[Ss]ha|[Mm]d|[Bb]ase|[Bb]|[Uu]tf|[Vv]|[Oo]auth|OAuth|[Hh]s|[Rr]s|[Ee]s|[Ee]d|[Aa]es|[Ii]nt|[Uu]int|[Ss])\d+(?=$|[A-Z_.$]|url|encode|decode|sum|hex)/g;
 
@@ -141,9 +174,15 @@ function isIdentifier(text, at, kind) {
   return name !== '' && (kind.camel || text[at + name.length] === ';' || /[a-z][A-Z]/.test(name) || PROPERTY_LEAF.test(name));
 }
 
+/** `{{ summer }}`, `<summer holiday>`: the form of a stand-in, but it may be the password: all of it goes. */
+function nameOnly(text, at, kind) {
+  if ((kind.token && !kind.wide) || !isVariable(text, at) || standIn(text, at)) return '';
+  return matchAt(VARIABLE, text, at);
+}
+
 /** Code in backticks: a variable, an option, one word (`token: \`start\` and \`end\``), a template. */
 function staysInBackticks(text, at, value, kind) {
-  if (matchAt(VARIABLE, text, at) === value) return true;
+  if (standIn(text, at) === value || (kind.token && matchAt(VARIABLE, text, at) === value)) return true;
   if (kind.token && /^--[a-z][\w{},-]*$/.test(value)) return true;
   if (kind.token && /^[A-Za-z]{1,12}$/.test(value) && /^`,? (?:and|or) `/.test(text.slice(at + value.length, at + value.length + 8))) return true;
   if (!/\$\{[^}]*\}/.test(value)) return false;
@@ -160,13 +199,14 @@ function isChineseNote(kind, value, before, separator, quote) {
   if (!CHINESE_ONLY.test(value)) return false;
   if (!(kind.password || (kind.wide && !quote && /[:=]/.test(separator))) || !/[:：=＝]/.test(separator)) return true;
   if (quote.endsWith('`')) return true; // "`apiKey`：优先使用…" in documentation
-  return CHINESE_WORD.test(value) || CHINESE_NOTE.test(value) || (HELP_BEFORE.test(before) && CHINESE_HELP.test(value));
+  return CHINESE_WORD.test(value) || CHINESE_LENGTH.test(value) || CHINESE_NOTE.test(value) || (HELP_BEFORE.test(before) && CHINESE_HELP.test(value));
 }
 
 /** Whether the text at `at` is a stand-in, code or a note, not a value. */
 function stays(text, at, kind, { colon = false, tight = false, spaced = false, quoted = false } = {}) {
-  const variable = matchAt(VARIABLE, text, at);
-  if (variable && !looksRandom(variable) && isName(variable)) return true;
+  // `token: $summer` is code or prose, as before.
+  if (kind.token && !kind.wide ? isVariable(text, at) : standIn(text, at)) return true;
+  if (nameOnly(text, at, kind)) return false;
   if ((!tight && matchAt(FIXED_WORD, text, at)) || matchAt(EXPRESSION, text, at) || (kind.token && matchAt(OPERATOR, text, at)) || matchAt(OBJECT, text, at) || matchAt(INDEXED, text, at)) return true;
   if (colon && (matchAt(TYPE, text, at) || (kind.token && matchAt(PERMISSION, text, at)))) return true;
   const call = matchAt(CALL, text, at);
@@ -470,7 +510,7 @@ function redactOnce(text) {
       const name = text.slice(begin, at);
       if (end > at + 1 && text.startsWith(`</${name}>`, end)) {
         const value = text.slice(at + 1, end).trim();
-        if (value && !value.startsWith(MARK) && !isCount(kind, value, false) && !(matchAt(VARIABLE, value, 0) === value)) cut(at + 1, end);
+        if (value && !value.startsWith(MARK) && !isCount(kind, value, false) && standIn(value, 0) !== value) cut(at + 1, end);
       }
       continue;
     }
@@ -583,7 +623,7 @@ function redactOnce(text) {
     if (first === undefined || first === '=' || first === '>' || arrow) continue;
     if (text.startsWith(MARK, start) && !/[\w,;]/.test(text[start + MARK.length] ?? '')) continue;
     if (first === ':' && !kind.wide) continue;
-    const end = endOf(start, kind.wide && !quote, kind.chinese);
+    const end = Math.max(endOf(start, kind.wide && !quote, kind.chinese), start + nameOnly(text, start, kind).length);
     if (end <= start) continue;
     const value = text.slice(start, Math.min(end, start + VALUE_LOOK));
     if (/^(?:[|>][-+\d]*|[-*•])$/.test(value)) continue;
@@ -606,7 +646,9 @@ function redactOnce(text) {
       const name = value.replace(/[:：]$/, '');
       const isKey = name !== value || /^[ \t]*[:：=＝]/.test(rest);
       if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
-      if (!isMixed(value, 6) && (!kind.wide || !/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest) || breaks > 1)) continue;
+      // `口令 =` with nothing after it: only a word alone on the very next line.
+      if (kind.chinese && !colon && !isMixed(value, 6) && (breaks > 1 || !/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
+      if (!isMixed(value, 6) && (!(kind.wide || kind.password) || !/[\p{L}\p{N}]/u.test(value) || /^<\/?[a-z]/i.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
     } else if (!tight && kind.weak && !isMixed(value, 8)) continue;
     cut(start, end);
   }

@@ -118,6 +118,48 @@ test('writing docs back changes no line of the user, also one with a secret', as
   });
 });
 
+test('through the store: entries over the limits, terms, notes and questions of the user are written back whole', async () => {
+  const long = (mark, n) => `${mark} ${'words '.repeat(n)}end${mark}`;
+  await withRepo({ 'docs/.slate.json': CONFIG }, async ({ base, repo, read }) => {
+    const seed = readRepoDocsSync(repo);
+    const rules = [{ id: 'r1', text: 'RULE ONE', active: true, source: 'manual', createdAt: 1, updatedAt: 1 }];
+    const doc = { ...seed.doc, spec: [{ id: 's1', text: 'MARK ONE', source: 'user', status: 'active', createdAt: 1, updatedAt: 1 }], contextMeta: { verifyCmd: 'VERIFY', terms: ['TERM'], notes: 'NOTES' } };
+    assert.equal((await syncRepoMarkdownFiles({ repoRoot: repo, doc, rules, openQuestions: ['QUESTION'] })).ok, true);
+    const store = createManagedDocStore({ dshHome: join(base, 'dsh') });
+    const pid = 'p_lines_0002';
+    await store.ensureProject(pid, { name: 'repo', repoRoot: repo });
+    await store.acknowledgeExternalEdits(pid, { repoRoot: repo });
+
+    const edit = async (rel, pairs) => {
+      let text = await read(rel);
+      for (const [from, to] of pairs) {
+        assert.ok(text.includes(from), `${rel} has ${from}`);
+        text = text.replace(from, () => to);
+      }
+      await writeFile(join(repo, rel), text, 'utf8');
+    };
+    await edit('docs/SPEC.md', [['MARK ONE', long('item', 120)], ['- QUESTION', `- ${long('question', 90)}\n- with password=Zq1fake9`]]);
+    await edit('docs/CONTEXT.md', [['VERIFY', long('verify', 50)], ['- TERM', `- ${long('term', 30)}1\n- ${long('term', 30)}2\n- token=Zq2fake9\n- token=Zq3fake9`], ['NOTES', `${long('note', 90)}\n\nsecond line, password=Zq4fake9`]]);
+    await edit('docs/RULES.md', [['RULE ONE', long('rule', 80)]]);
+    const before = { spec: await read('docs/SPEC.md'), context: await read('docs/CONTEXT.md'), rules: await read('docs/RULES.md') };
+
+    assert.equal((await store.acknowledgeExternalEdits(pid, { repoRoot: repo })).ok, true);
+    await store.addRule(pid, { id: 'r2', text: 'one more rule', active: true, source: 'manual' });
+    const at = Date.now();
+    await store.mutateDoc(pid, (d) => {
+      for (const sec of ['spec', 'context']) d[sec].push({ id: `${sec}2`, text: `one more ${sec}`, source: 'user', status: 'active', createdAt: at, updatedAt: at });
+      return d;
+    }, { targetPath: 'doc', repoRoot: repo });
+    const without = (text) => text.split('\n').filter((line) => !line.includes('one more ') && !/^_No .*yet\._$/.test(line)).join('\n');
+    for (const [key, rel] of [['spec', 'docs/SPEC.md'], ['context', 'docs/CONTEXT.md'], ['rules', 'docs/RULES.md']]) {
+      const after = await read(rel);
+      assert.match(after, /one more /, `${rel} was written`);
+      assert.equal(without(after), without(before[key]), rel);
+    }
+    assert.doesNotMatch(JSON.stringify(store.getSnapshot(pid)), /Zq\d/);
+  });
+});
+
 test('a plain rule with a secret near it can still be taken out', async () => {
   const text = `# R\n\n- [x] keep password="Zq1\n- [x] Zq2"\n- [x] use token=Zq3fake9 here\n- [x] plain\n`;
   await withRepo({ 'docs/.slate.json': CONFIG, 'docs/RULES.md': text }, async ({ repo, read }) => {

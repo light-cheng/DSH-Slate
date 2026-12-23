@@ -264,6 +264,7 @@ test('values in Chinese only', table({
 // What the rules before 0.3.6 (e601ff4) redacted. The marked part must not come through.
 const BEFORE_0_3_6 = [
   'password: «Zq8kfake1»', 'password=«Zq8kfake1»', 'password = «hunter»', 'PASSWORD: «Zq8kfake1»', 'passwd=«Zq8kfake1»', 'password: «correct,horse»',
+  'password:\n  «summer» holiday', '口令:\n  «word»，好', '密码：«至少还有你»', '密码：«必须爱你»', 'password: «$summer»', 'password=«%summer%»', 'password: «$env:summer»', 'password: «{summer}»', 'password: «<summer>»',
   'access_token=«12345678»', 'access_token: «12345678»', 'export access_token=«12345678»', 'accessToken: «12345678»', 'refresh_token=«123456789012»', 'session_token: «12345678»',
   'token: "«12345678»"', '{"token":"«12345678»"}', '{"access_token":"«12345678»"}', "token='«12345678»'", 'token="«123456789012»"',
   'password=«12345678»', 'password: «p@ss!w0rd#1»', 'password:«Zq8k)fake(1»', 'password=«~Zq8k!»', 'password=«8Characters!»', 'password: «8Characters!»',
@@ -288,6 +289,44 @@ test('Chinese after a password name: a first character alone does not make it a 
     '重置密码：需要管理员', '重置密码：可以找管理员', '修改密码：在设置里改', '重置密码：流程见文档', '修改密码：方法如下', '找回密码：去官网申请', '重置密码：找管理员',
     '密码：请输入', '密码：请在这里输入', '密码：请勿外传', '密码：不能为空', '密码：不得少于八位', '密码：见文档', '密码：点此修改', '密码：选填', '密码=空', '密码是什么',
   ]) assert.equal(redactSecrets(text), text);
+});
+
+test('words below a password name: the first goes unless they read like a note', () => {
+  for (const [input, want] of [
+    ['password:\n  summer holiday', 'password:\n  [R] holiday'], ['password:\n  my secret words\nb', 'password:\n  [R] secret words\nb'],
+    ['口令:\n  word，好', '口令:\n  [R]，好'], ['db_password:\n  Summer holiday.', 'db_password:\n  [R] holiday.'], ['密码：\n芝麻开门，好', '密码：\n[R]，好'],
+  ]) assert.equal(redactSecrets(input), full(want));
+  for (const text of [
+    'password:\n  explain how to reset it', 'password:\n  see the wiki page', 'password:\n  the wiki has it', 'password:\n  Use a long one', 'password:\n  ask the administrator',
+    'password:\n  enter it twice', '口令:\n  see the wiki', 'Password:\nClick the link below', 'password:\n  choose a new one', 'password:\n  at least 8 characters', '密码：\n请输入密码，然后登录',
+  ]) assert.equal(redactSecrets(text), text);
+});
+
+test('Chinese after a password name: only a whole note stays', () => {
+  for (const label of ['密码', '口令', '忘记密码', '修改密码']) {
+    for (const value of [
+      '至少还有你', '最多三天', '最少爱一次', '不少于想念', '不超过我的想象', '必须爱你', '必须幸福', '请在我身边', '请看我一眼', '请到长城来', '请记住我', '请问芳名', '点击心动', '点一下你', '点这一盏灯',
+      '不要和陌生人说话', '不能说的秘密', '不能和你一起', '不能没有你', '不可告人', '不得不爱', '可以不爱你', '需要你', '通过春天', '返回那一年', '联系不到你', '打开心门', '方法总比困难多', '在那遥远的地方里', '找一个你', '见上面的星星',
+    ]) assert.equal(redactSecrets(`${label}：${value}`), `${label}：[REDACTED]`);
+  }
+  for (const text of [
+    '密码：至少八位', '密码：最少八个字符', '密码：至少包含数字和字母', '密码：至少一个大写字母', '密码：不少于八位', '密码：最多 16 位', '密码：至少 8 个字符', '密码：不超过二十位',
+    '密码：必须是数字', '密码：必须包含大小写字母', '密码：不能与用户名相同', '密码：不能为空', '密码：不要告诉他人', '密码：请妥善保管', '密码：请联系管理员', '密码：点击链接修改', '密码：见附录',
+    '密码：90 天有效', '密码：30 天后过期',
+  ]) assert.equal(redactSecrets(text), text);
+  assert.equal(redactSecrets('密码：520 天 密码：99次'), '密码：[REDACTED] 天 密码：[REDACTED]');
+});
+
+test('a stand-in: a variable by its name, a template by its form, not any word with a sign', () => {
+  for (const value of ['$summer', '$pw1x', '$monkey', '%summer%', '$env:summer', '{summer}', '{{summer}}', '{{ summer }}', '<summer>', '<summer holiday>']) {
+    assert.ok(!redactSecrets(`password: ${value}`).includes(value), value);
+    assert.ok(!redactSecrets(`db_password=${value}`).includes(value), value);
+  }
+  for (const value of [
+    '$DB_PASSWORD', '$PASS', '$db_password', '$userToken', '$dbPass', '$1', '${DB_PASSWORD}', '${summer}', '%DB_PASSWORD%', '%db_password%', '$env:DB_PASS', '$env:db_password',
+    '{password}', '{DB_PASSWORD}', '{config.db}', '{{ db_password }}', '{{ .Values.db.main }}', '{{ PASS }}', '${{ secrets.DB }}', '<password>', '<your-password>', '<YOUR_PASSWORD>', '<your value here>', '<redacted>',
+  ]) assert.equal(redactSecrets(`password: ${value}`), `password: ${value}`);
+  assert.equal(redactSecrets('token: $summer'), 'token: $summer');
 });
 
 test('what was redacted before 0.3.6 still is', () => {
