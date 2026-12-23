@@ -227,6 +227,7 @@ const REVIEW_REDACTED = {
   'shell value, an escaped key right after': ['A_TOKEN=Zq1xw9k3|\\"password\\":\\"aa bb1\\" b', 'A_TOKEN=[R]\\"password\\":\\"[R]\\" b'],
   'in backticks': ['`password`: hunter2 `password`: hunter, `token`: `Zq1xw9k3aa` token = `Zq1xw9k3${a}`', '`password`: [R] `password`: [R], `token`: `[R]` token = `[R]`'],
   'two blocks, the second key on the last line of the first': ['- DB_PASSWORD:|\n    Zq1\n    Zq2&x=1| 口令:\n  |\n    Zq3\n    Zq4 b', '- DB_PASSWORD:[R] 口令:\n  [R]'],
+  'an operator after a password': ["password: typeof x === 'string', apiKey: await x", "password: [R] x === 'string', apiKey: [R] x"],
   'in the list below': ['密码：\n- Zq1xw9k3\n- b', '密码：\n- [R]\n- b'],
   'environment, _PASS': ['DB_PASS=Zq8kfake1 b DB_PASS="aaa bb1"', 'DB_PASS=[R] b DB_PASS="[R]"'],
 };

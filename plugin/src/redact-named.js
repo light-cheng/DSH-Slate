@@ -64,8 +64,10 @@ const TYPE = new RegExp(
   String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|never|void|object|symbol|bigint|date|varchar|text|uint8array|arraybuffer|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option)(?:<[^\r\n]{1,80}?>|\[[^\r\n]{1,80}?\]))(?:\(\d+\))?(?:\[\])?\??` + VALUE_END,
   'iy',
 );
-/** `typeof x`, `await f`, `new X(`. */
-const EXPRESSION = /(?:(?:typeof|await)[ \t]+[A-Za-z_$]|new[ \t]+[A-Z][\w$.]*\(|(?:async[ \t]+)?function\b[ \t*]*[\w$]*[ \t]*\()/y;
+/** `typeof x`, `await x`: only for token names. */
+const OPERATOR = /(?:typeof|await)[ \t]+[A-Za-z_$]/y;
+/** `await f(`, `new X(`, `function (`. */
+const EXPRESSION = /(?:await[ \t]+[A-Za-z_$][\w$.]*[ \t]*\(|new[ \t]+[A-Z][\w$.]*\(|(?:async[ \t]+)?function\b[ \t*]*[\w$]*[ \t]*\()/y;
 /** `id-token: write` in a GitHub workflow. */
 const STATEMENT = /return[ \t]+["'`\w$({[]|\/\*/y;
 const PERMISSION = new RegExp(`(?:read|write)${VALUE_END}`, 'y');
@@ -161,7 +163,7 @@ function isChineseNote(kind, value, before, separator, quote) {
 function stays(text, at, kind, { colon = false, tight = false, spaced = false, quoted = false } = {}) {
   const variable = matchAt(VARIABLE, text, at);
   if (variable && !looksRandom(variable) && isName(variable)) return true;
-  if ((!tight && matchAt(FIXED_WORD, text, at)) || matchAt(EXPRESSION, text, at) || matchAt(OBJECT, text, at) || matchAt(INDEXED, text, at)) return true;
+  if ((!tight && matchAt(FIXED_WORD, text, at)) || matchAt(EXPRESSION, text, at) || (kind.token && matchAt(OPERATOR, text, at)) || matchAt(OBJECT, text, at) || matchAt(INDEXED, text, at)) return true;
   if (colon && (matchAt(TYPE, text, at) || (kind.token && matchAt(PERMISSION, text, at)))) return true;
   const call = matchAt(CALL, text, at);
   if (call && isName(call.slice(0, call.indexOf('(')).replace(CODEC, '')) && !LETTER_OR_DIGIT.test(text[at + call.length] ?? '')) return true;
