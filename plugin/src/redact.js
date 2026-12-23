@@ -23,13 +23,14 @@ const MEM0_SECRET_PATTERNS = [
   // Not a value: a quote that ends the text around the key (`{"label":"密码:","x":"y"}`), so none of
   // `,;:)]}>` may follow it. Not the end: a quote with a word right after it, or with other text
   // right after it and one more quote on the line (`密码: "aaa 然后他说"你好"`).
+  // Fine right after it: closing Markdown (`**`), a table's `|`, a note `(old)`, `/` and the next key.
   // Longer values than 4096 characters are left to that one: without a limit, megabytes overflow the
   // stack of the regex engine.
   [
-    /((?:密码|口令)\s*(?:[:：]|是|为)[^\S\r\n]*(["']))(?![\s,;:)\]}>，。；：、！？）】」]|\/>)(?:\\[^\r\n]|(?!\2)[^\\\r\n]|(?<=[A-Za-z])(?!")\2(?=[A-Za-z])){1,4096}\2(?=[\s,;，。；：、！？）】」』》]|$|\\[nrt'"\\]|<\/|<br|[)\]}>"'`.:!?](?!\w)|[^\x00-\x7f](?:(?!\2)[^\r\n])*(?:[\r\n]|$))/g,
+    /((?:密码|口令)\s*(?:[:：]|是|为)[^\S\r\n]*(["']))(?![\s,;:)\]}>，。；：、！？）】」]|\/>)(?:\\[^\r\n]|(?!\2)[^\\\r\n]|(?<=[A-Za-z])(?!")\2(?=[A-Za-z])){1,4096}\2(?=[\s,;，。；：、！？）】」』》]|$|\\[nrt'"\\]|<\/|<br|[)\]}>"'`.:!?](?!\w)|\||\([^()"'\r\n]{0,60}\)|\/[^\s"'/:：]{1,40}[:：]|[*~_]{1,3}(?![\w*~\u3400-\u9fff])|(?:[*~_]{1,3}|\/)?[^\x00-\x7f](?:(?!\2)[^\r\n])*(?:[\r\n]|$))/g,
     '$1[REDACTED]$2',
   ],
-  [/((?:密码|口令)\s*(?:[:：]\s*|(?:是|为)\s*(?=[!-~])))(?!(["'])\[REDACTED\]\2(?!\w))[^\s，。,；;、！？]+/g, '$1[REDACTED]'],
+  [/((?:密码|口令)\s*(?:[:：]\s*|(?:是|为)\s*(?=[!-~])))(?!(["'])\[REDACTED\]\2(?!_*[A-Za-z0-9]))[^\s，。,；;、！？]+/g, '$1[REDACTED]'],
   [
     /((?:api[_-]?key|secret(?:[_-]?access[_-]?key)?|access[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|credential)\s*[:=]\s*)[^\s"'`]+/gi,
     '$1[REDACTED]',
