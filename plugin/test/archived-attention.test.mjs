@@ -303,3 +303,17 @@ test('archive: a late event drops the record, then an unarchive before the next 
     engine.dispose();
   });
 });
+
+test('archive: a late event of one archived session does not swallow another session\'s unarchive', async () => {
+  await withHome(async (home) => {
+    const { host, engine, s1, stateOf } = await setup(home, 'approval', { watchMs: 300 });
+    host.state.archived = ['s2'];
+    assert.equal(await waitFor(() => !engine.index.has('s2'), 900), true);
+    await sleep(120);
+    // Between two watches: unarchive s2, archive s1, late event on s1.
+    host.state.archived = ['s1'];
+    engine.tracker.handleEvent(s1, ev.asked('a1', 'c1', 'bash', Date.now()));
+    assert.equal(await waitFor(() => stateOf('s2') !== undefined, 1500), true, 's2 was unarchived but never came back');
+    engine.dispose();
+  });
+});
