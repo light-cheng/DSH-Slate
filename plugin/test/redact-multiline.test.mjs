@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
-import { redactSecrets } from '../src/redact.js';
+import * as redact from '../src/redact.js';
 import { summarizeOutput } from '../src/evidence.js';
 import { firstSentence } from '../src/state-machine.js';
 import { normalizeFoldLanded } from '../src/interop.js';
 import { planLedgerOps, validateLedgerOps } from '../src/ledger/auto-ledger.js';
 
+const { redactSecrets } = redact;
 const same = (text) => [text, text];
 
 const QUOTED = {
@@ -30,6 +31,26 @@ const QUOTED = {
   'two in a row': ['password="a1\na2"\ntoken="b1\nb2"\nend', 'password="[REDACTED]"\ntoken="[REDACTED]"\nend'],
   'partly redacted already': ['password="[REDACTED]\nbbb"', 'password="[REDACTED]"'],
 };
+
+// `db_password`, `dbPassword`, ...: a prefix before the word, on one line and over several.
+const PREFIXED = {
+  'after other words': ['看下 mysql_password="aaa" 对吗', '看下 mysql_password="[REDACTED]" 对吗'],
+  'escaped quote': ['db_password: "a\\"b" c', 'db_password: "[REDACTED]" c'],
+  'several on a line': ['{"db_password":"aaa","user":"bob","apiToken":"bbb"}', '{"db_password":"[REDACTED]","user":"bob","apiToken":"[REDACTED]"}'],
+  'env, upper case': ['DB_PASSWORD="aaa"', 'DB_PASSWORD=[REDACTED]'],
+  'env, no quotes': ['db_password=aaa b', 'db_password=[REDACTED] b'],
+};
+for (const [key, sep] of [
+  ['db_password', '='], ['db_password', ': '], ['dbPassword', ': '], ['DB_PASSWORD', ': '], ['"db_password"', ': '], ["'db_password'", ':'],
+  ['mysql-password', ': '], ['user_token', '='], ['mysqlToken', ': '], ['spring.datasource.password', '='], ['"spring.datasource.password"', ': '],
+  ['aws_secret_access_key', ' = '], ['"stripeClientSecret"', ': '], ['x_private_key', ': '], [`"${'long_'.repeat(60)}password"`, ': '],
+]) {
+  for (const q of ['"', "'"]) {
+    const name = `${key.slice(0, 40)}${sep}${q}`;
+    PREFIXED[name] = [`a\n${key}${sep}${q}aaa bbb${q} c`, `a\n${key}${sep}${q}[REDACTED]${q} c`];
+    PREFIXED[`${name}, lines`] = [`a\n${key}${sep}${q}aaa\nbbb${q} c`, `a\n${key}${sep}${q}[REDACTED]${q} c`];
+  }
+}
 
 const YAML = {
   literal: ['password: |\n  aaa\n  bbb\nuser: bob', 'password: [REDACTED]\nuser: bob'],
@@ -83,6 +104,9 @@ const UNTOUCHED = {
   'the word and a colon, a quote after a blank line': same('about the password:\n\n"a quoted\nsentence"\nend'),
   'the word without a separator': same('the password\n"a quoted\nsentence"'),
   'a longer word': same('passwordless="aaa\nbbb"'),
+  'words after the keyword': same('passwordless="x" token_count="5" password_hint="x" dbPasswordHint: "x" "db_password_hint": "x"'),
+  'words after the keyword, lines': same('token_count="5\n6" db_password_hint="x\ny" "user_token_id": "x\ny"'),
+  'a sentence in quotes, not a key': same('ok ? "enter the password" : "cancel"'),
   'other keys': same('note: |\n  aaa\n  bbb\nuser: bob'),
   'table cells': same('| token: | note |\n| --- | --- |\n| a | b |'),
   'table, last cell, indented rows': same('| x | token: |\n  | --- | --- |\n  | a | b |'),
@@ -94,6 +118,10 @@ const UNTOUCHED = {
 
 test('quoted secrets over several lines are redacted, the text around them stays', () => {
   for (const [name, [input, want]] of Object.entries(QUOTED)) assert.equal(redactSecrets(input), want, name);
+});
+
+test('a prefixed key counts like the bare word, on one line and over several', () => {
+  for (const [name, [input, want]] of Object.entries(PREFIXED)) assert.equal(redactSecrets(input), want, name);
 });
 
 test('YAML block secrets go up to the end of their indentation, and no further', () => {
@@ -123,11 +151,31 @@ test('a quoted value past the limits is left as it was, not half redacted', () =
 });
 
 test('redacting twice changes nothing more', () => {
-  for (const [name, [input]] of Object.entries({ ...QUOTED, ...YAML, ...UNTOUCHED })) {
+  for (const [name, [input]] of Object.entries({ ...QUOTED, ...PREFIXED, ...YAML, ...UNTOUCHED })) {
     const once = redactSecrets(input);
     assert.equal(redactSecrets(once), once, name);
   }
 });
+
+function assertLinear(run, inputs) {
+  const cost = (text) => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i += 1) {
+      const t = process.hrtime.bigint();
+      run(text);
+      best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6);
+    }
+    return best;
+  };
+  const small = inputs(125_000);
+  const big = inputs(1_000_000);
+  for (const name of Object.keys(big)) {
+    // 8 times the text: 64 times the time would be quadratic. Short times are noise.
+    const limit = Math.max(1500, cost(small[name]) * 40);
+    const ms = cost(big[name]);
+    assert.ok(ms < limit, `${name}: ${ms.toFixed(0)} ms, limit ${limit.toFixed(0)} ms`);
+  }
+}
 
 test('cost grows with the length of the text, not with its square', () => {
   const inputs = (n) => ({
@@ -141,28 +189,32 @@ test('cost grows with the length of the text, not with its square', () => {
     'one long block': `token: |\n${'  aaa bbb\n'.repeat(n / 10)}`,
     'deep indentation': `token: |\n${`${' '.repeat(2000)}a\n`.repeat(n / 2002)}`,
     'blank lines after a block': `token: |\n  a${'\n'.repeat(n)}x`,
+    'one long word': 'a'.repeat(n),
+    'a quote before every name': '"a_a.a-a '.repeat(n / 9),
+    'keywords run together': `"${'token'.repeat(n / 5)}`,
+    'prefixed keywords, unclosed': 'db_password="aaa\n'.repeat(n / 17),
     'spaces after keywords': `password${' '.repeat(n)}x`,
   });
-  const cost = (text) => {
-    let best = Infinity;
-    for (let i = 0; i < 3; i += 1) {
-      const t = process.hrtime.bigint();
-      redactSecrets(text);
-      best = Math.min(best, Number(process.hrtime.bigint() - t) / 1e6);
-    }
-    return best;
-  };
-  const small = inputs(125_000);
-  const big = inputs(1_000_000);
-  for (const name of Object.keys(big)) {
-    // 8 times the text: 64 times the time would be quadratic. Short times are noise.
-    const limit = Math.max(1500, cost(small[name]) * 40);
-    const ms = cost(big[name]);
-    assert.ok(ms < limit, `${name}: ${ms.toFixed(0)} ms, limit ${limit.toFixed(0)} ms`);
-  }
+  assertLinear(redactSecrets, inputs);
 });
 
-const SHAPES = { quoted: 'password="Zq8kfake\nZq8kmore"', yaml: 'password: |\n  Zq8kfake\n  Zq8kmore' };
+test('looking for the prefix of a quoted key is linear in the length of the name', () => {
+  // The two rules on their own: URL and env patterns, older than them, are slow on such names.
+  const [pattern, replacement] = redact.QUOTED_VALUE_PATTERN;
+  const inputs = (n) => ({
+    'one word': 'a'.repeat(n),
+    'one word, quoted': `"${'a'.repeat(n)}`,
+    underscores: 'a_'.repeat(n / 2),
+    'dots, quoted': `"${'a.'.repeat(n / 2)}`,
+    'dots, quoted, a keyword at the end': `"${'a.'.repeat(n / 2)}password`,
+    'keywords, quoted': `"${'token_'.repeat(n / 6)}`,
+    quotes: '"\''.repeat(n / 2),
+  });
+  assertLinear((text) => text.replace(pattern, replacement), inputs);
+  assertLinear((text) => redact.redactMultilineQuotes(`${text}\n`), inputs);
+});
+
+const SHAPES = { quoted: 'password="Zq8kfake\nZq8kmore"', yaml: 'password: |\n  Zq8kfake\n  Zq8kmore', prefixed: 'db_password: "Zq8kfake"', 'prefixed, lines': '"dbPassword": "Zq8kfake\nZq8kmore"' };
 
 test('paths that flatten or cut text redact it first', async () => {
   for (const [shape, secret] of Object.entries(SHAPES)) {
