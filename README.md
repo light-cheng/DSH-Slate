@@ -81,9 +81,9 @@ Next to the composer, Slate shows one compact status (`1 error`, `1 to approve`,
 
 ![Settings page in English dark mode: the Note as you chat card with its switch and the Decision model in use, address, model ID and API key](plugin/assets/screenshots/12-settings-ledger-en-dark.png)
 
-![Settings page in English light mode: Status bar and Works with cards, Restore defaults button, and floating save bar](plugin/assets/screenshots/15-settings-savebar-en-light.png)
+![Settings page in English light mode: Status bar, New chat and Works with cards, Restore defaults button, and floating save bar](plugin/assets/screenshots/15-settings-savebar-en-light.png)
 
-![Settings page in English dark mode: Status bar and Works with cards, Restore defaults button, and floating save bar](plugin/assets/screenshots/16-settings-savebar-en-dark.png)
+![Settings page in English dark mode: Status bar, New chat and Works with cards, Restore defaults button, and floating save bar](plugin/assets/screenshots/16-settings-savebar-en-dark.png)
 
 In DSH, **Plugins → Slate**:
 
@@ -93,6 +93,7 @@ In DSH, **Plugins → Slate**:
 | | Decision model | The model Note as you chat uses to judge agreements and todos: an OpenAI-compatible address, model ID and API key, with **Check again** and **Test connection**; left empty, DSH's decision model or the default model is used | empty |
 | Status bar | Show in status bar | on / off | on |
 | | Show details in the status bar | on / off | off |
+| New chat | Quiet first-turn handoff | on / off (off: **New chat with progress** still carries progress over) | on |
 | Works with | Status lines for DSH-Strata and DSH-Mem0 | Read-only status (**Linked**, Installed, or Not installed) | — |
 
 Changes apply immediately after clicking **Save settings** without restarting DSH. Slate checks all sessions every 60 seconds (approvals, errors and turn ends show up right away), and a finished session stays marked as done for 24 hours; neither is a setting.

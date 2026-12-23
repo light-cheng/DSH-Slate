@@ -37,7 +37,7 @@ Slate 默认在托管目录里按项目记下进度回顾、项目记忆和待�
 
 ![设置页「边聊边记」卡片：开关与决策模型正在用哪个模型，中文浅色](assets/screenshots/11-settings-ledger-zh-light.png)
 
-![设置页底部栏与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条，中文浅色](assets/screenshots/15-settings-savebar-zh-light.png)
+![设置页底部栏、新对话与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条，中文浅色](assets/screenshots/15-settings-savebar-zh-light.png)
 
 深色模式截图见[仓库 README](https://github.com/light-cheng/DSH-Slate/blob/main/README.zh-CN.md)。截图均使用脱敏示例数据。
 

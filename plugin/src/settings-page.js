@@ -462,7 +462,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     'div',
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
-    // Card order (0.3.2): 边聊边记 → status bar → works with.
+    // Card order: 边聊边记 → status bar → new chat → works with.
     h(SlateLedgerCard, { t, ddraft, setD, writable, autoLedger, decisionModel, callRpc }),
     h(
       'section',
@@ -470,6 +470,12 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
       h('h4', { className: 'slate-card-title' }, t('settings.card.dock')),
       h(SlateToggle, { label: t('settings.dockEnabled'), checked: draft.dockEnabled, disabled: !writable, onChange: set('dockEnabled') }),
       h(SlateToggle, { label: t('settings.dockDetails'), hint: t('settings.dockDetailsHint'), checked: draft.dockDetails, disabled: !writable, onChange: set('dockDetails') })
+    ),
+    h(
+      'section',
+      { className: 'slate-card', 'data-slate-handoff': 'true' },
+      h('h4', { className: 'slate-card-title' }, t('settings.card.handoff')),
+      h(SlateToggle, { label: t('settings.handoffEnabled'), hint: t('settings.handoffEnabledHint'), checked: draft.handoffEnabled, disabled: !writable, onChange: set('handoffEnabled') })
     ),
     // Status only, no switches (user 2026-12-01).
     known ? h('section', { className: 'slate-card', 'data-slate-interop': 'true' }, h('h4', { className: 'slate-card-title' }, t('settings.card.interop')), h(SlateFamilyRows, { t, caps })) : null,

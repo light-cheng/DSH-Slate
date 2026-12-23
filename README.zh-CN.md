@@ -81,9 +81,9 @@ DSH-Strata 的折叠摘要在浮窗里逐段翻看，可按需展开原文，并
 
 ![设置页「边聊边记」卡片（中文深色）：开关，以及决策模型正在用哪个模型、地址、模型 ID 与 API 密钥](plugin/assets/screenshots/12-settings-ledger-zh-dark.png)
 
-![设置页底部与悬浮保存条（中文浅色）：底部栏与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条](plugin/assets/screenshots/15-settings-savebar-zh-light.png)
+![设置页底部与悬浮保存条（中文浅色）：底部栏、新对话与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条](plugin/assets/screenshots/15-settings-savebar-zh-light.png)
 
-![设置页底部与悬浮保存条（中文深色）：底部栏与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条](plugin/assets/screenshots/16-settings-savebar-zh-dark.png)
+![设置页底部与悬浮保存条（中文深色）：底部栏、新对话与联动卡片、恢复默认按钮与未保存修改时的悬浮保存条](plugin/assets/screenshots/16-settings-savebar-zh-dark.png)
 
 在 DSH 里打开 **插件 → Slate**：
 
@@ -93,6 +93,7 @@ DSH-Strata 的折叠摘要在浮窗里逐段翻看，可按需展开原文，并
 | | 决策模型 | 边聊边记用哪个模型判断约定和待办：OpenAI 兼容地址、模型 ID、API 密钥，可「重新检测」「测试连接」；不填就用 DSH 的决策模型或默认模型 | 不填 |
 | 底部栏 | 在底部栏显示 | 开 / 关 | 开 |
 | | 底部栏显示详情 | 开 / 关 | 关 |
+| 新对话 | 新对话首轮静默交接 | 开 / 关（关掉后，点「带着进度开新对话」仍会带上进度） | 开 |
 | 联动 | DSH-Strata、DSH-Mem0 各一行状态 | 只读状态（**已联动**、已安装或未安装） | — |
 
 点 **保存设置** 后立即生效，无需重启 DSH。Slate 每 60 秒核对一次全部会话（审批、报错、轮次结束会立即更新），完成的会话保留 24 小时的「完成」标记；这两项不再提供设置。
