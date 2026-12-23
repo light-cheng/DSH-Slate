@@ -5,7 +5,7 @@
  * DSH-Mem0 `lib/redact.js` (`redactSecrets`), commit 945584923dd143380b83a8c4ad6246fe4247a0e7,
  * file sha256 9bd6eb9bf0e350918033279f3a37f72a6d29c3a357a1a1cebad8f97cd62f3d9c.
  * Slate adds the §5.6 shapes Mem0 does not cover (`--password=` / `--token=` flags,
- * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`, quoted keys and values,
+ * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`, values by the name of their key,
  * vendor prefixes such as `sk_live_` / `glpat-` / `npm_` / `hf_` / `gho_`, Basic auth,
  * cookies, `curl -u`, `mysql -p`, Azure keys), after the copied block.
  */
@@ -38,22 +38,8 @@ const SLATE_SHELL_PRE_PATTERNS = [
   [/((?<![A-Za-z0-9])(?:[A-Za-z_][A-Za-z0-9_]*)?_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(?!(?:["']?)\[REDACTED\](?:["']?)(?:$|[\s;]))(?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*')*/g, '$1[REDACTED]'],
 ];
 
-// Key names whose quoted value is a secret, for one line and for several.
+// The one list of key names Slate adds: quoted, bare and escaped values, YAML blocks.
 const SECRET_KEY = 'api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?';
-
-/**
- * One of those names, bare or quoted. Whatever comes before the word counts as its prefix
- * (`db_password`, `"spring.datasource.password"`), as for the Mem0 patterns; what comes after it
- * makes another name (`password_hint`). A closing quote needs its opening one right before the
- * name, so that `"enter the password": "x"` is no key. The prefix stops at the next quote, which
- * keeps the search linear.
- */
-const QUOTED_KEY = String.raw`(?:(?<kq>["'])[\w.-]*?)?(?:${SECRET_KEY})\k<kq>`;
-
-export const QUOTED_VALUE_PATTERN = [
-  new RegExp(String.raw`(${QUOTED_KEY}\s*[:=]\s*)(["'])(?!\[REDACTED\])((?:(?!\3)[^\\\r\n]|\\.)+)\3`, 'gi'),
-  '$1$3[REDACTED]$3',
-];
 
 const SLATE_SECRET_PATTERNS = [
   // URL credentials including empty-username (`redis://:pass@host`), empty-password (`https://token:@host`), token-only userinfo (`https://token@github.com`), and underscore-prefixed (`demo_https://...`) forms.
@@ -69,8 +55,8 @@ const SLATE_SECRET_PATTERNS = [
   [/(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])xoxa-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[REDACTED]'],
-  // Quoted keys or values (JSON, YAML, .env, code): `"password": "x"`, `'api_key':'x'`, `token = "x"`.
-  QUOTED_VALUE_PATTERN,
+  // Values by the name of their key. Before the cookie pattern, which takes a line up to a quote.
+  redactNamedValues,
   // Vendor token prefixes: Stripe, GitLab, npm, Hugging Face, GitHub OAuth / app / user / refresh.
   [/(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g, '[REDACTED]'],
@@ -147,11 +133,88 @@ function redactYamlBlocks(text) {
 }
 
 /**
+ * A key and its separator; the value starts where the match ends.
+ *
+ * The word from the list ends the name (`token_count` is another one). It starts the name, or
+ * follows a separator or a camel-case boundary: `db_password`, `dbPassword`, `DBPassword`, but not
+ * `dbpassword`. That needs the case of the letters, so the list is spelled out in both cases
+ * instead of an `i` flag. A quote after the name needs the same one right before it, so that
+ * `"enter the password": "x"` is no key; the name stops at the next quote, which keeps the search
+ * linear. In JSON inside a string quotes carry 1 backslash, one layer deeper 3, then 7.
+ */
+const ANY_QUOTE = String.raw`(?:\\{7}|\\{3}|\\)?["']`;
+const NAMED_VALUE_HEAD = new RegExp(
+  String.raw`(?:(?<quote>${ANY_QUOTE})[\w.-]*?)?`
+  + '(?:(?<![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))'
+  + `(?<key>${SECRET_KEY.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)})`
+  + String.raw`\k<quote>(?<sep>\s*[:=]\s*)`,
+  'g',
+);
+const VALUE_QUOTE = new RegExp(ANY_QUOTE, 'y');
+/** A line break is allowed before a quoted value over several lines, but no blank line. */
+const ONE_BREAK = /^[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?$/;
+
+const BARE_VALUE = /[^\s"'`,;)}\]&，。；、！？）】」]+/y;
+/** `getToken(`, `$(`: a call, not a value. */
+const CALL = /[\w$.?]*\(/y;
+/** `args.token`: a property, not a value. */
+const PROPERTY = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+/** How much of a value after `: ` or ` = ` is looked at to tell whether it is a secret. */
+const BARE_LOOK = 256;
+
+/** `token: 1200`, `"token": "1,200"`: usage numbers. Only for names that end in `token`. */
+const isTokenCount = (key, value) => /token$/i.test(key) && /^[\d,._]*\d[\d,._]*$/.test(value);
+
+/**
+ * Index where the value opened by a quote with `depth` backslashes ends on its line, else -1.
+ * A quote with fewer backslashes ends the string around it. With more, unescaping `depth` layers
+ * leaves an even number for a closing quote and an odd one for a quote inside the value.
+ */
+function quotedEnd(text, start, quote, depth) {
+  let slashes = 0;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') {
+      slashes += 1;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === quote) {
+      if (slashes < depth) return -1;
+      if ((slashes - depth) % (2 * depth + 2) === 0) return i - depth;
+    }
+    slashes = 0;
+  }
+  return -1;
+}
+
+/**
+ * Index where a value without quotes ends, else `start` when it is to stay. Right after `=` any
+ * value counts (`token=x`); after `:` or with spaces it takes 8 characters with a letter and a
+ * digit among them, since types, prose and code look the same.
+ */
+function bareEnd(text, start, key, sep) {
+  if (/[\r\n]/.test(sep) || /[=>:]/.test(text[start] ?? '')) return start;
+  CALL.lastIndex = start;
+  if (CALL.test(text)) return start;
+  if (sep !== '=') {
+    BARE_VALUE.lastIndex = 0;
+    const look = BARE_VALUE.exec(text.slice(start, start + BARE_LOOK))?.[0] ?? '';
+    if (look.length < 8 || !/[A-Za-z]/.test(look) || !/\d/.test(look)) return start;
+  }
+  BARE_VALUE.lastIndex = start;
+  let value = BARE_VALUE.exec(text)?.[0] ?? '';
+  // In JSON inside a string the backslash belongs to the quote after it.
+  if (/["']/.test(text[start + value.length] ?? '')) value = value.replace(/(?<!\\)\\+$/, '');
+  if (value.startsWith('[REDACTED') || PROPERTY.test(value) || isTokenCount(key, value)) return start;
+  return start + value.length;
+}
+
+/**
  * Quoted values over several lines: `password="aaa⏎bbb"`. A quote may be missing or belong to
  * the words that follow, so the value ends at a blank line, after 64 lines or 4096 characters at
  * the latest; without a closing quote by then the text stays as it is.
  */
-const QUOTED_VALUE_HEAD = new RegExp(String.raw`${QUOTED_KEY}[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?(["'])`, 'gi');
 const QUOTED_MAX_LINES = 64;
 const QUOTED_MAX_CHARS = 4096;
 
@@ -189,21 +252,39 @@ function multilineQuoteEnd(text, start, quote) {
   return -1;
 }
 
-export function redactMultilineQuotes(text) {
+/** `password="x"`, `"dbPassword": "x"`, `{\"token\": \"x\"}`, `token=x`: quotes stay, values go. */
+export function redactNamedValues(text) {
   let out = '';
   let done = 0;
-  QUOTED_VALUE_HEAD.lastIndex = 0;
-  for (let m = QUOTED_VALUE_HEAD.exec(text); m; m = QUOTED_VALUE_HEAD.exec(text)) {
-    const start = QUOTED_VALUE_HEAD.lastIndex;
-    const end = multilineQuoteEnd(text, start, m[2]);
-    if (end < 0) continue;
+  NAMED_VALUE_HEAD.lastIndex = 0;
+  for (let m = NAMED_VALUE_HEAD.exec(text); m; m = NAMED_VALUE_HEAD.exec(text)) {
+    const { key, sep } = m.groups;
+    let start = NAMED_VALUE_HEAD.lastIndex;
+    let end;
+    VALUE_QUOTE.lastIndex = start;
+    const open = VALUE_QUOTE.exec(text)?.[0];
+    if (open) {
+      const quote = open.at(-1);
+      start += open.length;
+      end = quotedEnd(text, start, quote, open.length - 1);
+      if (end >= 0) {
+        const value = text.slice(start, end);
+        if (value.startsWith('[REDACTED]') || isTokenCount(key, value)) end = start;
+      } else if (open.length === 1 && ONE_BREAK.test(sep)) {
+        end = multilineQuoteEnd(text, start, quote);
+      }
+    } else {
+      end = bareEnd(text, start, key, sep);
+    }
+    if (end <= start) continue;
     out += `${text.slice(done, start)}[REDACTED]`;
     done = end;
-    QUOTED_VALUE_HEAD.lastIndex = end + 1;
+    NAMED_VALUE_HEAD.lastIndex = end;
   }
   return done ? out + text.slice(done) : text;
 }
 
+/** In order: `[pattern, replacement]`, or a function from text to text. */
 export const SECRET_PATTERNS = Object.freeze([...SLATE_SHELL_PRE_PATTERNS, ...MEM0_SECRET_PATTERNS, ...SLATE_SECRET_PATTERNS]);
 
 /**
@@ -223,10 +304,8 @@ export function redactSecrets(value) {
     }
   }
   try {
-    const lines = text.includes('\n');
-    if (lines) text = redactYamlBlocks(text);
-    for (const [pattern, replacement] of SECRET_PATTERNS) text = text.replace(pattern, replacement);
-    if (lines) text = redactMultilineQuotes(text);
+    if (text.includes('\n')) text = redactYamlBlocks(text);
+    for (const rule of SECRET_PATTERNS) text = typeof rule === 'function' ? rule(text) : text.replace(...rule);
   } catch {
     return '';
   }
