@@ -1,0 +1,199 @@
+// SPEC §5.6: values by the name of their key. `[input]` stays as it is; `[input, output]` with
+// `[R]` for `[REDACTED]`. The numbered cases are the list agreed with DSH-Mem0 (2026-12-23).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { redactSecrets } from '../src/redact.js';
+
+const raw = String.raw;
+const lines = (n) => Array.from({ length: n }, (_, i) => `l${i}`).join('\n');
+
+const AGREED = {
+  1: ["密码: 'aaa bbb'", "密码: '[R]'"],
+  2: ['密码："aaa，bbb"', '密码："[R]"'],
+  3: ['密码: “aaa bbb”', '密码: “[R]”'],
+  4: ['密码是 "aaa bbb"', '密码是 "[R]"'],
+  5: ['密码: "aaa\nbbb"', '密码: "[R]"'],
+  6: ['密码：aaa,bbb', '密码：[R]'],
+  7: ['密码=“aaa bbb”', '密码=“[R]”'],
+  8: [raw`password=\"x\"`, raw`password=\"[R]\"`],
+  9: [raw`password=\'x\'`, raw`password=\'[R]\'`],
+  10: [raw`password=\"aaa bbb\"`, raw`password=\"[R]\"`],
+  11: [raw`password: \"x\"`, raw`password: \"[R]\"`],
+  12: [raw`AWS_SECRET_ACCESS_KEY=\"x\"`, raw`AWS_SECRET_ACCESS_KEY=\"[R]\"`],
+  13: [raw`db_password=\"aaa bbb\"`, raw`db_password=\"[R]\"`],
+  14: ['token: “aaa bbb”', 'token: “[R]”'],
+  15: ['“password”: “aaa bbb”', '“password”: “[R]”'],
+  16: ['token: `aaa`', 'token: `[R]`'],
+  17: ['`password`: `aaa`', '`password`: `[R]`'],
+  18: ['password=「aaa bbb」', 'password=「[R]」'],
+  19: ['password=“aaa\nbbb”', 'password=“[R]”'],
+  20: ['password="aaa\n\nbbb"', 'password="[R]"'],
+  21: [`password="${lines(65)}\nend"`, 'password="[R]"'],
+  22: [`password="${lines(70)}\nend"`, 'password="[R]"'],
+  23: [`password="a\n${'x'.repeat(4100)}"`, 'password="[R]"'],
+  24: ['password="aaa\nprose goes on'],
+  25: ['token: abcdefgh'],
+  26: ['token: 12345678'],
+  27: ['user_token = abcdef', 'user_token = [R]'],
+  28: ['pwd: hunter2', 'pwd: [R]'],
+  29: ['db_password=\nZq8kfake1', 'db_password=\n[R]'],
+  30: ['dbtoken="x"', 'dbtoken="[R]"'],
+  31: ['password => "x"', 'password => "[R]"'],
+  32: ['password := "x"', 'password := "[R]"'],
+  33: ['--password x', '--password [R]'],
+  34: ['<password>x</password>', '<password>[R]</password>'],
+  35: ['password is Zq8kfake1', 'password is [R]'],
+  36: ['| password | Zq8kfake1 |', '| password | [R] |'],
+  37: ['密码 Zq8kfake1', '密码 [R]'],
+  38: ['passphrase=x passcode=x', 'passphrase=[R] passcode=[R]'],
+  39: ['pass=x'],
+  40: ['{"token": 12345678}'],
+  41: ['{"password": 12345678}', '{"password": [R]}'],
+  42: ['db_password=getPwd(1)'],
+  43: ['db_password=config.db.pwd'],
+  44: ['凭证=x 密钥=x', '凭证=[R] 密钥=[R]'],
+  45: ['密钥：Zq8kfake1', '密钥：[R]'],
+  46: ['api key: Zq8kfake1', 'api key: [R]'],
+  47: ['db_passwords=x'],
+  48: ['password: null'],
+  49: ['password: string;'],
+  50: ['accessToken: string;'],
+  51: ['access_token: 1200'],
+  52: ['password: undefined, x: 1'],
+  53: ['password: true'],
+  54: ['password: ${DB_PASSWORD}'],
+  55: ['password=$DB_PASSWORD'],
+  56: ['password: <password>'],
+  57: ['password=getPassword()'],
+  58: ['password: config.db.password'],
+  59: ['password: str | None = None'],
+  60: ['"access_token": "1200"'],
+  61: ['password === other'],
+  62: ['if (password == x)'],
+  63: ['const password = req.body.password'],
+  64: ['password:\n  explain how to reset it'],
+  65: ['password:\nexplain how to reset it'],
+  66: ['password: required'],
+  67: ['Password: at least 8 characters'],
+  68: ['密码：至少 8 位'],
+  69: ['密码：必填'],
+  70: ['密码:\n  说明文字'],
+  71: ['密码是 8 位以上'],
+  72: ['口令为 null'],
+  73: ['password: 见文档'],
+  74: ['secret: see the docs'],
+  75: ['密码：空'],
+  76: ['credential: the user must sign in'],
+  77: ['db_password: the one from the docs'],
+};
+
+const REDACTED = {
+  '为 and curly quotes': ['密码为“aaa bbb”', '密码为“[R]”'],
+  'full-width colon': ['password：Zq7fakeA9', 'password：[R]'],
+  'full-width colon, quotes': ['password："aaa bbb"', 'password："[R]"'],
+  'full-width equals sign': ['密码＝Zq7fakeA9 password＝Zq7fakeA9 密码＝x', '密码＝[R] password＝[R] 密码＝[R]'],
+  'full-width colon, quoted key': ['"密码"："x" "password"："x"', '"密码"："[R]" "password"："[R]"'],
+  'comma, semicolon inside': ['密码是Zq7,fake;A9', '密码是[R]'],
+  'comma at the end': ['password: hunter2, then 密码：hunter2, then', 'password: [R], then 密码：[R], then'],
+  'next key stays': ['token=ab,user=bob 密码：ab,用户：bob', 'token=[R],user=bob 密码：[R],用户：bob'],
+  'other Chinese names': ['API密钥：Zq7fakeA9b8 令牌：Zq7fakeA9b8 秘钥=x', 'API密钥：[R] 令牌：[R] 秘钥=[R]'],
+  'escaped value, key without quotes': [raw`{password:\"aaa bbb\"}`, raw`{password:\"[R]\"}`],
+  'escaped value in a JSON string': [raw`{"a":"密码: \"aaa bbb\"","b":"c"}`, raw`{"a":"密码: \"[R]\"","b":"c"}`],
+  'Chinese prefix, quoted': ['{"数据库password": "x"}', '{"数据库password": "[R]"}'],
+  'no boundary': ['dbpassword=x mypasswd: x usertoken=x MYSQLPASSWORD: x appsecret=x', 'dbpassword=[R] mypasswd: [R] usertoken=[R] MYSQLPASSWORD: [R] appsecret=[R]'],
+  'curly quotes': ['password: “aaa bbb” 密码：‘aaa bbb’ token=「aaa bbb」', 'password: “[R]” 密码：‘[R]’ token=「[R]」'],
+  'curly quotes, apostrophe': ['password: ‘it’s x’ b', 'password: ‘[R]’ b'],
+  backticks: ['密码: `aaa bbb` password: `x` `password: "aaa bbb"`', '密码: `[R]` password: `[R]` `password: "[R]"`'],
+  'space or mark first': ['密码: " aaa bbb" 密码: ",aaa bbb"', '密码: "[R]" 密码: "[R]"'],
+  'two joined by a word': ['密码: "a b"和口令: "c d"', '密码: "[R]"和口令: "[R]"'],
+  'text right after the quote': ['密码: "a b"-KEEP 密码: "a b"/old', '密码: "[R]"-KEEP 密码: "[R]"/old'],
+  'more of the word after the quote': ['密码: "aaa"bbb c password="aaa"bbb c', '密码: "[R]" c password="[R]" c'],
+  'Chinese key, blank line': ['密码: "aaa\n\nbbb", c', '密码: "[R]", c'],
+  'Markdown around the key': ['**password**: x **密码**：x **密码：** x', '**password**: [R] **密码**：[R] **密码：** [R]'],
+  'a dollar sign is no variable': ['password=$ecret9! pwd=$ecret1 token={abc123}', 'password=[R] pwd=[R] token=[R]'],
+  'a path under another key': ['db_pwd=/abc123 pwd=/abc123', 'db_pwd=[R] pwd=[R]'],
+  'short dotted token': ['token=ab1.cd2.ef3 password=sun.shine', 'token=[R] password=[R]'],
+  'named key, weak value': ['db_pwd: 12345678 user_token: abcdef auth_token: abc client-secret: abc', 'db_pwd: [R] user_token: [R] auth_token: [R] client-secret: [R]'],
+  'plain word': ['password: sunshine password=string', 'password: [R] password=[R]'],
+  'Chinese and more': ['密码：芝麻123 密码：芝麻开门123 密码：至少abc123', '密码：[R] 密码：[R] 密码：[R]'],
+  'Chinese in quotes': ['密码：“芝麻开门” 密码="空"', '密码：“[R]” 密码="[R]"'],
+  'value on the next line': ['password:\n  hunter2\nb', 'password:\n  [R]\nb'],
+  'command line': ['app --db-password abc --pwd x', 'app --db-password [R] --pwd [R]'],
+  'element on the next line': ['<dbPassword>\n x\n</dbPassword>', '<dbPassword>[R]</dbPassword>'],
+  'table, Chinese': ['| 密码 | `Zq8kfake1` | b |', '| 密码 | `[R]` | b |'],
+  'YAML in a quote': ['> password: |\n>   aaa\n>   bbb\n> user: bob', '> password: [R]\n> user: bob'],
+  'YAML in a nested quote': ['> > db:\n> >   密码: |\n> >     aaa\n> >\n> >     bbb\n> > 正文', '> > db:\n> >   密码: [R]\n> > 正文'],
+  'unclosed, first word': ['password="Zq8kfake1 and so on\nnext', 'password=[R] and so on\nnext'],
+  'unclosed, quoted words later': ['password="aaa then he said "hello" to me', 'password=[R] then he said "hello" to me'],
+  'unclosed, Chinese': ['密码: "aaa 见 "(附录)" 里', '密码: [R] 见 "(附录)" 里'],
+  'scheme before the token': ['access_token: Bearer abcdef1234567890xyz b', 'access_token: Bearer [R] b'],
+  'braces inside': ['token=${TOKEN}abc-9 b', 'token=[R] b'],
+};
+
+const KEPT = {
+  prose: '忘记密码：点这里重置',
+  'length, no spaces': '密码：至少8位 密码是8-16位 密码: 8位以上',
+  'length, English': 'password: 8 characters or more',
+  'Chinese only': '密码：芝麻开门 token：空 密码为空',
+  'label in JSON': '{"label":"密码:","x":"y"} {"x":"password: ","y":"z w"}',
+  'label in a sentence': '提示"请输入密码："，然后点"确定"',
+  'label in HTML': '<input placeholder="密码:">说明 一 "x"',
+  ternary: 'ok ? "请输入密码" : "取消"',
+  empty: '密码: "" b password=\'\' token=“”',
+  'other names': 'tokenizer: x1 max_tokens=x1 passwordless=x secretary: abcd1234 tokenize("x")',
+  types: 'password: string | null; token: Uint8Array; secret?: string; password: Optional[str] = None, idToken: IdToken',
+  variables: 'password=%PASSWORD% password=$env:DB_PASSWORD password={{password}} password: <your password> password=$1 password: ${{ secrets.DB }}',
+  properties: "password: process.env.DB_PASSWORD, password = ENV['X'] password=$_POST['password'] password: this.password",
+  comparisons: 'password==x password !== y password === "x"',
+  arrow: 'const f = password =>\n  check(password)',
+  object: 'password: { type: "text" }, {"password": {"min": 8}} password: [',
+  'next line is a key': 'credential:\n  user: bob',
+  'table head': '| password | string |\n| 密码 | 说明 |\n| password | description |',
+  element: 'type <password> here, <password></password>',
+  'Chinese, then a word': '密码 sha256 加密，密码 见 README',
+  'unclosed, lines': 'password="aaa\n\nuser="bob"\n\n"x", y',
+  'usage numbers': 'token: 1200 令牌：1200 max_token = 4096',
+};
+
+const full = (text) => text.replaceAll('[R]', '[REDACTED]');
+const table = (cases) => () => {
+  const wrong = [];
+  for (const [name, [input, want = input]] of Object.entries(cases)) {
+    const got = redactSecrets(input);
+    if (got !== full(want)) wrong.push({ name, input: input.slice(0, 200), got: got.slice(0, 200), want });
+    else if (redactSecrets(got) !== got) wrong.push({ name, once: got, twice: redactSecrets(got) });
+  }
+  assert.deepEqual(wrong, []);
+};
+
+test('the cases agreed with Mem0', table(AGREED));
+test('values that are redacted', table(REDACTED));
+test('text that stays', table(Object.fromEntries(Object.entries(KEPT).map(([k, v]) => [k, [v]]))));
+
+test('a value of some megabytes goes, the text around it stays', () => {
+  const long = 'aaa '.repeat(1_000_000);
+  for (const [open, close] of ['""', "''", '``', '“”', '「」']) {
+    for (const key of ['password=', '密码: ', 'token：']) {
+      assert.equal(redactSecrets(`head ${key}${open}${long}${close} tail`), `head ${key}${open}[REDACTED]${close} tail`);
+      assert.equal(redactSecrets(`head ${key}${open}${long}\n\nend${close}\ntail`), `head ${key}${open}[REDACTED]${close}\ntail`);
+    }
+  }
+});
+
+test('cost is linear in long names and repeated words', () => {
+  const cost = (text) => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i += 1) {
+      const t = performance.now();
+      redactSecrets(text);
+      best = Math.min(best, performance.now() - t);
+    }
+    return best;
+  };
+  for (const unit of ['a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
+    const n = 200_000;
+    const small = Math.max(2, cost(unit.repeat(n / 8 / unit.length)));
+    const big = cost(unit.repeat(n / unit.length));
+    assert.ok(big < Math.max(400, small * 24), `${unit}: ${small.toFixed(1)} ms, 8 times as long: ${big.toFixed(1)} ms`);
+  }
+});
