@@ -91,8 +91,16 @@ test('sweep clears expired packs nobody opens, and old markers too', async () =>
     assert.equal(packFiles(dir).length, 1, 'a delivered pack leaves nothing behind');
     assert.equal(open().notice('used'), null);
     clock.t = T0 + 400 * DAY;
-    await open().sweep();
-    assert.equal(packFiles(dir).length, 0);
+    const later = open();
+    await later.sweep();
+    assert.equal(later.isGone('unused'), true, 'kept while the chat has not had its first turn');
+    await later.markGoneUsed('unused');
+    clock.t += 89 * DAY;
+    await later.sweep();
+    assert.equal(later.isGone('unused'), true);
+    clock.t += 2 * DAY;
+    await later.sweep();
+    assert.equal(packFiles(dir).length, 0, 'cleared 90 days after the first turn');
   });
 });
 
@@ -107,10 +115,6 @@ test('delivered flag survives a restart: never injected twice, still shown in th
     assert.equal(b.pending('new-1'), null);
     assert.equal(b.get('new-1').delivered, true);
     assert.equal(b.get('new-1').deliveredAt, T0);
-    b.drop('new-1');
-    await b.flush();
-    assert.equal(open().get('new-1')?.delivered, true, 'dropping never undoes a delivery');
-    assert.equal(open().notice('new-1'), null);
   });
 });
 
@@ -137,7 +141,7 @@ test('two stores on one directory keep each other\'s packs and deliveries', asyn
   });
 });
 
-test('cap: delivered packs go first, an evicted unused pack is reported', async () => {
+test('cap: only delivered packs are evicted, never one still waiting', async () => {
   await withDir(async ({ clock, open }) => {
     const a = open({ cap: 2 });
     await a.put('s1', packOf({ at: T0 + 1 }));
@@ -145,15 +149,37 @@ test('cap: delivered packs go first, an evicted unused pack is reported', async 
     a.markDelivered('s2');
     await a.flush();
     clock.t = T0 + 10;
-    await a.put('s3', packOf({ at: T0 + 3 }));
+    for (const sid of ['s3', 's4', 's5']) await a.put(sid, packOf({ at: clock.t }));
     await a.flush();
-    assert.ok(open().get('s1'), 'the unused pack outlives a delivered one');
-    assert.equal(open().get('s2'), null);
-    await a.put('s4', packOf({ at: T0 + 4 }));
+    const b = open();
+    for (const sid of ['s1', 's3', 's4', 's5']) assert.ok(b.pending(sid), `${sid} still waits`);
+    assert.equal(b.get('s2'), null);
+    assert.equal(b.notice('s2'), null);
+  });
+});
+
+test('a delivered pack never turns into "no progress carried over"', async () => {
+  await withDir(async ({ dir, clock, open }) => {
+    const a = open();
+    await a.put('expired', packOf());
+    a.markDelivered('expired');
     await a.flush();
-    assert.equal(open().get('s1'), null);
-    assert.equal(open().notice('s1').reason, 'lost');
-    assert.ok(open().get('s4'));
+    clock.t = T0 + 7 * DAY + 1;
+    const b = open();
+    assert.equal(b.get('expired'), null);
+    assert.equal(b.notice('expired'), null);
+    assert.equal(b.isGone('expired'), false);
+    await b.flush();
+    assert.equal(readdirSync(dir).length, 0, 'nothing left on disk');
+
+    clock.t = T0;
+    await a.put('damaged', packOf());
+    a.markDelivered('damaged');
+    await a.flush();
+    writeFileSync(join(dir, packFiles(dir)[0]), '{broken');
+    const c = open();
+    assert.equal(c.notice('damaged'), null, 'delivery is known even when the file is damaged');
+    assert.equal(c.isGone('damaged'), false);
   });
 });
 
@@ -168,7 +194,7 @@ test('a damaged file never throws, and only its own chat is told', async () => {
       const b = open();
       assert.equal(b.get('new-1'), null);
       assert.equal(b.pending('new-1'), null);
-      assert.equal(b.notice('new-1').reason, 'lost', `reported for ${JSON.stringify(bad)}`);
+      assert.equal(b.notice('new-1').reason, 'unreadable', `reported for ${JSON.stringify(bad)}`);
       assert.ok(b.pending('new-2'), 'other packs are fine');
       await b.sweep();
     });
@@ -327,7 +353,7 @@ test('restart with the automatic handoff switched off: the pack still goes out',
   });
 });
 
-for (const kind of ['expired', 'lost']) {
+for (const kind of ['expired', 'unreadable']) {
   test(`${kind} pack: no silent automatic handoff, the overlay says so until dismissed`, async () => {
     await withEngines(async ({ repo, clock, open, firstRun, noteNew, relayDir }) => {
       const pid = await firstRun();
@@ -342,6 +368,11 @@ for (const kind of ['expired', 'lost']) {
       const before = await read();
       assert.equal(before.incoming, null);
       assert.equal(before.gone?.reason, kind);
+      if (kind === 'expired') {
+        assert.equal(before.gone.fromSessionId, '', 'the original chat is not known to exist: no way back is offered');
+        Object.assign(h.engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, turn: 40 });
+        assert.equal((await read()).gone.fromSessionId, 'sess-1');
+      }
       // The same project's ordinary new chat still gets the automatic handoff.
       Object.assign(h.engine.index.ensure('sess-plain'), { projectId: pid, cwd: repo, turn: 1, live: true });
       assert.equal((await h.step('sess-plain', repo))[0]?.source.purpose, 'handoff');
@@ -396,6 +427,65 @@ test('only a session that is really gone takes its pack along', async () => {
     assert.ok(!has(), 'a deleted chat does not');
     assert.equal(packFiles(relayDir).length, 0, 'and leaves nothing on disk');
   });
+});
+
+test('a pack delivered and then cleared after 7 days shows no notice in the overlay', async () => {
+  await withEngines(async ({ repo, clock, open, close, firstRun, noteNew }) => {
+    const pid = await firstRun();
+    const h = open();
+    h.engine.start();
+    noteNew(h, pid);
+    assert.equal((await h.step('sess-new', repo))[0].source.purpose, 'relay');
+    await close(h);
+    clock.t = T0 + 8 * DAY;
+    const later = open();
+    later.engine.start();
+    noteNew(later, pid);
+    const { relay: r } = (await later.engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-new' })).v3Ledger;
+    assert.equal(r.incoming, null);
+    assert.equal(r.gone, null);
+  });
+});
+
+const userMsg = (text) => ({ role: 'user', content: [{ type: 'text', text }] });
+const answer = { role: 'assistant', content: [{ type: 'text', text: 'a' }] };
+const otherNotice = { role: 'user', content: [{ type: 'text', text: 'n' }], source: { kind: 'dsh-other', form: 'notice' } };
+
+function waitingPlanner(pack, rec = { id: 's', turn: 1 }) {
+  const delivered = [];
+  let pending = pack;
+  const planner = createHandoffPlanner({
+    managedStore: { isManaged: () => false, getSnapshot: () => null },
+    identity: null,
+    index: { get: () => rec, values: () => [] },
+    getRelay: () => pending,
+    onHandoff: (b) => { delivered.push(b); pending = null; },
+    onRelayAlreadyCarried: () => { pending = null; },
+  });
+  return { planner, delivered, waiting: () => Boolean(pending) };
+}
+
+test('a readable pack that could not go out this time waits for the next message', () => {
+  const { planner, delivered, waiting } = waitingPlanner(packOf());
+  assert.equal(planner('s', { id: 's' }, [userMsg('1'), otherNotice], { hasOtherNotice: true, hasSlateNotice: false }), null);
+  assert.ok(waiting());
+  const notice = planner('s', { id: 's' }, [userMsg('1'), otherNotice, answer, userMsg('2')], { hasOtherNotice: false, hasSlateNotice: false });
+  assert.equal(notice?.source.purpose, 'relay');
+  assert.equal(delivered.length, 1);
+});
+
+test('a chat past its first turn still gets the pack it never received', () => {
+  const { planner, delivered } = waitingPlanner(packOf(), { id: 's', turn: 5 });
+  assert.equal(planner('s', { id: 's' }, [userMsg('1'), answer, userMsg('2')])?.source.purpose, 'relay');
+  assert.equal(delivered.length, 1);
+});
+
+test('a pack already in the conversation is not sent again, even if its flag was never saved', () => {
+  const { planner, delivered, waiting } = waitingPlanner(packOf(), { id: 's', turn: 2 });
+  const carried = { ...userMsg('x'), source: { kind: 'dsh-slate', form: 'notice', purpose: 'relay' } };
+  assert.equal(planner('s', { id: 's' }, [userMsg('1'), carried, answer, userMsg('2')]), null);
+  assert.equal(delivered.length, 0);
+  assert.equal(waiting(), false, 'recorded as delivered instead');
 });
 
 test('planner: a pack that is gone settles the chat without a handoff', () => {
