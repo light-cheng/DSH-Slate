@@ -10,25 +10,25 @@ export const KEYS = ['password', 'pwd', 'dbPassword', 'secret', 'api_key', 'acce
 /** `":` closes a quote that opens before the key. */
 export const SEPARATORS = ['=', ': ', ' = ', '：', ':\n  ', '": ', ' => '];
 export const QUOTES = ['', '""', "''", '``', '“”', '「」', '**', '()', '（）', '"'];
-export const CONTEXTS = [(x) => x, (x) => `{${x}}`, (x) => `${x}\nnext line`];
+export const CONTEXTS = [(x) => x, (x) => `{${x}}`, (x) => `${x}\nnext line`, (x) => `${x}, "b": 2`];
 export const VALUES = [
   'Zq7fakeA9', 'fakepass', 'FakePass', 'fakeCamel', '87654321', '12-34-56-78', '芝麻开门', '芝麻fake9', 'пароль9', 'fake🙂9',
   // a mark first
   '$ummerfake', '$Zq7fake', '%fake', '%fake%', '#fake', '@Zq7fake', '!fakeb', '*fake*', '_fake_', '&fake', '~fake', '/fake/', '/Zq7fake/', '\\fake', '+fake', '-fake9', '--fake', '.fake', ',fake9', ';fake9', ':fake9', '=fake9', '?fake9', '|fake9', '^fake', '...fake', "'fake9", '"fake9', '`fake9', '>fake9', '：fake9', '》fake9', '”fake9', '“fake9', '「fake9',
   // a mark last or inside
   'fake!', 'fake?', 'fake.', 'fake#', 'fake$', 'fake%', 'fake*', 'fake/', 'fake\\', 'fake=', 'fake...', 'fake)', 'fake]', 'fake}', 'fake>', '芝麻开门！',
-  'fake;semi9', 'fake;semi', 'fake,com', 'fake.dot', 'fake.dot9', 'fake-dash', 'fake_us', 'fake:col9', 'fake=eq9', 'fake&com', 'fake|com', 'fake@com.x', 'fake::com', 'fake\\n9', 'fake：com9', 'fake》com9', 'fake“com9', 'fake，com9',
+  'fake;semi9', 'fake;semi', 'fake,com', 'fake.dot', 'fake.dot9', 'fake-dash', 'fake_us', 'fake:col9', 'fake=eq9', 'fake&com', 'fake|com', 'fake@com.x', 'fake::com', 'fake\\n9', 'fake：com9', 'fake》com9', 'fake“com9', 'fake，com9', 'fake，com', 'fake“mid”com9', 'fake‘mid’com9', "O'Neil9fake", 'fake’mid9', 'fake"mid"com9', 'fake|pipe9', 'fake)com9', 'fake;com9,mid7',
   // brackets
   '(Zq7fakeA9)', '(fakeparen)', '(fakeparen', '(fake paren)', '((fake))', '(fake)-x', '（fakeparen）', '（芝麻开门）', '(芝麻开门)', 'fake）paren9', '【芝麻开门】', '《芝麻开门》', '「芝麻开门」', '『芝麻开门』',
-  '[fakebr]', '[fake br]', '{fakebr}', '{fake:9}', '{"fake":9}', '<fakebr>', '<fake br>', '%{fake}', '#{fake}', 'fake{9}', 'fake<9>',
+  '[fakebr]', '[fake br]', '{fakebr}', '{fake:9}', '{"fake":9}', '<fakebr>', '{Zq7fakeA9}', '<Zq7fakeA9>', '<fake br>', '%{fake}', '#{fake}', 'fake{9}', 'fake<9>',
   'fake(9)', 'fake(x)', 'Fake(9)', 'fake.Dot()', '$fake(x)', '$(fake)', '$(fake x)', 'fake[9]', 'fake[x]', 'fake["x9"]', '`$ummerfake`', '`fake(9)`',
   // words of code and notes, and what only starts like them
   'nullfake', 'truefake', 'stringfake', 'requiredfake', 'awaitfake9', 'newfake9', 'thefake', 'functionfake', 'write', 'string', 'required', '(required)', '(see wiki)',
   '$DB_PASSWORD', '<your-password>', 'newToken', 'getPassword(9)', 'fakeFn(x)', 'load(name)', 'config.db.password', 'os.environ["DB"]', 'argv[1]', 'the one from', 'at least 8 characters', '至少八位', '（至少 8 位）',
 ];
 
-/** The words of a value that must not come through, at most two. */
-export const wordsOf = (value) => (value.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length > 2 || /[\d\p{Script=Han}]/u.test(word)).slice(0, 2);
+/** The pieces of a value none of which may come through: 3 characters or more, or a digit. At most 5. */
+export const wordsOf = (value) => (value.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length > 2 || /[\d\p{Script=Han}]/u.test(word)).slice(0, 5);
 
 /** Calls `visit(text, index)` for every key, separator and context with this value in these quotes. */
 export function visitCases(value, quotes, visit) {
@@ -45,10 +45,10 @@ export function visitCases(value, quotes, visit) {
 export const cellOf = (value, quotes) => `${quotes} ${value}`;
 const SAVED = new URL('./redact-combos.before.json', import.meta.url);
 
-/** For a cell a string with one digit a case: bit 1 the first word was hidden, bit 2 the second. */
+/** For a cell a string with one digit (base 32) a case: bit 1 the first piece was hidden, bit 2 the second. */
 export function readBefore() {
   const { patterns, cells } = JSON.parse(fs.readFileSync(SAVED, 'utf8'));
-  const unpacked = patterns.map((packed) => packed.replace(/([0-3])(?:x(\d+),)?/g, (_, digit, times) => digit.repeat(Number(times ?? 1))));
+  const unpacked = patterns.map((packed) => packed.replace(/([\da-v])(?:x(\d+),)?/g, (_, digit, times) => digit.repeat(Number(times ?? 1))));
   return new Map(Object.entries(cells).map(([cell, index]) => [cell, unpacked[index]]));
 }
 
@@ -63,9 +63,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       let digits = '';
       visitCases(value, quotes, (text) => {
         const outs = before.map((redact) => redact(text));
-        digits += words.reduce((sum, word, i) => sum + (outs.some((out) => !out.includes(word)) ? 1 << i : 0), 0);
+        digits += words.reduce((sum, word, i) => sum + (outs.some((out) => !out.includes(word)) ? 1 << i : 0), 0).toString(32);
       });
-      const packed = digits.replace(/(\d)\1{3,}/g, (run) => `${run[0]}x${run.length},`);
+      const packed = digits.replace(/([\da-v])\1{3,}/g, (run) => `${run[0]}x${run.length},`);
       if (!patterns.has(packed)) patterns.set(packed, patterns.size);
       cells[cellOf(value, quotes)] = patterns.get(packed);
     }

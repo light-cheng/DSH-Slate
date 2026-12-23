@@ -41,7 +41,7 @@ test('whatever was hidden before 0.3.6 is hidden, or allowed with a reason', () 
         count += 1;
         const out = redactSecrets(text);
         if (index % 7 === 0 && redactSecrets(out) !== out) unstable += 1;
-        if (hidden[index] === '0' || !words.some((word, i) => (hidden[index] & (1 << i)) && out.includes(word))) return;
+        if (hidden[index] === '0' || !words.some((word, i) => (parseInt(hidden[index], 32) & (1 << i)) && out.includes(word))) return;
         const rule = rules.find((one) => (!one.keys || one.keys.test(key)) && (!one.separators || one.separators.includes(separator)));
         if (rule) used.add(rule);
         else if (!shown.has(cellOf(value, quotes))) shown.set(cellOf(value, quotes), `${JSON.stringify(text)} -> ${JSON.stringify(out)}`);

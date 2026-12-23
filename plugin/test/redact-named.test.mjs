@@ -198,11 +198,13 @@ test('cost is linear in long names and repeated words', () => {
     }
     return best;
   };
-  for (const unit of ['密码是', '密码为', 'password是', '密码改', '密码（', 'password (', 'a.', 'a+', 'password=“a', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
-    const n = 200_000;
-    const small = Math.max(2, cost(unit.repeat(n / 8 / unit.length)));
-    const big = cost(unit.repeat(n / unit.length));
-    assert.ok(big < Math.max(400, small * 24), `${unit}: ${small.toFixed(1)} ms, 8 times as long: ${big.toFixed(1)} ms`);
+  for (const unit of ['密码是', '密码为', 'password是', '密码改', '密码（', 'password (', 'a.', 'a+', 'password=“a', 'password=“a ', 'password=‘a ', 'password=「a ', 'token: "a, ', '`password`:`', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
+    // The end of the line matters: a look for a closing quote stops there.
+    for (const [end, n] of [['', 200_000], ['\n', 200_000], [' and more text，然后。\nnext "line" (x)\n', 100_000]]) {
+      const small = Math.max(2, cost(unit.repeat(n / 8 / unit.length) + end));
+      const big = cost(unit.repeat(n / unit.length) + end);
+      assert.ok(big < Math.max(400, small * 24), `${unit} ${JSON.stringify(end)}: ${small.toFixed(1)} ms, 8 times as long: ${big.toFixed(1)} ms`);
+    }
   }
 });
 
@@ -354,6 +356,13 @@ test('values with brackets, marks and quotes in odd places', table({
   'an arrow without spaces': ['secret=>fakepass b', 'secret=>[R] b'],
   'the next key after a Chinese mark': ['password=x1（旧）<密码:y2 b', 'password=[R]）<密码:[R] b'],
   'prose after the value': ['（密码：hunter2）后面的字 password: hunter2，后面', '（密码：[R]）后面的字 password: [R]，后面'],
+  'a quote that is never closed': ['auth_token:"fake)Zq9, "b": 2', 'auth_token:[R], "b": 2'],
+  'never closed, words before the next field': ['token: "sunshine and rain, "b": 2 password:\n"hunterfake, "b": 2', 'token: [R], "b": 2 password:\n[R], "b": 2'],
+  'never closed, a next line': ['password=“hunterfake\nnext line', 'password=[R]\nnext line'],
+  'backticks around brackets': ['auth_token:`{Zq7fakeA9}` refresh_token:`<Zq7fakeA9>` access_token:`$summer`', 'auth_token:`[R]` refresh_token:`[R]` access_token:`[R]`'],
+  'spaces around =': ["accessToken = fake,comma9 accessToken = fake|pipe9 accessToken = O'Neil9fake access_token = hunterfake; y", 'accessToken = [R] accessToken = [R] accessToken = [R] access_token = [R]; y'],
+  'a Chinese mark inside, or prose after it': ['password: Zq7fake，A9b password: Zq7fake，然后登录 password: Zq7fake， A9b', 'password: [R] password: [R]，然后登录 password: [R]， A9b'],
+  'quotes in quotes': ['password=“fake“mid”9” b 密码: "fake"mid"com9"', 'password=[R] b 密码: "[R]"'],
   'a comparison with a short value': ['password == x9 b', 'password == [R] b'],
 }));
 
@@ -362,5 +371,5 @@ test('notes in brackets, code and tags stay', table(Object.fromEntries([
   'accessToken = newToken;', 'accessToken = session.accessToken', 'token = peek();',
   'password = os.environ["DB_PASSWORD"]', 'password = os.getenv("X")', 'password = sys.argv[1]', 'password = rows[0]["password"]', 'password = input("Password: ")', 'password=$(cat /run/secrets/db)', 'PASSWORD=$(openssl rand -hex 16)',
   'password: (value) => value.length > 8', 'password: (v: string) => void;', 'password: z.string().min(8)', "password = (process.env.DB_PASS ?? '').trim()", 'password = (string) $row["pw"];', 'apiKey: text(config.api_key)', 'credentials: stored.map((item) => item.ref)',
-  'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'xs.map(password=>hash(password))', 'token=>token',
+  'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'accessToken:`<token>` accessToken:`{token}` auth_token:`$TOKEN`', 'xs.map(password=>hash(password))', 'token=>token',
 ].map((text) => [text, [text]]))));

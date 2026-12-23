@@ -370,7 +370,7 @@ export function firstKeyIn(text, start, end) {
   const name = nameStart(value, key.index);
   return name > 1 ? start + beforeMark(value, name) : end;
 }
-const NAME_IN_VALUE = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'*]){0,2}(?:[:：＝]|=(?!=)|==(?=[A-Za-z"'])|[是为](?=[!-~]))`, 'i');
+const NAME_IN_VALUE = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}(?:[:：＝]|=(?!=)|==(?=[A-Za-z"'])|[是为](?=[!-~]))`, 'i');
 
 const NAMED = new RegExp(NAME_IN_VALUE.source.replace('{0,2}(?:', '{0,2}[ \\t]*(?:'), 'gi');
 
@@ -467,10 +467,28 @@ function closingQuote(text, start, close, depth, lines) {
   return -1;
 }
 
-/** Whether the text ends on this line without another quote of the kind. */
-function isCutOff(text, from, close) {
-  for (let i = from; i < text.length; i += 1) if (text[i] === '\n' || text[i] === close) return false;
-  return from < text.length && !text.startsWith(MARK, from);
+/** `"x y, "next": 1`: a quote that was left out, by the field after it. The comma, else -1. */
+function beforeField(text, from, quote) {
+  let i = from;
+  while (i < text.length && i < from + QUOTE_LOOK && text[i] !== '\n' && text[i] !== quote) i += 1;
+  if (text[i] !== quote || !matchAt(/["'`][\w.\u3400-\u9fff-]{1,40}["'`][ \t]*[:：]/y, text, i)) return -1;
+  while (i > from && /[ \t]/.test(text[i - 1])) i -= 1;
+  return text[i - 1] === ',' ? i - 1 : -1;
+}
+
+/**
+ * Whether the text ends on this line without another quote of the kind; after a curly quote a `"`
+ * ends it too: `"password=“x", …`. `stops` has where the last look for each quote ended: without it
+ * a line of open quotes is gone through once for each of them.
+ */
+function isCutOff(text, from, close, stops) {
+  let i = stops[close] ?? 0;
+  if (i < from) {
+    const curly = OPENERS[close] !== close;
+    for (i = from; i < text.length; i += 1) if (text[i] === '\n' || text[i] === close || (curly && text[i] === '"')) break;
+    stops[close] = i;
+  }
+  return i === text.length && from < text.length && !text.startsWith(MARK, from);
 }
 
 /**
@@ -606,6 +624,7 @@ function redactOnce(text) {
   let out = '';
   let done = 0;
   const inQuotes = quoteTracker(text);
+  const stops = {};
   const cut = (from, to) => {
     out += text.slice(done, from) + MARK;
     done = to;
@@ -756,6 +775,8 @@ function redactOnce(text) {
           KEY.lastIndex = end;
           continue;
         }
+        // `"aaa"bbb"ccc"`
+        if (rest && (strong || tight)) rest += matchAt(/(?:["'`][\w$@#%^+=]{1,200})+["'`]?(?![\w:：=])/y, text, end + 1 + rest.length);
         if (rest) {
           out += `${text.slice(done, from)}${MARK}${text[end]}`;
           done = end + 1 + rest.length;
@@ -765,14 +786,19 @@ function redactOnce(text) {
       }
       // Never closed. Cut off at the end of the text: all of it goes. Else the first word goes, the
       // text after it stays.
-      if (breaks < 2 && opens && (!strict || isMixed(text.slice(from, from + VALUE_LOOK), 6)) && isCutOff(text, from, CLOSERS[mark])) {
+      if (breaks < 2 && opens && (!strict || isMixed(text.slice(from, from + VALUE_LOOK), 6)) && isCutOff(text, from, CLOSERS[mark], stops)) {
         out += `${text.slice(done, from)}${MARK}${open.slice(0, -1)}${CLOSERS[mark]}`;
         done = text.length;
         break;
       }
-      let valueEnd = endOf(from, kind.wide, kind.chinese);
+      const field = depth === 0 && !curly && !strict && !arrow && opens && breaks < 2 ? beforeField(text, from, mark) : -1;
+      if (field > from && HAS_TEXT.test(text.slice(from, field)) && !text.startsWith(MARK, from)) {
+        cut(start, field);
+        continue;
+      }
+      let valueEnd = endOf(from, kind.wide || depth === 0, kind.chinese);
       // `「「x」」`, `''x'`, `“x\”`: marks around marks.
-      const run = strict || arrow || inside || !(strong || tight || curly) ? from : runEnd(text, from, nextNamed(from + 1));
+      const run = strict || arrow || inside || !(strong || tight || curly || (depth === 0 && valueEnd === from)) ? from : runEnd(text, from, nextNamed(from + 1));
       if (run > from && run >= valueEnd && (strong || tight || isMixed(text.slice(from, Math.min(run, from + VALUE_LOOK)), 6)) && (valueEnd === from || (strong && /["'`]/.test(text[run] ?? '') && text[run - 1] === '\\') || ((strong || !/["'`]/.test(mark)) && /["'`”’」』][)}\]]*(?:[,;]\S*)?$/.test(text.slice(valueEnd, run)))) && HAS_TEXT.test(text.slice(from, Math.min(run, from + VALUE_LOOK)))) {
         valueEnd = beforeNextKey(text, from, run);
         if (valueEnd > from) {
@@ -782,7 +808,7 @@ function redactOnce(text) {
       }
       const word = text.slice(from, Math.min(valueEnd, from + VALUE_LOOK));
       const more = /^[ \t]*\S/.test(text.slice(valueEnd, valueEnd + NAME_LOOK));
-      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (breaks > 0 && kind.password && !strict && HAS_TEXT.test(word) && (kind.chinese || /^[ \t]*(?:$|[\r\n])/.test(text.slice(valueEnd, valueEnd + NAME_LOOK)))) || (breaks === 0 && !arrow && !strict && (kind.chinese || (more && kind.wide && depth === 0))) || (curly && breaks < 2 && !arrow && !strict && HAS_TEXT.test(word) && (strong || tight)))) cut(start, widen(from, valueEnd, kind, tight));
+      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (breaks > 0 && kind.password && !strict && HAS_TEXT.test(word) && (kind.chinese || /^[ \t]*(?:$|[\r\n])/.test(text.slice(valueEnd, valueEnd + NAME_LOOK)))) || (breaks === 0 && !arrow && !strict && (kind.chinese || (more && depth === 0 && HAS_TEXT.test(word)))) || (breaks === 1 && more && depth === 0 && !arrow && !strict && HAS_TEXT.test(word)) || (curly && breaks < 2 && !arrow && !strict && HAS_TEXT.test(word) && (strong || tight)))) cut(start, widen(from, valueEnd, kind, tight));
       continue;
     }
 
