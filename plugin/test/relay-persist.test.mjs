@@ -10,6 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { acquireFileLock } from '../src/store.js';
 import * as relay from '../src/handoff/relay.js';
 import { createHandoffPlanner } from '../src/handoff/brief.js';
 
@@ -215,6 +216,52 @@ test('when the disk cannot be written the pack still works in this process', asy
   });
 });
 
+test('a busy lock does not hold the new chat up: the pack works now and is written later', async () => {
+  await withDir(async ({ dir, open }) => {
+    const release = await acquireFileLock(join(dir, 'relay.lock'));
+    const a = open();
+    try {
+      const started = Date.now();
+      const res = await a.put('new-1', packOf());
+      assert.ok(Date.now() - started < 3000, `returned after ${Date.now() - started} ms`);
+      assert.equal(res.persisted, false);
+      assert.ok(a.pending('new-1'));
+      assert.equal(open().get('new-1'), null, 'not on disk yet');
+    } finally {
+      await release();
+    }
+    await a.flush();
+    assert.ok(open().pending('new-1'), 'written once the lock is free');
+  });
+});
+
+test('a pack with nothing in it is not kept', async () => {
+  const empty = packOf({ recap: null, memories: [], todos: [] });
+  const redactedAway = { ...empty, stageText: 'ghp_abcdefghijklmnop1234567890', memories: ['/Users/someone/work/app/config.js'] };
+  await withDir(async ({ dir, open }) => {
+    const a = open();
+    for (const pack of [empty, { ...empty, stageText: '  ' }, redactedAway]) {
+      await a.put('new-1', pack);
+      assert.equal(a.get('new-1'), null);
+      assert.equal(a.isGone('new-1'), false);
+      assert.equal(packFiles(dir).length, 0);
+    }
+    await a.put('new-1', { ...empty, todos: ['补测试'] });
+    assert.ok(a.pending('new-1'), 'a todo alone is worth carrying');
+  });
+});
+
+test('a stop between the sent flag and the pack file still counts as delivered', async () => {
+  await withDir(async ({ dir, open }) => {
+    await open().put('new-1', packOf());
+    const [file] = packFiles(dir);
+    writeFileSync(join(dir, `${file}.sent`), '{}');
+    const b = open();
+    assert.equal(b.pending('new-1'), null, 'never sent twice');
+    assert.equal(b.get('new-1')?.delivered, true, 'still shown as carried');
+  });
+});
+
 test('what reaches the disk is redacted', async () => {
   await withDir(async ({ dir, open }) => {
     await open().put('new-1', {
@@ -339,6 +386,29 @@ test('restart: the first turn right after start carries the pack, once', async (
     assert.ok(!again.some((m) => m.source.purpose === 'relay'), 'not injected again');
     const ov = await third.engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-new' });
     assert.equal(ov.v3Ledger.relay.incoming.delivered, true, 'what was carried is still shown');
+  });
+});
+
+test('nothing to carry: the new chat opens as an ordinary one', async () => {
+  await withEngines(async ({ repo, clock, open, noteNew, relayDir }) => {
+    const h = open();
+    const { engine } = h;
+    await engine.managedStore.preloadAll();
+    const { projectId: pid } = await engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
+    Object.assign(engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, listTitle: 'Empty', turn: 1, live: true });
+    const res = await engine.endpoints.startRelaySession({ sessionId: 'sess-1' });
+    assert.equal(res.ok, true);
+    assert.equal(res.sessionId, 'sess-new');
+    assert.equal(packFiles(relayDir).length, 0);
+    noteNew(h, pid);
+    const read = async () => (await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-new' })).v3Ledger.relay;
+    assert.equal((await read()).incoming, null, 'no card that promises progress');
+    // By its first turn the project has something of its own: an ordinary automatic handoff.
+    await engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
+    await engine.ledgerHooks.onUserText('sess-1', '以后都按 cursor 分页', { id: 'a1' });
+    assert.equal((await h.step('sess-new', repo))[0]?.source.purpose, 'handoff');
+    clock.t = T0 + 8 * DAY;
+    assert.equal((await read()).gone, null);
   });
 });
 
