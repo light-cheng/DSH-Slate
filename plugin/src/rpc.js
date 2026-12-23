@@ -1563,14 +1563,14 @@ export function createEngineEndpoints(engine) {
       : null;
 
     let sessionBestNow = '';
-    const rawProjSessions = Array.isArray(providedProjSessions)
+    // Either source, filtered by the archived set as it is now: a session archived while the
+    // caller waited on I/O is neither counted nor offered as pendingSession.
+    const archivedNow = archivedSetOf();
+    const rawProjSessions = (Array.isArray(providedProjSessions)
       ? providedProjSessions
       : (engine.index
-        ? (() => {
-          const archivedNow = archivedSetOf();
-          return [...engine.index.values()].filter((rec) => rec && !rec.hidden && rec.projectId === projectId && !archivedNow.has(rec.id));
-        })()
-        : []);
+        ? [...engine.index.values()].filter((rec) => rec && !rec.hidden && rec.projectId === projectId)
+        : [])).filter((rec) => rec && !archivedNow.has(rec.id));
     const projSessions = [...rawProjSessions].sort(
       (a, b) => (b.lastEventAt || b.updatedAt || 0) - (a.lastEventAt || a.updatedAt || 0),
     );
@@ -1836,6 +1836,18 @@ export function createEngineEndpoints(engine) {
     for (const [rid, rec] of Object.entries(state.meta?.promotedMem0Rules || {})) {
       const cleanRec = sanitizePromotedRecord(rec);
       if (cleanRec) sanitizedPromotedMem0Rules[rid] = cleanRec;
+    }
+    // Archived while this call waited on I/O: drop from the per-project lists and counts too.
+    const archivedLate = archivedSetOf();
+    for (const [pid, arr] of sessionsByPid) {
+      const kept = arr.filter((rec) => !archivedLate.has(rec.id));
+      if (kept.length === arr.length) continue;
+      sessionsByPid.set(pid, kept);
+      const entry = projectsList.find((p) => p.projectId === pid);
+      if (entry) {
+        entry.sessionCount = kept.length;
+        entry.hasActiveSession = kept.length > 0;
+      }
     }
     const currentDisplayName = displayEntries.find((d) => d.projectId === projectId)?.name || projectId;
     const v3Ledger = buildV3Ledger({
