@@ -8,6 +8,21 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.3.5 — 2026-12-23
+
+Archived or deleted sessions no longer leave a stuck notice in the dock and overlay (PR #73). No manual steps when upgrading from 0.3.4.
+
+#### What changes for you
+
+- **Notices clear within about 2 seconds.** Archiving or deleting a session clears its approval, question, error, failing or interrupted notice from the dock and overlay within about 2 seconds, and a late event from an archived session no longer brings it back.
+- **Unarchive restores open approvals.** An approval still waiting shows again after unarchiving; one answered before archiving does not.
+- **Known limit.** A deleted session the host keeps alive without reporting it closed may still stay on the board; unchanged in this release.
+- **Checked by** new archive/unarchive/delete tests (10/10, simulated host state, not checked by hand in a live DSH), `npm run verify` (527 pass / 0 fail, 12 skipped across 60 suites, 468 i18n keys) and `TRIO_REQUIRED=1 npm run verify` (537 pass / 0 fail, 2 skipped).
+
+#### Included PRs
+
+#73 archived or deleted sessions leave the dock and overlay at once
+
 ### v0.3.4 — 2026-12-20
 
 Fixes the dock stuck on "1 pending" (PR #70, thanks to external contributor @Rogerhub212); steadier redaction tests (PR #71); leftover code removed. No manual steps when upgrading from 0.3.3.
@@ -328,6 +343,21 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.3.5 — 2026-12-23
+
+归档或删除的会话不会再在 dock 和浮窗里留下消不掉的提示（PR #73）。从 0.3.4 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **提示约 2 秒内消失。** 归档或删除会话后，它的待审批、提问、报错、失败、中断提示约 2 秒内从 dock 和浮窗消失；已归档会话后来的事件也不会再把提示带回来。
+- **取消归档恢复未处理的审批。** 仍在等待的审批会重新显示；归档前已处理的不会再出现。
+- **已知限制。** 宿主删除会话后若仍保留它、又不通知已关闭，它可能仍留在面板上；本版未改动。
+- **验证：** 新增归档 / 取消归档 / 删除测试（10/10，模拟宿主状态，未在真实 DSH 里手动验证）、`npm run verify`（527 通过 / 0 失败，12 跳过，60 组测试，468 个 i18n 键）、`TRIO_REQUIRED=1 npm run verify`（537 通过 / 0 失败，2 跳过）。
+
+#### 包含的 PR
+
+#73 归档或删除的会话立即离开 dock 和浮窗
 
 ### v0.3.4 — 2026-12-20
 
