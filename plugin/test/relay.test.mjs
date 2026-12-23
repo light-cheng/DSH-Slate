@@ -155,7 +155,8 @@ for (const strata of [true, false]) {
       assert.equal(orig.v3Ledger.relay.incoming, null, 'only the new chat shows the card');
     } finally {
       engine.dispose();
-      rmSync(dir, { recursive: true, force: true });
+      await engine.relayPacks.flush?.();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 }
@@ -172,7 +173,7 @@ test('handoff brief without a relay pack is unchanged (no relay purpose)', async
     assert.equal(brief.relayFrom, undefined);
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -199,7 +200,7 @@ test('relay pack goes out even with the automatic handoff switched off', async (
     assert.equal(planner('sess-3', { id: 'sess-3', cwd: repo }, [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]), null);
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -236,6 +237,6 @@ test('startRelaySession never carries another chat\'s fold summary', async () =>
     assert.equal(engine.relayPacks.pending('sess-new').stageKind, 'recap');
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

@@ -32,7 +32,7 @@ const load = (dir, rel) => import(pathToFileURL(join(dir, rel)).href);
 
 const TMP_HOME = mkdtempSync(join(tmpdir(), 'slate-m3-trio-'));
 process.env.DSH_HOME = TMP_HOME;
-process.on('exit', () => rmSync(TMP_HOME, { recursive: true, force: true }));
+process.on('exit', () => rmSync(TMP_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 const { createSlateEngine } = await import('../index.js');
 const { createManagedDocStore } = await import('../src/docs/managed-store.js');
@@ -889,7 +889,7 @@ test('M3 Round-2 regressions: crafted PROGRESS archive forbidden, multi-session 
   const repoDirB = join(dir, 'beta-private-dir');
   mkdirSync(repoDirA, { recursive: true });
   mkdirSync(repoDirB, { recursive: true });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   const promotedPayloads = [];
   const ctx = fakeCtx({

@@ -101,7 +101,7 @@ test('cross-sync planner: next turn only, once per item, never own items, never 
     assert.match(n2.content[0].text, /进展：分页：游标分页已上线/);
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -148,7 +148,7 @@ test('cross-sync through the real pre-step hook: gray summary notice, overlay st
     assert.equal(ovA.v3Ledger.crossSync, null);
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -193,7 +193,7 @@ test('cross-sync planner: a chat first seen later still gets news since start, w
     assert.equal(p3.planner('sess-b', null, msgs), null);
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -219,6 +219,6 @@ test('cross-sync planner: works when the host passes only the step\'s new messag
     assert.equal(planner('sess-b', session, [assistant('改好了')]), null);
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

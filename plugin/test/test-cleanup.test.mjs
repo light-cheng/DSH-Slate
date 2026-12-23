@@ -21,18 +21,18 @@ async function testSources() {
   return out;
 }
 
-test('test temp cleanup: every recursive rm() retries transient Windows errors (maxRetries)', async () => {
+test('test temp cleanup: every recursive rm() and rmSync() retries transient errors (maxRetries)', async () => {
   const offenders = [];
   for (const { name, text } of await testSources()) {
     const lines = text.split('\n');
     lines.forEach((line, i) => {
       // A recursive rm call on one line (the form these tests use).
-      if (/\brm\([^)]*recursive:\s*true/.test(line) && !/maxRetries:\s*[1-9]/.test(line)) {
+      if (/\brm(?:Sync)?\([^)]*recursive:\s*true/.test(line) && !/maxRetries:\s*[1-9]/.test(line)) {
         offenders.push(`${name}:${i + 1}`);
       }
     });
   }
-  assert.deepEqual(offenders, [], `recursive rm() without maxRetries: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `recursive rm() or rmSync() without maxRetries: ${offenders.join(', ')}`);
 });
 
 test('AC-40 cleanup: engine-02x removes its temp dir with bounded retries', async () => {

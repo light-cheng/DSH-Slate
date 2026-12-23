@@ -69,7 +69,7 @@ test('one correction is stored once: 边聊边记 memory, then a manual fold tha
     const mem = activeMemories(store);
     assert.equal(mem.length, 1, `stored once, got: ${JSON.stringify(mem.map((r) => r.text))}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -96,6 +96,6 @@ test('one memory is injected once: no project-rule reminder after the handoff al
     const reminder = planner('s1', { id: 's1' }, messages, { maxChars: 800 });
     assert.equal(reminder, null, `injected twice: ${reminder ? reminder.content[0].text : ''}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

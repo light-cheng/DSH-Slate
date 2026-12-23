@@ -109,7 +109,7 @@ test('searchLedger endpoint with Strata: memory history, fold summaries from pas
     await assert.rejects(() => engine.endpoints.searchLedger({ projectId: '../x', query: 'a' }));
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -127,6 +127,6 @@ test('searchLedger endpoint Slate only: no fold summaries, memory and todos stil
     assert.equal(res.results.some((r) => r.globalExpired), false, 'no expired hint without Mem0');
   } finally {
     engine.dispose();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

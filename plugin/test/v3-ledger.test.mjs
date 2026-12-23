@@ -317,7 +317,7 @@ test('0.3.2 v3-ledger: 0-session workspaces, strata/fold-landed relay, Mem0 prom
       h.close();
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 

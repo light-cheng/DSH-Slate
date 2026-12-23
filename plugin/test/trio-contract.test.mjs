@@ -39,7 +39,7 @@ let home;
 if (!skip) {
   home = mkdtempSync(join(tmpdir(), 'slate-trio-contract-'));
   process.env.DSH_HOME = home;
-  process.on('exit', () => rmSync(home, { recursive: true, force: true }));
+  process.on('exit', () => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 }
 
 const loaderOf = (names) => ({ entries: () => names.map((name) => ({ options: { name } })) });

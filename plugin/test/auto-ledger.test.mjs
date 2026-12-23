@@ -242,7 +242,7 @@ test('auto-ledger engine: add / replace (Mem0 supersede) / todo / done, per-item
     await assert.rejects(() => h.engine.endpoints.setAutoLedger({ enabled: 'yes' }));
   } finally {
     h.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
   const h2 = makeHarness(dir);
   try {
@@ -250,7 +250,7 @@ test('auto-ledger engine: add / replace (Mem0 supersede) / todo / done, per-item
     assert.equal(h2.engine.managedStore.getPrefsSync().autoLedger, true, 'fresh home defaults to on');
   } finally {
     h2.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -272,7 +272,7 @@ test('auto-ledger Slate only: replace never emits Mem0 events and the view shows
     assert.equal(m.global, false);
   } finally {
     h.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -307,7 +307,7 @@ test('auto-ledger apply: same text as a stopped memory gets a new id, so undo ke
     assert.equal(rules.some((r) => r.id === `${baseId}.2`), false);
   } finally {
     h.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -343,7 +343,7 @@ test('auto-ledger apply: a model replace of a Mem0-saved memory tells Mem0, and 
     assert.equal(old.active, true);
   } finally {
     h.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 

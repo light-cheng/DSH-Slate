@@ -13,7 +13,7 @@ import { ProjectResolver, chipDetail, displayPath, homeVariants } from '../src/v
 // (RUNNER~1) the way the resolver's real paths do; plain realpathSync does not.
 function symlinkedHome(t) {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'slate-home-link-')))
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
   const real = path.join(base, 'real-home')
   const link = path.join(base, 'link-home')
   fs.mkdirSync(path.join(real, 'notes'), { recursive: true })

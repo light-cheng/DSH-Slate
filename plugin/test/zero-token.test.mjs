@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 // The engine reads $DSH_HOME on mount: never let a test touch the real ~/.dsh.
 const TMP_HOME = mkdtempSync(join(tmpdir(), 'dsh-slate-zt-'));
 process.env.DSH_HOME = TMP_HOME;
-process.on('exit', () => rmSync(TMP_HOME, { recursive: true, force: true }));
+process.on('exit', () => rmSync(TMP_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 const { default: DshSlate, ...entry } = await import('../index.js');
 
 const ROOT = resolve(import.meta.dirname, '..');

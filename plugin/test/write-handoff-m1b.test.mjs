@@ -23,7 +23,7 @@ async function withTempDir(fn) {
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
@@ -1432,7 +1432,7 @@ test('round-4 regressions P1-1..P1-7/P2-2..P2-4: preload recovery failure, unifi
       now: () => nowMs,
     });
     assert.equal(failPlanner('s-pf', { deriveMessages: () => [{ role: 'user', content: 'Continue' }] }, []), null);
-    rmSync(metaDirConflict, { recursive: true, force: true });
+    rmSync(metaDirConflict, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 
     // P1-4: Corrupt .migrated.json blocks writing back into retired old directory!
     const pidOldMig = 'pold111122223333';
@@ -1715,7 +1715,7 @@ test('round-5 regressions P1-1/P1-2/P1-4/P1-5/P2-2/P2-4: preload lock resilience
     assert.equal(samePlanner('s-retry-rec', { deriveMessages: () => [{ role: 'user', content: 'Go' }] }, []), null, 'skips during load failure without settling');
 
     // Clear fault & call readProject -> MUST publish cache AND clear hasLoadFailure -> SAME planner now succeeds!
-    rmSync(metaDirBlock, { recursive: true, force: true });
+    rmSync(metaDirBlock, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     const recoveredA = await preloadStore.readProject(pidA);
     assert.equal(recoveredA.meta.expectedPassCount, 99);
     assert.equal(preloadStore.hasLoadFailure(pidA), false);

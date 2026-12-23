@@ -41,7 +41,7 @@ async function withDir(fn) {
     await fn({ home, dir, clock, open });
   } finally {
     for (const s of stores) await s.dispose?.();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 

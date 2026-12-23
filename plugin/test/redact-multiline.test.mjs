@@ -604,7 +604,7 @@ test('relay file: raw fields handed straight to the pack', async () => {
         assert.equal(file.match(/after/g).length, 5, `${shape}: every field was carried`);
       } finally {
         await store.dispose();
-        rmSync(home, { recursive: true, force: true });
+        rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     }
   }
