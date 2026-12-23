@@ -983,7 +983,8 @@ export function createSlateEngine(ctx, options = {}) {
         now,
         getRelay: (sid) => relayPacks.pending(sid),
         isRelayGone: (sid) => relayPacks.isGone(sid),
-        onRelayDropped: (sid) => relayPacks.drop(sid),
+        onGoneRelayTurn: (sid) => relayPacks.markGoneUsed(sid),
+        onRelayAlreadyCarried: (sid) => relayPacks.markDelivered(sid),
         onHandoff: (brief) => {
           if (disposed) return;
           if (brief.relayFrom !== undefined) relayPacks.markDelivered(brief.sessionId);

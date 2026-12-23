@@ -15,7 +15,7 @@
 import { basename, dirname, posix, win32 } from 'node:path';
 import { createSingleFlight } from './single-flight.js';
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
-import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
+import { archivedSessionIds, getLiveSession, isArchivedSession, listHostSessions, registrySessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
 import { runnerSigOf } from './observer.js';
 import { PROJECT_MODES } from './project-mode.js';
@@ -480,6 +480,11 @@ export function createEngineEndpoints(engine) {
   function cleanOverlayText(val, maxLen, privateNames = []) {
     // Plain text in the overlay: Markdown goes before the cut.
     return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(val ?? ''), maxLen), privateNames);
+  }
+
+  function canOpenSession(id) {
+    if (!id || isArchivedSession(engine.ctx, id)) return false;
+    return Boolean(engine.index?.get?.(id)) || registrySessions(engine.ctx).has(id);
   }
 
   function safeOverlayId(val, maxLen = 80) {
@@ -1650,9 +1655,10 @@ export function createEngineEndpoints(engine) {
             delivered: Boolean(incomingPack.delivered),
           }
         : null,
-      // This chat was to carry progress, but the pack expired or was lost before it was used.
+      // This chat was to carry progress, but the pack expired or cannot be read. The way back is
+      // offered only while the original chat is there to go back to.
       gone: goneNotice && (!goneNotice.projectId || goneNotice.projectId === projectId)
-        ? { reason: goneNotice.reason, fromSessionId: goneNotice.fromSessionId, at: goneNotice.at }
+        ? { reason: goneNotice.reason, fromSessionId: canOpenSession(goneNotice.fromSessionId) ? goneNotice.fromSessionId : '', at: goneNotice.at }
         : null,
     };
 
@@ -3171,7 +3177,7 @@ export function createEngineEndpoints(engine) {
       };
     },
 
-    /** 知道了 on "the progress pack expired / is gone": not shown again for this chat. */
+    /** 知道了 on "no progress carried over": not shown again for this chat. */
     async dismissRelayNotice(payload) {
       const body = requirePayloadObject(payload);
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';

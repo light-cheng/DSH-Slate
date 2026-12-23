@@ -9,7 +9,9 @@
  * On disk, so a DSH restart keeps them: one file per new session under
  * `v3/state/relay/<sha256(sessionId)>.json`, mode 0600, `{ version, pack }` or, once a pack
  * that was never used is gone, `{ version, gone }`: a marker without any of its content, so the
- * overlay can say so instead of the automatic handoff quietly standing in.
+ * overlay can say so instead of the automatic handoff quietly standing in. A delivered pack also
+ * gets an empty `<file>.sent` beside it: if the pack is damaged later, that it was delivered is
+ * still known, and nobody is told that nothing was carried over.
  */
 
 import { createHash } from 'node:crypto';
@@ -23,9 +25,11 @@ import { acquireFileLock, removeStoragePath, RENAME_RETRY_CODES, resolveStorageR
 /** A pack lives 7 days after it was made (after it was delivered, once it was). */
 export const RELAY_PACK_TTL_MS = 7 * 24 * 3600 * 1000;
 export const RELAY_PACK_CAP = 200;
-/** Content-free markers of packs that are gone. */
+/**
+ * A marker of a pack that is gone stays until its chat has had its first turn, and 90 days more:
+ * cleared any earlier, that first turn would quietly get the automatic handoff.
+ */
 export const RELAY_GONE_TTL_MS = 90 * 24 * 3600 * 1000;
-export const RELAY_GONE_CAP = 500;
 export const RELAY_SWEEP_MS = 6 * 3600 * 1000;
 const RELAY_FILE_VERSION = 1;
 const RELAY_FILE_MAX_BYTES = 64 * 1024;
@@ -113,20 +117,22 @@ function redactPack(p) {
 function normalizeGone(g) {
   if (!g || typeof g !== 'object' || !Number.isFinite(g.at)) return null;
   return {
-    reason: g.reason === 'expired' ? 'expired' : 'lost',
+    reason: g.reason === 'expired' ? 'expired' : 'unreadable',
     projectId: idText(g.projectId),
     fromSessionId: idText(g.fromSessionId),
     at: g.at,
     seen: g.seen === true,
+    usedAt: Number(g.usedAt) || 0,
   };
 }
 
 const NONE = Object.freeze({ kind: 'none' });
+const sentFlagOf = (file) => `${file}.sent`;
 
 /**
  * Read one pack file, synchronously: the first turn of a session asks inside a host hook, and
  * there is nothing to preload and so nothing to miss right after a start. Never throws.
- * @returns {{ kind: 'none' } | { kind: 'pack', pack: object } | { kind: 'gone', gone: object, damaged?: boolean }}
+ * @returns {{ kind: 'none' } | { kind: 'pack', pack: object } | { kind: 'gone', gone: object, damaged?: 'io' | 'content' }}
  */
 function readPackFile(file) {
   let text = null;
@@ -158,8 +164,10 @@ function readPackFile(file) {
   }
   // There is a file for this chat but no pack in it. An unusable folder has no file to stat
   // and says nothing about this chat.
+  if (existsSync(sentFlagOf(file))) return NONE;
   try {
-    return { kind: 'gone', damaged: true, gone: { reason: 'lost', projectId: '', fromSessionId: '', at: statSync(file).mtimeMs, seen: false } };
+    const at = statSync(file).mtimeMs;
+    return { kind: 'gone', damaged: text === null ? 'io' : 'content', gone: { reason: 'unreadable', projectId: '', fromSessionId: '', at, seen: false, usedAt: 0 } };
   } catch {
     return NONE;
   }
@@ -184,13 +192,19 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
 
   const fileOf = (sid) => join(dir, `${createHash('sha256').update(sid).digest('hex').slice(0, 32)}.json`);
   const expired = (p) => now() - Math.max(p.at, p.deliveredAt) > ttlMs;
-  const goneOf = (p, reason) => ({
+  const expiredMark = (p) => ({
     kind: 'gone',
-    gone: { reason, projectId: p.projectId, fromSessionId: p.fromSessionId, at: now(), seen: false },
+    gone: { reason: 'expired', projectId: p.projectId, fromSessionId: p.fromSessionId, at: now(), seen: false, usedAt: 0 },
   });
-  const write = (file, value) => (value.kind === 'none'
-    ? removeStoragePath(dir, file)
-    : writeAtomicJson(file, { version: RELAY_FILE_VERSION, [value.kind]: value[value.kind] }));
+  async function write(file, value) {
+    if (value.kind === 'none') {
+      await removeStoragePath(dir, file);
+      await removeStoragePath(dir, sentFlagOf(file));
+      return;
+    }
+    if (value.kind === 'pack' && value.pack.delivered) await writeAtomicJson(sentFlagOf(file), {});
+    await writeAtomicJson(file, { version: RELAY_FILE_VERSION, [value.kind]: value[value.kind] });
+  }
 
   function enqueue(fn) {
     const run = tail.then(fn);
@@ -264,18 +278,18 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     const entry = local.get(sid);
     const value = entry ? entry.value : (dir ? readPackFile(fileOf(sid)) : NONE);
     if (value.kind !== 'pack' || !expired(value.pack)) return value;
-    const next = value.pack.delivered ? NONE : goneOf(value.pack, 'expired');
+    const next = value.pack.delivered ? NONE : expiredMark(value.pack);
     set(sid, next, !entry);
     return next;
   }
 
-  /** Expired packs become markers or go, old markers go, and the caps hold. */
+  /** Expired packs become markers or go, old markers go, and the cap on delivered packs holds. */
   async function sweepNow() {
     if (!dir || !existsSync(dir)) return;
     try {
       await locked(async () => {
-        const packs = [];
-        const markers = [];
+        const delivered = [];
+        let packs = 0;
         for (const name of await readdir(dir)) {
           const file = join(dir, name);
           if (name.endsWith('.tmp')) {
@@ -286,25 +300,24 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
           if (!name.endsWith('.json')) continue;
           const value = readPackFile(file);
           if (value.kind === 'pack') {
-            if (!expired(value.pack)) packs.push({ file, pack: value.pack });
-            else if (value.pack.delivered) await write(file, NONE);
-            else await write(file, goneOf(value.pack, 'expired'));
-          } else if (value.kind === 'gone') {
-            const age = now() - value.gone.at;
-            if (age > RELAY_GONE_TTL_MS) await write(file, NONE);
+            if (expired(value.pack)) await write(file, value.pack.delivered ? NONE : expiredMark(value.pack));
             else {
-              markers.push({ file, at: value.gone.at });
-              // What a damaged file still holds is not kept longer than a pack.
-              if (value.damaged && age > ttlMs) await write(file, { kind: 'gone', gone: value.gone });
+              packs += 1;
+              if (value.pack.delivered) delivered.push({ file, at: value.pack.deliveredAt });
             }
+          } else if (value.kind === 'gone') {
+            const { gone } = value;
+            if (gone.usedAt && now() - gone.usedAt > RELAY_GONE_TTL_MS) await write(file, NONE);
+            // What a damaged file still holds is not kept longer than a pack.
+            else if (value.damaged && now() - gone.at > ttlMs) await write(file, { kind: 'gone', gone });
+          } else if (existsSync(file) && now() - statSync(file).mtimeMs > ttlMs) {
+            // Delivered, then damaged.
+            await write(file, NONE);
           }
         }
-        packs.sort((a, b) => Number(b.pack.delivered) - Number(a.pack.delivered) || a.pack.at - b.pack.at);
-        for (const { file, pack } of packs.slice(0, Math.max(0, packs.length - cap))) {
-          await write(file, pack.delivered ? NONE : goneOf(pack, 'lost'));
-        }
-        markers.sort((a, b) => a.at - b.at);
-        for (const { file } of markers.slice(0, Math.max(0, markers.length - RELAY_GONE_CAP))) await write(file, NONE);
+        // A pack still waiting for its chat is never evicted: its 7 days are the limit.
+        delivered.sort((a, b) => a.at - b.at);
+        for (const { file } of delivered.slice(0, Math.max(0, packs - cap))) await write(file, NONE);
       });
     } catch {
       // Housekeeping only: the next sweep tries again.
@@ -331,7 +344,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       const p = this.get(sessionId);
       return p && !p.delivered ? p : null;
     },
-    /** Whether the session had a pack that expired or was lost before it was used. */
+    /** Whether the session had a pack that expired, or cannot be read, before it was used. */
     isGone(sessionId) {
       return read(sessionId).kind === 'gone';
     },
@@ -345,10 +358,12 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       if (v.kind !== 'gone' || v.gone.seen) return Promise.resolve(false);
       return set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true);
     },
-    /** A pack that could not be delivered: the overlay stops promising it and says so. */
-    drop(sessionId) {
-      const p = this.pending(sessionId);
-      if (p) set(sessionId, goneOf(p, 'lost'), true);
+    /** The chat of a gone pack has started: from now on its marker may age out. */
+    markGoneUsed(sessionId) {
+      const v = read(sessionId);
+      // A file that only could not be opened may open again: it is not written over.
+      if (v.kind !== 'gone' || v.gone.usedAt || v.damaged === 'io') return Promise.resolve(false);
+      return set(sessionId, { kind: 'gone', gone: { ...v.gone, usedAt: now() } }, true);
     },
     markDelivered(sessionId) {
       const p = this.pending(sessionId);
