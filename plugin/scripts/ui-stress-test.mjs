@@ -913,8 +913,8 @@ async function main() {
         fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: null };
         pass(`${combo}: 0.3.2 relay card and carried-progress page`);
 
-        // 8c-2. The pack expired or was lost: said once, in the card's place, until dismissed
-        for (const reason of ['lost', 'expired']) {
+        // 8c-2. The pack expired or cannot be read: said once, in the card's place, until dismissed
+        for (const reason of ['unreadable', 'expired']) {
           fx.overlay.v3Ledger.relay = {
             ...fx.overlay.v3Ledger.relay,
             incoming: null,
@@ -927,16 +927,17 @@ async function main() {
           const gone = ov.locator(`[data-slate-relay-gone="${reason}"]`);
           await gone.waitFor({ state: 'visible', timeout: 3000 });
           assert.match(await gone.innerText(), reason === 'expired'
-            ? (locale === 'zh' ? /接力包已过期，未带上进度/ : /The progress pack expired, so nothing was carried over/)
-            : (locale === 'zh' ? /接力包已失效，未带上进度/ : /no longer available, so nothing was carried over/));
+            ? (locale === 'zh' ? /没带上进度：已超过 7 天[\s\S]*再点一次「带着进度开新对话」/ : /No progress carried over: it expired after 7 days[\s\S]*choose “New chat with progress” again/)
+            : (locale === 'zh' ? /没带上进度：保存的内容读不出来/ : /No progress carried over: the saved copy could not be read/));
           assert.equal(await ov.locator('[data-slate-relay-card]').count(), 0, `${combo}: no carried card beside the notice`);
           assert.equal(await gone.locator('[data-slate-relay-source]').count(), reason === 'expired' ? 1 : 0);
+          assert.equal(await gone.locator('.sl-v3-relay-card-sub').count(), reason === 'expired' ? 1 : 0, `${combo}: no advice to go back without a chat to go back to`);
           if (keepShotsDir || readmeDir) await ov.screenshot({ path: join(shotsDir, `v3-relay-${reason}-${combo}.png`) });
         }
         await ov.locator('[data-slate-relay-gone-dismiss]').click();
         await ov.locator('[data-slate-relay-gone]').waitFor({ state: 'detached', timeout: 3000 });
         assert.ok(rpcCalls.some((c) => c.endpoint === 'dismissRelayNotice'), `${combo}: dismissal is saved`);
-        pass(`${combo}: relay pack expired / lost notice`);
+        pass(`${combo}: relay pack expired / unreadable notice`);
 
         // 8d. ① Strata says the current chat's context is high -> the dock icon glows, with a hint
         {

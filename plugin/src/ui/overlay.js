@@ -904,7 +904,7 @@ function SlateStatusOverlay({
 
   const relayGone = relayInfo?.gone || null;
 
-  /** This chat was to carry progress, but its pack expired or was lost. */
+  /** This chat was to carry progress, but its pack expired or cannot be read. */
   const renderRelayGone = () => h(
     'div',
     { key: 'relay-gone', className: 'sl-v3-relay-card', role: 'status', 'data-slate-relay-gone': relayGone.reason },
@@ -912,9 +912,9 @@ function SlateStatusOverlay({
       'div',
       { className: 'sl-v3-relay-card-head' },
       h('span', { className: 'sl-v3-jump-dot is-quiet', 'aria-hidden': 'true' }),
-      h('span', null, t(relayGone.reason === 'expired' ? 'ledger.relay.goneExpired' : 'ledger.relay.goneLost'))
+      h('span', null, t(relayGone.reason === 'expired' ? 'ledger.relay.goneExpired' : 'ledger.relay.goneUnreadable'))
     ),
-    h('div', { className: 'sl-v3-relay-card-sub' }, t('ledger.relay.goneSub')),
+    relayGone.fromSessionId ? h('div', { className: 'sl-v3-relay-card-sub' }, t('ledger.relay.goneSub')) : null,
     h(
       'div',
       { className: 'sl-v3-relay-card-acts' },
