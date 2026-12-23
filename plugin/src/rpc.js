@@ -300,6 +300,14 @@ const isoOf = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOStri
  */
 export function createEngineEndpoints(engine) {
   const now = engine.now || Date.now;
+  /** The registry's archived set, read once per call (empty when unreadable). */
+  const archivedSetOf = () => {
+    try {
+      return engine.ctx ? archivedSessionIds(engine.ctx) : new Set();
+    } catch {
+      return new Set();
+    }
+  };
   const lastRefresh = new Map();
   const projectNameOf = (pid) => engine.projects.get(pid)?.name || '';
 
@@ -1555,11 +1563,14 @@ export function createEngineEndpoints(engine) {
       : null;
 
     let sessionBestNow = '';
-    const rawProjSessions = Array.isArray(providedProjSessions)
+    // Either source, filtered by the archived set as it is now: a session archived while the
+    // caller waited on I/O is neither counted nor offered as pendingSession.
+    const archivedNow = archivedSetOf();
+    const rawProjSessions = (Array.isArray(providedProjSessions)
       ? providedProjSessions
       : (engine.index
         ? [...engine.index.values()].filter((rec) => rec && !rec.hidden && rec.projectId === projectId)
-        : []);
+        : [])).filter((rec) => rec && !archivedNow.has(rec.id));
     const projSessions = [...rawProjSessions].sort(
       (a, b) => (b.lastEventAt || b.updatedAt || 0) - (a.lastEventAt || a.updatedAt || 0),
     );
@@ -1735,9 +1746,11 @@ export function createEngineEndpoints(engine) {
     });
     const sessionCountByPid = new Map();
     const sessionsByPid = new Map();
+    // Archived since the last watch or reconcile: never counted or offered (pendingSession).
+    const archivedNow = archivedSetOf();
     if (engine.index) {
       for (const rec of engine.index.values()) {
-        if (!rec || rec.hidden || !rec.projectId) continue;
+        if (!rec || rec.hidden || !rec.projectId || archivedNow.has(rec.id)) continue;
         sessionCountByPid.set(rec.projectId, (sessionCountByPid.get(rec.projectId) || 0) + 1);
         let arr = sessionsByPid.get(rec.projectId);
         if (!arr) {
@@ -1823,6 +1836,18 @@ export function createEngineEndpoints(engine) {
     for (const [rid, rec] of Object.entries(state.meta?.promotedMem0Rules || {})) {
       const cleanRec = sanitizePromotedRecord(rec);
       if (cleanRec) sanitizedPromotedMem0Rules[rid] = cleanRec;
+    }
+    // Archived while this call waited on I/O: drop from the per-project lists and counts too.
+    const archivedLate = archivedSetOf();
+    for (const [pid, arr] of sessionsByPid) {
+      const kept = arr.filter((rec) => !archivedLate.has(rec.id));
+      if (kept.length === arr.length) continue;
+      sessionsByPid.set(pid, kept);
+      const entry = projectsList.find((p) => p.projectId === pid);
+      if (entry) {
+        entry.sessionCount = kept.length;
+        entry.hasActiveSession = kept.length > 0;
+      }
     }
     const currentDisplayName = displayEntries.find((d) => d.projectId === projectId)?.name || projectId;
     const v3Ledger = buildV3Ledger({

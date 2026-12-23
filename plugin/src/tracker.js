@@ -19,7 +19,7 @@ import { applyEvent, applyPending, createRecord, firstSentence, isSubagentSessio
 import { createShellPairer } from './observer.js';
 import { samplePressure, normalizeFoldLanded } from './interop.js';
 import { redactBlock, redactLine } from './redact.js';
-import { isArchivedSession } from './discovery.js';
+import { archivedSessionIds, isArchivedSession, registrySessions } from './discovery.js';
 
 /** POSIX `/…`, Windows `C:\\…` / `C:/…`, UNC `\\\\host\\…`, or a home-relative `~` path. */
 function isAbsoluteAnyPlatform(p) {
@@ -230,7 +230,7 @@ export function createTracker(ctx, deps) {
       if (isArchivedSession(ctx, id)) {
         if (index.has(id)) {
           index.delete(id);
-          onChange(null, { type: 'session/archived', at: 0 });
+          onChange(null, { type: 'session/archived', at: 0, sessionId: id });
         }
         return;
       }
@@ -289,12 +289,33 @@ export function createTracker(ctx, deps) {
       if (!id) return;
       pairer.dropSession(id);
       const rec = index.get(id);
-      if (rec) {
-        rec.live = false;
-        onChange(rec, { type: 'session/disposed', at: now() });
+      if (!rec) return;
+      rec.live = false;
+      // Deleted: the registry dropped the session before the host disposed it. A reconcile
+      // that ran in between kept it because it was still live; nothing would run another.
+      if (!inRegistry(id)) {
+        index.delete(id);
+        onChange(null, { type: 'session/removed', at: now(), sessionId: id });
+        return;
       }
+      onChange(rec, { type: 'session/disposed', at: now() });
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * Whether the workspace registry still lists `id`. Only a list read successfully that
+   * lacks it says no: no registry, a list that throws or one that is not an array say yes.
+   */
+  function inRegistry(id) {
+    try {
+      const registry = get('workspaceRegistry');
+      if (!registry || typeof registry.list !== 'function') return true;
+      if (!Array.isArray(registry.list())) return true;
+      return registrySessions(ctx).has(id);
+    } catch {
+      return true;
     }
   }
 
@@ -320,6 +341,7 @@ export function createTracker(ctx, deps) {
 
   /** One read of the pending remote events (P18). Exposed for tests. */
   function pollPending() {
+    if (disposed) return false;
     const gateway = get('typertGateway');
     if (typeof gateway?.getPendingRemoteEvents !== 'function') return false;
     let list = [];
@@ -340,8 +362,14 @@ export function createTracker(ctx, deps) {
     }
     const t = now();
     let any = false;
+    let archived;
+    try {
+      archived = archivedSessionIds(ctx);
+    } catch {
+      archived = new Set();
+    }
     for (const rec of index.values()) {
-      if (!rec.live || isArchivedSession(ctx, rec.id)) continue;
+      if (!rec.live || archived.has(rec.id)) continue;
       const pending = bySession.get(rec.id) || { question: false, approval: false };
       if (applyPending(rec, pending, t)) {
         any = true;

@@ -20,7 +20,7 @@ import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
-import { archivedSessionIds, isArchivedSession, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
+import { archivedSessionIds, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 import { createRelayPackStore } from './src/handoff/relay.js';
 import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
@@ -46,6 +46,8 @@ export const name = 'dsh-slate';
 export const inject = [];
 /** How often the engine re-reads the registry's archived set and session ids (in memory). */
 export const ARCHIVE_WATCH_MS = 2000;
+/** Retries of a failed session-set reconcile, after 1, 2, 4, … watches. */
+export const SESSION_SET_MAX_RETRIES = 5;
 
 /**
  * Assemble the collection engine (SPEC §2.1) on a context that has `connection`.
@@ -552,6 +554,8 @@ export function createSlateEngine(ctx, options = {}) {
   const relayPacks = createRelayPackStore({ now });
   /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
   const crossSyncLog = createCrossSyncLog({ now });
+  /** Set once the archive watcher exists: the tracker's hints about the session set. */
+  let sessionSetHooks = null;
   const tracker = createTracker(ctx, {
     index,
     outputs,
@@ -583,6 +587,8 @@ export function createSlateEngine(ctx, options = {}) {
     onChange: (rec, info) => {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
+      if (info?.type === 'session/archived') sessionSetHooks?.trackerDroppedArchived();
+      else if (info?.type === 'session/removed') sessionSetHooks?.trackerRemoved();
       if (rec?.projectId && (info?.type === 'workspace/changes' || info?.type === 'tool/result')) scheduleChecklist(rec.projectId);
     },
     onSessionSeen: (rec) => {
@@ -632,6 +638,12 @@ export function createSlateEngine(ctx, options = {}) {
     onUserMessages: (sessionId, entries) => userMessageCache.recordBatch(sessionId, entries, { persist: false }),
     onChange: () => {
       hub.markDirty();
+      // End of every cycle (backlog follow-ups included): a session it seeded may be waiting
+      // on you in a way only the pending poll knows (a question or an approval with nothing in
+      // the log yet, such as one just unarchived). Read it now and keep polling while anything
+      // runs. Both are no-ops once the tracker is disposed.
+      tracker.pollPending();
+      tracker.ensurePolling();
     },
     // Per cycle: one grouping pass, then a stat-only stamp check per project; a project's
     // directories are re-read only when a stamp moved (src/checklist.js `refresh`).
@@ -671,6 +683,13 @@ export function createSlateEngine(ctx, options = {}) {
         : (interop.family?.mem0?.state && interop.family.mem0.state !== 'absent' ? false : null);
       const tNow = now();
       let snapshotGrouped = null;
+      // One read of the registry's archived set per build, not one per record.
+      let archivedNow;
+      try {
+        archivedNow = archivedSessionIds(ctx);
+      } catch {
+        archivedNow = new Set();
+      }
       return buildSnapshotBody({
         records: index.values(),
         projects,
@@ -715,7 +734,7 @@ export function createSlateEngine(ctx, options = {}) {
         extraProjectIds: liveMountedProjects(),
         checklistFor,
         latestHandoff,
-        isArchived: (id) => isArchivedSession(ctx, id),
+        isArchived: (id) => archivedNow.has(id),
       });
     },
   });
@@ -729,22 +748,79 @@ export function createSlateEngine(ctx, options = {}) {
   const archiveWatchMs = Number.isFinite(options.archiveWatchMs) ? options.archiveWatchMs : ARCHIVE_WATCH_MS;
   const sessionSetSignature = () => {
     try {
+      // An unreadable registry list (throws, not an array) is no change: a hiccup must not
+      // read as every session deleted.
+      const registry = get('workspaceRegistry');
+      if (registry && typeof registry.list === 'function' && !Array.isArray(registry.list())) return sessionSetSig;
       const archived = [...archivedSessionIds(ctx)].sort().join(',');
       const listed = [...registrySessions(ctx).keys()].sort().join(',');
       return `${archived}|${listed}`;
     } catch {
-      return '';
+      return sessionSetSig;
     }
   };
-  let sessionSetSig = sessionSetSignature();
+  let sessionSetSig = '';
+  sessionSetSig = sessionSetSignature();
+  /** Run a session-set reconcile on the next watch even if the signature did not move. */
+  let sessionSetForceNext = false;
+  // A session-set reconcile that failed (or whose `session/list` failed) is retried after
+  // 1, 2, 4, 8 and 16 watches, then given up until the next change: never every watch.
+  let watchTick = 0;
+  let retryAtTick = 0;
+  let retryCount = 0;
+  let sessionSetDisposed = false;
+  const scheduleSessionSetRetry = () => {
+    if (retryCount >= SESSION_SET_MAX_RETRIES) return;
+    retryCount += 1;
+    retryAtTick = watchTick + 2 ** (retryCount - 1);
+  };
+  const reconcileSessionSet = () => {
+    // Through the scheduler (backlog follow-up), as a cycle that starts after the change: one
+    // already in flight read the old archived set and must not stand in for it. The pending
+    // poll runs at the end of every cycle (reconciler onChange).
+    scheduler.runFresh().then((result) => {
+      if (sessionSetDisposed || result?.disposed) return;
+      if (result?.error || result?.listFailed) scheduleSessionSetRetry();
+      else retryCount = 0;
+    }, () => {
+      if (!sessionSetDisposed) scheduleSessionSetRetry();
+    });
+  };
   const checkSessionSet = () => {
+    watchTick += 1;
     const sig = sessionSetSignature();
-    if (sig === sessionSetSig) return false;
+    const changed = sig !== sessionSetSig;
+    const retryDue = retryAtTick > 0 && watchTick >= retryAtTick;
+    if (!changed && !sessionSetForceNext && !retryDue) return false;
+    if (changed) retryCount = 0;
+    retryAtTick = 0;
     sessionSetSig = sig;
-    for (const rec of [...index.values()]) if (isArchivedSession(ctx, rec.id)) index.delete(rec.id);
+    sessionSetForceNext = false;
+    let archived;
+    try {
+      archived = archivedSessionIds(ctx);
+    } catch {
+      archived = new Set();
+    }
+    for (const rec of [...index.values()]) if (archived.has(rec.id)) index.delete(rec.id);
     hub.markDirty();
-    reconciler.run().catch(() => {});
+    reconcileSessionSet();
     return true;
+  };
+  sessionSetHooks = {
+    // The tracker dropped an archived record on a late event, before the watcher saw the
+    // archive: the next watch reconciles whatever the signature says, so an unarchive of
+    // that session before then still brings it back. The signature is left alone: taking it
+    // as seen now would also swallow other changes made since the last watch.
+    trackerDroppedArchived: () => {
+      sessionSetForceNext = true;
+    },
+    // The tracker dropped a deleted session at its dispose: re-enumerate at once (a session
+    // still listed by `session/list` comes back).
+    trackerRemoved: () => {
+      sessionSetSig = sessionSetSignature();
+      reconcileSessionSet();
+    },
   };
   const archiveWatch = archiveWatchMs > 0 ? setInterval(checkSessionSet, archiveWatchMs) : null;
   archiveWatch?.unref?.();
@@ -1028,6 +1104,8 @@ export function createSlateEngine(ctx, options = {}) {
       checklistTimers.clear();
       tracker.dispose();
       scheduler.dispose();
+      reconciler.dispose();
+      sessionSetDisposed = true;
       if (archiveWatch) clearInterval(archiveWatch);
       facts.flush().catch(() => {});
       userMessageCache.flush().catch(() => {});

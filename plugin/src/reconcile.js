@@ -210,7 +210,9 @@ export function createReconciler(deps) {
   const now = deps.now || Date.now;
   const onChange = deps.onChange || (() => {});
   const branchOf = deps.branchOf || collectGitSnapshot;
-  const listSessions = deps.listSessions || listHostSessions;
+  /** Set by the default `session/list` read when the gateway call failed (this cycle). */
+  let listFailedThisCycle = false;
+  const listSessions = deps.listSessions || ((c) => listHostSessions(c, { onFailure: () => { listFailedThisCycle = true; } }));
   const locator = deps.locator || createLogLocator(dshHome);
   const maxDecodes = deps.maxDecodes ?? MAX_COLD_DECODES_PER_CYCLE;
 
@@ -563,7 +565,9 @@ export function createReconciler(deps) {
     await loadCache();
     const registry = registrySessions(ctx);
     const archived = archivedSessionIds(ctx);
+    listFailedThisCycle = false;
     const list = await listSessions(ctx);
+    const listFailed = listFailedThisCycle;
     // The locator rebuilds itself when older than its TTL or asked for an unknown id, so a
     // cycle does not force a full rebuild of the sessions tree.
     pcNames = await listProjcacheNames();
@@ -574,7 +578,13 @@ export function createReconciler(deps) {
       ids.delete(id);
       index.delete(id);
     }
-    const order = [...ids].sort((a, b) => (list.get(b)?.updatedAt || index.get(b)?.updatedAt || 0) - (list.get(a)?.updatedAt || index.get(a)?.updatedAt || 0));
+    // A live session not seeded yet (new, or just unarchived) goes first: until its log is
+    // read it reads idle, and the pending poll ignores an idle session's question or approval,
+    // so a decode budget spent on older sessions would hide it for whole cycles.
+    const liveUnseededIds = new Set([...ids].filter((id) => getLiveSession(ctx, id) && !index.get(id)?.seeded));
+    const liveUnseeded = (id) => (liveUnseededIds.has(id) ? 1 : 0);
+    const order = [...ids].sort((a, b) => (liveUnseeded(b) - liveUnseeded(a))
+      || ((list.get(b)?.updatedAt || index.get(b)?.updatedAt || 0) - (list.get(a)?.updatedAt || index.get(a)?.updatedAt || 0)));
     const budget = { left: maxDecodes, backlog: 0 };
     const t = now();
 
@@ -673,11 +683,14 @@ export function createReconciler(deps) {
     stats.lastCpuMs = (cpu.user + cpu.system) / 1000;
     stats.lastReconciledAt = now();
     onChange();
-    return { backlog: budget.backlog };
+    return listFailed ? { backlog: budget.backlog, listFailed: true } : { backlog: budget.backlog };
   }
+
+  let disposed = false;
 
   /** Run a cycle, or join the one in flight. */
   function run() {
+    if (disposed) return Promise.resolve({ backlog: 0, disposed: true });
     if (!inFlight) {
       inFlight = cycle()
         .catch((error) => {
@@ -694,8 +707,31 @@ export function createReconciler(deps) {
     return inFlight;
   }
 
+  /**
+   * A cycle that starts after now: when one is in flight, it read its inputs (such as the
+   * archived set) before the caller's change, so a new cycle follows it instead of joining
+   * it. Callers waiting meanwhile share that one follow-up cycle.
+   */
+  let followUp = null;
+  function runFresh() {
+    if (!inFlight) return run();
+    if (!followUp) {
+      followUp = inFlight.then(() => {
+        followUp = null;
+        // Disposed while queued: the follow-up cycle is cancelled (run() is a no-op).
+        return run();
+      });
+    }
+    return followUp;
+  }
+
   return {
     run,
+    runFresh,
+    /** Engine dispose: no new cycle starts, a queued follow-up included. */
+    dispose() {
+      disposed = true;
+    },
     isRunning: () => Boolean(inFlight),
     stats,
     locator,
@@ -720,16 +756,16 @@ export function createScheduler(deps) {
   let lastRunAt = 0;
   let warmup = true;
   let disposed = false;
-  const stats = { timed: 0, presenceRuns: 0, backlogRuns: 0, manual: 0 };
+  const stats = { timed: 0, presenceRuns: 0, backlogRuns: 0, manual: 0, sessionSet: 0 };
 
   function periodMs() {
     const s = getSettings()?.refreshSeconds;
     return typeof s === 'number' && s > 0 ? s * 1000 : 0;
   }
 
-  async function runAndFollow(kind) {
+  async function runAndFollow(kind, { fresh = false } = {}) {
     lastRunAt = now();
-    const result = await reconciler.run();
+    const result = await (fresh && typeof reconciler.runFresh === 'function' ? reconciler.runFresh() : reconciler.run());
     if (disposed) return result;
     if (result?.backlog > 0 && (warmup || presence.anyVisible())) {
       if (!backlogTimer) {
@@ -783,6 +819,15 @@ export function createScheduler(deps) {
     refreshNow() {
       stats.manual += 1;
       return runAndFollow('manual').finally(arm);
+    },
+    /**
+     * The session set changed (archive, unarchive, delete): a cycle that starts after the
+     * change, with the backlog follow-up. It runs even while every window is hidden, as a
+     * one-off on a user action, so the dock and a window shown later are already right.
+     */
+    runFresh() {
+      stats.sessionSet += 1;
+      return runAndFollow('session-set', { fresh: true }).finally(arm);
     },
     /** Settings changed (`loader/volatile-update`). */
     reschedule: arm,
