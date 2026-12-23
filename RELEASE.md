@@ -8,6 +8,23 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.3.5 — 2026-12-23
+
+A small fix release. Archiving or deleting a session that was waiting on you no longer leaves its notice stuck in the dock and overlay (PR #73). Upgrading from 0.3.4 needs no manual steps.
+
+#### What changes for you
+
+- **Archived or deleted sessions leave the board within about 2 seconds (PR #73).** Before, a session archived while it was waiting for approval (or for an answer, or after an error, a failing turn or an interruption) could keep its notice in the dock and overlay until a later background refresh, and a late event from that session could bring it back, so the notice could not be dismissed. Now Slate notices archive and delete changes within about 2 seconds and drops those notices.
+- **Unarchiving restores what is still open (PR #73).** If you unarchive a session whose approval is still waiting, the approval shows again; one you already answered before archiving does not come back.
+- **Known limit.** If the host keeps a deleted session alive and never reports it as closed, Slate may still keep that session on the board. This case has not been changed in this release.
+
+#### How it was checked
+
+- New regression tests for archive, unarchive and delete: `10/10` pass on this release and fail on 0.3.3 and 0.3.4. They use simulated host state; this fix was not checked by hand in a live DSH.
+- `cd plugin && npm run build && npm run verify`: `527/539` tests passed (`12` optional host/sibling checks skipped, 0 failed) across 60 suites and 468 i18n keys.
+- `TRIO_REQUIRED=1 npm run verify` with DSH-Strata and DSH-Mem0 (`main`) checkouts: `537/539` passed (`2` skipped, 0 failed).
+- GitHub Actions CI (`ubuntu-latest`, `macos-latest`, `windows-latest`, `trio-contract`) passed.
+
 ### v0.3.4 — 2026-12-20
 
 A small fix release. Thanks to external contributor @Rogerhub212 for PR #70, which fixes the dock that kept showing one pending item with nothing to confirm when opened. Upgrading from 0.3.3 needs no manual steps.
@@ -463,6 +480,23 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.3.5 — 2026-12-23
+
+小修复版本。归档或删除一个正在等你处理的会话后，dock 和浮窗里的提示不会再一直消不掉（PR #73）。从 0.3.4 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **归档或删除的会话约 2 秒内从面板消失（PR #73）。** 以前，会话在等待审批时（或等你回答、出错、失败、被中断时）被归档，它的提示可能一直留在 dock 和浮窗里，要等下一次后台刷新才消失；这期间这个会话再来任何事件，提示还会重新出现，所以消不掉。现在 Slate 会在约 2 秒内发现归档和删除，并清掉这些提示。
+- **取消归档后恢复还没处理的审批（PR #73）。** 取消归档一个仍在等审批的会话，审批提示会重新显示；归档前已经处理过的不会再出现。
+- **已知限制。** 如果宿主在删除会话后仍保留这个会话、也不通知它已关闭，Slate 可能仍会把它留在面板上。这种情况本版没有改动。
+
+#### 怎么验证的
+
+- 新增归档、取消归档、删除的回归测试：本版 `10/10` 通过，在 0.3.3 和 0.3.4 上会失败。测试用的是模拟的宿主状态，本次修复没有在真实 DSH 里手动验证。
+- `cd plugin && npm run build && npm run verify`：`539` 项测试中 `527` 项通过（`12` 项可选的宿主 / 兄弟插件检查跳过，0 失败），覆盖 60 组测试与 468 个 i18n 键。
+- 带 DSH-Strata 和 DSH-Mem0 检出（`main`）跑 `TRIO_REQUIRED=1 npm run verify`：`537/539` 通过（`2` 项跳过，0 失败）。
+- GitHub Actions CI（`ubuntu-latest`、`macos-latest`、`windows-latest`、`trio-contract`）通过。
 
 ### v0.3.4 — 2026-12-20
 
