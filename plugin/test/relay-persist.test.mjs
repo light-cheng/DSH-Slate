@@ -325,6 +325,9 @@ test('redaction: a secret split over topic and summary, or cut off by whoever wr
     { strataOn: true, fold: { topic: 't', summary: 'used password="Zq8kfake value with no closing quote' } },
     { recap: { now: "token: 'Zq8kfake value cut off" } },
     { memories: [{ text: '-----BEGIN PRIVATE KEY----- Zq8kfake' }] },
+    { memories: [{ text: 'password="Zq8kfake Zq8kmore Zq8klast' }] },
+    { todo: { todos: [{ text: '密码：“Zq8kfake Zq8kmore' }] } },
+    { memories: [{ text: 'password="Zq8kfake\nZq8kmore\nZq8klast' }] },
   ]) {
     await withDir(async ({ dir, open }) => {
       await open().put('new-1', packOf(over));

@@ -20,7 +20,7 @@ async function withRepo(files, fn) {
     for (const [rel, text] of Object.entries(files)) await writeFile(join(repo, rel), text, 'utf8');
     await fn({ base, repo, read: (rel) => readFile(join(repo, rel), 'utf8') });
   } finally {
-    await rm(base, { recursive: true, force: true });
+    await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
