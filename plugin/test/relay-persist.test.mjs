@@ -369,6 +369,9 @@ test('a file that cannot be opened for a while is never written over', { skip: c
     assert.equal(a.isGone('new-1'), true);
     assert.equal(open().notice('new-1').reason, 'unreadable', 'but not on disk');
     chmodSync(file, 0o600);
+    assert.ok(a.pending('new-1'), 'closing the notice does not keep the pack back');
+    writeFileSync(file, '{broken');
+    assert.equal(a.notice('new-1')?.reason, 'unreadable', 'real damage later is a new notice');
   });
 });
 
@@ -440,21 +443,33 @@ test('closing the notice and starting the chat in two processes keep each other,
   }
 });
 
-test('usedAt keeps the earliest first turn', async () => {
-  await withDir(async ({ dir, clock, open }) => {
-    await open().put('new-1', packOf());
-    clock.t = T0 + 8 * DAY;
-    const a = open();
-    a.isGone('new-1');
-    await a.flush();
-    const release = await acquireFileLock(join(dir, 'relay.lock'));
-    const one = a.markGoneUsed('new-1');
-    clock.t += DAY;
-    const two = open().markGoneUsed('new-1');
-    await release();
-    await Promise.all([one, two]);
-    assert.equal(JSON.parse(rawOf(dir)).gone.usedAt, T0 + 8 * DAY);
-  });
+test('a marker written meanwhile by another process is merged, not replaced', async () => {
+  const day8 = T0 + 8 * DAY;
+  for (const { act, at, theirs, want } of [
+    { act: 'markGoneUsed', at: day8 + DAY, theirs: { usedAt: day8 }, want: { seen: false, usedAt: day8 } },
+    { act: 'markGoneUsed', at: day8, theirs: { usedAt: day8 + DAY }, want: { seen: false, usedAt: day8 } },
+    { act: 'markGoneUsed', at: day8, theirs: { seen: true }, want: { seen: true, usedAt: day8 } },
+    { act: 'dismissNotice', at: day8, theirs: { usedAt: day8 }, want: { seen: true, usedAt: day8 } },
+  ]) {
+    await withDir(async ({ dir, clock, open }) => {
+      await open().put('new-1', packOf());
+      clock.t = day8;
+      const a = open();
+      a.isGone('new-1');
+      await a.flush();
+      const file = join(dir, packFiles(dir)[0]);
+      const release = await acquireFileLock(join(dir, 'relay.lock'));
+      clock.t = at;
+      const done = a[act]('new-1'); // read the marker, waits for the lock
+      const raw = JSON.parse(readFileSync(file, 'utf8'));
+      writeFileSync(file, JSON.stringify({ ...raw, gone: { ...raw.gone, ...theirs } }));
+      await release();
+      await done;
+      await a.flush();
+      const { seen, usedAt } = JSON.parse(readFileSync(file, 'utf8')).gone;
+      assert.deepEqual({ seen, usedAt }, want, `${act} after ${JSON.stringify(theirs)}`);
+    });
+  }
 });
 
 test('every failed write has its own retries, and closing tries all of them once more', async () => {
@@ -775,14 +790,53 @@ test('an unreadable pack is only told about in its own chat\'s project', async (
 });
 
 test('overlay: a notice shows only in its own chat and stays closed once dismissed', async () => {
-  const { ovVisibleRelayGone } = await import('../src/ui/overlay-model.js');
-  const gone = { reason: 'expired', sessionId: 'a', fromSessionId: '', at: 1 };
+  const { ovRelayGoneKey, ovVisibleRelayGone } = await import('../src/ui/overlay-model.js');
+  const gone = { reason: 'unreadable', sessionId: 'a', fromSessionId: '', at: 1 };
+  const key = ovRelayGoneKey(gone);
   assert.equal(ovVisibleRelayGone(gone, 'a', []), gone);
   assert.equal(ovVisibleRelayGone(gone, 'b', []), null, 'the last chat\'s notice is not this chat\'s');
-  assert.equal(ovVisibleRelayGone(gone, 'a', ['a']), null, 'an older response cannot bring it back');
-  assert.equal(ovVisibleRelayGone(gone, 'a', ['b']), gone);
+  assert.equal(ovVisibleRelayGone({ ...gone, at: 2 }, 'a', [key]), null, 'an older response cannot bring it back');
+  assert.ok(ovVisibleRelayGone({ ...gone, reason: 'expired' }, 'a', [key]), 'another reason is another notice');
+  assert.equal(ovVisibleRelayGone({ ...gone, sessionId: 'b' }, 'b', [key]).sessionId, 'b');
   assert.equal(ovVisibleRelayGone(null, 'a', []), null);
   assert.equal(ovVisibleRelayGone(gone, null, []), null);
+});
+
+test('a pack that was unreadable for a while still goes out after its notice was closed', { skip: cannotLockOut }, async () => {
+  await withEngines(async ({ repo, open, firstRun, noteNew, relayDir }) => {
+    const pid = await firstRun();
+    const file = join(relayDir, packFiles(relayDir)[0]);
+    const h = open();
+    h.engine.start();
+    await h.engine.whenReady();
+    noteNew(h, pid);
+    chmodSync(file, 0);
+    const goneNow = async () => (await h.engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-new' })).v3Ledger.relay.gone;
+    assert.equal((await goneNow())?.reason, 'unreadable');
+    assert.equal((await h.engine.endpoints.dismissRelayNotice({ sessionId: 'sess-new' })).ok, true);
+    assert.equal(await goneNow(), null);
+    assert.deepEqual(await h.step('sess-new', repo), [], 'and no automatic handoff meanwhile');
+    await h.engine.relayPacks.flush();
+    chmodSync(file, 0o600);
+    assert.equal((await h.step('sess-new', repo))[0]?.source.purpose, 'relay');
+  });
+});
+
+test('a password whose closing quote was cut off before it got here stays out of the file', async () => {
+  await withEngines(async ({ repo, open, relayDir }) => {
+    const h = open();
+    await h.engine.managedStore.preloadAll();
+    const { projectId: pid } = await h.engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
+    await h.engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
+    Object.assign(h.engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, listTitle: 'Orders paging', turn: 40, live: true, lastEventAt: T0 - 1000 });
+    // Todos are cut to 300 characters when stored, before any redaction: the closing quote is lost.
+    await h.engine.managedStore.addTodoItem(pid, { text: `rotate password="Zq8kfake value ${'more words '.repeat(40)}"` });
+    const stored = h.engine.managedStore.getSnapshot(pid);
+    assert.match(JSON.stringify(stored.todos), /Zq8k/, 'the shape under test: cut without its closing quote');
+    assert.equal((await h.engine.endpoints.startRelaySession({ sessionId: 'sess-1' })).ok, true);
+    assert.match(rawOf(relayDir), /rotate password/);
+    assert.doesNotMatch(rawOf(relayDir), /Zq8k|more words/);
+  });
 });
 
 const userMsg = (text) => ({ role: 'user', content: [{ type: 'text', text }] });
