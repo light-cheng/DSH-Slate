@@ -694,8 +694,26 @@ export function createReconciler(deps) {
     return inFlight;
   }
 
+  /**
+   * A cycle that starts after now: when one is in flight, it read its inputs (such as the
+   * archived set) before the caller's change, so a new cycle follows it instead of joining
+   * it. Callers waiting meanwhile share that one follow-up cycle.
+   */
+  let followUp = null;
+  function runFresh() {
+    if (!inFlight) return run();
+    if (!followUp) {
+      followUp = inFlight.then(() => {
+        followUp = null;
+        return run();
+      });
+    }
+    return followUp;
+  }
+
   return {
     run,
+    runFresh,
     isRunning: () => Boolean(inFlight),
     stats,
     locator,
@@ -720,16 +738,16 @@ export function createScheduler(deps) {
   let lastRunAt = 0;
   let warmup = true;
   let disposed = false;
-  const stats = { timed: 0, presenceRuns: 0, backlogRuns: 0, manual: 0 };
+  const stats = { timed: 0, presenceRuns: 0, backlogRuns: 0, manual: 0, sessionSet: 0 };
 
   function periodMs() {
     const s = getSettings()?.refreshSeconds;
     return typeof s === 'number' && s > 0 ? s * 1000 : 0;
   }
 
-  async function runAndFollow(kind) {
+  async function runAndFollow(kind, { fresh = false } = {}) {
     lastRunAt = now();
-    const result = await reconciler.run();
+    const result = await (fresh && typeof reconciler.runFresh === 'function' ? reconciler.runFresh() : reconciler.run());
     if (disposed) return result;
     if (result?.backlog > 0 && (warmup || presence.anyVisible())) {
       if (!backlogTimer) {
@@ -783,6 +801,15 @@ export function createScheduler(deps) {
     refreshNow() {
       stats.manual += 1;
       return runAndFollow('manual').finally(arm);
+    },
+    /**
+     * The session set changed (archive, unarchive, delete): a cycle that starts after the
+     * change, with the backlog follow-up. It runs even while every window is hidden, as a
+     * one-off on a user action, so the dock and a window shown later are already right.
+     */
+    runFresh() {
+      stats.sessionSet += 1;
+      return runAndFollow('session-set', { fresh: true }).finally(arm);
     },
     /** Settings changed (`loader/volatile-update`). */
     reschedule: arm,

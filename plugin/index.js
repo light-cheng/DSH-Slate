@@ -20,7 +20,7 @@ import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
-import { archivedSessionIds, isArchivedSession, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
+import { archivedSessionIds, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
 import { createRelayPackStore } from './src/handoff/relay.js';
 import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
@@ -552,6 +552,8 @@ export function createSlateEngine(ctx, options = {}) {
   const relayPacks = createRelayPackStore({ now });
   /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
   const crossSyncLog = createCrossSyncLog({ now });
+  /** Set once the archive watcher exists: the tracker's hints about the session set. */
+  let sessionSetHooks = null;
   const tracker = createTracker(ctx, {
     index,
     outputs,
@@ -583,6 +585,8 @@ export function createSlateEngine(ctx, options = {}) {
     onChange: (rec, info) => {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
+      if (info?.type === 'session/archived') sessionSetHooks?.trackerDroppedArchived();
+      else if (info?.type === 'session/removed') sessionSetHooks?.trackerRemoved();
       if (rec?.projectId && (info?.type === 'workspace/changes' || info?.type === 'tool/result')) scheduleChecklist(rec.projectId);
     },
     onSessionSeen: (rec) => {
@@ -671,6 +675,13 @@ export function createSlateEngine(ctx, options = {}) {
         : (interop.family?.mem0?.state && interop.family.mem0.state !== 'absent' ? false : null);
       const tNow = now();
       let snapshotGrouped = null;
+      // One read of the registry's archived set per build, not one per record.
+      let archivedNow;
+      try {
+        archivedNow = archivedSessionIds(ctx);
+      } catch {
+        archivedNow = new Set();
+      }
       return buildSnapshotBody({
         records: index.values(),
         projects,
@@ -715,7 +726,7 @@ export function createSlateEngine(ctx, options = {}) {
         extraProjectIds: liveMountedProjects(),
         checklistFor,
         latestHandoff,
-        isArchived: (id) => isArchivedSession(ctx, id),
+        isArchived: (id) => archivedNow.has(id),
       });
     },
   });
@@ -737,14 +748,54 @@ export function createSlateEngine(ctx, options = {}) {
     }
   };
   let sessionSetSig = sessionSetSignature();
+  /** A reconcile for a session-set change failed: try again on the next watch. */
+  let sessionSetRetry = false;
+  const reconcileSessionSet = () => {
+    // Through the scheduler (backlog follow-up), as a cycle that starts after the change: one
+    // already in flight read the old archived set and must not stand in for it.
+    scheduler.runFresh().then((result) => {
+      if (result?.error) {
+        sessionSetRetry = true;
+        return;
+      }
+      // An unarchived session may still be waiting on you in a way only the pending poll
+      // knows (a question or an approval with nothing in the log yet): read it now, and keep
+      // polling while anything runs.
+      tracker.pollPending();
+      tracker.ensurePolling();
+    }, () => {
+      sessionSetRetry = true;
+    });
+  };
   const checkSessionSet = () => {
     const sig = sessionSetSignature();
-    if (sig === sessionSetSig) return false;
+    if (sig === sessionSetSig && !sessionSetRetry) return false;
     sessionSetSig = sig;
-    for (const rec of [...index.values()]) if (isArchivedSession(ctx, rec.id)) index.delete(rec.id);
+    sessionSetRetry = false;
+    let archived;
+    try {
+      archived = archivedSessionIds(ctx);
+    } catch {
+      archived = new Set();
+    }
+    for (const rec of [...index.values()]) if (archived.has(rec.id)) index.delete(rec.id);
     hub.markDirty();
-    reconciler.run().catch(() => {});
+    reconcileSessionSet();
     return true;
+  };
+  sessionSetHooks = {
+    // The tracker dropped an archived record on a late event, before the watcher saw the
+    // archive: take the archived set as seen now, so an unarchive before the next watch
+    // still reads as a change and brings the session back.
+    trackerDroppedArchived: () => {
+      sessionSetSig = sessionSetSignature();
+    },
+    // The tracker dropped a deleted session at its dispose: re-enumerate at once (a session
+    // still listed by `session/list` comes back).
+    trackerRemoved: () => {
+      sessionSetSig = sessionSetSignature();
+      reconcileSessionSet();
+    },
   };
   const archiveWatch = archiveWatchMs > 0 ? setInterval(checkSessionSet, archiveWatchMs) : null;
   archiveWatch?.unref?.();
