@@ -150,9 +150,10 @@ function staysInBackticks(text, at, value, kind) {
  * A value in Chinese only: a password unless it reads like a note. After `是` / `为` and after
  * `令牌`, `token` it is nearly always one (`密码是必填项`, `令牌：用完了`).
  */
-function isChineseNote(kind, value, before, separator) {
+function isChineseNote(kind, value, before, separator, quote) {
   if (!CHINESE_ONLY.test(value)) return false;
-  if (!(kind.password || kind.wide) || !/[:：=＝]/.test(separator)) return true;
+  if (!(kind.password || (kind.wide && !quote && /[:=]/.test(separator))) || !/[:：=＝]/.test(separator)) return true;
+  if (quote.endsWith('`')) return true; // "`apiKey`：优先使用…" in documentation
   return CHINESE_WORD.test(value) || CHINESE_NOTE.test(value) || (HELP_BEFORE.test(before) && CHINESE_HELP.test(value));
 }
 
@@ -410,6 +411,7 @@ const KEY_QUOTE = /(?:\\{7}|\\{3}|\\)?["'`]|[”’」』]/y;
 const AFTER_NAME = /[\s:=：＝是为已改换设重更→(（>|\\"'`”’」』*~_]/;
 const EMPHASIS_BEFORE = /(?:\*{1,3}|~~|__)(?=\s*(?::=|=>|[:：=＝]))/y;
 const EMPHASIS_AFTER = /(?:\*{1,3}|~~|__)[ \t]+/y;
+const BULLET = /(?:[-*•]|\d{1,2}[.)])[ \t]+(?=[!-~]{8})/y;
 const CELL = /[ \t]*\|[ \t]*(["'`]?)([^\s|"'`]+)\1[ \t]*\|/y;
 
 /** `password="x"`, `"dbToken": "x"`, `密码：x`, `<password>x</password>`: quotes stay, values go. */
@@ -520,6 +522,9 @@ function redactOnce(text) {
     let start = at + separator.length;
     start += matchAt(EMPHASIS_AFTER, text, start).length;
     const breaks = separator.split('\n').length - 1;
+    // `密码：` and the value in the list below it.
+    const bullet = breaks > 0 && kind.password ? matchAt(BULLET, text, start) : '';
+    start += bullet.length;
 
     const open = matchAt(QUOTE, text, start);
     if (open) {
@@ -579,11 +584,12 @@ function redactOnce(text) {
     if (value === MARK) continue;
     // `Basic [REDACTED]`: done by the rule for it.
     if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
-    if (isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), separator) || isCount(kind, value) || isDirectory(kind, text, start, value) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
+    if (isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), separator, quote) || isCount(kind, value) || isDirectory(kind, text, start, value) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
     // `idToken: IdToken`, `userToken: token`
     if (colon && !kind.wide && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
     if (quote.endsWith('`') && colon && /^[A-Za-z]+$/.test(value) && /^[ \t]+[A-Za-z`]/.test(text.slice(end, end + 20))) continue;
+    if (bullet && !looksSecret(value, 8)) continue;
     if (loose) {
       if (kind.token && /^[A-Za-z_$]+\$\d+$/.test(value)) continue; // `ArrowToken$1`
       if (!(/^\s*is\s|^\s+$/i.test(separator) ? looksSecret : isMixed)(value, loose)) continue;
