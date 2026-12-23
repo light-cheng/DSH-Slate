@@ -1638,6 +1638,9 @@ export function createEngineEndpoints(engine) {
     );
     const incomingPack = currentSessionId ? engine.relayPacks?.get?.(currentSessionId) || null : null;
     const goneNotice = currentSessionId && !incomingPack ? engine.relayPacks?.notice?.(currentSessionId) || null : null;
+    // An unreadable pack cannot say its project; its chat can.
+    const chatProjectId = currentSessionId ? engine.index?.get?.(currentSessionId)?.projectId : '';
+    const goneProjectId = goneNotice?.projectId || (isProjectId(chatProjectId) ? chatProjectId : '');
     const relay = {
       strataOn,
       canStart: Boolean(curRec && typeof engine.dispatch?.triggerRelaySession === 'function'),
@@ -1657,8 +1660,13 @@ export function createEngineEndpoints(engine) {
         : null,
       // This chat was to carry progress, but the pack expired or cannot be read. The way back is
       // offered only while the original chat is there to go back to.
-      gone: goneNotice && (!goneNotice.projectId || goneNotice.projectId === projectId)
-        ? { reason: goneNotice.reason, fromSessionId: canOpenSession(goneNotice.fromSessionId) ? goneNotice.fromSessionId : '', at: goneNotice.at }
+      gone: goneNotice && (!goneProjectId || goneProjectId === projectId)
+        ? {
+            reason: goneNotice.reason,
+            sessionId: currentSessionId,
+            fromSessionId: canOpenSession(goneNotice.fromSessionId) ? goneNotice.fromSessionId : '',
+            at: goneNotice.at,
+          }
         : null,
     };
 

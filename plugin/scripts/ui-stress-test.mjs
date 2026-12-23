@@ -927,7 +927,7 @@ async function main() {
           fx.overlay.v3Ledger.relay = {
             ...fx.overlay.v3Ledger.relay,
             incoming: null,
-            gone: { reason, fromSessionId: reason === 'expired' ? 'ses_approval_other' : '', at: Date.now() },
+            gone: { reason, sessionId: activeSid, fromSessionId: reason === 'expired' ? 'ses_approval_other' : '', at: Date.now() },
           };
           const goneSnap = structuredClone(fx.snapshot);
           goneSnap.revision += 1;
@@ -943,9 +943,24 @@ async function main() {
           assert.equal(await gone.locator('.sl-v3-relay-card-sub').count(), reason === 'expired' ? 1 : 0, `${combo}: no advice to go back without a chat to go back to`);
           if (keepShotsDir || readmeDir) await restingShot(`v3-relay-${reason}-${combo}.png`);
         }
+        const goneLate = structuredClone(fx.overlay.v3Ledger.relay.gone);
         await ov.locator('[data-slate-relay-gone-dismiss]').click();
         await ov.locator('[data-slate-relay-gone]').waitFor({ state: 'detached', timeout: 3000 });
-        assert.ok(rpcCalls.some((c) => c.endpoint === 'dismissRelayNotice'), `${combo}: dismissal is saved`);
+        assert.equal(rpcCalls.findLast((c) => c.endpoint === 'dismissRelayNotice')?.payload?.sessionId, activeSid, `${combo}: dismissal is saved for the notice's chat`);
+        // A response from before the dismissal, and one that belongs to another chat: neither shows.
+        for (const late of [goneLate, { ...goneLate, reason: 'unreadable', sessionId: 'ses_approval_other' }]) {
+          fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, gone: late };
+          const before = rpcCalls.filter((c) => c.endpoint === 'getOverlayState').length;
+          const lateSnap = structuredClone(fx.snapshot);
+          lateSnap.revision += 1;
+          await pushSnap(lateSnap);
+          fx.snapshot = lateSnap;
+          for (let i = 0; i < 60 && rpcCalls.filter((c) => c.endpoint === 'getOverlayState').length === before; i += 1) await page.waitForTimeout(50);
+          assert.ok(rpcCalls.filter((c) => c.endpoint === 'getOverlayState').length > before, `${combo}: the late state was fetched`);
+          await page.waitForTimeout(200);
+          assert.equal(await ov.locator('[data-slate-relay-gone]').count(), 0, `${combo}: a dismissed or foreign notice stays away`);
+        }
+        fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, gone: null };
         pass(`${combo}: relay pack expired / unreadable notice`);
 
         // 8d. ① Strata says the current chat's context is high -> the dock icon glows, with a hint

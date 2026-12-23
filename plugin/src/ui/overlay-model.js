@@ -343,6 +343,20 @@ export function ovActionFailureSpec(res) {
   return { key: 'overlay.actionFailed', params: undefined, refresh: false };
 }
 
+/** Which "no progress carried over" notice this is: one chat, one reason. */
+export function ovRelayGoneKey(gone) {
+  return `${gone?.sessionId || ''}|${gone?.reason || ''}`;
+}
+
+/**
+ * The notice to show in the chat `sessionId`, or null. The state on hand may be the previous
+ * chat's, or have been asked for before the notice was dismissed.
+ */
+export function ovVisibleRelayGone(gone, sessionId, dismissedKeys = []) {
+  if (!gone || !sessionId || gone.sessionId !== sessionId) return null;
+  return dismissedKeys.includes(ovRelayGoneKey(gone)) ? null : gone;
+}
+
 /** Deterministic 64-bit FNV-1a digest shared identically between Client UI and RPC verification. */
 export function ovTextDigest(text) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();

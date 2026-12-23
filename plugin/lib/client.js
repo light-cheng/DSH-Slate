@@ -1051,6 +1051,20 @@ function ovActionFailureSpec(res) {
   return { key: 'overlay.actionFailed', params: undefined, refresh: false };
 }
 
+/** Which "no progress carried over" notice this is: one chat, one reason. */
+function ovRelayGoneKey(gone) {
+  return `${gone?.sessionId || ''}|${gone?.reason || ''}`;
+}
+
+/**
+ * The notice to show in the chat `sessionId`, or null. The state on hand may be the previous
+ * chat's, or have been asked for before the notice was dismissed.
+ */
+function ovVisibleRelayGone(gone, sessionId, dismissedKeys = []) {
+  if (!gone || !sessionId || gone.sessionId !== sessionId) return null;
+  return dismissedKeys.includes(ovRelayGoneKey(gone)) ? null : gone;
+}
+
 /** Deterministic 64-bit FNV-1a digest shared identically between Client UI and RPC verification. */
 function ovTextDigest(text) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -1494,6 +1508,7 @@ function SlateStatusOverlay({
   const [searchLoading, setSearchLoading] = React.useState(false);
   const [searchDetail, setSearchDetail] = React.useState(null);
   const [relayView, setRelayView] = React.useState(false);
+  const [dismissedRelayGone, setDismissedRelayGone] = React.useState([]);
   const [dismissedSyncAt, setDismissedSyncAt] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [loadErrorKey, setLoadErrorKey] = React.useState('');
@@ -1984,15 +1999,11 @@ function SlateStatusOverlay({
   };
 
   const handleDismissRelayGone = async () => {
-    if (!sessionId || !api?.dismissRelayNotice || busy) return;
+    if (!relayGone || !api?.dismissRelayNotice || busy) return;
     setBusy(true);
     try {
-      const res = await api.dismissRelayNotice({ sessionId });
-      if (res?.ok) {
-        setOverlayState((prev) => (prev?.v3Ledger?.relay
-          ? { ...prev, v3Ledger: { ...prev.v3Ledger, relay: { ...prev.v3Ledger.relay, gone: null } } }
-          : prev));
-      }
+      const res = await api.dismissRelayNotice({ sessionId: relayGone.sessionId });
+      if (res?.ok) setDismissedRelayGone((prev) => [...prev, ovRelayGoneKey(relayGone)]);
     } catch {
       // The notice stays; pressing again retries.
     } finally {
@@ -2144,7 +2155,7 @@ function SlateStatusOverlay({
   const crossSync = ledger?.crossSync || null;
   const relayIncoming = relayInfo?.incoming || null;
 
-  const relayGone = relayInfo?.gone || null;
+  const relayGone = ovVisibleRelayGone(relayInfo?.gone, sessionId, dismissedRelayGone);
 
   /** This chat was to carry progress, but its pack expired or cannot be read. */
   const renderRelayGone = () => h(
