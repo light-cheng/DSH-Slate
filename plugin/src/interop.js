@@ -18,7 +18,7 @@
  * never by an exact version.
  */
 
-import { redactBlock, redactLine } from './redact.js';
+import { redactBlock, redactLine, redactSecrets } from './redact.js';
 import { checkContract, familyFromChecks, siblingInstalled } from './family.js';
 import { sanitizeExportText, toIsoTimestamp } from './slate-context.js';
 import { autoDigestTopic, stripFoldMarkers } from './ledger/fold-text.js';
@@ -235,7 +235,7 @@ export function normalizeFoldLanded(payload, now = Date.now()) {
   const tier = Number.isInteger(payload.tier) && payload.tier > 0 ? payload.tier : 1;
   // "automatic digest (N messages)" is Strata's label, not a topic people can read.
   const rawTopic = typeof payload.topic === 'string' ? payload.topic : '';
-  const topic = autoDigestTopic(rawTopic) ? '' : redactLine(stripFoldMarkers(rawTopic), 60);
+  const topic = autoDigestTopic(rawTopic) ? '' : redactLine(stripFoldMarkers(redactSecrets(rawTopic)), 60);
   return { sessionId, fold: { foldId: foldId.slice(0, 80), tier, topic, at: now } };
 }
 

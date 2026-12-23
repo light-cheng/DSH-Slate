@@ -1700,6 +1700,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 ### 5.6 隐私与脱敏
 
 - `src/redact.js` 的规则与 Mem0 `redactSecrets` 对齐，能原样拷贝就原样拷贝并注明来源。至少覆盖：`sk-…`、`ghp_…` / `github_pat_…`、`xox[abp]-…`、`AKIA…`、`Bearer …`、URL 里的 `user:pass@`、`--password=` / `--token=`、`*_KEY=` / `*_TOKEN=` / `*_SECRET=` 形式的环境变量赋值，以及 JWT。
+- 按键名脱敏（0.3.6）：引号值、不带引号的值、字符串里的 JSON（`\"token\": \"x\"`）共用 `redact.js` 里的一张键名表和一套边界。敏感词在键名末尾，前面是开头、分隔符或驼峰边界（`db_password`、`dbPassword`；`dbpassword`、`token_count` 不算）。不带引号时，紧跟 `=` 的值都遮；用 `:` 或 `=` 两边有空格时，至少 8 个字符且同时有字母和数字才遮；函数调用、属性访问（某一段有 20 个以上字符且含数字的除外）、整个值就是占位（`null`、`$TOKEN`、`${TOKEN}`、`{token}`、`<token>` 等）的不遮。以 pwd 结尾的键，值是路径时不遮。以 token 结尾的键，值是纯数字时算用量，不遮。键名以「密码」「口令」结尾时也走这套规则，前面可以有任意前缀（`数据库密码`；`密码强度` 不算）；不带引号、用 `=` 时，值是纯中文就不遮（`密码=空`），其余都遮。
+- 跨行的密码（0.3.6）：引号里带换行的值换成 `[REDACTED]`，引号留下；遇到空行、超过 64 行或 4096 字符还没闭合就不动。YAML 块（`password: |` / `>`）清掉比键名所在列缩进更深的行；这一步在所有规则之前，因为 Mem0 那段会先把 `|` 当成值换掉，之后就分不出块和普通缩进正文。压空格、截断都在脱敏之后。
 - 脱敏发生在**写入内存之前**。命令、输出、进展一句、Strata topic、milestone 载荷都要经过。
 - 路径处理：
   - 快照与 SSE 不含绝对路径；
@@ -1813,6 +1815,7 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `test/dock.test.mjs` | 短句表、字数、驻留与暂停、「最近」列表（上限、顺序、替换保留、旧事件过滤）、`dockDetails` 两种模式、闪动条件、不可用态 |
 | `test/interop.test.mjs` | `strataBudget` 缺失、版本不符或抛错；`fold-landed` 坏载荷；`mem0Context` 各种返回值 |
 | `test/redact.test.mjs` | §5.6 全部模式 |
+| `test/redact-multiline.test.mjs` | §5.6 键名边界、跨行引号、转义 JSON、不带引号的值、YAML 块、不误伤、耗时、落盘 |
 | `test/i18n.test.mjs` | 键集、占位符、禁用词 |
 | `test/remind-engine.test.mjs`（新方向） | §2.11.1 八种提醒（测试未通过见 `remind-failing.test.mjs`）的触发与不触发、回应判定、代码 / 文档文件区分、反复重试与宿主重复提醒的边界、多个会话改同一文件的时间窗与来源限制、需介入状态下暂停 |
 | `test/remind-failing.test.mjs`（0.2.2） | AC-36 的引擎部分：拦截与修好、甲（`model-replied`）、当轮升级、`maxRepeats = 1`、B 级不建原因、关闭 / 种类关闭 / 不能投递 / 没有 turn-stopping 时直接进需介入、与 regress / loop / stale / gap 的去重和优先级、用户回复与知道了、重启读回、E8（gap 被拦后下一轮记模型未回应）、`dispatchFixInPlace`（升级原因与兜底路径的 failing / error） |

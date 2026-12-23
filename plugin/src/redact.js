@@ -5,7 +5,7 @@
  * DSH-Mem0 `lib/redact.js` (`redactSecrets`), commit 945584923dd143380b83a8c4ad6246fe4247a0e7,
  * file sha256 9bd6eb9bf0e350918033279f3a37f72a6d29c3a357a1a1cebad8f97cd62f3d9c.
  * Slate adds the §5.6 shapes Mem0 does not cover (`--password=` / `--token=` flags,
- * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`, quoted keys and values,
+ * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`, values by the name of their key,
  * vendor prefixes such as `sk_live_` / `glpat-` / `npm_` / `hf_` / `gho_`, Basic auth,
  * cookies, `curl -u`, `mysql -p`, Azure keys), after the copied block.
  */
@@ -38,6 +38,9 @@ const SLATE_SHELL_PRE_PATTERNS = [
   [/((?<![A-Za-z0-9])(?:[A-Za-z_][A-Za-z0-9_]*)?_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(?!(?:["']?)\[REDACTED\](?:["']?)(?:$|[\s;]))(?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*')*/g, '$1[REDACTED]'],
 ];
 
+// The one list of key names Slate adds: quoted, bare and escaped values, YAML blocks.
+const SECRET_KEY = 'api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?';
+
 const SLATE_SECRET_PATTERNS = [
   // URL credentials including empty-username (`redis://:pass@host`), empty-password (`https://token:@host`), token-only userinfo (`https://token@github.com`), and underscore-prefixed (`demo_https://...`) forms.
   [/(?<![A-Za-z0-9])([a-z][a-z0-9+.-]*:\/\/(?:[^\s:/@]+)?:)[^\s@/]+(@)/gi, '$1[REDACTED]$2'],
@@ -52,11 +55,8 @@ const SLATE_SECRET_PATTERNS = [
   [/(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])xoxa-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[REDACTED]'],
-  // Quoted keys or values (JSON, YAML, .env, code): `"password": "x"`, `'api_key':'x'`, `token = "x"`.
-  [
-    /((?<![A-Za-z0-9_-])(["']?)(?:api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?)\2\s*[:=]\s*)(["'])(?!\[REDACTED\])((?:(?!\3)[^\\\r\n]|\\.)+)\3/gi,
-    '$1$3[REDACTED]$3',
-  ],
+  // Values by the name of their key. Before the cookie pattern, which takes a line up to a quote.
+  redactNamedValues,
   // Vendor token prefixes: Stripe, GitLab, npm, Hugging Face, GitHub OAuth / app / user / refresh.
   [/(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}(?![A-Za-z0-9])/g, '[REDACTED]'],
   [/(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/g, '[REDACTED]'],
@@ -76,6 +76,246 @@ const SLATE_SECRET_PATTERNS = [
   [/(\b(?:AccountKey|SharedAccessKey)=)(?!\[REDACTED\])[^;\s"']+/g, '$1[REDACTED]'],
 ];
 
+/**
+ * `password: |` and the deeper-indented block below it (YAML block scalars).
+ *
+ * Runs before every pattern, the copied Mem0 ones included, which stay as they are: they take the
+ * `|` for the value, and then `password: |` over a block and `password: hunter2` over indented
+ * prose both read `password: [REDACTED]` over an indented line. Only here can the two be told
+ * apart. A later sync back to Mem0 has to put this step before its patterns too.
+ *
+ * Any prefix of the key counts (`db_password`, `spring.datasource.password`), as it does for the
+ * Mem0 patterns. `=` goes with `|` only: `password =>` is an arrow.
+ */
+const YAML_BLOCK_HEAD = new RegExp(
+  String.raw`((?:${SECRET_KEY}|密码|口令)["']?[ \t]*(?:[:：]|=(?=[ \t]*\|))[ \t]*(?:\r?\n[ \t]+)?)`
+  + String.raw`(?:[!&][^\s]*[ \t]+){0,2}[|>](?:[+-][1-9]?|[1-9][+-]?)?([ \t]+#[^\r\n]*)?[ \t]*(?=\r?\n)`,
+  'gi',
+);
+
+/** Columns `text` takes up at the start of a line; a tab runs to the next multiple of 8. */
+function columnsOf(text) {
+  let columns = 0;
+  for (const ch of text) columns = ch === '\t' ? columns - (columns % 8) + 8 : columns + 1;
+  return columns;
+}
+
+function redactYamlBlocks(text) {
+  let out = '';
+  let done = 0;
+  YAML_BLOCK_HEAD.lastIndex = 0;
+  for (let m = YAML_BLOCK_HEAD.exec(text); m; m = YAML_BLOCK_HEAD.exec(text)) {
+    const headEnd = YAML_BLOCK_HEAD.lastIndex;
+    const before = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index);
+    if (/^[ \t]*\|/.test(before)) continue; // a table row
+    // The block is deeper than its key, not than its line: in `- password: |` the key starts at
+    // column 2. After other words on the line, the line's own indentation counts.
+    const base = columnsOf((/^[ \t]*(?:-[ \t]+)*(?=["']?[\w.-]*$)/.exec(before) || /^[ \t]*/.exec(before))[0]);
+    // End of the last line of the block; blank lines belong to it only with more of it after them.
+    let end = headEnd;
+    for (let at = text.indexOf('\n', headEnd) + 1; at > 0 && at < text.length;) {
+      const next = text.indexOf('\n', at);
+      const lineEnd = next < 0 ? text.length : next;
+      let i = at;
+      while (text[i] === ' ' || text[i] === '\t') i += 1;
+      if (i < lineEnd && text[i] !== '\r') {
+        if (columnsOf(text.slice(at, i)) <= base) break;
+        end = text[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
+      }
+      at = next + 1;
+    }
+    if (end === headEnd) continue;
+    out += `${text.slice(done, m.index)}${m[1]}[REDACTED]${m[2] ? ` ${m[2].trim()}` : ''}`;
+    done = end;
+    YAML_BLOCK_HEAD.lastIndex = end;
+  }
+  return done ? out + text.slice(done) : text;
+}
+
+/**
+ * A key and its separator; the value starts where the match ends.
+ *
+ * The word from the list ends the name (`token_count` is another one). It starts the name, or
+ * follows a separator or a camel-case boundary: `db_password`, `dbPassword`, `DBPassword`, but not
+ * `dbpassword`. That needs the case of the letters, so the list is spelled out in both cases
+ * instead of an `i` flag. A quote after the name needs the same one right before it, so that
+ * `"enter the password": "x"` is no key; the name stops at the next quote, which keeps the search
+ * linear. In JSON inside a string quotes carry 1 backslash, one layer deeper 3, then 7.
+ *
+ * `密码` and `口令` end a name too (`密码强度` is another one), after any prefix: Chinese has no
+ * boundaries between words. In quotes the prefix may have spaces (`"Wi-Fi 密码"`).
+ */
+const ANY_QUOTE = String.raw`(?:\\{7}|\\{3}|\\)?["']`;
+const LATIN_KEY = '(?:(?<![A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))'
+  + `(?:${SECRET_KEY.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)})`;
+const CHINESE_KEY = '(?:密码|口令)';
+const NAMED_VALUE_HEAD = new RegExp(
+  String.raw`(?:(?<quote>${ANY_QUOTE})(?:[\w.-]*?(?=${LATIN_KEY})|[^"'\\\r\n]*?(?=${CHINESE_KEY})))?`
+  + `(?<key>${LATIN_KEY}|${CHINESE_KEY})`
+  + String.raw`\k<quote>(?<sep>\s*[:=]\s*)`,
+  'g',
+);
+const VALUE_QUOTE = new RegExp(ANY_QUOTE, 'y');
+/** A line break is allowed before a quoted value over several lines, but no blank line. */
+const ONE_BREAK = /^[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?$/;
+
+const BARE_VALUE = /[^\s"'`,;)}\]&，。；、！？）】」]+/y;
+/** `getToken(`, `$(`: a call, not a value. */
+const CALL = /[\w$.?]*\(/y;
+/** `args.token`: a property, not a value. */
+const PROPERTY = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+/** The whole value stands for another one: `null`, `$TOKEN`, `${TOKEN}`, `{token}`, `<token>`. */
+const PLACEHOLDER = new RegExp(
+  String.raw`(?:null|undefined|true|false|none|\$[a-z_]\w*|\$?\{[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\}|<[a-z_][\w-]*>)`
+  + String.raw`(?:(?<=\})(?=\/?>)|(?=\\+["'])|(?![^\s"'\x60,;)}\]&，。；、！？）】」]))`,
+  'iy',
+);
+/** `PWD=/Users/x`, `pwd: ~/x`, `pwd=C:\x`: the working directory, not a password. */
+const PATH_START = /(?:(?:~|\.{1,2})?\/|\.{1,2}\\|[A-Za-z]:[\\/])/y;
+/** `密码=空`, `密码 = 无`: a word about the password. */
+const CHINESE_ONLY = /^[\p{Script=Han}（《〈【「『“”‘’…—·]+$/u;
+/** How much of a value after `: ` or ` = ` is looked at to tell whether it is a secret. */
+const BARE_LOOK = 256;
+
+/** Long names with digits are rather a part of a token than a name: `token=eyx.Cl2FMQ.ZnCjm1XVW7...`. */
+const looksRandom = (name) => name.split('.').some((part) => part.length >= 20 && /\d/.test(part));
+
+/** Whether a path starts at `start`; only for names that end in `pwd`. */
+function isWorkingDir(text, start, key) {
+  PATH_START.lastIndex = start;
+  return /pwd$/i.test(key) && PATH_START.test(text);
+}
+
+/** `token: 1200`, `"token": "1,200"`: usage numbers. Only for names that end in `token`. */
+const isTokenCount = (key, value) => /token$/i.test(key) && /^[\d,._]*\d[\d,._]*$/.test(value);
+
+/**
+ * Index where the value opened by a quote with `depth` backslashes ends on its line, else -1.
+ * A quote with fewer backslashes ends the string around it. With more, unescaping `depth` layers
+ * leaves an even number for a closing quote and an odd one for a quote inside the value.
+ */
+function quotedEnd(text, start, quote, depth) {
+  let slashes = 0;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') {
+      slashes += 1;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === quote) {
+      if (slashes < depth) return -1;
+      if ((slashes - depth) % (2 * depth + 2) === 0) return i - depth;
+    }
+    slashes = 0;
+  }
+  return -1;
+}
+
+/**
+ * Index where a value without quotes ends, else `start` when it is to stay. Right after `=` any
+ * value counts (`token=x`); after `:` or with spaces it takes 8 characters with a letter and a
+ * digit among them, since types, prose and code look the same. After a Chinese name and `=`, with
+ * spaces or not, every value counts that is not in Chinese itself.
+ */
+function bareEnd(text, start, key, sep) {
+  if (/[\r\n]/.test(sep) || /[=>:]/.test(text[start] ?? '')) return start;
+  CALL.lastIndex = start;
+  if (CALL.test(text) || isWorkingDir(text, start, key)) return start;
+  PLACEHOLDER.lastIndex = start;
+  const placeholder = PLACEHOLDER.exec(text)?.[0];
+  if (placeholder && !looksRandom(placeholder)) return start;
+  const chinese = /[码令]$/.test(key) && sep.trim() === '=';
+  if (sep !== '=' && !chinese) {
+    BARE_VALUE.lastIndex = 0;
+    const look = BARE_VALUE.exec(text.slice(start, start + BARE_LOOK))?.[0] ?? '';
+    if (look.length < 8 || !/[A-Za-z]/.test(look) || !/\d/.test(look)) return start;
+  }
+  BARE_VALUE.lastIndex = start;
+  let value = BARE_VALUE.exec(text)?.[0] ?? '';
+  // In JSON inside a string the backslash belongs to the quote after it.
+  if (/["']/.test(text[start + value.length] ?? '')) value = value.replace(/(?<!\\)\\+$/, '');
+  if (value.startsWith('[REDACTED') || isTokenCount(key, value)) return start;
+  if (chinese && CHINESE_ONLY.test(value)) return start;
+  if (PROPERTY.test(value) && !looksRandom(value)) return start;
+  return start + value.length;
+}
+
+/**
+ * Quoted values over several lines: `password="aaa⏎bbb"`. A quote may be missing or belong to
+ * the words that follow, so the value ends at a blank line, after 64 lines or 4096 characters at
+ * the latest; without a closing quote by then the text stays as it is.
+ */
+const QUOTED_MAX_LINES = 64;
+const QUOTED_MAX_CHARS = 4096;
+
+/** Whether the quote at `i` opens another quoted text: an odd number of them follows on its line. */
+function opensQuote(text, i, quote) {
+  if (/[\s,;)}\]]/.test(text[i + 1] ?? ' ')) return false;
+  let odd = false;
+  for (let j = i + 1; j < text.length && j < i + QUOTED_MAX_CHARS && text[j] !== '\n'; j += 1) {
+    if (text[j] === '\\') j += 1;
+    else if (text[j] === quote) odd = !odd;
+  }
+  return odd;
+}
+
+/** Index of the quote closing a value that starts at `start` and spans lines, else -1. */
+function multilineQuoteEnd(text, start, quote) {
+  const limit = Math.min(text.length, start + QUOTED_MAX_CHARS);
+  let lines = 0;
+  let blank = false;
+  for (let i = start; i < limit; i += 1) {
+    const ch = text[i];
+    if (ch === '\n') {
+      if (blank || lines === QUOTED_MAX_LINES) return -1;
+      lines += 1;
+      blank = true;
+    } else if (ch === quote) {
+      if (quote === "'" && /[A-Za-z]/.test(text[i - 1]) && /[A-Za-z]/.test(text[i + 1] ?? '')) continue;
+      return lines > 0 && !opensQuote(text, i, quote) ? i : -1;
+    } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      blank = false;
+      // An escaped character, unless it is the line break itself.
+      if (ch === '\\' && text[i + 1] !== '\n' && text[i + 1] !== '\r') i += 1;
+    }
+  }
+  return -1;
+}
+
+/** `password="x"`, `"dbPassword": "x"`, `{\"token\": \"x\"}`, `token=x`, `密码=x`: quotes stay, values go. */
+export function redactNamedValues(text) {
+  let out = '';
+  let done = 0;
+  NAMED_VALUE_HEAD.lastIndex = 0;
+  for (let m = NAMED_VALUE_HEAD.exec(text); m; m = NAMED_VALUE_HEAD.exec(text)) {
+    const { key, sep } = m.groups;
+    let start = NAMED_VALUE_HEAD.lastIndex;
+    let end;
+    VALUE_QUOTE.lastIndex = start;
+    const open = VALUE_QUOTE.exec(text)?.[0];
+    if (open) {
+      const quote = open.at(-1);
+      start += open.length;
+      end = quotedEnd(text, start, quote, open.length - 1);
+      if (end >= 0) {
+        const value = text.slice(start, end);
+        if (value.startsWith('[REDACTED]') || isTokenCount(key, value) || isWorkingDir(text, start, key)) end = start;
+      } else if (open.length === 1 && ONE_BREAK.test(sep)) {
+        end = multilineQuoteEnd(text, start, quote);
+      }
+    } else {
+      end = bareEnd(text, start, key, sep);
+    }
+    if (end <= start) continue;
+    out += `${text.slice(done, start)}[REDACTED]`;
+    done = end;
+    NAMED_VALUE_HEAD.lastIndex = end;
+  }
+  return done ? out + text.slice(done) : text;
+}
+
+/** In order: `[pattern, replacement]`, or a function from text to text. */
 export const SECRET_PATTERNS = Object.freeze([...SLATE_SHELL_PRE_PATTERNS, ...MEM0_SECRET_PATTERNS, ...SLATE_SECRET_PATTERNS]);
 
 /**
@@ -95,7 +335,8 @@ export function redactSecrets(value) {
     }
   }
   try {
-    for (const [pattern, replacement] of SECRET_PATTERNS) text = text.replace(pattern, replacement);
+    if (text.includes('\n')) text = redactYamlBlocks(text);
+    for (const rule of SECRET_PATTERNS) text = typeof rule === 'function' ? rule(text) : text.replace(...rule);
   } catch {
     return '';
   }

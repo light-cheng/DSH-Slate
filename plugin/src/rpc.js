@@ -478,8 +478,9 @@ export function createEngineEndpoints(engine) {
   }
 
   function cleanOverlayText(val, maxLen, privateNames = []) {
-    // Plain text in the overlay: Markdown goes before the cut.
-    return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(val ?? ''), maxLen), privateNames);
+    // Plain text in the overlay: Markdown goes before the cut. Secrets go before the Markdown, with
+    // which the indentation of a YAML block goes too, and once more for one that Markdown hid.
+    return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(redactSecrets(val ?? '')), maxLen), privateNames);
   }
 
   function canOpenSession(id) {
