@@ -635,6 +635,9 @@ async function main() {
               ...led.todos.filter((td) => hit(td.text)).map((td) => ({ type: 'todo', id: td.id, text: td.text, done: td.done, at: td.createdAt })),
             ].sort((a, b) => (b.at || 0) - (a.at || 0));
             value = { ok: true, projectId: led.projectId, query: q, includeFolds: true, foldCount: led.strataFolds.length, total: results.length, results };
+          } else if (endpoint === 'dismissRelayNotice') {
+            led.relay = { ...led.relay, gone: null };
+            value = { ok: true };
           } else if (endpoint === 'setAutoLedger') {
             led.autoLedger = { ...led.autoLedger, enabled: payload?.enabled === true };
             value = { ok: true, enabled: led.autoLedger.enabled, overlayState: structuredClone(st) };
@@ -909,6 +912,31 @@ async function main() {
         await relayPage.waitFor({ state: 'detached', timeout: 3000 });
         fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: null };
         pass(`${combo}: 0.3.2 relay card and carried-progress page`);
+
+        // 8c-2. The pack expired or was lost: said once, in the card's place, until dismissed
+        for (const reason of ['lost', 'expired']) {
+          fx.overlay.v3Ledger.relay = {
+            ...fx.overlay.v3Ledger.relay,
+            incoming: null,
+            gone: { reason, fromSessionId: reason === 'expired' ? 'ses_approval_other' : '', at: Date.now() },
+          };
+          const goneSnap = structuredClone(fx.snapshot);
+          goneSnap.revision += 1;
+          await pushSnap(goneSnap);
+          fx.snapshot = goneSnap;
+          const gone = ov.locator(`[data-slate-relay-gone="${reason}"]`);
+          await gone.waitFor({ state: 'visible', timeout: 3000 });
+          assert.match(await gone.innerText(), reason === 'expired'
+            ? (locale === 'zh' ? /接力包已过期，未带上进度/ : /The progress pack expired, so nothing was carried over/)
+            : (locale === 'zh' ? /接力包已失效，未带上进度/ : /no longer available, so nothing was carried over/));
+          assert.equal(await ov.locator('[data-slate-relay-card]').count(), 0, `${combo}: no carried card beside the notice`);
+          assert.equal(await gone.locator('[data-slate-relay-source]').count(), reason === 'expired' ? 1 : 0);
+          if (keepShotsDir || readmeDir) await ov.screenshot({ path: join(shotsDir, `v3-relay-${reason}-${combo}.png`) });
+        }
+        await ov.locator('[data-slate-relay-gone-dismiss]').click();
+        await ov.locator('[data-slate-relay-gone]').waitFor({ state: 'detached', timeout: 3000 });
+        assert.ok(rpcCalls.some((c) => c.endpoint === 'dismissRelayNotice'), `${combo}: dismissal is saved`);
+        pass(`${combo}: relay pack expired / lost notice`);
 
         // 8d. ① Strata says the current chat's context is high -> the dock icon glows, with a hint
         {

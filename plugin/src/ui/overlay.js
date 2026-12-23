@@ -741,6 +741,23 @@ function SlateStatusOverlay({
     }
   };
 
+  const handleDismissRelayGone = async () => {
+    if (!sessionId || !api?.dismissRelayNotice || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.dismissRelayNotice({ sessionId });
+      if (res?.ok) {
+        setOverlayState((prev) => (prev?.v3Ledger?.relay
+          ? { ...prev, v3Ledger: { ...prev.v3Ledger, relay: { ...prev.v3Ledger.relay, gone: null } } }
+          : prev));
+      }
+    } catch {
+      // The notice stays; pressing again retries.
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const openSearch = () => {
     setSearchOpen(true);
     setSearchDetail(null);
@@ -885,8 +902,45 @@ function SlateStatusOverlay({
   const crossSync = ledger?.crossSync || null;
   const relayIncoming = relayInfo?.incoming || null;
 
+  const relayGone = relayInfo?.gone || null;
+
+  /** This chat was to carry progress, but its pack expired or was lost. */
+  const renderRelayGone = () => h(
+    'div',
+    { key: 'relay-gone', className: 'sl-v3-relay-card', role: 'status', 'data-slate-relay-gone': relayGone.reason },
+    h(
+      'div',
+      { className: 'sl-v3-relay-card-head' },
+      h('span', { className: 'sl-v3-jump-dot is-quiet', 'aria-hidden': 'true' }),
+      h('span', null, t(relayGone.reason === 'expired' ? 'ledger.relay.goneExpired' : 'ledger.relay.goneLost'))
+    ),
+    h('div', { className: 'sl-v3-relay-card-sub' }, t('ledger.relay.goneSub')),
+    h(
+      'div',
+      { className: 'sl-v3-relay-card-acts' },
+      relayGone.fromSessionId
+        ? h('button', {
+            type: 'button',
+            className: 'sl-v3-mini-btn',
+            'data-slate-relay-source': 'true',
+            onClick: () => {
+              onClose();
+              onJumpSession?.(relayGone.fromSessionId);
+            },
+          }, t('ledger.relay.backToSource'))
+        : null,
+      h('button', {
+        type: 'button',
+        className: 'sl-v3-mini-btn',
+        'data-slate-relay-gone-dismiss': 'true',
+        disabled: busy,
+        onClick: handleDismissRelayGone,
+      }, t('overlay.action.dismiss'))
+    )
+  );
+
   const renderRelayCard = () => {
-    if (!relayIncoming) return null;
+    if (!relayIncoming) return relayGone ? renderRelayGone() : null;
     const subKey = relayIncoming.stageKind === 'fold' ? 'ledger.relay.cardSubFold' : 'ledger.relay.cardSubRecap';
     return h(
       'div',
