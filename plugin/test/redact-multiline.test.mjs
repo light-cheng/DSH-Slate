@@ -292,6 +292,12 @@ test('a quoted value after a Chinese key name and a colon is redacted as a whole
   for (const [name, [input, want]] of Object.entries(CHINESE_QUOTED)) assert.equal(redactSecrets(input), want, name);
 });
 
+test('a very long value after a Chinese key name does not make the redaction fail', () => {
+  assert.equal(redactSecrets(`密码: "${'aaa '.repeat(1000)}" b`), '密码: "[REDACTED]" b');
+  const long = 'aaa '.repeat(1_000_000);
+  assert.equal(redactSecrets(`密码: "${long}" b`), `密码: [REDACTED] ${long.slice(4)}" b`);
+});
+
 test('what the copied rules redact stays as it was', () => {
   assert.equal(redactSecrets('password: string;'), 'password: [REDACTED]');
   assert.equal(redactSecrets('accessToken: string;'), 'accessToken: [REDACTED]');

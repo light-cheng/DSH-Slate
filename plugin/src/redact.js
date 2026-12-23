@@ -3,7 +3,8 @@
  *
  * `SECRET_PATTERNS` below start with a byte-for-byte copy of the pattern list in
  * DSH-Mem0 `lib/redact.js` (`redactSecrets`), commit 945584923dd143380b83a8c4ad6246fe4247a0e7,
- * file sha256 9bd6eb9bf0e350918033279f3a37f72a6d29c3a357a1a1cebad8f97cd62f3d9c.
+ * file sha256 9bd6eb9bf0e350918033279f3a37f72a6d29c3a357a1a1cebad8f97cd62f3d9c, but for the two
+ * `密码` / `口令` patterns (0.3.6), which depend on nothing else here and can be copied back.
  * Slate adds the §5.6 shapes Mem0 does not cover (`--password=` / `--token=` flags,
  * `*_KEY=` / `*_TOKEN=` / `*_SECRET=` env assignments, `xoxa-`, values by the name of their key,
  * vendor prefixes such as `sk_live_` / `glpat-` / `npm_` / `hf_` / `gho_`, Basic auth,
@@ -17,7 +18,18 @@ const MEM0_SECRET_PATTERNS = [
   [/(authorization\s*[:=]\s*(?:bearer|token)\s+)[^\s"']+/gi, '$1[REDACTED]'],
   [/(\bbearer\s+)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{16,}=*/gi, '$1[REDACTED]'],
   [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+(@)/gi, '$1[REDACTED]$2'],
-  [/((?:密码|口令)\s*(?:[:：]\s*|(?:是|为)\s*(?=[!-~])))[^\s，。,；;、！？]+/g, '$1[REDACTED]'],
+  // `密码: "aaa bbb"`: the whole quoted value, on one line. The pattern after it stops at the first
+  // space or mark and would leave `bbb"`, so this one goes first, and that one skips its result.
+  // Not a value: a quote that ends the text around the key (`{"label":"密码:","x":"y"}`), so none of
+  // `,;:)]}>` may follow it. Not the end: a quote with a word right after it, or with other text
+  // right after it and one more quote on the line (`密码: "aaa 然后他说"你好"`).
+  // Longer values than 4096 characters are left to that one: without a limit, megabytes overflow the
+  // stack of the regex engine.
+  [
+    /((?:密码|口令)\s*(?:[:：]|是|为)[^\S\r\n]*(["']))(?![\s,;:)\]}>，。；：、！？）】」]|\/>)(?:\\[^\r\n]|(?!\2)[^\\\r\n]|(?<=[A-Za-z])(?!")\2(?=[A-Za-z])){1,4096}\2(?=[\s,;，。；：、！？）】」』》]|$|\\[nrt'"\\]|<\/|<br|[)\]}>"'`.:!?](?!\w)|[^\x00-\x7f](?:(?!\2)[^\r\n])*(?:[\r\n]|$))/g,
+    '$1[REDACTED]$2',
+  ],
+  [/((?:密码|口令)\s*(?:[:：]\s*|(?:是|为)\s*(?=[!-~])))(?!(["'])\[REDACTED\]\2(?!\w))[^\s，。,；;、！？]+/g, '$1[REDACTED]'],
   [
     /((?:api[_-]?key|secret(?:[_-]?access[_-]?key)?|access[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|credential)\s*[:=]\s*)[^\s"'`]+/gi,
     '$1[REDACTED]',
