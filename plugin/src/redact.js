@@ -14,7 +14,7 @@
  */
 
 import os from 'node:os';
-import { beforeNextKey, firstKeyIn, redactNamedValues, redactYamlBlocks } from './redact-named.js';
+import { beforeNextKey, firstKeyIn, redactInStrings, redactNamedValues, redactYamlBlocks } from './redact-named.js';
 
 export { redactNamedValues };
 
@@ -164,12 +164,14 @@ export function redactSecrets(value) {
     }
   }
   try {
-    if (text.includes('\n')) text = redactYamlBlocks(text);
-    for (const rule of SECRET_PATTERNS) text = typeof rule === 'function' ? rule(text) : text.replace(...rule);
+    return redactInStrings(text, applyRules);
   } catch {
     return '';
   }
-  return text;
+}
+
+function applyRules(text) {
+  return SECRET_PATTERNS.reduce((s, rule) => (typeof rule === 'function' ? rule(s) : s.replace(...rule)), redactYamlBlocks(text));
 }
 
 let HOME_DIR = '';

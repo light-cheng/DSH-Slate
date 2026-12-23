@@ -258,7 +258,7 @@ const UNTOUCHED = {
   'variables, properties': same('<App token={token}><App token={props.token}/> `token=${this.auth2.token}`'),
   'comparisons and arrows': same('if (token==other || token === other) token=>abcd1234(x)'),
   'prose': same('token: 用完了，credentials: include, token = short1, token: abcdefghijkl'),
-  'unclosed, escaped': same(raw`"token=\"aaa" bbb "ccc"`),
+  'unclosed, escaped': [raw`"token=\"aaa" bbb "ccc"`, raw`"token=\"[REDACTED]\"" bbb "ccc"`],
   'words after the keyword': same('passwordless="x" token_count="5" password_hint="x" dbPasswordHint: "x" "db_password_hint": "x"'),
   'words after the keyword, lines': same('token_count="5\n6" db_password_hint="x\ny" "user_token_id": "x\ny"'),
   'a sentence in quotes, not a key': same('ok ? "enter the password" : "cancel"'),

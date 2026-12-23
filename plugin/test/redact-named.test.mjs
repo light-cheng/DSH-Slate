@@ -373,3 +373,40 @@ test('notes in brackets, code and tags stay', table(Object.fromEntries([
   'password: (value) => value.length > 8', 'password: (v: string) => void;', 'password: z.string().min(8)', "password = (process.env.DB_PASS ?? '').trim()", 'password = (string) $row["pw"];', 'apiKey: text(config.api_key)', 'credentials: stored.map((item) => item.ref)',
   'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'accessToken:`<token>` accessToken:`{token}` auth_token:`$TOKEN`', 'xs.map(password=>hash(password))', 'token=>token',
 ].map((text) => [text, [text]]))));
+
+test('strings in JSON: each on its own, what stays keeps its bytes', table({
+  'written-out line breaks': [raw`{"a":"password:\n  fakeA9","b":"password=\r\n\tfake9","c":"密码：\nfake9"}`, raw`{"a":"password:\n  [R]","b":"password=\r\n\t[R]","c":"密码：\n[R]"}`],
+  'a block': [raw`{"a":"password: |\n  first9\n  second9","port":1}`, raw`{"a":"password: [R]","port":1}`],
+  'an open quote ends with its string': [raw`{"a":"password=“fakeA9","b":"password:\"hunterfake","c":"keep"}`, raw`{"a":"password=“[R]”","b":"password:\"[R]\"","c":"keep"}`],
+  'a quote inside': [raw`{"a":"密码:fake\"mid9","password":"x\"y z9","b":1}`, raw`{"a":"密码:[R]","password":"[R]","b":1}`],
+  'other escapes stay': [raw`{"\u5bc6\u7801": "fakepass", "a\/b": "\u4e2d password: x9\/y z\/w \u4e2d"}`, raw`{"\u5bc6\u7801": "[R]", "a\/b": "\u4e2d password: [R] z\/w \u4e2d"}`],
+  'cut at the end': [raw`{"a":"password:\n  fakeA9`, raw`{"a":"password:\n  [R]`],
+  'cut in an escape, more lines': [raw`{"a":"password:\n  fakeA9\u00` + '\nnext', raw`{"a":"password:\n  [R]\u00` + '\nnext'],
+  'a string open at the end of a line, the value below': [raw`"a \"password\":` + '\n  \'fakeA9\' b', raw`"a \"password\":` + '\n  \'[R]\' b'],
+  'cut at the front': [raw`x password:\n  fakeA9","b":1}`, raw`x password:\n  [R]","b":1}`],
+  'without quotes around it': [raw`password:\n  fakeA9 b password:\n  [REDACTED]`, raw`password:\n  [R] b password:\n  [R]`],
+  'a value that starts with a backslash': [raw`password: \nZq7fake b password=\tfake9 b password=C:\new9 b "password=C:\new9" b "C:\new\token=fake9"`, raw`password: [R] b password=[R] b password=[R] b "password=[R]" b "C:\new\token=[R]"`],
+  'notes and paths': [raw`{"a":"password:\n  see wiki","pwd":"C:\\Users\\x","b":"forgot \"password\"?"}`, raw`{"a":"password:\n  see wiki","pwd":"C:\\Users\\x","b":"forgot \"password\"?"}`],
+}));
+
+test('strings in strings: seven layers, and linear', () => {
+  let text = 'password:\n  Zq7fakeA9 x';
+  for (let layer = 1; layer <= 7; layer += 1) {
+    text = JSON.stringify({ text, b: 1 });
+    const out = redactSecrets(text);
+    assert.ok(!out.includes('Zq7'), out);
+    assert.equal(redactSecrets(out), out);
+  }
+  for (const unit of [raw`{"a":"password:\n x9","b":1},`, raw`"\\\"password`, raw`"password: |\n  a9\n",`, '"password=“a9",', raw`"\u5bc6\u7801：x9",`, raw`"" token\n`, raw`password:\n  `, '\\']) {
+    for (const end of ['', '\n', '"}\nand “more” "text"']) {
+      const time = (n) => {
+        const t = performance.now();
+        redactSecrets(unit.repeat(n / unit.length) + end);
+        return performance.now() - t;
+      };
+      const small = Math.max(4, time(25_000), time(25_000));
+      const big = Math.min(time(200_000), time(200_000));
+      assert.ok(big < Math.max(400, small * 24), `${unit}: ${small.toFixed(1)} ms, 8 times as long: ${big.toFixed(1)} ms`);
+    }
+  }
+});

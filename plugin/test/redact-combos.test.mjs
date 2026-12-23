@@ -2,7 +2,8 @@
 // redact-combos.cases.mjs. What may come through now is in ALLOWED, with the reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { redactSecrets } from '../src/redact.js';
+import { redactNamedValues, redactSecrets } from '../src/redact.js';
+import { redactYamlBlocks } from '../src/redact-named.js';
 import { CONTEXTS, KEYS, QUOTES, SEPARATORS, VALUES, cellOf, readBefore, visitCases, wordsOf } from './redact-combos.cases.mjs';
 
 const BARE = ['', '()'];
@@ -52,4 +53,39 @@ test('whatever was hidden before 0.3.6 is hidden, or allowed with a reason', () 
   assert.deepEqual([...shown.values()].slice(0, 40), [], `${shown.size} values with their quotes`);
   assert.equal(unstable, 0, 'the second run changes nothing');
   assert.deepEqual(ALLOWED.filter((rule) => !used.has(rule)), [], 'no reason that is not needed');
+});
+
+// A break before, after and inside the value, and a block.
+const IN_JSON = [(x) => x, (x) => `${x}\nnext line`, (x) => `see:\n${x}, and more`, (x) => x.replace(/[:=：]\s*(?=\S)/, (sep) => `${sep.trim()}\r\n\t`), (x) => x.replace(/[:：]\s*(?=\S)/, ': |\n    first9\n    ')];
+
+test('in JSON the same goes and the same stays, one layer or two', () => {
+  const named = (text) => redactNamedValues(redactYamlBlocks(text));
+  const wrong = [];
+  let count = 0;
+  let turn = 0;
+  for (const redact of [redactSecrets, named]) {
+    for (const quotes of QUOTES) {
+      for (const value of VALUES) {
+        visitCases(value, quotes, (line) => {
+          turn += 1;
+          if (turn % (redact === named ? 101 : 29) !== 0) return;
+          const text = IN_JSON[count % IN_JSON.length](line);
+          count += 1;
+          const plain = redact(text);
+          let json = text;
+          let done = plain;
+          for (let layer = 1; layer <= 2; layer += 1) {
+            json = JSON.stringify({ text: json, user: 'bob' });
+            done = JSON.stringify({ text: done, user: 'bob' });
+            const out = redact(json);
+            // Every byte: the fields beside it, the breaks and the escapes too.
+            if (out !== done) wrong.push(`${json} -> ${out}`);
+            else if (redact(plain) === plain && redact(done) !== done) wrong.push(`twice: ${done}`);
+          }
+        });
+      }
+    }
+  }
+  assert.ok(count > 15_000);
+  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} texts`);
 });

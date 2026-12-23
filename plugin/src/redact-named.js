@@ -2,10 +2,13 @@
  * Redaction of values by the name of their key (SPEC §5.6): `password: x`, `"dbToken": "x"`,
  * `数据库密码＝x`, YAML blocks, table cells, XML elements.
  *
- * Shared with DSH-Mem0 as a whole file: it imports nothing. `redactYamlBlocks` goes before every
- * other rule, `redactNamedValues` after the ones for `Bearer x` and URLs and before the ones for
+ * Shared with DSH-Mem0 as a whole file: it imports nothing. Call `redactYamlBlocks` for every text,
+ * with line breaks or without: a block can be in a JSON string, and the function sees for itself when
+ * there is nothing to do. It goes before every other rule, `redactNamedValues` after the ones for `Bearer x` and URLs and before the ones for
  * token shapes. Both keep to one pass over the text; what looks ahead is bounded or stops at the
- * next quote, so the cost grows with the length of the text.
+ * next quote, so the cost grows with the length of the text. Both take every string of JSON in the text
+ * on its own, without its escapes. With more rules between or after them put all of them into one
+ * `redactInStrings(text, rules)`, so that the others see the strings that way too.
  *
  * When a value and ordinary text look the same the value goes. What stays has a shape of its own:
  *  - a whole value that stands for another one: `null`, `true`, `$TOKEN`, `${x}`, `<token>`, by a name in
@@ -605,11 +608,20 @@ const AFTER_NAME = /[\s:=：＝是为已改换设重更→(（>|\\"'`”’」�
 const EMPHASIS_BEFORE = /(?:\*{1,3}|~~|__)(?=\s*(?::=|=>|[:：=＝]))/y;
 const EMPHASIS_AFTER = /(?:\*{1,3}|~~|__)[ \t]+/y;
 const HTML_TAG = /^<(?:\/[a-z]|(?:a|abbr|article|aside|b|body|br|button|center|code|dd|details|div|dl|dt|em|fieldset|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|label|legend|li|link|main|meta|nav|ol|optgroup|option|p|pre|s|script|section|select|small|span|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|title|tr|u|ul|video)(?![\w-]))/i;
+/**
+ * `\n` as two characters before a space or what is redacted already: a line break in a string whose
+ * quotes are not here. Right before other text it may start the value: `\nZq7fake`.
+ */
+const ESCAPED_SPACE = /(?:\\+[nrt])+(?:[ \t]+(?=\S)|(?=\\*["'`]?\[REDACTED\]))/y;
 const BULLET = /(?:[-*•]|\d{1,2}[.)])[ \t]+(?=[!-~]{8})/y;
 const CELL = /[ \t]*\|[ \t]*(["'`]?)([^\s|"'`]+)\1[ \t]*\|/y;
 
 /** `password="x"`, `"dbToken": "x"`, `密码：x`, `<password>x</password>`: quotes stay, values go. */
 export function redactNamedValues(text) {
+  return redactInStrings(text, namedValues);
+}
+
+function namedValues(text) {
   // A value that is gone can change which quotes of its line belong together.
   let before = text;
   let after = redactOnce(text);
@@ -730,6 +742,7 @@ function redactOnce(text) {
     const colon = /[:：]/.test(separator) && !separator.includes('=');
     const arrow = separator.includes('=>');
     let start = at + separator.length;
+    start += matchAt(ESCAPED_SPACE, text, start).length;
     start += matchAt(EMPHASIS_AFTER, text, start).length;
     const breaks = separator.split('\n').length - 1;
     /** Names whose value goes also when its marks do not fit together. */
@@ -865,6 +878,194 @@ function redactOnce(text) {
   return done ? out + text.slice(done) : text;
 }
 
+// ---- strings in JSON ----
+
+const LAYERS = 4;
+const ABOUT_SECRETS = new RegExp(`${LATIN_KEY}|pass|key|cookie|authorization|bearer|${CHINESE_KEY}`, 'i');
+const KEY_NAME = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})$`, 'i');
+const ESCAPES = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\', '/': '/' };
+/** `"C:\new\token=x"`: a path with a name in it, not a line break and a tab. */
+const WRITTEN_PATH = /(?<![A-Za-z\\])[A-Za-z]:\\[A-Za-z]|(?<!\\)(?:\\\\)*\\token/i;
+
+/** A name at the end of a line whose value is still to come, or is in a quote that is still open. */
+const OPEN_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?:(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*(?:[|>][-+\\d]*[ \\t]*|\\\\*(["'\x60])(?:(?!\\1)[^\\r\\n])*|[“‘「『][^”’」』\\r\\n]*)?)?$`, 'i');
+
+/** How much of the source of a string is well written: a cut can go through an escape. */
+function wellWritten(source) {
+  let i = source.indexOf('\\');
+  while (i >= 0) {
+    const long = source[i + 1] === 'u' && /^[\da-f]{4}$/i.test(source.slice(i + 2, i + 6));
+    if (!long && !(source[i + 1] in ESCAPES)) return i;
+    i = source.indexOf('\\', i + (long ? 6 : 2));
+  }
+  return source.length;
+}
+
+/** The text of a string, else undefined. `spans` gets `index in the text, index in the source` after each escape. */
+function decodeString(source, spans) {
+  let out = '';
+  let from = 0;
+  for (let i = source.indexOf('\\'); i >= 0; i = source.indexOf('\\', from)) {
+    const kind = source[i + 1];
+    const long = kind === 'u' && /^[\da-f]{4}$/i.test(source.slice(i + 2, i + 6));
+    const ch = long ? String.fromCharCode(parseInt(source.slice(i + 2, i + 6), 16)) : ESCAPES[kind];
+    if (ch === undefined) return undefined;
+    out += source.slice(from, i) + ch;
+    from = i + (long ? 6 : 2);
+    spans?.push([out.length, from]);
+  }
+  return out + source.slice(from);
+}
+
+/** `after` as the source of a string. What was not redacted keeps the way it was written: `\/`, `\u4e2d`. */
+function encodeString(source, before, after) {
+  const spans = [];
+  decodeString(source, spans);
+  let n = 0;
+  // Positions only grow. Right after an escape the text goes on as it is.
+  const sourceIndex = (index) => {
+    while (n < spans.length && spans[n][0] <= index) n += 1;
+    const [at, written] = n ? spans[n - 1] : [0, 0];
+    return written + index - at;
+  };
+  const pieces = after.split(MARK);
+  let at = 0;
+  return pieces.map((piece, i) => {
+    if (piece === '') return '';
+    let found = at < 0 ? -1 : before.indexOf(piece, at);
+    if (i === pieces.length - 1 && found >= 0 && before.endsWith(piece)) found = before.length - piece.length;
+    if (found < 0) {
+      at = -1;
+      return JSON.stringify(piece).slice(1, -1);
+    }
+    at = found + piece.length;
+    const first = sourceIndex(found);
+    return source.slice(first, sourceIndex(at));
+  }).join(MARK);
+}
+
+/**
+ * The strings of `text` with something about secrets in them: `{ from, to, value }` without the
+ * quotes. A string opens after a bracket, a comma, a colon, `=`, `>` or a space and closes before a
+ * mark or a space; without a closing quote (JSON that was cut) it runs to the end of the line. One
+ * without escapes counts only between the marks of JSON.
+ */
+function stringsOf(text) {
+  const found = [];
+  let next = 0;
+  // JSON that was cut at the front: `… password:\n x", "next": 1}`.
+  const front = matchAt(/(?:[^"\\\r\n]|\\[^\r\n]){1,100000}(?="[ \t]*(?:[,}\]]|$))/y, text, 0);
+  if (front.includes('\\') && !WRITTEN_PATH.test(front)) {
+    const value = decodeString(front);
+    if (value !== undefined && ABOUT_SECRETS.test(value)) {
+      found.push({ from: 0, to: front.length, value });
+      next = front.length + 1;
+    }
+  }
+  for (let i = text.indexOf('"', next); i >= 0; i = text.indexOf('"', next)) {
+    let b = i - 1;
+    while (b >= next && /\s/.test(text[b])) b -= 1;
+    const mark = b < 0 ? '' : text[b];
+    let escaped = false;
+    let end = i + 1;
+    for (; end < text.length; end += 1) {
+      const ch = text[end];
+      if (ch === '"' || ch === '\n' || ch === '\r') break;
+      if (ch === '\\') {
+        escaped = true;
+        if (text[end + 1] !== '\n' && text[end + 1] !== '\r') end += 1;
+      }
+    }
+    end = Math.min(end, text.length);
+    const closed = text[end] === '"';
+    next = closed ? end : end + 1;
+    if (mark !== '' && !'{[,:'.includes(mark) && !(escaped && (b < i - 1 || '(=>'.includes(mark)))) continue;
+    let a = end + 1;
+    if (closed) while (a < text.length && /[ \t\r\n]/.test(text[a])) a += 1;
+    const follows = text[a] ?? '';
+    if (closed ? follows !== '' && !',:}]'.includes(follows) && !(escaped && (a > end + 1 || ');\'`<|&…'.includes(follows))) : !escaped) continue;
+    let source = text.slice(i + 1, end);
+    if (closed) next = end + 1;
+    if (!escaped) {
+      // A name (`"api key":`) and a plain word stay where the rules can see them.
+      if (follows !== ':' && ABOUT_SECRETS.test(source) && /[^\w\s.\u3400-\u9fff-]/.test(source)) found.push({ from: i + 1, to: end, value: source });
+      continue;
+    }
+    if (!closed) {
+      source = source.slice(0, wellWritten(source));
+      // `"… password:` with the value on the next line: the name stays with it.
+      const last = end < text.length ? OPEN_AT_END.exec(source.slice(-QUOTE_LOOK)) : null;
+      if (last) {
+        const name = nameStart(source, Math.max(0, source.length - QUOTE_LOOK) + last.index);
+        source = source.slice(0, name && /["'`]/.test(source[name - 1]) ? beforeMark(source, name) : name).replace(/[\s,;，；{(<]{1,20}$/, '');
+      }
+      source = source.slice(0, wellWritten(source));
+    }
+    if (WRITTEN_PATH.test(source)) continue;
+    const value = decodeString(source);
+    if (value === undefined || !ABOUT_SECRETS.test(value)) continue;
+    const name = follows === ':' && value.length < 80 && KEY_NAME.test(value) && !/["'`\\\r\n]/.test(value);
+    found.push({ from: i + 1, to: i + 1 + source.length, value, name });
+  }
+  return found;
+}
+
+const patterns = new Map();
+/** The patterns for a string in the text around it, and for one that lost its end. */
+function marksOf(marks) {
+  if (!patterns.has(marks)) patterns.set(marks, [new RegExp(`([${marks.slice(0, 2)}]+)${marks[2]}`, 'g'), new RegExp(`[${marks}]+`, 'g')]);
+  return patterns.get(marks);
+}
+
+/**
+ * Runs `redact` over `text`, and over every string in it on its own, with its escapes undone: what
+ * is redacted in a text is redacted in its JSON too, no value runs over the end of its string, and
+ * JSON stays JSON. A string that does not change keeps every byte. In the text around them a letter
+ * without a meaning stands for each string, so `"password": "…"` still goes by its name. Strings in
+ * strings: up to 4 deep, the rest is read as it stands.
+ */
+export function redactInStrings(text, redact, layer = 0) {
+  if (layer >= LAYERS || !text.includes('"')) return redact(text);
+  const strings = stringsOf(text);
+  if (strings.length === 0) return redact(text);
+  // Three characters of the private use area that are not in the text.
+  const marks = [];
+  for (let code = 0xe000; code < 0xf8ff && marks.length < 3; code += 1) if (!text.includes(String.fromCharCode(code))) marks.push(String.fromCharCode(code));
+  if (marks.length < 3) return redact(text);
+  const [zero, one, stop] = marks;
+  const kept = [];
+  let outer = '';
+  let done = 0;
+  for (const { from, to, value, name } of strings) {
+    const source = text.slice(from, to);
+    const id = kept.length.toString(2).replace(/0/g, zero).replace(/1/g, one) + stop;
+    if (name) {
+      // `"\u5bc6\u7801": "x"`: the name in plain letters, what was written comes back after.
+      outer += `${text.slice(done, from - 1)}${id}"${value}`;
+      kept.push({ before: '', after: `"${value}`, source: `"${source}` });
+    } else {
+      const after = redactInStrings(value, redact, layer + 1);
+      // What the rules ask of a value in quotes: a path for `pwd`, letters and digits after `is`.
+      const hint = (matchAt(PATH, value, 0) ? '/' : isMixed(value.slice(0, NAME_LOOK), 6) ? 'x1x1x1' : '');
+      outer += text.slice(done, from) + hint + id;
+      kept.push({ before: hint, after: '', source: after === value ? source : encodeString(source, value, after) });
+    }
+    done = to;
+  }
+  outer = redact(outer + text.slice(done));
+  let out = '';
+  let at = 0;
+  const [ids, left] = marksOf(marks.join(''));
+  for (const m of outer.matchAll(ids)) {
+    const string = kept[parseInt(Array.from(m[1], (ch) => (ch === zero ? '0' : '1')).join(''), 2)];
+    const end = m.index + m[0].length;
+    if (!string || !outer.endsWith(string.before, m.index) || !outer.startsWith(string.after, end)) continue;
+    out += outer.slice(at, m.index - string.before.length) + string.source;
+    at = end + string.after.length;
+  }
+  return (out + outer.slice(at)).replace(left, MARK);
+}
+
 // ---- YAML blocks ----
 
 /**
@@ -900,6 +1101,11 @@ function afterQuoteMarks(text, at, levels) {
 }
 
 export function redactYamlBlocks(text) {
+  // Nothing to do without a line break, written out or as `\n` in a string.
+  return /\n|\\n/.test(text) ? redactInStrings(text, yamlBlocks) : text;
+}
+
+function yamlBlocks(text) {
   let out = '';
   let done = 0;
   let base = 0;
