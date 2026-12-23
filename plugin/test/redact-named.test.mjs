@@ -337,3 +337,30 @@ test('what was redacted before 0.3.6 still is', () => {
   });
   assert.deepEqual(shown, []);
 });
+
+test('values with brackets, marks and quotes in odd places', table({
+  'in brackets': ['password: (Zq7fakeA9) password=(Zq7fake) 密码：(fakeparen) secret: (hunter)', 'password: [R] password=[R] 密码：[R] secret: [R]'],
+  'in brackets and quotes': ['password=("aaa bbb") x', 'password=("[R]") x'],
+  'Chinese, names of tokens and keys': ['auth_token=芝麻开门 private_key=芝麻开门 access_token=芝麻开门 auth_token: 芝麻开门', 'auth_token=[R] private_key=[R] access_token=[R] auth_token: [R]'],
+  'Chinese in full-width brackets': ['auth_token=（芝麻开门） 密码：（芝麻开门）', 'auth_token=[R]） 密码：[R]）'],
+  'spaces around =': ['access_token = fakepass; access_token = fake;semi9 refresh_token = fake;semi', 'access_token = [R]; access_token = [R] refresh_token = [R]'],
+  'a sign first': ['access_token:`$ummerfake` auth_token=%fake% auth_token=$ummerfake', 'access_token:`[R]` auth_token=[R] auth_token=[R]'],
+  'a word and brackets': ['password=fake(9) password=fake(x) password=fake[9] secret=fake["x9"] secret=Summer(9)', 'password=[R] password=[R] password=[R] secret=[R] secret=[R]'],
+  'quotes around quotes': ["password=「「芝麻开门」」 b password=**「芝麻开门」** b 密码: ''fake9' b 密码: **'fake9** b", 'password=[R] b password=[R] b 密码: [R] b 密码: [R] b'],
+  'a quote that never closes, text below': ["密码:\n  'fake9\n正文", '密码:\n  [R]\n正文'],
+  'angle brackets on the next line': ['password:\n  <fakebr>', 'password:\n  [R]'],
+  'a full-width bracket inside': ['password=fake）paren9 b 密码：fake）paren9 b', 'password=[R] b 密码：[R] b'],
+  'a Chinese mark first or inside': ['密码: 》fake9 b password=：fake9 b api_key: fake》com9 b token=》fake9 b "token": 芝麻：fake9x b', '密码: [R] b password=[R] b api_key: [R] b token=[R] b "token": [R] b'],
+  'an arrow without spaces': ['secret=>fakepass b', 'secret=>[R] b'],
+  'the next key after a Chinese mark': ['password=x1（旧）<密码:y2 b', 'password=[R]）<密码:[R] b'],
+  'prose after the value': ['（密码：hunter2）后面的字 password: hunter2，后面', '（密码：[R]）后面的字 password: [R]，后面'],
+  'a comparison with a short value': ['password == x9 b', 'password == [R] b'],
+}));
+
+test('notes in brackets, code and tags stay', table(Object.fromEntries([
+  'password: (see wiki)', 'password: (required) secret: (optional)', 'password: (at least 8 characters)', 'password: (none)', '密码：（至少 8 位）', '密码：（必填）', '密码：（见文档）',
+  'accessToken = newToken;', 'accessToken = session.accessToken', 'token = peek();',
+  'password = os.environ["DB_PASSWORD"]', 'password = os.getenv("X")', 'password = sys.argv[1]', 'password = rows[0]["password"]', 'password = input("Password: ")', 'password=$(cat /run/secrets/db)', 'PASSWORD=$(openssl rand -hex 16)',
+  'password: (value) => value.length > 8', 'password: (v: string) => void;', 'password: z.string().min(8)', "password = (process.env.DB_PASS ?? '').trim()", 'password = (string) $row["pw"];', 'apiKey: text(config.api_key)', 'credentials: stored.map((item) => item.ref)',
+  'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'xs.map(password=>hash(password))', 'token=>token',
+].map((text) => [text, [text]]))));
