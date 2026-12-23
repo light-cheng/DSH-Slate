@@ -34,6 +34,8 @@ export const RELAY_SWEEP_MS = 6 * 3600 * 1000;
 const RELAY_FILE_VERSION = 1;
 const RELAY_FILE_MAX_BYTES = 64 * 1024;
 const ORPHAN_TMP_MS = 3600 * 1000;
+/** How long a user's click waits for the disk; the write goes on behind it. */
+const WRITE_WAIT_MS = 1000;
 /** Retries of a failed write; the pack stays usable in memory meanwhile. */
 const WRITE_RETRY_MS = Object.freeze([5_000, 30_000, 120_000, 600_000]);
 
@@ -114,6 +116,21 @@ function redactPack(p) {
   };
 }
 
+/** Whether a redacted pack says anything: what redaction left as bare placeholders does not count. */
+function hasContent(pack) {
+  return [pack.stageText, ...pack.memories, ...pack.todos]
+    .some((text) => /[\p{L}\p{N}]/u.test(text.replace(/\[(?:REDACTED|path|temp path|host temp file)\]/g, '')));
+}
+
+/** `promise`, or false when it takes longer than `ms`. */
+function within(ms, promise) {
+  let timer;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 function normalizeGone(g) {
   if (!g || typeof g !== 'object' || !Number.isFinite(g.at)) return null;
   return {
@@ -154,7 +171,14 @@ function readPackFile(file) {
       const raw = JSON.parse(text);
       if (raw?.version === RELAY_FILE_VERSION) {
         const pack = normalizePack(raw.pack);
-        if (pack) return { kind: 'pack', pack };
+        if (pack) {
+          // The flag is written first: a stop before the pack file was rewritten is a delivery too.
+          if (!pack.delivered && existsSync(sentFlagOf(file))) {
+            pack.delivered = true;
+            pack.deliveredAt = statSync(sentFlagOf(file)).mtimeMs;
+          }
+          return { kind: 'pack', pack };
+        }
         const gone = normalizeGone(raw.gone);
         if (gone) return { kind: 'gone', gone };
       }
@@ -178,9 +202,9 @@ function readPackFile(file) {
  * `dir`). Each write takes the folder's lock and reads the file again first, so profiles
  * sharing one DSH_HOME keep each other's packs, deliveries and removals.
  *
- * @param {{ dir?: string, now?: () => number, ttlMs?: number, cap?: number }} [opts]
+ * @param {{ dir?: string, now?: () => number, ttlMs?: number, cap?: number, writeWaitMs?: number }} [opts] `writeWaitMs`: for tests on slow runners
  */
-export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP } = {}) {
+export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP, writeWaitMs = WRITE_WAIT_MS } = {}) {
   /** @type {Map<string, { value: object, fromDisk: boolean }>} `value` as `readPackFile` returns it */
   const local = new Map();
   const lockPath = dir ? join(dir, 'relay.lock') : '';
@@ -324,16 +348,27 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     }
   }
 
-  const sweep = () => enqueue(sweepNow);
+  let sweepQueued = null;
+  /** One sweep waits at a time: it covers every write queued before it runs. */
+  const sweep = () => {
+    sweepQueued ||= enqueue(() => {
+      sweepQueued = null;
+      return sweepNow();
+    });
+    return sweepQueued;
+  };
 
   return {
-    /** Usable at once, even when the disk refuses it (`persisted: false`). */
+    /**
+     * Usable at once, even when the disk refuses it or is busy (`persisted: false`; a busy one
+     * is written later). A pack with nothing in it is not kept: that chat is an ordinary one.
+     */
     async put(sessionId, pack) {
       const clean = redactPack(pack);
-      if (typeof sessionId !== 'string' || !sessionId || !clean) return { persisted: false };
-      const persisted = await set(sessionId, { kind: 'pack', pack: clean });
-      if (persisted) sweep();
-      return { persisted };
+      if (typeof sessionId !== 'string' || !sessionId || !clean || !hasContent(clean)) return { persisted: false };
+      const written = set(sessionId, { kind: 'pack', pack: clean });
+      if (dir) sweep();
+      return { persisted: await within(writeWaitMs, written) };
     },
     get(sessionId) {
       const v = read(sessionId);
@@ -356,7 +391,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     dismissNotice(sessionId) {
       const v = read(sessionId);
       if (v.kind !== 'gone' || v.gone.seen) return Promise.resolve(false);
-      return set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true);
+      return within(writeWaitMs, set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true));
     },
     /** The chat of a gone pack has started: from now on its marker may age out. */
     markGoneUsed(sessionId) {

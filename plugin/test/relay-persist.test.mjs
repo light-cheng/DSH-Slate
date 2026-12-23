@@ -33,7 +33,7 @@ async function withDir(fn) {
   const clock = { t: T0 };
   const stores = [];
   const open = (opts = {}) => {
-    const store = createRelayPackStore({ dir, now: () => clock.t, ...opts });
+    const store = createRelayPackStore({ dir, now: () => clock.t, writeWaitMs: 60_000, ...opts });
     stores.push(store);
     return store;
   };
@@ -219,7 +219,7 @@ test('when the disk cannot be written the pack still works in this process', asy
 test('a busy lock does not hold the new chat up: the pack works now and is written later', async () => {
   await withDir(async ({ dir, open }) => {
     const release = await acquireFileLock(join(dir, 'relay.lock'));
-    const a = open();
+    const a = open({ writeWaitMs: undefined }); // the product's own limit
     try {
       const started = Date.now();
       const res = await a.put('new-1', packOf());
