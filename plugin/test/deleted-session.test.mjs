@@ -1,0 +1,205 @@
+// A session whose log is gone from disk leaves the board at the next reconcile, even while the
+// host's workspace registry (an in-memory index built at start) still lists it. Everything that
+// only looks like a deletion keeps its session.
+//
+// Host facts behind these cases (DSH 0.3.0-rc.3, checked live): `workspaceRegistry` keeps the id
+// until DSH restarts; `session/list` reads the disk every time and drops it; a sessions root that
+// does not exist reads as an empty list, not as a failure.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createSlateEngine } from '../index.js';
+import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { dockAttentionTotal, dockCounts, dockOthers } from '../src/dock-model.js';
+import { ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
+
+/** Two closed sessions in one workspace: `gone` (interrupted, asks for attention) and `keep`. */
+async function withBoard(fn, { live = [] } = {}) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-slate-del-')));
+  let engine = null;
+  try {
+    const repo = join(home, 'repos', 'Proj');
+    await mkdir(repo, { recursive: true });
+    const t = Date.now() - 60 * 60 * 1000;
+    const goneLog = await writeSessionLog(home, repo, 'gone', [ev.turnStart(1, t), ev.bash('c1', 'npm run build', t)]);
+    const keepLog = await writeSessionLog(home, repo, 'keep', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    const item = (id) => ({ sessionId: id, updatedAt: t, cwd: repo, running: false, projections: { values: { title: `T ${id}` } } });
+    const host = fakeHost({
+      live: live.map((id) => ({ id, header: { cwd: repo } })),
+      workspaces: [{ id: 'w', path: repo, sessionIds: ['gone', 'keep'] }],
+      list: [item('gone'), item('keep')],
+    });
+    engine = createSlateEngine(host.ctx, {
+      getSettings: () => DEFAULT_SETTINGS,
+      dshHome: home,
+      git: async () => ({ stdout: '', error: 'failed' }),
+      branchOf: async () => ({ branch: null }),
+      archiveWatchMs: 0,
+    });
+    await engine.reconciler.run();
+    const ids = () => engine.hub.current().sessions.map((s) => s.id).sort();
+    const attention = () => dockAttentionTotal(dockCounts(dockOthers(engine.hub.current(), 'current-session')));
+    const unlist = (...names) => { host.state.list = host.state.list.filter((i) => !names.includes(i.sessionId)); };
+    assert.deepEqual(ids(), ['gone', 'keep']);
+    await fn({ home, repo, host, engine, ids, attention, unlist, item, root: join(home, 'sessions'), goneDir: dirname(goneLog), goneLog, keepDir: dirname(keepLog) });
+  } finally {
+    engine?.dispose();
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+test('deleted log: the session leaves the list, the dock count and the overlay at the next reconcile, though its workspace still lists it', async () => {
+  await withBoard(async ({ home, engine, ids, attention, unlist, goneDir }) => {
+    assert.equal(attention(), 1);
+    const projectId = engine.index.get('keep').projectId;
+    await rename(goneDir, join(home, 'trash'));
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep']);
+    assert.equal(attention(), 0, 'dock attention count');
+    assert.equal(engine.index.has('gone'), false);
+    const overlay = await engine.endpoints.getOverlayState({ projectId });
+    assert.equal(overlay.v3Ledger.sessionCount, 1);
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep'], 'the registry entry must not bring it back');
+  });
+});
+
+test('deleted log: only the log file removed, its directory left behind', async () => {
+  await withBoard(async ({ engine, ids, unlist, goneLog }) => {
+    await rm(goneLog);
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep']);
+  });
+});
+
+test('deleted log: the last sessions of the store', async () => {
+  await withBoard(async ({ engine, ids, unlist, goneDir, keepDir }) => {
+    await rm(goneDir, { recursive: true });
+    await rm(keepDir, { recursive: true });
+    unlist('gone', 'keep');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), []);
+  });
+});
+
+test('deleted log: a session put back returns', async () => {
+  await withBoard(async ({ home, host, engine, ids, unlist, item, goneDir }) => {
+    await rename(goneDir, join(home, 'trash'));
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep']);
+    await rename(join(home, 'trash'), goneDir);
+    host.state.list.push(item('gone'));
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+  });
+});
+
+test('deleted log: a record still marked live whose session the host no longer holds goes in one pass', async () => {
+  await withBoard(async ({ home, host, engine, ids, unlist, goneDir }) => {
+    // The host let go of it without a `session/disposed` reaching Slate.
+    host.liveMap.delete('gone');
+    assert.equal(engine.index.get('gone').live, true);
+    await rename(goneDir, join(home, 'trash'));
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep']);
+  }, { live: ['gone'] });
+});
+
+test('kept: a live session whose log is not on disk (just started, or removed while open)', async () => {
+  await withBoard(async ({ home, engine, ids, unlist, goneDir }) => {
+    await rename(goneDir, join(home, 'trash'));
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+  }, { live: ['gone'] });
+});
+
+test('kept: listed by session/list though Slate finds no log (another storage backend)', async () => {
+  await withBoard(async ({ home, engine, ids, goneDir }) => {
+    await rename(goneDir, join(home, 'trash'));
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+  });
+});
+
+test('kept: missing from session/list but the log is there', async () => {
+  await withBoard(async ({ engine, ids, unlist }) => {
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+  });
+});
+
+test('kept: a log of another format version or encoding counts as there', async () => {
+  for (const name of ['session.v3.jsonl.zstd', 'session.v5.jsonl']) {
+    await withBoard(async ({ engine, ids, unlist, goneLog }) => {
+      await rename(goneLog, join(dirname(goneLog), name));
+      unlist('gone');
+      await engine.reconciler.run();
+      assert.deepEqual(ids(), ['gone', 'keep'], name);
+    });
+  }
+});
+
+test('kept: session/list failed, gave no list, or the gateway is not there', async () => {
+  for (const kind of ['throws', 'malformed', 'no gateway']) {
+    await withBoard(async ({ home, host, engine, ids, goneDir }) => {
+      await rename(goneDir, join(home, 'trash'));
+      const gateway = host.ctx.get('typertGateway');
+      if (kind === 'throws') gateway.invoke = async () => { throw new Error('listing failed'); };
+      else if (kind === 'malformed') gateway.invoke = async () => ({});
+      else gateway.invoke = undefined;
+      await engine.reconciler.run();
+      assert.deepEqual(ids(), ['gone', 'keep'], kind);
+    });
+  }
+});
+
+test('kept: the sessions root is not mounted (missing, or an empty directory in its place)', async () => {
+  await withBoard(async ({ engine, ids, unlist, root }) => {
+    await rename(root, `${root}.away`);
+    unlist('gone', 'keep');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'missing root');
+    await mkdir(root);
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'empty mount point');
+    // Another volume with other sessions on it is not this one either.
+    await mkdir(join(root, '--other--', 'elsewhere'), { recursive: true });
+    await writeFile(join(root, '--other--', 'elsewhere', 'session.v4.jsonl.zstd'), 'x');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'another volume');
+  });
+});
+
+test('kept: a directory that cannot be read', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await withBoard(async ({ engine, ids, unlist, root, goneDir }) => {
+    unlist('gone');
+    for (const dir of [root, dirname(goneDir), goneDir]) {
+      await chmod(dir, 0o000);
+      try {
+        await engine.reconciler.run();
+        assert.deepEqual(ids(), ['gone', 'keep'], dir);
+      } finally {
+        await chmod(dir, 0o700);
+      }
+    }
+  });
+});
+
+test('kept: an archived session whose log is there comes back on unarchive', async () => {
+  await withBoard(async ({ host, engine, ids }) => {
+    host.state.archived = ['gone'];
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep']);
+    host.state.archived = [];
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+  });
+});
