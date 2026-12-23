@@ -37,7 +37,7 @@ Slate keeps a per-project ledger (progress recap, project memory, todos) in mana
 
 ![Settings page Note as you chat card with its switch and the Decision model in use, English, light](assets/screenshots/11-settings-ledger-en-light.png)
 
-![Settings page Status bar and Works with cards, Restore defaults and the floating save bar on unsaved changes, English, light](assets/screenshots/15-settings-savebar-en-light.png)
+![Settings page Status bar, New chat and Works with cards, Restore defaults and the floating save bar on unsaved changes, English, light](assets/screenshots/15-settings-savebar-en-light.png)
 
 Dark mode screenshots are in the [repository README](https://github.com/light-cheng/DSH-Slate#readme). Screenshot data uses synthetic test fixtures.
 
