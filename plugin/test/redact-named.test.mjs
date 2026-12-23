@@ -77,7 +77,8 @@ const AGREED = {
   67: ['Password: at least 8 characters'],
   68: ['密码：至少 8 位'],
   69: ['密码：必填'],
-  70: ['密码:\n  说明文字'],
+  // Was kept; since 2026-12-24 a value in Chinese goes unless it reads like a note.
+  70: ['密码:\n  说明文字', '密码:\n  [R]'],
   71: ['密码是 8 位以上'],
   72: ['口令为 null'],
   73: ['password: 见文档'],
@@ -139,7 +140,7 @@ const KEPT = {
   prose: '忘记密码：点这里重置',
   'length, no spaces': '密码：至少8位 密码是8-16位 密码: 8位以上',
   'length, English': 'password: 8 characters or more',
-  'Chinese only': '密码：芝麻开门 token：空 密码为空',
+  'Chinese, notes': '忘记密码：点这里重置 忘记密码：联系管理员 重置密码：去设置里改 密码：必填 密码：空 密码=无 密码：请输入密码 密码是必填项 token：空 密码为空',
   'label in JSON': '{"label":"密码:","x":"y"} {"x":"password: ","y":"z w"}',
   'label in a sentence': '提示"请输入密码："，然后点"确定"',
   'label in HTML': '<input placeholder="密码:">说明 一 "x"',
@@ -242,3 +243,38 @@ const REVIEW_KEPT = {
 };
 test('review: values that are redacted', table(REVIEW_REDACTED));
 test('review: text that stays', table(Object.fromEntries(Object.entries(REVIEW_KEPT).map(([k, v]) => [k, [v]]))));
+
+// The value is a password unless it reads like a note.
+test('values in Chinese only', table({
+  colon: ['密码：芝麻开门 b', '密码：[R] b'],
+  equals: ['密码=芝麻开门 数据库密码 = 芝麻开门', '密码=[R] 数据库密码 = [R]'],
+  'starts like a word for nothing': ['密码：空山新雨 密码：无名之辈', '密码：[R] 密码：[R]'],
+  passphrase: ['口令：天王盖地虎', '口令：[R]'],
+  'after a verb': ['重置密码：芝麻开门 忘记密码：芝麻开门 设置密码：芝麻开门', '重置密码：[R] 忘记密码：[R] 设置密码：[R]'],
+  'after a verb, mixed': ['忘记密码：Zq8kfake1 重置密码：Zq7fakeA9 修改密码：芝麻开门123 设置密码为 Zq7fakeA9', '忘记密码：[R] 重置密码：[R] 修改密码：[R] 设置密码为 [R]'],
+  'starts like a note, mixed': ['密码：请Zq7fakeA9 密码：至少abc123', '密码：[R] 密码：[R]'],
+  'Chinese after letters': ['密码是abc芝麻', '密码是[R]'],
+  'a digit and a measure word at the end': ['密码：芝麻8位', '密码：[R]'],
+}));
+
+// What the rules before 0.3.6 (e601ff4) redacted. The marked part must not come through.
+const BEFORE_0_3_6 = [
+  'password: «Zq8kfake1»', 'password=«Zq8kfake1»', 'password = «hunter»', 'PASSWORD: «Zq8kfake1»', 'passwd=«Zq8kfake1»', 'password: «correct,horse»',
+  'password=«12345678»', 'password: «p@ss!w0rd#1»', 'password:«Zq8k)fake(1»', 'password=«~Zq8k!»', 'password=«8Characters!»', 'password: «8Characters!»',
+  'password=«app.Zq8kfake»', 'password=«user.password9x»', 'password:\n  «Zq8kfake1»', 'password: «/Zq8k/fake1»', 'password: «$Zq8kfake1»', 'password=«Zq8k=fake==»',
+  'api_key=«Zq8kfake1»', 'api-key: «Zq8kfake1»', 'apiKey: «Zq8kfake1»', 'secret=«Zq8kfake1»', 'secret_access_key = «Zq8k/fake+1»', 'access_token=«Zq8kfake1»', 'refresh_token: «Zq8kfake1»',
+  'session_token=«Zq8kfake1»', 'credential: «Zq8kfake1»', 'db_password=«Zq8kfake1»', 'MYSQL_PASSWORD=«Zq8kfake1»', 'my password: «hunter»,',
+  '密码：«芝麻开门»', '密码: «Zq8kfake1»', '密码：«123456»', '密码是«Zq8kfake1»', '密码为 «Zq8kfake1»', '口令：«天王盖地虎»', '密码：“«芝麻开门»”', '密码：\n«Zq8kfake1»', '重置密码：«芝麻开门»', '数据库密码：«芝麻»',
+  '--password=«Zq8kfake1»', '--password «Zq8kfake1»', '--token "«Zq8k fake1»"', "--api-key='«Zq8kfake1»'", '--token=«abc»«Suffix»',
+  'NPM_TOKEN=«Zq8kfake1»', 'export GH_TOKEN="«Zq8k fake1»"', "A_SECRET='«Zq8kfake1»'", 'MY_KEY=«Zq8kfake1»',
+  'authorization: bearer «Zq8kfake1»', 'Authorization: Token «Zq8kfake1»', 'Bearer «Zq8kfake1Zq8kfake1»', 'https://bob:«Zq8kfake1»@example.com/x', 'redis://:«Zq8kfake1»@h', 'https://x.example/?token=«Zq8kfake1»&a=1',
+  'sk-«Zq8kfake1Zq8k»', 'ghp_«Zq8kfake1Zq8k»', 'xoxb-«Zq8kfake1Zq8k»', 'AKIA«ZQ8KFAKEZQ8KFAKE»', '-----BEGIN PRIVATE KEY-----\n«Zq8kfake1»\n-----END PRIVATE KEY-----',
+];
+test('what was redacted before 0.3.6 still is', () => {
+  const shown = BEFORE_0_3_6.filter((line) => {
+    const secrets = [...line.matchAll(/«([^»]*)»/g)].map((m) => m[1]);
+    const out = redactSecrets(line.replace(/[«»]/g, ''));
+    return !out.includes('[REDACTED]') || secrets.some((secret) => out.includes(secret));
+  });
+  assert.deepEqual(shown, []);
+});
