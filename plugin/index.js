@@ -984,10 +984,10 @@ export function createSlateEngine(ctx, options = {}) {
         getRelay: (sid) => relayPacks.pending(sid),
         isRelayGone: (sid) => relayPacks.isGone(sid),
         onGoneRelayTurn: (sid) => relayPacks.markGoneUsed(sid),
-        onRelayAlreadyCarried: (sid) => relayPacks.markDelivered(sid),
-        onHandoff: (brief) => {
+        onRelayAlreadyCarried: (sid, pack) => relayPacks.markDelivered(sid, pack),
+        onHandoff: (brief, pack) => {
           if (disposed) return;
-          if (brief.relayFrom !== undefined) relayPacks.markDelivered(brief.sessionId);
+          if (pack) relayPacks.markDelivered(brief.sessionId, pack);
           crossSyncPlanner.noteHandoff(brief.sessionId);
           latestHandoff = {
             id: brief.id,

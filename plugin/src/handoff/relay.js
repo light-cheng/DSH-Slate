@@ -36,7 +36,7 @@ const RELAY_FILE_MAX_BYTES = 64 * 1024;
 const ORPHAN_TMP_MS = 3600 * 1000;
 /** How long a user's click waits for the disk; the write goes on behind it. */
 const WRITE_WAIT_MS = 1000;
-/** Retries of a failed write; the pack stays usable in memory meanwhile. */
+/** Retries of a failed write, counted per change; the pack stays usable in memory meanwhile. */
 const WRITE_RETRY_MS = Object.freeze([5_000, 30_000, 120_000, 600_000]);
 
 export const RELAY_MEMORY_MAX = 5;
@@ -158,6 +158,16 @@ function normalizeGone(g) {
 const NONE = Object.freeze({ kind: 'none' });
 const sentFlagOf = (file) => `${file}.sent`;
 
+/** Whether `file` is known not to exist; one that cannot be looked at is not known to. */
+function isMissing(file) {
+  try {
+    statSync(file);
+    return false;
+  } catch (error) {
+    return error?.code === 'ENOENT';
+  }
+}
+
 /** The file's text, or '' (no pack) when it is larger than any pack: it is never read whole. */
 function readCapped(file) {
   const fd = openSync(file, 'r');
@@ -178,7 +188,7 @@ function readCapped(file) {
 /**
  * Read one pack file, synchronously: the first turn of a session asks inside a host hook, and
  * there is nothing to preload and so nothing to miss right after a start. Never throws.
- * @returns {{ kind: 'none' } | { kind: 'pack', pack: object } | { kind: 'gone', gone: object, damaged?: 'io' | 'content' }}
+ * @returns {{ kind: 'none', damaged?: 'io' | 'content' } | { kind: 'pack', pack: object } | { kind: 'gone', gone: object, damaged?: 'io' | 'content' }}
  */
 function readPackFile(file) {
   let text = null;
@@ -218,10 +228,11 @@ function readPackFile(file) {
   }
   // There is a file for this chat but no pack in it. An unusable folder has no file to stat
   // and says nothing about this chat.
-  if (existsSync(sentFlagOf(file))) return NONE;
+  const damaged = text === null ? 'io' : 'content';
+  if (existsSync(sentFlagOf(file))) return { kind: 'none', damaged };
   try {
     const at = statSync(file).mtimeMs;
-    return { kind: 'gone', damaged: text === null ? 'io' : 'content', gone: { reason: 'unreadable', projectId: '', fromSessionId: '', at, seen: false, usedAt: 0 } };
+    return { kind: 'gone', damaged, gone: { reason: 'unreadable', projectId: '', fromSessionId: '', at, seen: false, usedAt: 0 } };
   } catch {
     return NONE;
   }
@@ -232,15 +243,16 @@ function readPackFile(file) {
  * `dir`). Each write takes the folder's lock and reads the file again first, so profiles
  * sharing one DSH_HOME keep each other's packs, deliveries and removals.
  *
- * @param {{ dir?: string, now?: () => number, ttlMs?: number, cap?: number, writeWaitMs?: number }} [opts] `writeWaitMs`: for tests on slow runners
+ * @param {{ dir?: string, now?: () => number, ttlMs?: number, cap?: number, writeWaitMs?: number, retryMs?: readonly number[] }} [opts] `writeWaitMs`, `retryMs`: for tests
  */
-export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP, writeWaitMs = WRITE_WAIT_MS } = {}) {
-  /** @type {Map<string, { value: object, fromDisk: boolean }>} `value` as `readPackFile` returns it */
+export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP, writeWaitMs = WRITE_WAIT_MS, retryMs = WRITE_RETRY_MS } = {}) {
+  /** @type {Map<string, { value: object, fromDisk: boolean, tries: number }>} `value` as `readPackFile` returns it */
   const local = new Map();
+  /** Notices closed while the file could not be opened: kept here only, the file stays as it is. */
+  const closedUnopened = new Set();
   const lockPath = dir ? join(dir, 'relay.lock') : '';
   let tail = Promise.resolve();
-  let retryTimer = null;
-  let retries = 0;
+  const retryTimers = new Set();
   let sweepTimer = null;
   let disposed = false;
 
@@ -250,6 +262,27 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     kind: 'gone',
     gone: { reason: 'expired', projectId: p.projectId, fromSessionId: p.fromSessionId, at: now(), seen: false, usedAt: 0 },
   });
+
+  /** What to write for `entry` over what is on disk now, or null to leave the disk as it is. */
+  function merge({ value, fromDisk }, disk) {
+    // Removed by another process since it was read: never written back.
+    if (fromDisk && disk.kind === 'none') return null;
+    if (value.kind === 'pack' && value.pack.delivered) return value;
+    const usable = disk.kind === 'pack' && !expired(disk.pack);
+    if (value.kind === 'none') return fromDisk && usable ? null : value;
+    // Delivered by another process: that is final, short of removing the session.
+    if (disk.kind === 'pack' && disk.pack.delivered) return null;
+    if (value.kind === 'pack') return value;
+    // Damaged when it was read, whole again now: it still goes out.
+    if (usable) return null;
+    if (disk.kind !== 'gone') return value;
+    // It may open again, and then says itself what became of the pack.
+    if (disk.damaged === 'io') throw new Error('relay pack file cannot be opened');
+    const seen = value.gone.seen || disk.gone.seen;
+    const usedAt = Math.min(...[value.gone.usedAt, disk.gone.usedAt].filter(Boolean));
+    return { kind: 'gone', gone: { ...(disk.damaged ? value : disk).gone, seen, usedAt: Number.isFinite(usedAt) ? usedAt : 0 } };
+  }
+
   async function write(file, value) {
     if (value.kind === 'none') {
       await removeStoragePath(dir, file);
@@ -282,33 +315,27 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     try {
       await locked(async () => {
         const file = fileOf(sid);
-        const disk = readPackFile(file);
-        const { value } = entry;
-        // Removed by another process since it was read: never written back.
-        if (entry.fromDisk && disk.kind === 'none') return;
-        // Delivered by another process: that is final, short of removing the session.
-        if (disk.kind === 'pack' && disk.pack.delivered && value.kind !== 'none' && !(value.kind === 'pack' && value.pack.delivered)) return;
-        await write(file, value);
+        const value = merge(entry, readPackFile(file));
+        if (value) await write(file, value);
       });
     } catch {
-      scheduleRetry();
+      scheduleRetry(sid, entry);
       return false;
     }
     if (local.get(sid) === entry) local.delete(sid);
     return true;
   }
 
-  function scheduleRetry() {
-    if (disposed || retryTimer || retries >= WRITE_RETRY_MS.length) return;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      for (const sid of [...local.keys()]) enqueue(() => commit(sid));
-      enqueue(() => {
-        if (local.size === 0) retries = 0;
-      });
-    }, WRITE_RETRY_MS[retries]);
-    retries += 1;
-    retryTimer.unref?.();
+  function scheduleRetry(sid, entry) {
+    // A newer change to the same session has its own tries.
+    if (disposed || local.get(sid) !== entry || entry.tries >= retryMs.length) return;
+    const timer = setTimeout(() => {
+      retryTimers.delete(timer);
+      if (local.get(sid) === entry) enqueue(() => commit(sid));
+    }, retryMs[entry.tries]);
+    entry.tries += 1;
+    retryTimers.add(timer);
+    timer.unref?.();
   }
 
   /** Takes effect at once; resolves to whether it reached the disk. */
@@ -319,7 +346,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       return Promise.resolve(false);
     }
     local.delete(sid);
-    local.set(sid, { value, fromDisk: prev ? prev.fromDisk : fromDisk });
+    local.set(sid, { value, fromDisk: prev ? prev.fromDisk : fromDisk, tries: 0 });
     if (!dir) {
       while (local.size > cap) local.delete(local.keys().next().value);
       return Promise.resolve(false);
@@ -329,7 +356,13 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
 
   function read(sid) {
     if (typeof sid !== 'string' || !sid) return NONE;
-    const entry = local.get(sid);
+    let entry = local.get(sid);
+    if (entry?.fromDisk && entry.value.kind === 'gone' && entry.value.gone.reason === 'unreadable'
+      && readPackFile(fileOf(sid)).kind === 'pack') {
+      // Whole again before the marker could be written.
+      local.delete(sid);
+      entry = undefined;
+    }
     const value = entry ? entry.value : (dir ? readPackFile(fileOf(sid)) : NONE);
     if (value.kind !== 'pack' || !expired(value.pack)) return value;
     const next = value.pack.delivered ? NONE : expiredMark(value.pack);
@@ -346,6 +379,10 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
         let packs = 0;
         for (const name of await readdir(dir)) {
           const file = join(dir, name);
+          if (name.endsWith('.json.sent')) {
+            if (isMissing(file.slice(0, -'.sent'.length))) await removeStoragePath(dir, file);
+            continue;
+          }
           if (name.endsWith('.tmp')) {
             // Left by a crash mid-write.
             if (Date.now() - statSync(file).mtimeMs > ORPHAN_TMP_MS) await removeStoragePath(dir, file);
@@ -353,6 +390,8 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
           }
           if (!name.endsWith('.json')) continue;
           const value = readPackFile(file);
+          // It may open again: looked at next time.
+          if (value.damaged === 'io') continue;
           if (value.kind === 'pack') {
             if (expired(value.pack)) await write(file, value.pack.delivered ? NONE : expiredMark(value.pack));
             else {
@@ -364,7 +403,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
             if (gone.usedAt && now() - gone.usedAt > RELAY_GONE_TTL_MS) await write(file, NONE);
             // What a damaged file still holds is not kept longer than a pack.
             else if (value.damaged && now() - gone.at > ttlMs) await write(file, { kind: 'gone', gone });
-          } else if (existsSync(file) && now() - statSync(file).mtimeMs > ttlMs) {
+          } else if (value.damaged && now() - statSync(file).mtimeMs > ttlMs) {
             // Delivered, then damaged.
             await write(file, NONE);
           }
@@ -416,11 +455,16 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     /** What to tell the user about such a pack, until they dismiss it. */
     notice(sessionId) {
       const v = read(sessionId);
-      return v.kind === 'gone' && !v.gone.seen ? v.gone : null;
+      if (v.kind !== 'gone' || v.gone.seen || (v.damaged === 'io' && closedUnopened.has(sessionId))) return null;
+      return v.gone;
     },
     dismissNotice(sessionId) {
       const v = read(sessionId);
       if (v.kind !== 'gone' || v.gone.seen) return Promise.resolve(false);
+      if (v.damaged === 'io') {
+        closedUnopened.add(sessionId);
+        return Promise.resolve(false);
+      }
       return within(writeWaitMs, set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true));
     },
     /** The chat of a gone pack has started: from now on its marker may age out. */
@@ -430,13 +474,15 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       if (v.kind !== 'gone' || v.gone.usedAt || v.damaged === 'io') return Promise.resolve(false);
       return set(sessionId, { kind: 'gone', gone: { ...v.gone, usedAt: now() } }, true);
     },
-    markDelivered(sessionId) {
-      const p = this.pending(sessionId);
-      if (p) set(sessionId, { kind: 'pack', pack: { ...p, delivered: true, deliveredAt: now() } }, true);
+    /** `picked`: the pack that went out. Its 7 days may have ended since; it is delivered all the same. */
+    markDelivered(sessionId, picked = this.pending(sessionId)) {
+      if (picked) set(sessionId, { kind: 'pack', pack: { ...picked, delivered: true, deliveredAt: now() } }, true);
     },
     /** The session itself is gone: its pack goes with it, without a marker. */
     remove(sessionId) {
       if (!local.has(sessionId) && read(sessionId).kind === 'none') return Promise.resolve(false);
+      // Final whatever is on disk by then, unlike an expiry worked out from an earlier read.
+      local.delete(sessionId);
       return set(sessionId, NONE);
     },
     sweep,
@@ -457,10 +503,10 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     dispose() {
       disposed = true;
       if (sweepTimer) clearInterval(sweepTimer);
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        for (const sid of [...local.keys()]) enqueue(() => commit(sid));
-      }
+      for (const timer of retryTimers) clearTimeout(timer);
+      retryTimers.clear();
+      // One last try for whatever is not written, whether or not it had tries left.
+      if (dir) for (const sid of local.keys()) enqueue(() => commit(sid));
       return this.flush();
     },
   };

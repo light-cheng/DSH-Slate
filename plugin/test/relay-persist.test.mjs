@@ -508,6 +508,20 @@ test('delivery holds for the pack that was picked, even if its 7 days end meanwh
   });
 });
 
+test('removing a chat wins over a delivery not written yet', async () => {
+  await withDir(async ({ dir, open }) => {
+    const a = open();
+    await a.put('new-1', packOf());
+    await a.flush();
+    const release = await acquireFileLock(join(dir, 'relay.lock'));
+    a.markDelivered('new-1');
+    a.remove('new-1');
+    await release();
+    await a.flush();
+    assert.deepEqual(readdirSync(dir).filter((f) => /\.json/.test(f)), []);
+  });
+});
+
 test('sweep removes a sent flag whose pack is gone, and only that', async () => {
   await withDir(async ({ dir, open }) => {
     const a = open();

@@ -604,9 +604,9 @@ export function createHandoffPlanner(deps) {
     }
   }
 
-  function tell(hook, sid) {
+  function tell(hook, ...args) {
     try {
-      hook?.(sid);
+      hook?.(...args);
     } catch {
       // Never break pre-step delivery.
     }
@@ -633,7 +633,7 @@ export function createHandoffPlanner(deps) {
       // One already in the conversation went out before its flag could be saved.
       if (list.some((m) => m?.source?.kind === NOTICE_SOURCE_KIND && m.source.purpose === 'relay')) {
         markSettled(sid);
-        tell(deps.onRelayAlreadyCarried, sid);
+        tell(deps.onRelayAlreadyCarried, sid, relay);
         return null;
       }
     } else if (!prevPending) {
@@ -704,7 +704,7 @@ export function createHandoffPlanner(deps) {
 
     if (onHandoff) {
       try {
-        onHandoff(brief);
+        onHandoff(brief, relay);
       } catch {
         // Never break pre-step delivery.
       }
