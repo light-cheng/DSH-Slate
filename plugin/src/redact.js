@@ -18,17 +18,47 @@ import { beforeNextKey, firstKeyIn, redactNamedValues, redactYamlBlocks } from '
 
 export { redactNamedValues };
 
-/** Key blocks. The search ends with the first BEGIN that has no END after it: no later one has. */
+const KEY_GAP = /(?:[\s>|]|\\[nr])*/y;
+const KEY_HEADER = /(?:Proc-Type|DEK-Info): ?[\w,-]*/y;
+const KEY_LINE = /[A-Za-z0-9+/]{16,}=*/y;
+const KEY_LAST_LINE = /[A-Za-z0-9+/]+=*(?=\s*$|\r?\n|\\[nr]|["'])/y;
+
+/** Where the lines of a key that has no END stop; `at` when none follows. */
+function endOfOpenKey(text, at) {
+  const take = (re, from) => {
+    re.lastIndex = from;
+    return re.test(text) ? re.lastIndex : -1;
+  };
+  let end = at;
+  for (let lines = 0; ; ) {
+    const from = take(KEY_GAP, end);
+    const header = take(KEY_HEADER, from);
+    const line = header < 0 ? take(KEY_LINE, from) : -1;
+    if (line >= 0) lines += 1;
+    const next = Math.max(header, line);
+    if (next < 0) {
+      // The last line of a key is short, or was cut short.
+      const last = lines > 0 && (/[\d+/=]/.test(text.slice(from, from + 16).split(/\s/)[0])) ? take(KEY_LAST_LINE, from) : -1;
+      return last < 0 ? end : last;
+    }
+    end = next;
+  }
+}
+
+/** Key blocks, also one whose END is missing because the text was cut in it. */
 function redactPrivateKeys(text) {
   const begin = /-----BEGIN [^-]*PRIVATE KEY-----/g;
   const end = /-----END [^-]*PRIVATE KEY-----/g;
   let out = '';
   let done = 0;
+  let closed = true; // The first BEGIN with no END after it: no later one has.
   for (let m = begin.exec(text); m; m = begin.exec(text)) {
     end.lastIndex = begin.lastIndex;
-    if (!end.test(text)) break;
+    closed = closed && end.test(text);
+    const stop = closed ? end.lastIndex : endOfOpenKey(text, begin.lastIndex);
+    if (stop === begin.lastIndex) continue;
     out += `${text.slice(done, m.index)}[REDACTED]`;
-    done = end.lastIndex;
+    done = stop;
     begin.lastIndex = done;
   }
   return done ? out + text.slice(done) : text;
@@ -260,6 +290,26 @@ export function clampLine(text, max) {
  */
 export function redactLine(text, max) {
   return clampLine(homeToTilde(stripHostTempPaths(redactSecrets(text))), max);
+}
+
+const SECRET_NAME = String.raw`(?:api[_-]?key|secret|private[_-]?key|access[_-]?key|token|password|passwd|pwd|credentials?|密码|口令|密钥|令牌)\\*["']?\s*(?:[:=：＝是为]|is\b)\s*`;
+const CUT_ENDS = [
+  // A quote that is open to the end. An opening quote never runs over the next one: linear.
+  new RegExp(`(${SECRET_NAME}\\\\*(["'\`]))(?:(?!\\2)[\\s\\S])+$`, 'i'),
+  new RegExp(`(${SECRET_NAME}[“‘「『])[^“”‘’「」『』]+$`, 'i'),
+  /()-----BEGIN [^-]*PRIVATE KEY-----[\sA-Za-z0-9+/=]*$/,
+  /(:\/\/[^\s:/@]+:)(?!\d+$)[^\s/@]+$/,
+  /(\bbearer\s+)[A-Za-z0-9._~+/=-]+$/i,
+  /()\b(?:(?:ghp_|github_pat_|xox[baprs]-|m0sk_|mem0_sk_)[A-Za-z0-9_-]+|(?:sk|psk)-(?=\S*\d)[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2})$/,
+];
+
+/**
+ * For a text that was cut before Slate got it, ahead of `redactSecrets` (which would take the open
+ * quote for part of a first word): a secret that runs into the cut and lacks its end.
+ * @param {string} text
+ */
+export function redactCutEnd(text) {
+  return CUT_ENDS.reduce((s, re) => s.replace(re, '$1[REDACTED]'), text);
 }
 
 /**

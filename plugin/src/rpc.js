@@ -26,7 +26,7 @@ import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
 import { decisionsAddedByEdit } from './docs/undo.js';
 import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0 } from './interop.js';
-import { redactSecrets } from './redact.js';
+import { redactCutEnd, redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
@@ -354,6 +354,9 @@ export function createEngineEndpoints(engine) {
       ? content
       : (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => String(b.text || '')).join('\n') : '');
   }
+
+  /** A goal taken over from 0.1 before 0.3.6 was cut first: its end may be the start of a secret. */
+  const goalWords = (text) => engine.redact(redactCutEnd(String(text || '')));
 
   async function outputOf(rec, ev) {
     const ring = engine.outputs.get(ev.id);
@@ -2203,7 +2206,7 @@ export function createEngineEndpoints(engine) {
       }
       const workspacePath = rec.workspacePath || rec.cwd;
       if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
-      const goal = engine.projects.get(rec.projectId)?.goal?.text || '';
+      const goal = goalWords(engine.projects.get(rec.projectId)?.goal?.text);
       const prompt = engine.redact(d.buildFixSessionPrompt({
         command: ev?.command || '',
         exitCode: ev?.exitCode ?? null,
@@ -2251,8 +2254,8 @@ export function createEngineEndpoints(engine) {
       if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
       const prompt = engine.redact(d.buildTaskSessionPrompt({
         brief: engine.redact(brief),
-        goal: meta.goal?.text || '',
-        criteria: Array.isArray(meta.goal?.criteria) ? meta.goal.criteria : [],
+        goal: goalWords(meta.goal?.text),
+        criteria: Array.isArray(meta.goal?.criteria) ? meta.goal.criteria.map(goalWords) : [],
       }));
       const result = await d.triggerTaskSession(engine.ctx, {
         workspacePath,

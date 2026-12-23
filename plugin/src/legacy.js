@@ -7,6 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { redactSecrets } from './redact.js';
 import {
   canonicalizeWorkspacePath,
   createEmptyProjectState,
@@ -352,14 +353,16 @@ export function selectLegacyGoal(records) {
     const diff = String(b.project.updatedAt || '').localeCompare(String(a.project.updatedAt || ''));
     return diff !== 0 ? diff : String(a.key).localeCompare(String(b.key));
   })[0];
-  const criteria = normalizeAcceptanceCriteria(newest.project.acceptanceCriteria)
-    .map((item) => clampLine(item, GOAL_CRITERION_MAX))
+  const rawCriteria = newest.project.acceptanceCriteria;
+  // One text for all criteria is split into lines: redacted before that too.
+  const criteria = normalizeAcceptanceCriteria(typeof rawCriteria === 'string' ? redactSecrets(rawCriteria) : rawCriteria)
+    .map((item) => clampLine(redactSecrets(item), GOAL_CRITERION_MAX))
     .filter(Boolean)
     .slice(0, GOAL_CRITERIA_MAX);
   return {
     key: newest.key,
     schemaVersion: Number(newest.project.schemaVersion) || 1,
-    text: clampLine(newest.project.goal, GOAL_TEXT_MAX),
+    text: clampLine(redactSecrets(newest.project.goal), GOAL_TEXT_MAX),
     criteria,
   };
 }

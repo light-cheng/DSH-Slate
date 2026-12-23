@@ -18,7 +18,7 @@
  * never by an exact version.
  */
 
-import { redactBlock, redactLine, redactSecrets } from './redact.js';
+import { redactBlock, redactCutEnd, redactLine, redactSecrets } from './redact.js';
 import { checkContract, familyFromChecks, siblingInstalled } from './family.js';
 import { sanitizeExportText, toIsoTimestamp } from './slate-context.js';
 import { autoDigestTopic, stripFoldMarkers } from './ledger/fold-text.js';
@@ -360,6 +360,11 @@ export async function readStrataArchive(ctx, rawRef, { maxChars = 12_000 } = {})
       : (typeof got.content === 'string'
           ? got.content
           : (typeof got.summary === 'string' ? got.summary : ''));
+    // Strata cuts the text, and marks the cut on a line of its own, before Slate can redact it.
+    const cutAt = got.truncated ? rawBody.search(/\n… \[truncated\]\s*$/) : -1;
+    const body = got.truncated
+      ? redactSecrets(redactCutEnd(cutAt < 0 ? rawBody : rawBody.slice(0, cutAt))) + (cutAt < 0 ? '' : rawBody.slice(cutAt))
+      : rawBody;
     return {
       ok: true,
       status: 'available',
@@ -367,7 +372,7 @@ export async function readStrataArchive(ctx, rawRef, { maxChars = 12_000 } = {})
       archiveId: parsed.archiveId,
       ref: parsed.ref,
       label: sanitizeExportText(got.label ?? '', 120),
-      content: sanitizeArchiveMultiline(rawBody),
+      content: sanitizeArchiveMultiline(body),
       partial: Boolean(got.partial || got.truncated),
     };
   } catch {

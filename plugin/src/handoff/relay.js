@@ -19,6 +19,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { plainClip } from '../plain-text.js';
+import { redactCutEnd } from '../redact.js';
 import { sanitizeExportText } from '../slate-context.js';
 import { acquireFileLock, removeStoragePath, RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson } from '../store.js';
 
@@ -42,19 +43,16 @@ const WRITE_RETRY_MS = Object.freeze([5_000, 30_000, 120_000, 600_000]);
 export const RELAY_MEMORY_MAX = 5;
 export const RELAY_TODO_MAX = 5;
 
-/** A quoted secret or key block whose end was already cut off: no shared pattern matches it. */
-const UNCLOSED_SECRETS = [
-  /((?:api[_-]?key|secret|private[_-]?key|access[_-]?key|token|password|passwd|pwd|credentials?)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])(?:(?!\2)[\s\S])*$/i,
-  /()-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*$/,
-];
+const OPEN_KEY_BLOCK = /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*$/;
 
 /**
  * Secrets go from the whole text first, and only then is it cut: a cut inside a secret would
  * leave a half that no pattern knows. Again after Markdown is gone, which can hide one.
  */
 function cleanLine(text, max) {
-  let s = plainClip(sanitizeExportText(text), 0);
-  for (const re of UNCLOSED_SECRETS) s = s.replace(re, '$1[REDACTED]');
+  // An open quote is looked for in the text as it came: line breaks tell less once they are gone.
+  let s = plainClip(sanitizeExportText(redactCutEnd(String(text ?? ''))), 0);
+  s = redactCutEnd(s).replace(OPEN_KEY_BLOCK, '[REDACTED]');
   return plainClip(sanitizeExportText(s), max);
 }
 
