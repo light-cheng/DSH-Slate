@@ -274,6 +274,20 @@ const BEFORE_0_3_6 = [
   'authorization: bearer «Zq8kfake1»', 'Authorization: Token «Zq8kfake1»', 'Bearer «Zq8kfake1Zq8kfake1»', 'https://bob:«Zq8kfake1»@example.com/x', 'redis://:«Zq8kfake1»@h', 'https://x.example/?token=«Zq8kfake1»&a=1',
   'sk-«Zq8kfake1Zq8k»', 'ghp_«Zq8kfake1Zq8k»', 'xoxb-«Zq8kfake1Zq8k»', 'AKIA«ZQ8KFAKEZQ8KFAKE»', '-----BEGIN PRIVATE KEY-----\n«Zq8kfake1»\n-----END PRIVATE KEY-----',
 ];
+test('Chinese after a password name: a first character alone does not make it a note', () => {
+  const sayings = ['请君入瓮', '点石成金', '在水一方', '见龙在田', '无中生有', '空山新雨', '不可思议', '不得而知', '去伪存真', '到此一游', '先发制人', '按图索骥', '向死而生', '找不着北', '点到为止'];
+  for (const label of ['密码', '口令', '忘记密码', '重置密码', '修改密码', '设置密码']) {
+    for (const mark of ['：', '=']) {
+      for (const value of sayings) assert.equal(redactSecrets(`${label}${mark}${value}`), `${label}${mark}[REDACTED]`);
+    }
+  }
+  for (const text of [
+    '忘记密码：点这里重置', '忘记密码：点击链接', '忘记密码：联系管理员', '忘记密码：请联系客服', '重置密码：打开设置页面', '修改密码：前往设置', '忘记密码：通过邮箱找回',
+    '重置密码：需要管理员', '重置密码：可以找管理员', '修改密码：在设置里改', '重置密码：流程见文档', '修改密码：方法如下', '找回密码：去官网申请', '重置密码：找管理员',
+    '密码：请输入', '密码：请在这里输入', '密码：请勿外传', '密码：不能为空', '密码：不得少于八位', '密码：见文档', '密码：点此修改', '密码：选填', '密码=空', '密码是什么',
+  ]) assert.equal(redactSecrets(text), text);
+});
+
 test('what was redacted before 0.3.6 still is', () => {
   const shown = BEFORE_0_3_6.filter((line) => {
     const secrets = [...line.matchAll(/«([^»]*)»/g)].map((m) => m[1]);
