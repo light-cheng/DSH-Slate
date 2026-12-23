@@ -80,6 +80,62 @@ const SLATE_SECRET_PATTERNS = [
 const SECRET_KEY = 'api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?';
 
 /**
+ * `password: |` and the deeper-indented block below it (YAML block scalars).
+ *
+ * Runs before every pattern, the copied Mem0 ones included, which stay as they are: they take the
+ * `|` for the value, and then `password: |` over a block and `password: hunter2` over indented
+ * prose both read `password: [REDACTED]` over an indented line. Only here can the two be told
+ * apart. A later sync back to Mem0 has to put this step before its patterns too.
+ *
+ * Any prefix of the key counts (`db_password`, `spring.datasource.password`), as it does for the
+ * Mem0 patterns. `=` goes with `|` only: `password =>` is an arrow.
+ */
+const YAML_BLOCK_HEAD = new RegExp(
+  String.raw`((?:${SECRET_KEY}|密码|口令)["']?[ \t]*(?:[:：]|=(?=[ \t]*\|))[ \t]*(?:\r?\n[ \t]+)?)`
+  + String.raw`(?:[!&][^\s]*[ \t]+){0,2}[|>](?:[+-][1-9]?|[1-9][+-]?)?([ \t]+#[^\r\n]*)?[ \t]*(?=\r?\n)`,
+  'gi',
+);
+
+/** Columns `text` takes up at the start of a line; a tab runs to the next multiple of 8. */
+function columnsOf(text) {
+  let columns = 0;
+  for (const ch of text) columns = ch === '\t' ? columns - (columns % 8) + 8 : columns + 1;
+  return columns;
+}
+
+function redactYamlBlocks(text) {
+  let out = '';
+  let done = 0;
+  YAML_BLOCK_HEAD.lastIndex = 0;
+  for (let m = YAML_BLOCK_HEAD.exec(text); m; m = YAML_BLOCK_HEAD.exec(text)) {
+    const headEnd = YAML_BLOCK_HEAD.lastIndex;
+    const before = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index);
+    if (/^[ \t]*\|/.test(before)) continue; // a table row
+    // The block is deeper than its key, not than its line: in `- password: |` the key starts at
+    // column 2. After other words on the line, the line's own indentation counts.
+    const base = columnsOf((/^[ \t]*(?:-[ \t]+)*(?=["']?[\w.-]*$)/.exec(before) || /^[ \t]*/.exec(before))[0]);
+    // End of the last line of the block; blank lines belong to it only with more of it after them.
+    let end = headEnd;
+    for (let at = text.indexOf('\n', headEnd) + 1; at > 0 && at < text.length;) {
+      const next = text.indexOf('\n', at);
+      const lineEnd = next < 0 ? text.length : next;
+      let i = at;
+      while (text[i] === ' ' || text[i] === '\t') i += 1;
+      if (i < lineEnd && text[i] !== '\r') {
+        if (columnsOf(text.slice(at, i)) <= base) break;
+        end = text[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
+      }
+      at = next + 1;
+    }
+    if (end === headEnd) continue;
+    out += `${text.slice(done, m.index)}${m[1]}[REDACTED]${m[2] ? ` ${m[2].trim()}` : ''}`;
+    done = end;
+    YAML_BLOCK_HEAD.lastIndex = end;
+  }
+  return done ? out + text.slice(done) : text;
+}
+
+/**
  * Quoted values over several lines: `password="aaa⏎bbb"`. A quote may be missing or belong to
  * the words that follow, so the value ends at a blank line, after 64 lines or 4096 characters at
  * the latest; without a closing quote by then the text stays as it is.
@@ -156,8 +212,10 @@ export function redactSecrets(value) {
     }
   }
   try {
+    const lines = text.includes('\n');
+    if (lines) text = redactYamlBlocks(text);
     for (const [pattern, replacement] of SECRET_PATTERNS) text = text.replace(pattern, replacement);
-    if (text.includes('\n')) text = redactMultilineQuotes(text);
+    if (lines) text = redactMultilineQuotes(text);
   } catch {
     return '';
   }

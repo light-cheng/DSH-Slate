@@ -44,8 +44,30 @@ const YAML = {
   'prefixed key': ['MYSQL_ROOT_PASSWORD: |\n  aaa\nuser: bob', 'MYSQL_ROOT_PASSWORD: [REDACTED]\nuser: bob'],
   CRLF: ['password: |\r\n  aaa\r\n  bbb\r\nuser: bob\r\n', 'password: [REDACTED]\r\nuser: bob\r\n'],
   'after words on the line': ['看下 password: |\n  aaa\n正文', '看下 password: [REDACTED]\n正文'],
+  'list item, sibling at the key column only': ['- password: |\n  user: x', '- password: [REDACTED]\n  user: x'],
+  'nested list item': ['  - - password: |\n        aaa\n      user: x', '  - - password: [REDACTED]\n      user: x'],
+  'blank lines first': ['password: |\n\n  \n  aaa\nuser: bob', 'password: [REDACTED]\nuser: bob'],
+  'blank lines first, to the end': ['password: |\n\n  aaa\n', 'password: [REDACTED]\n'],
+  'CRLF, blank lines in and after': ['password: |\r\n  aaa\r\n\r\n  bbb\r\n\r\n正文\r\n', 'password: [REDACTED]\r\n\r\n正文\r\n'],
+  'mixed line ends stay': ['a\r\npassword: |\n  aaa\r\nb\nc\r\n', 'a\r\npassword: [REDACTED]\r\nb\nc\r\n'],
+  'tab indentation': ['password: |\n\taaa\n\tbbb\nuser: bob', 'password: [REDACTED]\nuser: bob'],
+  'tab below a key indented with spaces': ['db:\n  password: |\n\taaa\n  user: bob', 'db:\n  password: [REDACTED]\n  user: bob'],
+  'tab-indented key': ['\tpassword: |\n\t\taaa\n\tuser: bob', '\tpassword: [REDACTED]\n\tuser: bob'],
+  'space before the colon': ['password : |\n  aaa\nuser: bob', 'password : [REDACTED]\nuser: bob'],
+  'no space after it': ['password:|\n  aaa\nuser: bob', 'password:[REDACTED]\nuser: bob'],
+  'equals sign': ['password = |\n  aaa\nuser: bob', 'password = [REDACTED]\nuser: bob'],
+  'indicator on the next line': ['password:\n  |\n  aaa\nuser: bob', 'password:\n  [REDACTED]\nuser: bob'],
+  'tag and anchor': ['password: !!str &pw |\n  aaa\nuser: bob', 'password: [REDACTED]\nuser: bob'],
+  'Chinese key': ['密码：|\n  aaa\n用户: bob', '密码：[REDACTED]\n用户: bob'],
+  'Chinese key, plain colon': ['口令: |\n  aaa\n用户: bob', '口令: [REDACTED]\n用户: bob'],
+  'two blocks': ['password: |\n  aaa\ntoken: >\n  bbb\nend', 'password: [REDACTED]\ntoken: [REDACTED]\nend'],
   'body after a blank line': ['password: |\n  aaa\n\n后面的正文\n  缩进的正文', 'password: [REDACTED]\n\n后面的正文\n  缩进的正文'],
 };
+// Every key the copied Mem0 rules know, and prefixed or quoted forms of it.
+for (const key of ['api_key', 'api-key', 'apikey', 'secret', 'secret_access_key', 'secretAccessKey', 'access_token', 'access-token', 'refresh_token', 'session_token', 'password', 'passwd', 'credential',
+  'db_password', 'DB_PASSWORD', 'dbPassword', 'spring.datasource.password', 'mysql-password', 'AWS_SECRET_ACCESS_KEY', '"db_password"', "'spring.datasource.password'"]) {
+  YAML[`key ${key}`] = [`x:\n  ${key}: |\n    aaa\n  user: bob`, `x:\n  ${key}: [REDACTED]\n  user: bob`];
+}
 for (const ind of ['|-', '|+', '>-', '>+', '|2', '|2-', '|-2', '>2+']) {
   YAML[`indicator ${ind}`] = [`password: ${ind}\n  aaa\nuser: bob`, 'password: [REDACTED]\nuser: bob'];
 }
@@ -62,6 +84,11 @@ const UNTOUCHED = {
   'the word without a separator': same('the password\n"a quoted\nsentence"'),
   'a longer word': same('passwordless="aaa\nbbb"'),
   'other keys': same('note: |\n  aaa\n  bbb\nuser: bob'),
+  'table cells': same('| token: | note |\n| --- | --- |\n| a | b |'),
+  'table, last cell, indented rows': same('| x | token: |\n  | --- | --- |\n  | a | b |'),
+  'quoted lines': same('> token: see below\n>   more\n\ntoken:\n> a quote\n  going on'),
+  'arrow function': same('const f = token =>\n  check(token)'),
+  'prose in a list': same('- the token | and more:\n  - one\n    - two'),
   'plain lines': same('first line\n  second "line"\n\n\tthird | line\r\nlast > one\n'),
 };
 
@@ -76,7 +103,11 @@ test('YAML block secrets go up to the end of their indentation, and no further',
 test('a YAML indicator without a block below it takes nothing with it', () => {
   assert.equal(redactSecrets('token: |\nuser: bob'), 'token: |\nuser: bob');
   assert.equal(redactSecrets('- token: |\n  user: bob'), '- token: |\n  user: bob');
-  assert.match(redactSecrets('password: |\nuser: bob'), /\nuser: bob$/);
+  // Left to the later rules, as before.
+  assert.equal(redactSecrets('password: |\nuser: bob'), 'password: [REDACTED]\nuser: bob');
+  assert.equal(redactSecrets('password: |\n\nuser: bob'), 'password: [REDACTED]\n\nuser: bob');
+  assert.equal(redactSecrets('password: |'), 'password: [REDACTED]');
+  assert.equal(redactSecrets('const f = password =>\n  check(password)'), 'const f = password =[REDACTED]\n  check(password)');
 });
 
 test('unclosed quotes, prose and other keys are left alone', () => {
