@@ -3,7 +3,8 @@
  *
  * `MEM0_SECRET_PATTERNS` below has the rules of DSH-Mem0 `lib/redact.js` (`redactSecrets`,
  * commit 945584923dd143380b83a8c4ad6246fe4247a0e7) in their order, but for:
- *  - the key block, URL and JWT rules, which take linear time as of Mem0 f7cfec8;
+ *  - the key block, URL and JWT rules, which take linear time as of Mem0 f7cfec8, and the vendor
+ *    prefixes added since;
  *  - the rules for `密码：x` and `password: x`: `redact-named.js` stands in for both. That file
  *    imports nothing and is shared as a whole.
  * Slate adds the §5.6 shapes Mem0 does not cover (`--password=` / `--token=` flags,
@@ -35,7 +36,7 @@ function redactPrivateKeys(text) {
 
 const MEM0_SECRET_PATTERNS = [
   redactPrivateKeys,
-  [/(authorization\s*[:=]\s*(?:bearer|token)\s+)[^\s"']+/gi, '$1[REDACTED]'],
+  [/(authorization\s*[:=]\s*(?:bearer|token|basic)\s+)[^\s"']+/gi, '$1[REDACTED]'],
   [/(\bbearer\s+)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{16,}=*/gi, '$1[REDACTED]'],
   // Found by its `://`: looking for the scheme first is quadratic in a long name with dots.
   [/(:\/\/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:)[^\s@/]+(@)/gi, '$1[REDACTED]$2'],
@@ -44,6 +45,9 @@ const MEM0_SECRET_PATTERNS = [
   redactNamedValues,
   [/\b(?:sk-|m0sk_|mem0_sk_|psk-)[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]'],
   [/\b(?:ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]'],
+  [/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g, '[REDACTED]'],
+  [/\bglpat-[A-Za-z0-9_-]{16,}/g, '[REDACTED]'],
+  [/\b(?:gsk|hf)_[A-Za-z0-9]{20,}\b/g, '[REDACTED]'],
   [/\b(?:AKIA|ASIA)[A-Z0-9]{12,}\b/g, '[REDACTED]'],
   [/\btvly-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED]'],
   [/\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g, '[REDACTED]'],

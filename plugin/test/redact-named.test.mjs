@@ -204,3 +204,7 @@ test('cost is linear in long names and repeated words', () => {
     assert.ok(big < Math.max(400, small * 24), `${unit}: ${small.toFixed(1)} ms, 8 times as long: ${big.toFixed(1)} ms`);
   }
 });
+
+test('vendor prefixes that Mem0 has', () => {
+  assert.equal(redactSecrets(`a gsk_${'a1'.repeat(12)} hf_${'a1'.repeat(10)} b`), 'a [REDACTED] [REDACTED] b');
+});
