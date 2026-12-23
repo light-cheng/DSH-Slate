@@ -203,3 +203,20 @@ test('kept: an archived session whose log is there comes back on unarchive', asy
     assert.deepEqual(ids(), ['gone', 'keep']);
   });
 });
+
+test('blank draft: a failing session/list does not put it on the board; a draft that started a turn meanwhile shows', async () => {
+  await withBoard(async ({ repo, host, engine, ids, item }) => {
+    const draft = { id: 'draft', header: { cwd: repo } };
+    host.liveMap.set('draft', draft);
+    host.state.workspaces = [{ id: 'w', path: repo, sessionIds: ['draft', 'gone', 'keep'] }];
+    host.state.list.push({ ...item('draft'), blank: true });
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+    host.ctx.get('typertGateway').invoke = async () => { throw new Error('listing failed'); };
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'blank draft while the listing fails');
+    engine.tracker.handleEvent(draft, ev.turnStart(1, Date.now()));
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['draft', 'gone', 'keep'], 'no longer blank');
+  });
+});
