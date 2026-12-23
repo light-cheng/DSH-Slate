@@ -14,14 +14,14 @@
  */
 
 import os from 'node:os';
-import { beforeNextKey, firstKeyIn, redactInStrings, redactNamedValues, redactYamlBlocks } from './redact-named.js';
+import { beforeNextKey, firstKeyIn, redactAfterEscapes, redactInStrings, redactNamedValues, redactYamlBlocks } from './redact-named.js';
 
 export { redactNamedValues };
 
-const KEY_GAP = /(?:[\s>|]|\\[nr])*/y;
+const KEY_GAP = /(?:[\s>|]|\\+[nr])*/y;
 const KEY_HEADER = /(?:Proc-Type|DEK-Info): ?[\w,-]*/y;
 const KEY_LINE = /[A-Za-z0-9+/]{16,}=*/y;
-const KEY_LAST_LINE = /[A-Za-z0-9+/]+=*(?=\s*$|\r?\n|\\[nr]|["'])/y;
+const KEY_LAST_LINE = /[A-Za-z0-9+/]+=*(?=\s*$|\r?\n|\\+[nr]|["'])/y;
 
 /** Where the lines of a key that has no END stop; `at` when none follows. */
 function endOfOpenKey(text, at) {
@@ -135,7 +135,7 @@ const SLATE_SECRET_PATTERNS = [
   // `Authorization: Basic x` (Mem0's copy covers Bearer / Token only).
   [/(\b(?:proxy-)?authorization\s*[:=]\s*(?:basic|digest|negotiate|ntlm)\s+)[^\s"']+/gi, '$1[REDACTED]'],
   // `Cookie: a=b; c=d` / `Set-Cookie: ...`: the whole header value.
-  [/(\b(?:set-)?cookie\s*:\s*)(?!\[REDACTED\])[^\r\n"']+/gi, '$1[REDACTED]'],
+  [/(\b(?:set-)?cookie\s*:(?!\s*\[REDACTED\]\s*(?:$|[\r\n"'\\]))\s*)[^\r\n"']+/gi, '$1[REDACTED]'],
   // `curl -u user:pass`, `--user=user:pass`: the user stays, the password goes.
   [/(\b(?:curl|wget)\b(?:(?!\b(?:curl|wget)\b)[^\r\n])*?\s(?:-u|--user|--http-user)(?:\s+|=)(["']?)[^\s:"']+:)(?!\[REDACTED\])[^\s"']+/g, '$1[REDACTED]'],
   // `mysql -pPass` (a bare `-p` prompts and is left alone).
@@ -146,6 +146,10 @@ const SLATE_SECRET_PATTERNS = [
 
 /** In order: `[pattern, replacement]`, or a function from text to text. */
 export const SECRET_PATTERNS = Object.freeze([...SLATE_SHELL_PRE_PATTERNS, ...MEM0_SECRET_PATTERNS, ...SLATE_SECRET_PATTERNS]);
+
+const runRules = (rules, text) => rules.reduce((s, rule) => (typeof rule === 'function' ? rule(s) : s.replace(...rule)), text);
+/** By the shape of the value: these also apply right after a written-out `\n`. */
+const SHAPES = SECRET_PATTERNS.filter((rule) => !SLATE_SHELL_PRE_PATTERNS.includes(rule) && rule !== redactNamedValues && rule !== redactPrivateKeys);
 
 /**
  * Redact credential shapes from a value. Never throws.
@@ -171,7 +175,7 @@ export function redactSecrets(value) {
 }
 
 function applyRules(text) {
-  return SECRET_PATTERNS.reduce((s, rule) => (typeof rule === 'function' ? rule(s) : s.replace(...rule)), redactYamlBlocks(text));
+  return redactAfterEscapes(runRules(SECRET_PATTERNS, redactYamlBlocks(text)), (marked) => runRules(SHAPES, marked));
 }
 
 let HOME_DIR = '';

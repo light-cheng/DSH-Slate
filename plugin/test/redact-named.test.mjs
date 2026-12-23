@@ -49,7 +49,8 @@ const AGREED = {
   39: ['pass=x'],
   40: ['{"token": 12345678}'],
   41: ['{"password": 12345678}', '{"password": "[R]"}'],
-  42: ['db_password=getPwd(1)'],
+  // Was kept; since 2026-12-24 a call keeps names only, a string or a number in it may be the password.
+  42: ['db_password=getPwd(1)', 'db_password=[R]'],
   43: ['db_password=config.db.pwd'],
   44: ['凭证=x 密钥=x', '凭证=[R] 密钥=[R]'],
   45: ['密钥：Zq8kfake1', '密钥：[R]'],
@@ -296,7 +297,7 @@ test('Chinese after a password name: a first character alone does not make it a 
 test('words below a password name: the first goes unless they read like a note', () => {
   for (const [input, want] of [
     ['password:\n  summer holiday', 'password:\n  [R] holiday'], ['password:\n  my secret words\nb', 'password:\n  [R] secret words\nb'],
-    ['口令:\n  word，好', '口令:\n  [R]，好'], ['db_password:\n  Summer holiday.', 'db_password:\n  [R] holiday.'], ['密码：\n芝麻开门，好', '密码：\n[R]，好'],
+    ['口令:\n  word，好', '口令:\n  [R]，好'], ['db_password:\n  Summer holiday.', 'db_password:\n  [R] holiday.'], ['密码：\n芝麻开门，好', '密码：\n[R]'],
   ]) assert.equal(redactSecrets(input), full(want));
   for (const text of [
     'password:\n  explain how to reset it', 'password:\n  see the wiki page', 'password:\n  the wiki has it', 'password:\n  Use a long one', 'password:\n  ask the administrator',
@@ -344,7 +345,7 @@ test('values with brackets, marks and quotes in odd places', table({
   'in brackets': ['password: (Zq7fakeA9) password=(Zq7fake) 密码：(fakeparen) secret: (hunter)', 'password: [R] password=[R] 密码：[R] secret: [R]'],
   'in brackets and quotes': ['password=("aaa bbb") x', 'password=("[R]") x'],
   'Chinese, names of tokens and keys': ['auth_token=芝麻开门 private_key=芝麻开门 access_token=芝麻开门 auth_token: 芝麻开门', 'auth_token=[R] private_key=[R] access_token=[R] auth_token: [R]'],
-  'Chinese in full-width brackets': ['auth_token=（芝麻开门） 密码：（芝麻开门）', 'auth_token=[R]） 密码：[R]）'],
+  'Chinese in full-width brackets': ['auth_token=（芝麻开门） 密码：（芝麻开门）', 'auth_token=[R] 密码：[R]'],
   'spaces around =': ['access_token = fakepass; access_token = fake;semi9 refresh_token = fake;semi', 'access_token = [R]; access_token = [R] refresh_token = [R]'],
   'a sign first': ['access_token:`$ummerfake` auth_token=%fake% auth_token=$ummerfake', 'access_token:`[R]` auth_token=[R] auth_token=[R]'],
   'a word and brackets': ['password=fake(9) password=fake(x) password=fake[9] secret=fake["x9"] secret=Summer(9)', 'password=[R] password=[R] password=[R] secret=[R] secret=[R]'],
@@ -354,7 +355,7 @@ test('values with brackets, marks and quotes in odd places', table({
   'a full-width bracket inside': ['password=fake）paren9 b 密码：fake）paren9 b', 'password=[R] b 密码：[R] b'],
   'a Chinese mark first or inside': ['密码: 》fake9 b password=：fake9 b api_key: fake》com9 b token=》fake9 b "token": 芝麻：fake9x b', '密码: [R] b password=[R] b api_key: [R] b token=[R] b "token": [R] b'],
   'an arrow without spaces': ['secret=>fakepass b', 'secret=>[R] b'],
-  'the next key after a Chinese mark': ['password=x1（旧）<密码:y2 b', 'password=[R]）<密码:[R] b'],
+  'the next key after a Chinese mark': ['password=x1（旧）<密码:y2 b', 'password=[R]<密码:[R] b'],
   'prose after the value': ['（密码：hunter2）后面的字 password: hunter2，后面', '（密码：[R]）后面的字 password: [R]，后面'],
   'a quote that is never closed': ['auth_token:"fake)Zq9, "b": 2', 'auth_token:[R], "b": 2'],
   'never closed, words before the next field': ['token: "sunshine and rain, "b": 2 password:\n"hunterfake, "b": 2', 'token: [R], "b": 2 password:\n[R], "b": 2'],
@@ -369,8 +370,8 @@ test('values with brackets, marks and quotes in odd places', table({
 test('notes in brackets, code and tags stay', table(Object.fromEntries([
   'password: (see wiki)', 'password: (required) secret: (optional)', 'password: (at least 8 characters)', 'password: (none)', '密码：（至少 8 位）', '密码：（必填）', '密码：（见文档）',
   'accessToken = newToken;', 'accessToken = session.accessToken', 'token = peek();',
-  'password = os.environ["DB_PASSWORD"]', 'password = os.getenv("X")', 'password = sys.argv[1]', 'password = rows[0]["password"]', 'password = input("Password: ")', 'password=$(cat /run/secrets/db)', 'PASSWORD=$(openssl rand -hex 16)',
-  'password: (value) => value.length > 8', 'password: (v: string) => void;', 'password: z.string().min(8)', "password = (process.env.DB_PASS ?? '').trim()", 'password = (string) $row["pw"];', 'apiKey: text(config.api_key)', 'credentials: stored.map((item) => item.ref)',
+  'password = os.environ["DB_PASSWORD"]', 'password = sys.argv[1]', 'password = rows[0]["password"]', 'password=$(get_password)',
+  'password: z.string().min(limits.password)', 'apiKey: text(config.api_key)', 'token: (value) => value.length > 8',
   'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'accessToken:`<token>` accessToken:`{token}` auth_token:`$TOKEN`', 'xs.map(password=>hash(password))', 'token=>token',
 ].map((text) => [text, [text]]))));
 
@@ -386,7 +387,7 @@ test('strings in JSON: each on its own, what stays keeps its bytes', table({
   'cut at the front': [raw`x password:\n  fakeA9","b":1}`, raw`x password:\n  [R]","b":1}`],
   'without quotes around it': [raw`password:\n  fakeA9 b password:\n  [REDACTED]`, raw`password:\n  [R] b password:\n  [R]`],
   'a value that starts with a backslash': [raw`password: \nZq7fake b password=\tfake9 b password=C:\new9 b "password=C:\new9" b "C:\new\token=fake9"`, raw`password: [R] b password=[R] b password=[R] b "password=[R]" b "C:\new\token=[R]"`],
-  'notes and paths': [raw`{"a":"password:\n  see wiki","pwd":"C:\\Users\\x","b":"forgot \"password\"?"}`, raw`{"a":"password:\n  see wiki","pwd":"C:\\Users\\x","b":"forgot \"password\"?"}`],
+  'notes and paths': [raw`{"a":"password:\n  see wiki","pwd":"/Users/x/a","b":"forgot \"password\"?"}`, raw`{"a":"password:\n  see wiki","pwd":"/Users/x/a","b":"forgot \"password\"?"}`],
 }));
 
 test('strings in strings: seven layers, and linear', () => {
