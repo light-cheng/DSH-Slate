@@ -159,8 +159,25 @@ const BARE_VALUE = /[^\s"'`,;)}\]&，。；、！？）】」]+/y;
 const CALL = /[\w$.?]*\(/y;
 /** `args.token`: a property, not a value. */
 const PROPERTY = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+/** The whole value stands for another one: `null`, `$TOKEN`, `${TOKEN}`, `{token}`, `<token>`. */
+const PLACEHOLDER = new RegExp(
+  String.raw`(?:null|undefined|true|false|none|\$[a-z_]\w*|\$?\{[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\}|<[a-z_][\w-]*>)`
+  + String.raw`(?:(?<=\})(?=\/?>)|(?=\\+["'])|(?![^\s"'\x60,;)}\]&，。；、！？）】」]))`,
+  'iy',
+);
+/** `PWD=/Users/x`, `pwd: ~/x`, `pwd=C:\x`: the working directory, not a password. */
+const PATH_START = /(?:(?:~|\.{1,2})?\/|\.{1,2}\\|[A-Za-z]:[\\/])/y;
 /** How much of a value after `: ` or ` = ` is looked at to tell whether it is a secret. */
 const BARE_LOOK = 256;
+
+/** Long names with digits are rather a part of a token than a name: `token=eyx.Cl2FMQ.ZnCjm1XVW7...`. */
+const looksRandom = (name) => name.split('.').some((part) => part.length >= 20 && /\d/.test(part));
+
+/** Whether a path starts at `start`; only for names that end in `pwd`. */
+function isWorkingDir(text, start, key) {
+  PATH_START.lastIndex = start;
+  return /pwd$/i.test(key) && PATH_START.test(text);
+}
 
 /** `token: 1200`, `"token": "1,200"`: usage numbers. Only for names that end in `token`. */
 const isTokenCount = (key, value) => /token$/i.test(key) && /^[\d,._]*\d[\d,._]*$/.test(value);
@@ -196,7 +213,10 @@ function quotedEnd(text, start, quote, depth) {
 function bareEnd(text, start, key, sep) {
   if (/[\r\n]/.test(sep) || /[=>:]/.test(text[start] ?? '')) return start;
   CALL.lastIndex = start;
-  if (CALL.test(text)) return start;
+  if (CALL.test(text) || isWorkingDir(text, start, key)) return start;
+  PLACEHOLDER.lastIndex = start;
+  const placeholder = PLACEHOLDER.exec(text)?.[0];
+  if (placeholder && !looksRandom(placeholder)) return start;
   if (sep !== '=') {
     BARE_VALUE.lastIndex = 0;
     const look = BARE_VALUE.exec(text.slice(start, start + BARE_LOOK))?.[0] ?? '';
@@ -206,7 +226,8 @@ function bareEnd(text, start, key, sep) {
   let value = BARE_VALUE.exec(text)?.[0] ?? '';
   // In JSON inside a string the backslash belongs to the quote after it.
   if (/["']/.test(text[start + value.length] ?? '')) value = value.replace(/(?<!\\)\\+$/, '');
-  if (value.startsWith('[REDACTED') || PROPERTY.test(value) || isTokenCount(key, value)) return start;
+  if (value.startsWith('[REDACTED') || isTokenCount(key, value)) return start;
+  if (PROPERTY.test(value) && !looksRandom(value)) return start;
   return start + value.length;
 }
 
@@ -269,7 +290,7 @@ export function redactNamedValues(text) {
       end = quotedEnd(text, start, quote, open.length - 1);
       if (end >= 0) {
         const value = text.slice(start, end);
-        if (value.startsWith('[REDACTED]') || isTokenCount(key, value)) end = start;
+        if (value.startsWith('[REDACTED]') || isTokenCount(key, value) || isWorkingDir(text, start, key)) end = start;
       } else if (open.length === 1 && ONE_BREAK.test(sep)) {
         end = multilineQuoteEnd(text, start, quote);
       }
