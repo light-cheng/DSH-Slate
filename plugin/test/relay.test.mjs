@@ -203,32 +203,21 @@ test('relay pack goes out even with the automatic handoff switched off', async (
   }
 });
 
-test('relay pack that cannot be built is dropped, not kept for later', () => {
-  const dropped = [];
-  const pack = { fromSessionId: 'sess-1', projectId: '', stageKind: 'recap', stageText: 'x', memories: [], todos: [] };
+test('relay pack that cannot be built is kept and tried again, never dropped', () => {
+  let pack = { fromSessionId: 'sess-1', projectId: '', stageKind: 'recap', stageText: 'x', memories: [], todos: [] };
+  const sent = [];
   const planner = createHandoffPlanner({
     managedStore: { isManaged: () => false, getSnapshot: () => null },
     identity: null,
-    index: { get: () => ({ id: 'sess-new', turn: 1 }) },
+    index: { get: () => ({ id: 'sess-new', turn: 1 }), values: () => [] },
     getRelay: (sid) => (sid === 'sess-new' ? pack : null),
-    onRelayDropped: (sid) => dropped.push(sid),
+    onHandoff: (b) => sent.push(b),
   });
-  assert.equal(planner('sess-new', { id: 'sess-new' }, [{ role: 'user', content: [{ type: 'text', text: '继续' }] }]), null);
-  assert.deepEqual(dropped, ['sess-new']);
-  // A chat that is past its first turn settles without delivering: its pack is dropped too.
-  const dropped2 = [];
-  const planner2 = createHandoffPlanner({
-    managedStore: { isManaged: () => true, getSnapshot: () => null },
-    identity: null,
-    index: { get: () => ({ id: 'sess-old', turn: 5 }) },
-    getRelay: () => pack,
-    onRelayDropped: (sid) => dropped2.push(sid),
-  });
-  const many = [1, 2, 3].flatMap((n) => [{ role: 'user', content: [{ type: 'text', text: `q${n}` }] }, { role: 'assistant', content: [{ type: 'text', text: 'a' }] }]);
-  assert.equal(planner2('sess-old', { id: 'sess-old' }, [...many, { role: 'user', content: [{ type: 'text', text: 'q4' }] }]), null);
-  assert.deepEqual(dropped2, ['sess-old']);
-  const store = createRelayPackStore({ now: () => 1_800_000_000_000 });
-  assert.equal(typeof store.drop, 'function');
+  const turn = [{ role: 'user', content: [{ type: 'text', text: '继续' }] }];
+  assert.equal(planner('sess-new', { id: 'sess-new' }, turn), null);
+  pack = { ...pack, projectId: 'p0123456789abcdef' };
+  assert.equal(planner('sess-new', { id: 'sess-new' }, turn)?.source.purpose, 'relay');
+  assert.equal(sent.length, 1);
 });
 
 test('startRelaySession never carries another chat\'s fold summary', async () => {

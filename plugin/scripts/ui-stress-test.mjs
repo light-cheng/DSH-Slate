@@ -635,6 +635,9 @@ async function main() {
               ...led.todos.filter((td) => hit(td.text)).map((td) => ({ type: 'todo', id: td.id, text: td.text, done: td.done, at: td.createdAt })),
             ].sort((a, b) => (b.at || 0) - (a.at || 0));
             value = { ok: true, projectId: led.projectId, query: q, includeFolds: true, foldCount: led.strataFolds.length, total: results.length, results };
+          } else if (endpoint === 'dismissRelayNotice') {
+            led.relay = { ...led.relay, gone: null };
+            value = { ok: true };
           } else if (endpoint === 'setAutoLedger') {
             led.autoLedger = { ...led.autoLedger, enabled: payload?.enabled === true };
             value = { ok: true, enabled: led.autoLedger.enabled, overlayState: structuredClone(st) };
@@ -862,6 +865,15 @@ async function main() {
         assert.equal(await ov.locator('[data-slate-copy-summary]').count(), 1, `${combo}: back to main view`);
         pass(`${combo}: 0.3.2 sync strip / relay row / auto-ledger switch / search pages`);
 
+        /** Shoot the overlay at rest: pointer away, nothing focused, transitions over. */
+        const restingShot = async (file) => {
+          await page.mouse.move(1, 1);
+          await page.evaluate(() => document.activeElement?.blur?.());
+          await page.waitForTimeout(350);
+          assert.equal(await ov.locator('button:hover, button:focus, li:hover').count(), 0, `${combo}: ${file} is shot at rest`);
+          await ov.screenshot({ path: join(shotsDir, file) });
+        };
+
         // 8c. ① the new chat started with progress: card, "what was carried" page, Esc back
         fx.overlay.v3Ledger.relay = {
           ...fx.overlay.v3Ledger.relay,
@@ -896,19 +908,60 @@ async function main() {
           ).catch(() => {});
           // The switch notice from step 8b lasts 3 s; keep it out of the shot.
           await ov.locator('[data-slate-undo-bar]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-          await ov.screenshot({ path: join(shotsDir, `v3-relay-card-${combo}.png`) });
+          await restingShot(`v3-relay-card-${combo}.png`);
         }
         await relayCard.locator('[data-slate-relay-view]').click();
         const relayPage = ov.locator('[data-slate-relay-page="fold"]');
         await relayPage.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await ov.locator('[data-slate-relay-source-link]').count(), 1);
         if (keepShotsDir || readmeDir) {
-          await ov.screenshot({ path: join(shotsDir, `v3-relay-page-${combo}.png`) });
+          await restingShot(`v3-relay-page-${combo}.png`);
         }
         await page.keyboard.press('Escape');
         await relayPage.waitFor({ state: 'detached', timeout: 3000 });
         fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: null };
         pass(`${combo}: 0.3.2 relay card and carried-progress page`);
+
+        // 8c-2. The pack expired or cannot be read: said once, in the card's place, until dismissed
+        for (const reason of ['unreadable', 'expired']) {
+          fx.overlay.v3Ledger.relay = {
+            ...fx.overlay.v3Ledger.relay,
+            incoming: null,
+            gone: { reason, sessionId: activeSid, fromSessionId: reason === 'expired' ? 'ses_approval_other' : '', at: Date.now() },
+          };
+          const goneSnap = structuredClone(fx.snapshot);
+          goneSnap.revision += 1;
+          await pushSnap(goneSnap);
+          fx.snapshot = goneSnap;
+          const gone = ov.locator(`[data-slate-relay-gone="${reason}"]`);
+          await gone.waitFor({ state: 'visible', timeout: 3000 });
+          assert.match(await gone.innerText(), reason === 'expired'
+            ? (locale === 'zh' ? /没带上进度：已超过 7 天[\s\S]*再点一次「带着进度开新对话」/ : /No progress carried over: it expired after 7 days[\s\S]*choose “New chat with progress” again/)
+            : (locale === 'zh' ? /没带上进度：保存的内容读不出来/ : /No progress carried over: the saved copy could not be read/));
+          assert.equal(await ov.locator('[data-slate-relay-card]').count(), 0, `${combo}: no carried card beside the notice`);
+          assert.equal(await gone.locator('[data-slate-relay-source]').count(), reason === 'expired' ? 1 : 0);
+          assert.equal(await gone.locator('.sl-v3-relay-card-sub').count(), reason === 'expired' ? 1 : 0, `${combo}: no advice to go back without a chat to go back to`);
+          if (keepShotsDir || readmeDir) await restingShot(`v3-relay-${reason}-${combo}.png`);
+        }
+        const goneLate = structuredClone(fx.overlay.v3Ledger.relay.gone);
+        await ov.locator('[data-slate-relay-gone-dismiss]').click();
+        await ov.locator('[data-slate-relay-gone]').waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(rpcCalls.findLast((c) => c.endpoint === 'dismissRelayNotice')?.payload?.sessionId, activeSid, `${combo}: dismissal is saved for the notice's chat`);
+        // A response from before the dismissal, and one that belongs to another chat: neither shows.
+        for (const late of [goneLate, { ...goneLate, reason: 'unreadable', sessionId: 'ses_approval_other' }]) {
+          fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, gone: late };
+          const before = rpcCalls.filter((c) => c.endpoint === 'getOverlayState').length;
+          const lateSnap = structuredClone(fx.snapshot);
+          lateSnap.revision += 1;
+          await pushSnap(lateSnap);
+          fx.snapshot = lateSnap;
+          for (let i = 0; i < 60 && rpcCalls.filter((c) => c.endpoint === 'getOverlayState').length === before; i += 1) await page.waitForTimeout(50);
+          assert.ok(rpcCalls.filter((c) => c.endpoint === 'getOverlayState').length > before, `${combo}: the late state was fetched`);
+          await page.waitForTimeout(200);
+          assert.equal(await ov.locator('[data-slate-relay-gone]').count(), 0, `${combo}: a dismissed or foreign notice stays away`);
+        }
+        fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, gone: null };
+        pass(`${combo}: relay pack expired / unreadable notice`);
 
         // 8d. ① Strata says the current chat's context is high -> the dock icon glows, with a hint
         {

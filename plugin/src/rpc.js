@@ -15,7 +15,7 @@
 import { basename, dirname, posix, win32 } from 'node:path';
 import { createSingleFlight } from './single-flight.js';
 import { DEFAULT_SETTINGS, snapshotSettings } from './settings.js';
-import { archivedSessionIds, getLiveSession, listHostSessions } from './discovery.js';
+import { archivedSessionIds, getLiveSession, isArchivedSession, listHostSessions, registrySessions } from './discovery.js';
 import { isMachineSession } from './state-machine.js';
 import { runnerSigOf } from './observer.js';
 import { PROJECT_MODES } from './project-mode.js';
@@ -480,6 +480,11 @@ export function createEngineEndpoints(engine) {
   function cleanOverlayText(val, maxLen, privateNames = []) {
     // Plain text in the overlay: Markdown goes before the cut.
     return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(val ?? ''), maxLen), privateNames);
+  }
+
+  function canOpenSession(id) {
+    if (!id || isArchivedSession(engine.ctx, id)) return false;
+    return Boolean(engine.index?.get?.(id)) || registrySessions(engine.ctx).has(id);
   }
 
   function safeOverlayId(val, maxLen = 80) {
@@ -1632,6 +1637,10 @@ export function createEngineEndpoints(engine) {
       strataOn && curRec?.live && typeof curRatio === 'number' && curRatio >= ratioThresholds(curRec.ratio).showMin
     );
     const incomingPack = currentSessionId ? engine.relayPacks?.get?.(currentSessionId) || null : null;
+    const goneNotice = currentSessionId && !incomingPack ? engine.relayPacks?.notice?.(currentSessionId) || null : null;
+    // An unreadable pack cannot say its project; its chat can.
+    const chatProjectId = currentSessionId ? engine.index?.get?.(currentSessionId)?.projectId : '';
+    const goneProjectId = goneNotice?.projectId || (isProjectId(chatProjectId) ? chatProjectId : '');
     const relay = {
       strataOn,
       canStart: Boolean(curRec && typeof engine.dispatch?.triggerRelaySession === 'function'),
@@ -1647,6 +1656,16 @@ export function createEngineEndpoints(engine) {
             memories: incomingPack.memories.map((m) => cleanOverlayText(m, 150, allRulePrivateList)).filter(Boolean),
             todos: incomingPack.todos.map((m) => cleanOverlayText(m, 120, privateNames)).filter(Boolean),
             delivered: Boolean(incomingPack.delivered),
+          }
+        : null,
+      // This chat was to carry progress, but the pack expired or cannot be read. The way back is
+      // offered only while the original chat is there to go back to.
+      gone: goneNotice && (!goneProjectId || goneProjectId === projectId)
+        ? {
+            reason: goneNotice.reason,
+            sessionId: currentSessionId,
+            fromSessionId: canOpenSession(goneNotice.fromSessionId) ? goneNotice.fromSessionId : '',
+            at: goneNotice.at,
           }
         : null,
     };
@@ -3152,16 +3171,29 @@ export function createEngineEndpoints(engine) {
       });
       const title = body.locale === 'en' ? `New chat · continuing "${fromTitle}"` : `新对话 · 接着「${fromTitle}」`;
       const created = await d.triggerRelaySession(engine.ctx, { workspacePath, sessionId: rec.id, title });
-      engine.relayPacks.put(created.sessionId, pack);
+      // The chat exists and the pack works from memory either way: a failed write is not a failure.
+      const { persisted } = await engine.relayPacks.put(created.sessionId, pack);
       engine.hub?.markDirty?.();
       return {
         ok: true,
         sessionId: created.sessionId,
         renamed: Boolean(created.renamed),
+        persisted,
         stageKind: pack.stageKind,
         memoryCount: pack.memories.length,
         todoCount: pack.todos.length,
       };
+    },
+
+    /** 知道了 on "no progress carried over": not shown again for this chat. */
+    async dismissRelayNotice(payload) {
+      const body = requirePayloadObject(payload);
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      if (!sessionId || sessionId.length > 200) throw rpcError('slate/invalid-params', 'sessionId is required');
+      if (!engine.relayPacks) throw rpcError('slate/unavailable', 'Relay is not available');
+      await engine.relayPacks.dismissNotice(sessionId);
+      engine.hub?.markDirty?.();
+      return { ok: true };
     },
 
     async searchLedger(payload) {

@@ -425,6 +425,7 @@ function createSlateApi(callRpc) {
     undoLedgerActivity: (payload) => callRpc('undoLedgerActivity', payload),
     searchLedger: (payload) => callRpc('searchLedger', payload),
     startRelaySession: (payload) => callRpc('startRelaySession', payload),
+    dismissRelayNotice: (payload) => callRpc('dismissRelayNotice', payload),
     setAutoLedger: (payload) => callRpc('setAutoLedger', payload),
   };
 }

@@ -589,6 +589,8 @@ export function createHandoffPlanner(deps) {
   const onHandoff = typeof deps.onHandoff === 'function' ? deps.onHandoff : null;
   const isReady = typeof deps.isReady === 'function' ? deps.isReady : () => true;
   const getRelay = typeof deps.getRelay === 'function' ? deps.getRelay : () => null;
+  /** The chat was started with a pack that expired or cannot be read: the overlay says so. */
+  const isRelayGone = typeof deps.isRelayGone === 'function' ? deps.isRelayGone : () => false;
   /** Session ids already settled so later steps cost O(1). */
   const settled = new Set();
   /** Session ids that began turn 1 and yielded for another plugin notice; retried on same user turn. */
@@ -602,12 +604,9 @@ export function createHandoffPlanner(deps) {
     }
   }
 
-  /** Settle without delivering: a relay pack that can no longer go out is dropped, not left waiting. */
-  function settleUndelivered(sid) {
-    markSettled(sid);
-    if (!getRelay(sid)) return;
+  function tell(hook, ...args) {
     try {
-      deps.onRelayDropped?.(sid);
+      hook?.(...args);
     } catch {
       // Never break pre-step delivery.
     }
@@ -616,16 +615,30 @@ export function createHandoffPlanner(deps) {
   return function planStepHandoff(sid, session, messages, stepOpts = {}) {
     if (!sid || settled.has(sid)) return null;
     if (!isReady()) return null;
+    const relay = getRelay(sid) || null;
+    // The automatic handoff never quietly stands in for progress the user asked to carry.
+    if (!relay && isRelayGone(sid)) {
+      tell(deps.onGoneRelayTurn, sid);
+      return null;
+    }
     // The user's own "New chat with progress" click outranks the automatic-handoff switch.
-    if (getSettings?.()?.handoffEnabled === false && !getRelay(sid)) return null;
+    if (getSettings?.()?.handoffEnabled === false && !relay) return null;
     const rec = index ? index.get(sid) : null;
     const list = Array.isArray(messages) ? messages : [];
     const userTurns = countRealUserTurns(session, list, rec);
     const prevPending = pendingYielded.get(sid);
 
-    if (!prevPending) {
+    if (relay) {
+      // A pack waits until it has gone out: no first-turn limit, any later step may carry it.
+      // One already in the conversation went out before its flag could be saved.
+      if (list.some((m) => m?.source?.kind === NOTICE_SOURCE_KIND && m.source.purpose === 'relay')) {
+        markSettled(sid);
+        tell(deps.onRelayAlreadyCarried, sid, relay);
+        return null;
+      }
+    } else if (!prevPending) {
       if (!isFirstTurnSession(session, rec)) {
-        settleUndelivered(sid);
+        markSettled(sid);
         return null;
       }
       pendingYielded.set(sid, { userTurns });
@@ -633,7 +646,7 @@ export function createHandoffPlanner(deps) {
         pendingYielded.delete(pendingYielded.keys().next().value);
       }
     } else if (userTurns > prevPending.userTurns) {
-      settleUndelivered(sid);
+      markSettled(sid);
       return null;
     }
 
@@ -673,7 +686,6 @@ export function createHandoffPlanner(deps) {
       return null;
     }
 
-    const relay = getRelay(sid) || null;
     const brief = buildHandoffBrief({
       sessionId: sid,
       session,
@@ -686,21 +698,13 @@ export function createHandoffPlanner(deps) {
       maxChars,
       relay,
     });
-    markSettled(sid);
-    if (!brief) {
-      if (relay) {
-        try {
-          deps.onRelayDropped?.(sid);
-        } catch {
-          // Never break pre-step delivery.
-        }
-      }
-      return null;
-    }
+    // A pack that could not be built this time is tried again at the next step.
+    if (brief || !relay) markSettled(sid);
+    if (!brief) return null;
 
     if (onHandoff) {
       try {
-        onHandoff(brief);
+        onHandoff(brief, relay);
       } catch {
         // Never break pre-step delivery.
       }

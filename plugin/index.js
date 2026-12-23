@@ -20,9 +20,9 @@ import { createRemindStore } from './src/remind/store.js';
 import { effectiveState } from './src/state-machine.js';
 import { createOutputRing, createSessionIndex, createTracker } from './src/tracker.js';
 import { dshDefaultWorkspaces } from './src/vendor/project-scope.js';
-import { archivedSessionIds, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
+import { archivedSessionIds, isArchivedSession, listWorkspaces, registrySessions, workspacePathOf } from './src/discovery.js';
 import * as dispatch from './src/dispatch.js';
-import { createRelayPackStore } from './src/handoff/relay.js';
+import { createRelayPackStore, relayPackDir } from './src/handoff/relay.js';
 import { createCrossSyncLog, createCrossSyncPlanner } from './src/ledger/cross-sync.js';
 import { createTurnEndLedgerQueue } from './src/ledger/auto-ledger.js';
 import { checklistSnapshot, checklistTextHash, createChecklistService, itemOrdinal } from './src/checklist.js';
@@ -551,7 +551,7 @@ export function createSlateEngine(ctx, options = {}) {
     run: (sessionId, text, entry) => (typeof ledgerHooks.onUserText === 'function' ? ledgerHooks.onUserText(sessionId, text, entry) : null),
   });
   /** 0.3.2 ① 带着进度开新对话: packs waiting for a new session's first turn. */
-  const relayPacks = createRelayPackStore({ now });
+  const relayPacks = createRelayPackStore({ dir: relayPackDir(options.dshHome), now });
   /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
   const crossSyncLog = createCrossSyncLog({ now });
   /** Set once the archive watcher exists: the tracker's hints about the session set. */
@@ -588,7 +588,13 @@ export function createSlateEngine(ctx, options = {}) {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
       if (info?.type === 'session/archived') sessionSetHooks?.trackerDroppedArchived();
-      else if (info?.type === 'session/removed') sessionSetHooks?.trackerRemoved();
+      else if (info?.type === 'session/removed') {
+        // The one sure sign of a deleted session. Missing from a list is not: a chat just
+        // started with progress is still blank, and the host's list leaves it out. Nor is an
+        // archived chat, or a registry that lists no session at all (starting or stopping).
+        if (info.sessionId && !isArchivedSession(ctx, info.sessionId) && registrySessions(ctx).size > 0) relayPacks.remove(info.sessionId);
+        sessionSetHooks?.trackerRemoved();
+      }
       if (rec?.projectId && (info?.type === 'workspace/changes' || info?.type === 'tool/result')) scheduleChecklist(rec.projectId);
     },
     onSessionSeen: (rec) => {
@@ -976,10 +982,12 @@ export function createSlateEngine(ctx, options = {}) {
         isReady: () => preloaded || managedStore.isPreloaded?.(),
         now,
         getRelay: (sid) => relayPacks.pending(sid),
-        onRelayDropped: (sid) => relayPacks.drop(sid),
-        onHandoff: (brief) => {
+        isRelayGone: (sid) => relayPacks.isGone(sid),
+        onGoneRelayTurn: (sid) => relayPacks.markGoneUsed(sid),
+        onRelayAlreadyCarried: (sid, pack) => relayPacks.markDelivered(sid, pack),
+        onHandoff: (brief, pack) => {
           if (disposed) return;
-          if (brief.relayFrom !== undefined) relayPacks.markDelivered(brief.sessionId);
+          if (pack) relayPacks.markDelivered(brief.sessionId, pack);
           crossSyncPlanner.noteHandoff(brief.sessionId);
           latestHandoff = {
             id: brief.id,
@@ -1094,6 +1102,7 @@ export function createSlateEngine(ctx, options = {}) {
         preloaded = true;
       });
       scheduler.start();
+      relayPacks.start();
       facts.load().catch(() => {});
       decisionModel.refreshModelEnv().catch(() => {});
     },
@@ -1108,6 +1117,7 @@ export function createSlateEngine(ctx, options = {}) {
       sessionSetDisposed = true;
       if (archiveWatch) clearInterval(archiveWatch);
       facts.flush().catch(() => {});
+      relayPacks.dispose().catch(() => {});
       userMessageCache.flush().catch(() => {});
       hub.dispose();
     },

@@ -5,18 +5,57 @@
  * progress (the newest Strata fold summary when Strata is present, else Slate's own two-line
  * progress recap), project memory and open todos. The first-turn handoff of the new session
  * uses the pack instead of guessing; the overlay of the new session shows what was carried.
- * In memory only: a pack that was never used is dropped after RELAY_PACK_TTL_MS.
+ *
+ * On disk, so a DSH restart keeps them: one file per new session under
+ * `v3/state/relay/<sha256(sessionId)>.json`, mode 0600, `{ version, pack }` or, once a pack
+ * that was never used is gone, `{ version, gone }`: a marker without any of its content, so the
+ * overlay can say so instead of the automatic handoff quietly standing in. A delivered pack also
+ * gets an empty `<file>.sent` beside it: if the pack is damaged later, that it was delivered is
+ * still known, and nobody is told that nothing was carried over.
  */
 
-export const RELAY_PACK_TTL_MS = 6 * 3600 * 1000;
-export const RELAY_PACK_CAP = 50;
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { plainClip } from '../plain-text.js';
+import { sanitizeExportText } from '../slate-context.js';
+import { acquireFileLock, removeStoragePath, RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson } from '../store.js';
+
+/** A pack lives 7 days after it was made (after it was delivered, once it was). */
+export const RELAY_PACK_TTL_MS = 7 * 24 * 3600 * 1000;
+export const RELAY_PACK_CAP = 200;
+/**
+ * A marker of a pack that is gone stays until its chat has had its first turn, and 90 days more:
+ * cleared any earlier, that first turn would quietly get the automatic handoff.
+ */
+export const RELAY_GONE_TTL_MS = 90 * 24 * 3600 * 1000;
+export const RELAY_SWEEP_MS = 6 * 3600 * 1000;
+const RELAY_FILE_VERSION = 1;
+const RELAY_FILE_MAX_BYTES = 64 * 1024;
+const ORPHAN_TMP_MS = 3600 * 1000;
+/** How long a user's click waits for the disk; the write goes on behind it. */
+const WRITE_WAIT_MS = 1000;
+/** Retries of a failed write, counted per change; the pack stays usable in memory meanwhile. */
+const WRITE_RETRY_MS = Object.freeze([5_000, 30_000, 120_000, 600_000]);
 
 export const RELAY_MEMORY_MAX = 5;
 export const RELAY_TODO_MAX = 5;
 
+/** A quoted secret or key block whose end was already cut off: no shared pattern matches it. */
+const UNCLOSED_SECRETS = [
+  /((?:api[_-]?key|secret|private[_-]?key|access[_-]?key|token|password|passwd|pwd|credentials?)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])(?:(?!\2)[\s\S])*$/i,
+  /()-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*$/,
+];
+
+/**
+ * Secrets go from the whole text first, and only then is it cut: a cut inside a secret would
+ * leave a half that no pattern knows. Again after Markdown is gone, which can hide one.
+ */
 function cleanLine(text, max) {
-  return plainClip(text, max);
+  let s = plainClip(sanitizeExportText(text), 0);
+  for (const re of UNCLOSED_SECRETS) s = s.replace(re, '$1[REDACTED]');
+  return plainClip(sanitizeExportText(s), max);
 }
 
 /**
@@ -51,39 +90,424 @@ export function buildRelayPack({ fromSessionId, fromTitle, projectId, at, strata
   };
 }
 
-/** @param {{ now?: () => number, ttlMs?: number, cap?: number }} [opts] */
-export function createRelayPackStore({ now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP } = {}) {
-  /** @type {Map<string, object>} */
-  const packs = new Map();
-  const expired = (p) => !p.delivered && now() - (p.at || 0) > ttlMs;
+/** `v3/state/relay` under the plugin's storage root. */
+export function relayPackDir(dshHome) {
+  return join(resolveStorageRoot(dshHome), 'v3', 'state', 'relay');
+}
+
+const idText = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+const textList = (v, max) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x).slice(0, max) : []);
+
+/** The known fields of a pack, or null when it is not one. */
+function normalizePack(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.stageText !== 'string' || !Number.isFinite(p.at)) return null;
   return {
-    put(sessionId, pack) {
-      if (!sessionId || !pack) return;
-      packs.delete(sessionId);
-      packs.set(sessionId, { ...pack });
-      while (packs.size > cap) packs.delete(packs.keys().next().value);
+    fromSessionId: idText(p.fromSessionId),
+    fromTitle: typeof p.fromTitle === 'string' ? p.fromTitle : '',
+    projectId: idText(p.projectId),
+    at: p.at,
+    stageKind: p.stageKind === 'fold' ? 'fold' : 'recap',
+    stageText: p.stageText,
+    memories: textList(p.memories, RELAY_MEMORY_MAX),
+    todos: textList(p.todos, RELAY_TODO_MAX),
+    delivered: p.delivered === true,
+    deliveredAt: Number(p.deliveredAt) || 0,
+  };
+}
+
+/** Secrets, home and other local paths go before a pack is kept (SPEC §5.6). */
+function redactPack(p) {
+  const pack = normalizePack(p);
+  if (!pack) return null;
+  return {
+    ...pack,
+    fromTitle: cleanLine(pack.fromTitle, 60),
+    stageText: cleanLine(pack.stageText, 300),
+    memories: pack.memories.map((m) => cleanLine(m, 150)).filter(Boolean),
+    todos: pack.todos.map((m) => cleanLine(m, 120)).filter(Boolean),
+  };
+}
+
+/** Whether a redacted pack says anything: what redaction left as bare placeholders does not count. */
+function hasContent(pack) {
+  return [pack.stageText, ...pack.memories, ...pack.todos]
+    .some((text) => /[\p{L}\p{N}]/u.test(text.replace(/\[(?:REDACTED|path|temp path|host temp file)\]/g, '')));
+}
+
+/** `promise`, or false when it takes longer than `ms`. */
+function within(ms, promise) {
+  let timer;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+function normalizeGone(g) {
+  if (!g || typeof g !== 'object' || !Number.isFinite(g.at)) return null;
+  return {
+    reason: g.reason === 'expired' ? 'expired' : 'unreadable',
+    projectId: idText(g.projectId),
+    fromSessionId: idText(g.fromSessionId),
+    at: g.at,
+    seen: g.seen === true,
+    usedAt: Number(g.usedAt) || 0,
+  };
+}
+
+const NONE = Object.freeze({ kind: 'none' });
+const sentFlagOf = (file) => `${file}.sent`;
+
+/** Whether `file` is known not to exist; one that cannot be looked at is not known to. */
+function isMissing(file) {
+  try {
+    statSync(file);
+    return false;
+  } catch (error) {
+    return error?.code === 'ENOENT';
+  }
+}
+
+/** The file's text, or '' (no pack) when it is larger than any pack: it is never read whole. */
+function readCapped(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(RELAY_FILE_MAX_BYTES + 1);
+    let size = 0;
+    while (size < buf.length) {
+      const n = readSync(fd, buf, size, buf.length - size, null);
+      if (n === 0) break;
+      size += n;
+    }
+    return size > RELAY_FILE_MAX_BYTES ? '' : buf.toString('utf8', 0, size);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Read one pack file, synchronously: the first turn of a session asks inside a host hook, and
+ * there is nothing to preload and so nothing to miss right after a start. Never throws.
+ * @returns {{ kind: 'none', damaged?: 'io' | 'content' } | { kind: 'pack', pack: object } | { kind: 'gone', gone: object, damaged?: 'io' | 'content' }}
+ */
+function readPackFile(file) {
+  let text = null;
+  for (let attempt = 0; text === null; attempt += 1) {
+    try {
+      text = readCapped(file);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return NONE;
+      // Windows: the file is being replaced right now; that is over within milliseconds.
+      if (process.platform === 'win32' && RENAME_RETRY_CODES.has(error?.code) && attempt < 5) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        continue;
+      }
+      break;
+    }
+  }
+  if (text) {
+    try {
+      const raw = JSON.parse(text);
+      if (raw?.version === RELAY_FILE_VERSION) {
+        const pack = normalizePack(raw.pack);
+        // One without content says nothing to the new chat: damaged, unless it was delivered.
+        if (pack && (pack.delivered || hasContent(pack))) {
+          // The flag is written first: a stop before the pack file was rewritten is a delivery too.
+          if (!pack.delivered && existsSync(sentFlagOf(file))) {
+            pack.delivered = true;
+            pack.deliveredAt = statSync(sentFlagOf(file)).mtimeMs;
+          }
+          return { kind: 'pack', pack };
+        }
+        const gone = normalizeGone(raw.gone);
+        if (gone) return { kind: 'gone', gone };
+      }
+    } catch {
+      // damaged: below
+    }
+  }
+  // There is a file for this chat but no pack in it. An unusable folder has no file to stat
+  // and says nothing about this chat.
+  const damaged = text === null ? 'io' : 'content';
+  if (existsSync(sentFlagOf(file))) return { kind: 'none', damaged };
+  try {
+    const at = statSync(file).mtimeMs;
+    return { kind: 'gone', damaged, gone: { reason: 'unreadable', projectId: '', fromSessionId: '', at, seen: false, usedAt: 0 } };
+  } catch {
+    return NONE;
+  }
+}
+
+/**
+ * The disk is the record; `local` holds only what is not written yet (everything, without
+ * `dir`). Each write takes the folder's lock and reads the file again first, so profiles
+ * sharing one DSH_HOME keep each other's packs, deliveries and removals.
+ *
+ * @param {{ dir?: string, now?: () => number, ttlMs?: number, cap?: number, writeWaitMs?: number, retryMs?: readonly number[] }} [opts] `writeWaitMs`, `retryMs`: for tests
+ */
+export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP, writeWaitMs = WRITE_WAIT_MS, retryMs = WRITE_RETRY_MS } = {}) {
+  /** @type {Map<string, { value: object, fromDisk: boolean, tries: number }>} `value` as `readPackFile` returns it */
+  const local = new Map();
+  /** Notices closed while the file could not be opened: kept here only, the file stays as it is. */
+  const closedUnopened = new Set();
+  const lockPath = dir ? join(dir, 'relay.lock') : '';
+  let tail = Promise.resolve();
+  const retryTimers = new Set();
+  let sweepTimer = null;
+  let disposed = false;
+
+  const fileOf = (sid) => join(dir, `${createHash('sha256').update(sid).digest('hex').slice(0, 32)}.json`);
+  const expired = (p) => now() - Math.max(p.at, p.deliveredAt) > ttlMs;
+  const expiredMark = (p) => ({
+    kind: 'gone',
+    gone: { reason: 'expired', projectId: p.projectId, fromSessionId: p.fromSessionId, at: now(), seen: false, usedAt: 0 },
+  });
+
+  /** What to write for `entry` over what is on disk now, or null to leave the disk as it is. */
+  function merge({ value, fromDisk }, disk) {
+    // Removed by another process since it was read: never written back.
+    if (fromDisk && disk.kind === 'none') return null;
+    if (value.kind === 'pack' && value.pack.delivered) return value;
+    const usable = disk.kind === 'pack' && !expired(disk.pack);
+    if (value.kind === 'none') return fromDisk && usable ? null : value;
+    // Delivered by another process: that is final, short of removing the session.
+    if (disk.kind === 'pack' && disk.pack.delivered) return null;
+    if (value.kind === 'pack') return value;
+    // Damaged when it was read, whole again now: it still goes out.
+    if (usable) return null;
+    if (disk.kind !== 'gone') return value;
+    // It may open again, and then says itself what became of the pack.
+    if (disk.damaged === 'io') throw new Error('relay pack file cannot be opened');
+    const seen = value.gone.seen || disk.gone.seen;
+    const usedAt = Math.min(...[value.gone.usedAt, disk.gone.usedAt].filter(Boolean));
+    return { kind: 'gone', gone: { ...(disk.damaged ? value : disk).gone, seen, usedAt: Number.isFinite(usedAt) ? usedAt : 0 } };
+  }
+
+  async function write(file, value) {
+    if (value.kind === 'none') {
+      await removeStoragePath(dir, file);
+      await removeStoragePath(dir, sentFlagOf(file));
+      return;
+    }
+    if (value.kind === 'pack' && value.pack.delivered) await writeAtomicJson(sentFlagOf(file), {});
+    await writeAtomicJson(file, { version: RELAY_FILE_VERSION, [value.kind]: value[value.kind] });
+  }
+
+  function enqueue(fn) {
+    const run = tail.then(fn);
+    tail = run.then(() => {}, () => {});
+    return run;
+  }
+
+  async function locked(fn) {
+    const release = await acquireFileLock(lockPath);
+    try {
+      return await fn();
+    } finally {
+      await release();
+    }
+  }
+
+  /** Write one session's pending change. Resolves to whether the disk now agrees. */
+  async function commit(sid) {
+    const entry = local.get(sid);
+    if (!entry) return true;
+    try {
+      await locked(async () => {
+        const file = fileOf(sid);
+        const value = merge(entry, readPackFile(file));
+        if (value) await write(file, value);
+      });
+    } catch {
+      scheduleRetry(sid, entry);
+      return false;
+    }
+    if (local.get(sid) === entry) local.delete(sid);
+    return true;
+  }
+
+  function scheduleRetry(sid, entry) {
+    // A newer change to the same session has its own tries.
+    if (disposed || local.get(sid) !== entry || entry.tries >= retryMs.length) return;
+    const timer = setTimeout(() => {
+      retryTimers.delete(timer);
+      if (local.get(sid) === entry) enqueue(() => commit(sid));
+    }, retryMs[entry.tries]);
+    entry.tries += 1;
+    retryTimers.add(timer);
+    timer.unref?.();
+  }
+
+  /** Takes effect at once; resolves to whether it reached the disk. */
+  function set(sid, value, fromDisk = false) {
+    const prev = local.get(sid);
+    if (!dir && value.kind === 'none') {
+      local.delete(sid);
+      return Promise.resolve(false);
+    }
+    local.delete(sid);
+    local.set(sid, { value, fromDisk: prev ? prev.fromDisk : fromDisk, tries: 0 });
+    if (!dir) {
+      while (local.size > cap) local.delete(local.keys().next().value);
+      return Promise.resolve(false);
+    }
+    return enqueue(() => commit(sid));
+  }
+
+  function read(sid) {
+    if (typeof sid !== 'string' || !sid) return NONE;
+    let entry = local.get(sid);
+    if (entry?.fromDisk && entry.value.kind === 'gone' && entry.value.gone.reason === 'unreadable'
+      && readPackFile(fileOf(sid)).kind === 'pack') {
+      // Whole again before the marker could be written.
+      local.delete(sid);
+      entry = undefined;
+    }
+    const value = entry ? entry.value : (dir ? readPackFile(fileOf(sid)) : NONE);
+    if (value.kind !== 'pack' || !expired(value.pack)) return value;
+    const next = value.pack.delivered ? NONE : expiredMark(value.pack);
+    set(sid, next, !entry);
+    return next;
+  }
+
+  /** Expired packs become markers or go, old markers go, and the cap on delivered packs holds. */
+  async function sweepNow() {
+    if (!dir || !existsSync(dir)) return;
+    try {
+      await locked(async () => {
+        const delivered = [];
+        let packs = 0;
+        for (const name of await readdir(dir)) {
+          const file = join(dir, name);
+          if (name.endsWith('.json.sent')) {
+            if (isMissing(file.slice(0, -'.sent'.length))) await removeStoragePath(dir, file);
+            continue;
+          }
+          if (name.endsWith('.tmp')) {
+            // Left by a crash mid-write.
+            if (Date.now() - statSync(file).mtimeMs > ORPHAN_TMP_MS) await removeStoragePath(dir, file);
+            continue;
+          }
+          if (!name.endsWith('.json')) continue;
+          const value = readPackFile(file);
+          // It may open again: looked at next time.
+          if (value.damaged === 'io') continue;
+          if (value.kind === 'pack') {
+            if (expired(value.pack)) await write(file, value.pack.delivered ? NONE : expiredMark(value.pack));
+            else {
+              packs += 1;
+              if (value.pack.delivered) delivered.push({ file, at: value.pack.deliveredAt });
+            }
+          } else if (value.kind === 'gone') {
+            const { gone } = value;
+            if (gone.usedAt && now() - gone.usedAt > RELAY_GONE_TTL_MS) await write(file, NONE);
+            // What a damaged file still holds is not kept longer than a pack.
+            else if (value.damaged && now() - gone.at > ttlMs) await write(file, { kind: 'gone', gone });
+          } else if (value.damaged && now() - statSync(file).mtimeMs > ttlMs) {
+            // Delivered, then damaged.
+            await write(file, NONE);
+          }
+        }
+        // A pack still waiting for its chat is never evicted: its 7 days are the limit.
+        delivered.sort((a, b) => a.at - b.at);
+        for (const { file } of delivered.slice(0, Math.max(0, packs - cap))) await write(file, NONE);
+      });
+    } catch {
+      // Housekeeping only: the next sweep tries again.
+    }
+  }
+
+  let sweepQueued = null;
+  /** One sweep waits at a time: it covers every write queued before it runs. */
+  const sweep = () => {
+    sweepQueued ||= enqueue(() => {
+      sweepQueued = null;
+      return sweepNow();
+    });
+    return sweepQueued;
+  };
+
+  return {
+    /**
+     * Usable at once, even when the disk refuses it or is busy (`persisted: false`; a busy one
+     * is written later). A pack with nothing in it is not kept: that chat is an ordinary one.
+     */
+    async put(sessionId, pack) {
+      const clean = redactPack(pack);
+      if (typeof sessionId !== 'string' || !sessionId || !clean || !hasContent(clean)) return { persisted: false };
+      const written = set(sessionId, { kind: 'pack', pack: clean });
+      if (dir) sweep();
+      return { persisted: await within(writeWaitMs, written) };
     },
     get(sessionId) {
-      const p = sessionId ? packs.get(sessionId) : null;
-      if (!p) return null;
-      if (expired(p)) {
-        packs.delete(sessionId);
-        return null;
-      }
-      return p;
+      const v = read(sessionId);
+      return v.kind === 'pack' ? v.pack : null;
     },
     /** The pack still waiting for the session's first turn, or null. */
     pending(sessionId) {
       const p = this.get(sessionId);
       return p && !p.delivered ? p : null;
     },
-    /** Forget a pack that could not be delivered, so the overlay stops promising it. */
-    drop(sessionId) {
-      if (sessionId) packs.delete(sessionId);
+    /** Whether the session had a pack that expired, or cannot be read, before it was used. */
+    isGone(sessionId) {
+      return read(sessionId).kind === 'gone';
     },
-    markDelivered(sessionId) {
-      const p = packs.get(sessionId);
-      if (p) Object.assign(p, { delivered: true, deliveredAt: now() });
+    /** What to tell the user about such a pack, until they dismiss it. */
+    notice(sessionId) {
+      const v = read(sessionId);
+      if (v.kind !== 'gone' || v.gone.seen || (v.damaged === 'io' && closedUnopened.has(sessionId))) return null;
+      return v.gone;
+    },
+    dismissNotice(sessionId) {
+      const v = read(sessionId);
+      if (v.kind !== 'gone' || v.gone.seen) return Promise.resolve(false);
+      if (v.damaged === 'io') {
+        closedUnopened.add(sessionId);
+        return Promise.resolve(false);
+      }
+      return within(writeWaitMs, set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true));
+    },
+    /** The chat of a gone pack has started: from now on its marker may age out. */
+    markGoneUsed(sessionId) {
+      const v = read(sessionId);
+      // A file that only could not be opened may open again: it is not written over.
+      if (v.kind !== 'gone' || v.gone.usedAt || v.damaged === 'io') return Promise.resolve(false);
+      return set(sessionId, { kind: 'gone', gone: { ...v.gone, usedAt: now() } }, true);
+    },
+    /** `picked`: the pack that went out. Its 7 days may have ended since; it is delivered all the same. */
+    markDelivered(sessionId, picked = this.pending(sessionId)) {
+      if (picked) set(sessionId, { kind: 'pack', pack: { ...picked, delivered: true, deliveredAt: now() } }, true);
+    },
+    /** The session itself is gone: its pack goes with it, without a marker. */
+    remove(sessionId) {
+      if (!local.has(sessionId) && read(sessionId).kind === 'none') return Promise.resolve(false);
+      // Final whatever is on disk by then, unlike an expiry worked out from an earlier read.
+      local.delete(sessionId);
+      return set(sessionId, NONE);
+    },
+    sweep,
+    start() {
+      if (sweepTimer || disposed || !dir) return;
+      sweep();
+      sweepTimer = setInterval(sweep, RELAY_SWEEP_MS);
+      sweepTimer.unref?.();
+    },
+    /** Resolves once every write so far has been tried. */
+    async flush() {
+      let seen;
+      do {
+        seen = tail;
+        await seen;
+      } while (seen !== tail);
+    },
+    dispose() {
+      disposed = true;
+      if (sweepTimer) clearInterval(sweepTimer);
+      for (const timer of retryTimers) clearTimeout(timer);
+      retryTimers.clear();
+      // One last try for whatever is not written, whether or not it had tries left.
+      if (dir) for (const sid of local.keys()) enqueue(() => commit(sid));
+      return this.flush();
     },
   };
 }
