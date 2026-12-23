@@ -139,7 +139,7 @@ test('through the store: entries over the limits, terms, notes and questions of 
       await writeFile(join(repo, rel), text, 'utf8');
     };
     await edit('docs/SPEC.md', [['MARK ONE', long('item', 120)], ['- QUESTION', `- ${long('question', 90)}\n- with password=Zq1fake9`]]);
-    await edit('docs/CONTEXT.md', [['VERIFY', long('verify', 50)], ['- TERM', `- ${long('term', 30)}1\n- ${long('term', 30)}2\n- token=Zq2fake9\n- token=Zq3fake9`], ['NOTES', `${long('note', 90)}\n\nsecond line, password=Zq4fake9`]]);
+    await edit('docs/CONTEXT.md', [['VERIFY', long('verify', 50)], ['- TERM', `- ${long('term', 30)}1\n- ${long('term', 30)}2\n- token=Zq2fake9\n- token=Zq3fake9`], ['NOTES', `${long('note', 90)}\n\nsecond line, password=Zq4fake9\n\n- a list ${long('entry', 90)}\n\n\`\`\`sh\n## not a heading\n\`\`\``]]);
     await edit('docs/RULES.md', [['RULE ONE', long('rule', 80)]]);
     const before = { spec: await read('docs/SPEC.md'), context: await read('docs/CONTEXT.md'), rules: await read('docs/RULES.md') };
 
@@ -157,6 +157,49 @@ test('through the store: entries over the limits, terms, notes and questions of 
       assert.equal(without(after), without(before[key]), rel);
     }
     assert.doesNotMatch(JSON.stringify(store.getSnapshot(pid)), /Zq\d/);
+  });
+});
+
+test('bullets the user adds to the managed block keep their words, also two that are read as the same text', async () => {
+  const long = (end) => `${'words '.repeat(100)}${end}`;
+  await withRepo({ 'docs/.slate.json': CONFIG }, async ({ repo, read }) => {
+    const seed = readRepoDocsSync(repo);
+    const one = { source: 'user', status: 'active', createdAt: 1, updatedAt: 1 };
+    await syncRepoMarkdownFiles({ repoRoot: repo, doc: { ...seed.doc, spec: [{ id: 's1', text: 'first', ...one }] }, rules: [{ id: 'r1', text: 'first', active: true, source: 'manual', createdAt: 1, updatedAt: 1 }] });
+    const added = [long('one'), long('two'), 'log in with password=Zq1fake9', 'log in with password=Zq2fake9'];
+    for (const [rel, box] of [['docs/SPEC.md', ''], ['docs/RULES.md', '[x] ']]) {
+      const text = await read(rel);
+      await writeFile(join(repo, rel), text.replace(/(- .*first <!--.*-->)/, (line) => [line, ...added.map((a) => `- ${box}${a}`)].join('\n')), 'utf8');
+    }
+    for (let round = 0; round < 3; round += 1) {
+      const now = readRepoDocsSync(repo);
+      assert.doesNotMatch(JSON.stringify([now.doc, now.rules]), /Zq\d/);
+      assert.equal((await syncRepoMarkdownFiles({ repoRoot: repo, doc: now.doc, rules: now.rules })).ok, true);
+      for (const rel of ['docs/SPEC.md', 'docs/RULES.md']) {
+        const text = await read(rel);
+        for (const a of added) assert.equal(text.split(a).length, 2, `${rel}, round ${round}: ${a.slice(-20)}`);
+        assert.doesNotMatch(text, /REDACTED/);
+      }
+    }
+    // Deleted in Slate: gone from the file too.
+    const now = readRepoDocsSync(repo);
+    await syncRepoMarkdownFiles({ repoRoot: repo, doc: { ...now.doc, spec: now.doc.spec.filter((i) => i.id === 's1') }, rules: now.rules });
+    assert.doesNotMatch(await read('docs/SPEC.md'), /Zq|words/);
+  });
+});
+
+test('questions of the user stay when Slate has none left; its own default ones go', async () => {
+  await withRepo({ 'docs/.slate.json': CONFIG }, async ({ repo, read }) => {
+    const { doc, rules } = readRepoDocsSync(repo);
+    const questions = ['Core boundary cases and non-goals remain open until confirmed.'];
+    await syncRepoMarkdownFiles({ repoRoot: repo, doc, rules, openQuestions: questions });
+    const text = await read('docs/SPEC.md');
+    await writeFile(join(repo, 'docs/SPEC.md'), text.replace(`- ${questions[0]}`, `- ${questions[0]}\n- mine?`), 'utf8');
+    await syncRepoMarkdownFiles({ repoRoot: repo, doc, rules, openQuestions: questions });
+    assert.ok((await read('docs/SPEC.md')).includes(`- ${questions[0]}\n- mine?\n`));
+    await syncRepoMarkdownFiles({ repoRoot: repo, doc, rules, openQuestions: [] });
+    assert.match(await read('docs/SPEC.md'), /## Open Questions\n\n- mine\?\n/);
+    assert.doesNotMatch(await read('docs/SPEC.md'), /Core boundary/);
   });
 });
 
