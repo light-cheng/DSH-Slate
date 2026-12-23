@@ -131,11 +131,51 @@ const CHINESE = {
   'more than a variable': ['密码=$DB_PWD-9x b', '密码=[REDACTED] b'],
   // The copied rules, as before.
   'copied: full-width colon': ['密码：x b', '密码：[REDACTED] b'],
-  'copied: colon and quotes': ['密码: "x" b', '密码: [REDACTED] b'],
   'copied: 是, 为': ['密码是 x 口令为 x', '密码是 [REDACTED] 口令为 [REDACTED]'],
   'copied: prefixed': ['数据库密码：x', '数据库密码：[REDACTED]'],
   'copied: YAML': ['数据库密码：|\n  aaa\n用户: bob', '数据库密码：[REDACTED]\n用户: bob'],
 };
+
+// `密码: "aaa bbb"`: the whole value goes, not only the part before a space or a mark.
+const CHINESE_QUOTED = {
+  'one word': ['密码: "x" b', '密码: "[REDACTED]" b'],
+  'at the end': ["密码: 'aaa bbb'", "密码: '[REDACTED]'"],
+  'end of the line': ['密码: "aaa bbb"\r\nnext', '密码: "[REDACTED]"\r\nnext'],
+  prefixed: ["数据库密码: 'aaa bbb' c", "数据库密码: '[REDACTED]' c"],
+  'escaped quote inside': [raw`密码: "a\" b\\" c`, '密码: "[REDACTED]" c'],
+  'escaped quote inside, single': [raw`密码: 'a\' b' c`, "密码: '[REDACTED]' c"],
+  'other quotes inside': [`密码: "a 'b' c" d`, '密码: "[REDACTED]" d'],
+  'apostrophe inside': ["密码: 'it's x' b", "密码: '[REDACTED]' b"],
+  'in a JSON string': [`{"a":"密码: 'x y'","b":"c"}`, `{"a":"密码: '[REDACTED]'","b":"c"}`],
+  'in a JSON string, more after it': [raw`{"a":"密码: 'x y'\n好"}`, raw`{"a":"密码: '[REDACTED]'\n好"}`],
+  'in brackets': ['（密码: "a b"）(密码: "a b") [密码: "a b"]', '（密码: "[REDACTED]"）(密码: "[REDACTED]") [密码: "[REDACTED]"]'],
+  'marks after it': ['密码: "a b"。密码: "a b", 密码: "a b". c', '密码: "[REDACTED]"。密码: "[REDACTED]", 密码: "[REDACTED]". c'],
+  'text right after it': ['密码: "a b"帮我看看', '密码: "[REDACTED]"帮我看看'],
+  'other quotes later on the line': ['密码: "a b" 和 "c d"', '密码: "[REDACTED]" 和 "c d"'],
+  'two on a line': [`密码: "a b"，口令：'c d'`, `密码: "[REDACTED]"，口令：'[REDACTED]'`],
+  '是, 为': [`密码是"a b" 口令为 'c d'`, `密码是"[REDACTED]" 口令为 '[REDACTED]'`],
+  'already redacted': ['密码: "[REDACTED]" b', '密码: "[REDACTED]" b'],
+  'escaped JSON': [raw`{\"密码\": \"aaa bbb\"}`, raw`{\"密码\": \"[REDACTED]\"}`],
+  // As before: no closing quote, so only the first word goes and the prose stays.
+  unclosed: ['密码: "aaa 后面 的话', '密码: [REDACTED] 后面 的话'],
+  'unclosed, a mark': ["密码：'aaa，后面的话", '密码：[REDACTED]，后面的话'],
+  'unclosed, lines': ['密码: "aaa 后面\n他说 "好" 然后\n"走了"', '密码: [REDACTED] 后面\n他说 "好" 然后\n"走了"'],
+  'unclosed, quoted words later': ['密码: "aaa 然后他说"你好"走了', '密码: [REDACTED] 然后他说"你好"走了'],
+  'unclosed, quoted words later, spaces': ['密码: "aaa 然后他说 "你好" 走了', '密码: [REDACTED] 然后他说 "你好" 走了'],
+  'unclosed, an apostrophe later': ["密码: 'aaa we don't know", "密码: [REDACTED] we don't know"],
+  empty: [`密码: "" b 密码：'' c "d"`, '密码: [REDACTED] b 密码：[REDACTED] c "d"'],
+  'more right after the quote': ['密码: "aaa"bbb c', '密码: [REDACTED] c'],
+  // The quote ends the text around the key; no value follows.
+  'label in JSON': ['{"x":"密码: ","y":"z w"}', '{"x":"密码: [REDACTED],"y":"z w"}'],
+  'label in code': ['{label:"密码:",type:"a b"}', '{label:"密码:[REDACTED],type:"a b"}'],
+  'label in a sentence': ['提示"请输入密码："，然后点"确定"', '提示"请输入密码：[REDACTED]，然后点"确定"'],
+  'label in HTML': ['<input placeholder="密码:">说明 一 "x"', '<input placeholder="密码:[REDACTED] 一 "x"'],
+};
+for (const mark of [' ', ',', '.', ';', '!', '?', '，', '。', '；', '、', '！', '？']) {
+  for (const sep of [':', ': ', ' : ', '：', '： ', ' ：']) {
+    for (const q of ['"', "'"]) CHINESE_QUOTED[`密码${sep}${q}aaa${mark}bbb`] = [`数据库密码${sep}${q}aaa${mark}bbb${q} c`, `数据库密码${sep}${q}[REDACTED]${q} c`];
+  }
+}
 
 const YAML = {
   literal: ['password: |\n  aaa\n  bbb\nuser: bob', 'password: [REDACTED]\nuser: bob'],
@@ -248,6 +288,10 @@ test('a Chinese key name counts like an English one', () => {
   for (const [name, [input, want]] of Object.entries(CHINESE)) assert.equal(redactSecrets(input), want, name);
 });
 
+test('a quoted value after a Chinese key name and a colon is redacted as a whole', () => {
+  for (const [name, [input, want]] of Object.entries(CHINESE_QUOTED)) assert.equal(redactSecrets(input), want, name);
+});
+
 test('what the copied rules redact stays as it was', () => {
   assert.equal(redactSecrets('password: string;'), 'password: [REDACTED]');
   assert.equal(redactSecrets('accessToken: string;'), 'accessToken: [REDACTED]');
@@ -282,7 +326,7 @@ test('a quoted value past the limits is left as it was, not half redacted', () =
 });
 
 test('redacting twice changes nothing more', () => {
-  for (const [name, [input]] of Object.entries({ ...QUOTED, ...PREFIXED, ...ESCAPED, ...BARE, ...CHINESE, ...YAML, ...UNTOUCHED })) {
+  for (const [name, [input]] of Object.entries({ ...QUOTED, ...PREFIXED, ...ESCAPED, ...BARE, ...CHINESE, ...CHINESE_QUOTED, ...YAML, ...UNTOUCHED })) {
     const once = redactSecrets(input);
     assert.equal(redactSecrets(once), once, name);
   }
@@ -316,6 +360,12 @@ test('cost grows with the length of the text, not with its square', () => {
     'one unclosed quote per paragraph': `password="${'aaa bbb\n'.repeat(30)}\n`.repeat(n / 250),
     'keywords': 'password:\n'.repeat(n / 10),
     'keywords on one line': 'password: '.repeat(n / 10),
+    'Chinese key, unclosed': '密码: "aaa bbb\n'.repeat(n / 13),
+    'Chinese key, unclosed, one line': '密码: "aaa bbb '.repeat(n / 13),
+    'Chinese key, unclosed, apostrophes': "密码: 'a'b'c ".repeat(n / 12),
+    'Chinese key, text after the quote': '密码: "a b"好'.repeat(n / 10),
+    'Chinese key, one long value': `密码: "${'aaa '.repeat(n / 4)}"`,
+    'Chinese key, one long value, unclosed': `密码: "${'aaa '.repeat(n / 4)}`,
     'empty blocks': 'token: |\n'.repeat(n / 9),
     'one long block': `token: |\n${'  aaa bbb\n'.repeat(n / 10)}`,
     'deep indentation': `token: |\n${`${' '.repeat(2000)}a\n`.repeat(n / 2002)}`,
@@ -375,7 +425,7 @@ test('looking for named values is linear in names, repeats and one long value', 
 });
 
 const SHAPES = { quoted: 'password="Zq8kfake\nZq8kmore"', yaml: 'password: |\n  Zq8kfake\n  Zq8kmore', prefixed: 'db_password: "Zq8kfake"', 'prefixed, lines': '"dbPassword": "Zq8kfake\nZq8kmore"',
-  escaped: raw`{\"db_password\": \"Zq8kfake\", \"user\": \"bob\"}`, bare: 'user_token=Zq8kfake', 'Chinese key': '数据库密码=Zq8kfake' };
+  escaped: raw`{\"db_password\": \"Zq8kfake\", \"user\": \"bob\"}`, bare: 'user_token=Zq8kfake', 'Chinese key': '数据库密码=Zq8kfake', 'Chinese key, quoted': "数据库密码: 'Zq8kfake Zq8kmore'" };
 
 test('paths that flatten or cut text redact it first', async () => {
   for (const [shape, secret] of Object.entries(SHAPES)) {
