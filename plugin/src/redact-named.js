@@ -13,8 +13,9 @@
  *    object, a comparison; for `token` names a variable or an index too: `prevToken = token;`;
  *  - `required`, `optional`, and a sentence that starts with a function word (`the one from …`);
  *  - numbers up to 12 digits for names that end in `token` / `令牌`: usage. For passwords they go;
- *  - values in Chinese only, without quotes: `忘记密码：点这里重置`. `密码：芝麻开门` stays with them,
- *    nothing tells it from a note. In quotes it goes;
+ *  - values in Chinese only, without quotes, that read like a note: the whole value is a word like
+ *    `空`, it starts with `至少`, `请`, `点击`…, or `忘记密码：` and the like go before `联系管理员`.
+ *    Any other goes: `密码：芝麻开门`, `重置密码：芝麻开门`;
  *  - a length: 1 to 3 digits and a measure word, `至少 8 位`, `8 characters`, not right after `=`. `芝麻开门123` has no
  *    measure word and goes.
  */
@@ -64,8 +65,9 @@ const TYPE = new RegExp(
   'iy',
 );
 /** `typeof x`, `await f`, `new X(`. */
-const EXPRESSION = /(?:(?:typeof|await)[ \t]+[A-Za-z_$]|return[ \t]+[\"'`\w$({[]|\/\*|new[ \t]+[A-Z][\w$.]*\(|(?:async[ \t]+)?function\b[ \t*]*[\w$]*[ \t]*\()/y;
+const EXPRESSION = /(?:(?:typeof|await)[ \t]+[A-Za-z_$]|new[ \t]+[A-Z][\w$.]*\(|(?:async[ \t]+)?function\b[ \t*]*[\w$]*[ \t]*\()/y;
 /** `id-token: write` in a GitHub workflow. */
+const STATEMENT = /return[ \t]+["'`\w$({[]|\/\*/y;
 const PERMISSION = new RegExp(`(?:read|write)${VALUE_END}`, 'y');
 /** `getToken(…)`, `$(…)`, `(…)`: something in brackets that is closed on the line. */
 const CALL = /(?:[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)?\([^\r\n\u3400-\u9fff]{0,200}?\)/y;
@@ -88,7 +90,14 @@ const PROPERTY_ROOT = /^\$?(?:this|self|args?|argv|params?|props|state|config\w*
 const PROPERTY_LEAF = /(?:pass(?:word|wd|phrase)?|pwd|token|secret|key|credentials?|auth)[!?]?$/i;
 const SENTENCE = /(?:at|the|an?|see|must|should|shall|can|cannot|may|might|will|would|is|are|was|were|be|been|has|have|had|not|no|if|when|where|while|for|from|to|in|on|of|by|with|without|and|or|but|as|this|that|these|those|it|its|your|our|their|you|we|they|please|use|used|enter|leave|same|between|minimum|maximum|min|max|only|any|each|every|needs?|contains?)[ \t]+(?:[A-Za-z][a-z]*|\d+)(?=$|[\s,.;:!?)])/iy;
 const CHINESE_ONLY = /^[\p{Script=Han}（《〈【—·…]+$/u;
-const LENGTH = /[\u3400-\u9fff]*[ \t]*\d{1,3}(?:[ \t]*(?:[-~–—到至]|to)[ \t]*\d{1,3})?\+?(?:[ \t]*(?:[位个字天年月周日次]|小时|分钟)|[ \t]+(?:characters?|chars?|digits?|letters?|symbols?)\b)[\u3400-\u9fff]*(?=$|[\s,.;:!?)，。；：、！？（）])/iy;
+/** `密码：空`: the whole value. `密码：空山新雨` is one. */
+const CHINESE_WORD = /^(?:空|无|暂无|没有|未设置|已设置|必填|必填项|选填|选填项|可选)(?:（.*)?$/;
+/** `密码：至少 8 位`, `密码：请在这里输入`: how a note starts. */
+const CHINESE_NOTE = /^(?:至少|最少|最多|不少于|不超过|必填|选填|不能|不可|不得|不允许|必须|请|点击|点此|点这|点右|点左|点上|点下|见(?:文档|说明|上|下|附)|参见|详见)/;
+/** After `忘记密码：` and the like more words start a note: `联系管理员`. */
+const CHINESE_HELP = /^(?:点|联系|找|去|到|在|前往|进入|打开|按|通过|登录|可以|需要|先|见|参见|参考|向|发送|扫码|跳转|返回)/;
+const HELP_BEFORE = /(?:忘记|忘了|重置|修改|更改|找回|设置)(?:了|你的|您的|我的)?(?:登录)?$/;
+const LENGTH = /(?:(?:长度|至少|最少|最多|不少于|不超过|不低于|必须|需要|需|应|要|为|是|有|满|大于|小于)[ \t]*)*\d{1,3}(?:[ \t]*(?:[-~–—到至]|to)[ \t]*\d{1,3})?\+?(?:[ \t]*(?:[位个字天年月周日次]|小时|分钟)|[ \t]+(?:characters?|chars?|digits?|letters?|symbols?)\b)(?:以上|以内|以下|左右|之间|之内|内|后|前|或|和|与|加|及|的|数字|字母|字符|符号|大小写|英文|组合|密码|口令|长度|过期|有效|更多)*(?=$|[\s,.;:!?)，。；：、！？（）])/iy;
 const COUNT = /^[\d,._]*\d[\d,._]*$/;
 /** `/Users/x`, `~/x`, `./x`, `C:\x`. */
 const PATH = /(?:~|\.{1,2})?\/|\.{1,2}\\|[A-Za-z]:[\\/]|~(?=$|\s)/y;
@@ -137,8 +146,18 @@ function staysInBackticks(text, at, value, kind) {
   return written.length <= 12 && !/[`'"{}]/.test(written) && (/[_-]$/.test(written) || !isMixed(written, 6));
 }
 
+/**
+ * A value in Chinese only: a password unless it reads like a note. After `是` / `为` and after
+ * `令牌`, `token` it is nearly always one (`密码是必填项`, `令牌：用完了`).
+ */
+function isChineseNote(kind, value, before, separator) {
+  if (!CHINESE_ONLY.test(value)) return false;
+  if (!(kind.password || kind.wide) || !/[:：=＝]/.test(separator)) return true;
+  return CHINESE_WORD.test(value) || CHINESE_NOTE.test(value) || (HELP_BEFORE.test(before) && CHINESE_HELP.test(value));
+}
+
 /** Whether the text at `at` is a stand-in, code or a note, not a value. */
-function stays(text, at, kind, { colon = false, tight = false, spaced = false } = {}) {
+function stays(text, at, kind, { colon = false, tight = false, spaced = false, quoted = false } = {}) {
   const variable = matchAt(VARIABLE, text, at);
   if (variable && !looksRandom(variable) && isName(variable)) return true;
   if ((!tight && matchAt(FIXED_WORD, text, at)) || matchAt(EXPRESSION, text, at) || matchAt(OBJECT, text, at) || matchAt(INDEXED, text, at)) return true;
@@ -154,7 +173,8 @@ function stays(text, at, kind, { colon = false, tight = false, spaced = false } 
     if (colon && (matchAt(QUALIFIED_TYPE, text, at) || matchAt(FIELD, text, at))) return true;
   }
   // `'x-api-key': apiKey`
-  if (!kind.password && (colon || spaced) && matchAt(CAMEL, text, at) && PROPERTY_LEAF.test(matchAt(CAMEL, text, at))) return true;
+  if ((quoted || kind.token) && matchAt(STATEMENT, text, at)) return true;
+  if (quoted && !kind.password && colon && matchAt(CAMEL, text, at) && PROPERTY_LEAF.test(matchAt(CAMEL, text, at))) return true;
   if (kind.token && (matchAt(ELEMENT, text, at) || (spaced && isIdentifier(text, at, kind)))) return true;
   // Right after `=` it is a value, not a note.
   return !tight && (matchAt(LENGTH, text, at) !== '' || matchAt(SENTENCE, text, at) !== '');
@@ -559,7 +579,7 @@ function redactOnce(text) {
     if (value === MARK) continue;
     // `Basic [REDACTED]`: done by the rule for it.
     if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
-    if (CHINESE_ONLY.test(value) || isCount(kind, value) || isDirectory(kind, text, start, value) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator) })) continue;
+    if (isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), separator) || isCount(kind, value) || isDirectory(kind, text, start, value) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
     // `idToken: IdToken`, `userToken: token`
     if (colon && !kind.wide && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
