@@ -11,6 +11,7 @@
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { redactLine } from './redact.js';
+import { groupOfLine, redactLines } from './redact-lines.js';
 
 export const CHECKLIST_NAMES = Object.freeze(['MAINTENANCE.md', 'PROGRESS.md', 'SPEC.md']);
 export const CHECKLIST_MAX_BYTES = 1024 * 1024;
@@ -84,7 +85,9 @@ export function parseChecklist(text, options = {}) {
   let sectionLevel = 0;
   let fence = null;
   const lines = String(text ?? '').split(/\r?\n/);
-  for (const line of lines) {
+  // The form is read from the file, the words from its redacted lines.
+  const redacted = redactLines(text);
+  for (const [n, line] of lines.entries()) {
     const f = line.match(FENCE_RE);
     if (fence) {
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && line.trim() === f[1]) fence = null;
@@ -112,7 +115,7 @@ export function parseChecklist(text, options = {}) {
     fileHasBoxes = true;
     if (!inSection) continue;
     total += 1;
-    if (items.length < maxItems) items.push({ index: items.length + 1, text: cleanItemText(m[2]), done: m[1] !== ' ' });
+    if (items.length < maxItems) items.push({ index: items.length + 1, text: cleanItemText(groupOfLine(line, redacted[n], BOX_RE, 2)), done: m[1] !== ' ' });
   }
   return { items, total, truncated: total > items.length, fileHasBoxes, sectionFound };
 }
