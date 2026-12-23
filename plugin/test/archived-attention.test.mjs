@@ -276,7 +276,7 @@ test('C: a session disposed but still in its workspace (closed, not deleted) sta
 
 test('overlay: pendingSession never names an archived session, even before the watcher runs', async () => {
   await withHome(async (home) => {
-    const { host, engine, stateOf } = await setup(home, 'approval', { watchMs: 60_000 });
+    const { host, engine } = await setup(home, 'approval', { watchMs: 60_000 });
     const pid = engine.index.get('s1')?.projectId;
     assert.ok(pid, 's1 has a project');
     const before = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 's2' });
@@ -284,7 +284,7 @@ test('overlay: pendingSession never names an archived session, even before the w
     host.state.archived = ['s1'];
     const after = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 's2' });
     assert.notEqual(after.v3Ledger.pendingSession?.sessionId, 's1', 'archived session still offered by the overlay');
-    assert.equal(stateOf(), undefined);
+    assert.equal(after.v3Ledger.sessionCount, 1, 'the archived session is not counted');
     engine.dispose();
   });
 });
