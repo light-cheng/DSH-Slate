@@ -195,7 +195,7 @@ export function snapshotSettings(settings) {
 export const DECISION_MODEL_KEYS = Object.freeze(['learnDecisionBaseUrl', 'learnDecisionModel', 'learnDecisionApiKey']);
 
 /** Keys the settings page edits, in page order (SPEC §4.9.2); the 决策模型 keys are separate. */
-export const SETTINGS_KEYS = Object.freeze(['dockEnabled', 'dockDetails', 'offerSaveToMemory']);
+export const SETTINGS_KEYS = Object.freeze(['dockEnabled', 'dockDetails', 'handoffEnabled', 'offerSaveToMemory']);
 
 /**
  * Config-form ops that turn `initial` into `draft` (same semantics as DSH-Strata's
