@@ -160,7 +160,7 @@ const KEPT = {
   element: 'type <password> here, <password></password>',
   'Chinese, then a word': '密码 sha256 加密，密码 见 README',
   'unclosed, lines': 'password="aaa\n\nuser="bob"\n\n"x", y',
-  'usage numbers': 'token: 1200 令牌：1200 max_token = 4096',
+  'usage numbers': 'token: 1200 令牌：1200 max_token = 4096 token: 12345678 access_token: 1200 access_token=1234567 token: "850" {"token":"1,200"} "access_token": "1234567"',
 };
 
 const full = (text) => text.replaceAll('[R]', '[REDACTED]');
@@ -264,6 +264,8 @@ test('values in Chinese only', table({
 // What the rules before 0.3.6 (e601ff4) redacted. The marked part must not come through.
 const BEFORE_0_3_6 = [
   'password: «Zq8kfake1»', 'password=«Zq8kfake1»', 'password = «hunter»', 'PASSWORD: «Zq8kfake1»', 'passwd=«Zq8kfake1»', 'password: «correct,horse»',
+  'access_token=«12345678»', 'access_token: «12345678»', 'export access_token=«12345678»', 'accessToken: «12345678»', 'refresh_token=«123456789012»', 'session_token: «12345678»',
+  'token: "«12345678»"', '{"token":"«12345678»"}', '{"access_token":"«12345678»"}', "token='«12345678»'", 'token="«123456789012»"',
   'password=«12345678»', 'password: «p@ss!w0rd#1»', 'password:«Zq8k)fake(1»', 'password=«~Zq8k!»', 'password=«8Characters!»', 'password: «8Characters!»',
   'password=«app.Zq8kfake»', 'password=«user.password9x»', 'password:\n  «Zq8kfake1»', 'password: «/Zq8k/fake1»', 'password: «$Zq8kfake1»', 'password=«Zq8k=fake==»',
   'api_key=«Zq8kfake1»', 'api-key: «Zq8kfake1»', 'apiKey: «Zq8kfake1»', 'secret=«Zq8kfake1»', 'secret_access_key = «Zq8k/fake+1»', 'access_token=«Zq8kfake1»', 'refresh_token: «Zq8kfake1»',
