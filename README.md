@@ -54,7 +54,7 @@ Click the status bar icon to open one compact overlay above the composer. The to
 
 ![New chat that carried progress in English dark mode: what was carried, back to the original chat](plugin/assets/screenshots/03-overlay-relay-en-dark.png)
 
-When a chat's context gets full (with DSH-Strata the status icon glows softly), **New chat with progress** starts a clean chat whose first turn quietly carries the fold summary (or Slate's two-line progress recap with Slate alone), project memory and open todos. The original chat stays as it is, and **What was carried** shows exactly what went along.
+When a chat's context gets full (with DSH-Strata the status icon glows softly), **New chat with progress** starts a clean chat whose first turn quietly carries the fold summary (or Slate's two-line progress recap with Slate alone), project memory and open todos. The original chat stays as it is, and **What was carried** shows exactly what went along. The progress is kept on your computer for 7 days, so it survives a DSH restart; if it expired or can no longer be read, the ledger says so.
 
 ### Fold summaries
 
