@@ -12,7 +12,8 @@
  *  - a type after a colon (`password: string;`), a call, a property (`config.db.password`), an
  *    object, a comparison; for `token` names a variable or an index too: `prevToken = token;`;
  *  - `required`, `optional`, and a sentence that starts with a function word (`the one from …`);
- *  - numbers up to 12 digits for names that end in `token` / `令牌`: usage. For passwords they go;
+ *  - numbers for names that end in `token` / `令牌`: usage. Up to 7 digits in quotes or after
+ *    `access_token`, `refresh_token`, `session_token`, else up to 12. For passwords they go;
  *  - values in Chinese only, without quotes, that read like a note: the whole value is a word like
  *    `空`, it starts with `至少`, `请`, `点击`…, or `忘记密码：` and the like go before `联系管理员`.
  *    Any other goes: `密码：芝麻开门`, `重置密码：芝麻开门`;
@@ -115,8 +116,8 @@ const isName = (name) => !/\d/.test(name) || /^\$\d$|_/.test(name) || !/[a-z]/.t
 /** Functions with digits in their names. */
 const CODEC = /(?:^|(?<=[._$])|(?<=[a-z])(?=[A-Z]))(?:[Ss]ha|[Mm]d|[Bb]ase|[Bb]|[Uu]tf|[Vv]|[Oo]auth|OAuth|[Hh]s|[Rr]s|[Ee]s|[Ee]d|[Aa]es|[Ii]nt|[Uu]int|[Ss])\d+(?=$|[A-Z_.$]|url|encode|decode|sum|hex)/g;
 
-/** `token: 1200`, `"1,200"`. */
-const isCount = (kind, value) => kind.token && COUNT.test(value.replace(/^-/, '')) && value.replace(/\D/g, '').length <= 12;
+/** `token: 1200`, `"1,200"`. In quotes or after `access_token` a number of 8 digits may be the token. */
+const isCount = (kind, value, quoted) => kind.token && COUNT.test(value.replace(/^-/, '')) && value.replace(/\D/g, '').length <= (quoted || kind.wide ? 7 : 12);
 
 /** The working directory: only for the bare name, and not for one short name with digits in it. */
 function isDirectory(kind, text, at, value) {
@@ -469,7 +470,7 @@ function redactOnce(text) {
       const name = text.slice(begin, at);
       if (end > at + 1 && text.startsWith(`</${name}>`, end)) {
         const value = text.slice(at + 1, end).trim();
-        if (value && !value.startsWith(MARK) && !isCount(kind, value) && !(matchAt(VARIABLE, value, 0) === value)) cut(at + 1, end);
+        if (value && !value.startsWith(MARK) && !isCount(kind, value, false) && !(matchAt(VARIABLE, value, 0) === value)) cut(at + 1, end);
       }
       continue;
     }
@@ -543,7 +544,7 @@ function redactOnce(text) {
       if (end === from) continue; // empty
       if (end > from) {
         const value = text.slice(from, Math.min(end, from + NAME_LOOK));
-        if ((strict && !isMixed(value, 6)) || isCount(kind, value) || isDirectory(kind, text, from, value) || (mark === '`' && staysInBackticks(text, from, value, kind))) {
+        if ((strict && !isMixed(value, 6)) || isCount(kind, value, true) || isDirectory(kind, text, from, value) || (mark === '`' && staysInBackticks(text, from, value, kind))) {
           KEY.lastIndex = end;
           continue;
         }
@@ -589,7 +590,7 @@ function redactOnce(text) {
     if (value === MARK) continue;
     // `Basic [REDACTED]`: done by the rule for it.
     if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
-    if (isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), separator, quote) || isCount(kind, value) || isDirectory(kind, text, start, value) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
+    if (isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), separator, quote) || isCount(kind, value, quote !== '') || isDirectory(kind, text, start, value) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
     // `idToken: IdToken`, `userToken: token`
     if (colon && !kind.wide && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
