@@ -221,7 +221,12 @@ const REVIEW_REDACTED = {
   'a note in brackets': ['Password (temporary): Zq8kfake1 密码（临时）：Zq8kfake1', 'Password (temporary): [R] 密码（临时）：[R]'],
   'changed to': ['密码改成 Zq8kfake1，密码改为：Zq8kfake1，密码改为Zq8kfake1', '密码改成 [R]，密码改为：[R]，密码改为[R]'],
   arrow: ['新密码 → Zq8kfake1', '新密码 → [R]'],
-  'environment, _PASS': ['DB_PASS=Zq8kfake1 b DB_PASS="aaa bbb"', 'DB_PASS=[R] b DB_PASS="[R]"'],
+  'an index that is no name': ['token=config[Zq1xw9k3] b', 'token=[R] b'],
+  'shell values, the next key right after': ["--password=Zq1xw9k3|token='aa bb1' A_KEY=Zq1xw9k3;--token “aa bb1” b", "--password=[R]|token='[R]' A_KEY=[R];--token “[R]” b"],
+  'shell value, an escaped key right after': ['A_TOKEN=Zq1xw9k3|\\"password\\":\\"aa bb1\\" b', 'A_TOKEN=[R]\\"password\\":\\"[R]\\" b'],
+  'in backticks': ['`password`: hunter2 `password`: hunter, `token`: `Zq1xw9k3aa` token = `Zq1xw9k3${a}`', '`password`: [R] `password`: [R], `token`: `[R]` token = `[R]`'],
+  'two blocks, the second key on the last line of the first': ['- DB_PASSWORD:|\n    Zq1\n    Zq2&x=1| 口令:\n  |\n    Zq3\n    Zq4 b', '- DB_PASSWORD:[R] 口令:\n  [R]'],
+  'environment, _PASS': ['DB_PASS=Zq8kfake1 b DB_PASS="aaa bb1"', 'DB_PASS=[R] b DB_PASS="[R]"'],
 };
 const REVIEW_KEPT = {
   'regular expression': 'if (token =~ /x/) [[ $token =~ ^a ]] password =~ "a"',
@@ -231,6 +236,8 @@ const REVIEW_KEPT = {
   identifiers: 'prevToken = token; previousItemToken = currentItemToken; exports.isArrowToken = isArrowToken;',
   'is, words': 'token is `in` or `of`, token is "of"',
   'index, generic, function': 'rightToken = right[i]; lastToken = tokensAndComments[leftIndex + 1]; token is ArrowToken$1; options.onToken = function (token) {',
+  'code found by comparing repositories': 'this.nextToken = -1; x.arrowToken = /** @type {Token} */ (a), firstKeyToken = node.computed\nidToken = (lastToken = a.b(c)), let firstToken = node.callee; a ? b : c, d ? firstNonToken : offsetBase, token = parts[i][0]; case "apiKey": return "X"; return { "x-api-key": apiKey }; { setupToken: tok }, getToken: Source.Options; nodeOrToken: Tree.Node | Ast.Token; const token = `setup_${a(1)}`',
+  'prose with code marks': 'every node and token: `start` and `end`. `apiKey`: prefer `apiKeyRef`. `--api-key` sets the key',
   'said in passing': 'password (optional): string, 密码（至少 8 位）：必填 密码改成功 密码改为空 bypass=Zq8kfake1 pass=Zq8kfake1 TESTS_PASS=3 tests_pass=Zq8kfake1',
 };
 test('review: values that are redacted', table(REVIEW_REDACTED));
