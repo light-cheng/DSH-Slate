@@ -467,7 +467,7 @@ export const en = {
   'ledger.relay.hintSolo': 'Slate only: what carries over has no fold summary',
   'ledger.relay.failed': 'Could not start a new chat. Try again in a moment',
   'ledger.relay.cardDone': 'Progress carried over, continuing "{title}"',
-  'ledger.relay.cardPending': 'Your first message will carry the progress of "{title}"',
+  'ledger.relay.cardPending': 'Your next message will carry the progress of "{title}"',
   'ledger.relay.cardSubFold': 'Fold summary · project memory: {m} · open todos: {t}; the original chat stays as it is',
   'ledger.relay.cardSubRecap': '2-line progress recap · project memory: {m} · open todos: {t}; the original chat stays as it is',
   'ledger.relay.goneExpired': 'No progress carried over: it expired after 7 days',

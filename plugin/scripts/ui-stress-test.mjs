@@ -865,6 +865,15 @@ async function main() {
         assert.equal(await ov.locator('[data-slate-copy-summary]').count(), 1, `${combo}: back to main view`);
         pass(`${combo}: 0.3.2 sync strip / relay row / auto-ledger switch / search pages`);
 
+        /** Shoot the overlay at rest: pointer away, nothing focused, transitions over. */
+        const restingShot = async (file) => {
+          await page.mouse.move(1, 1);
+          await page.evaluate(() => document.activeElement?.blur?.());
+          await page.waitForTimeout(350);
+          assert.equal(await ov.locator('button:hover, button:focus, li:hover').count(), 0, `${combo}: ${file} is shot at rest`);
+          await ov.screenshot({ path: join(shotsDir, file) });
+        };
+
         // 8c. ① the new chat started with progress: card, "what was carried" page, Esc back
         fx.overlay.v3Ledger.relay = {
           ...fx.overlay.v3Ledger.relay,
@@ -899,14 +908,14 @@ async function main() {
           ).catch(() => {});
           // The switch notice from step 8b lasts 3 s; keep it out of the shot.
           await ov.locator('[data-slate-undo-bar]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-          await ov.screenshot({ path: join(shotsDir, `v3-relay-card-${combo}.png`) });
+          await restingShot(`v3-relay-card-${combo}.png`);
         }
         await relayCard.locator('[data-slate-relay-view]').click();
         const relayPage = ov.locator('[data-slate-relay-page="fold"]');
         await relayPage.waitFor({ state: 'visible', timeout: 3000 });
         assert.equal(await ov.locator('[data-slate-relay-source-link]').count(), 1);
         if (keepShotsDir || readmeDir) {
-          await ov.screenshot({ path: join(shotsDir, `v3-relay-page-${combo}.png`) });
+          await restingShot(`v3-relay-page-${combo}.png`);
         }
         await page.keyboard.press('Escape');
         await relayPage.waitFor({ state: 'detached', timeout: 3000 });
@@ -932,7 +941,7 @@ async function main() {
           assert.equal(await ov.locator('[data-slate-relay-card]').count(), 0, `${combo}: no carried card beside the notice`);
           assert.equal(await gone.locator('[data-slate-relay-source]').count(), reason === 'expired' ? 1 : 0);
           assert.equal(await gone.locator('.sl-v3-relay-card-sub').count(), reason === 'expired' ? 1 : 0, `${combo}: no advice to go back without a chat to go back to`);
-          if (keepShotsDir || readmeDir) await ov.screenshot({ path: join(shotsDir, `v3-relay-${reason}-${combo}.png`) });
+          if (keepShotsDir || readmeDir) await restingShot(`v3-relay-${reason}-${combo}.png`);
         }
         await ov.locator('[data-slate-relay-gone-dismiss]').click();
         await ov.locator('[data-slate-relay-gone]').waitFor({ state: 'detached', timeout: 3000 });

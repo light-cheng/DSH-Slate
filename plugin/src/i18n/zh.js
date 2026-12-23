@@ -467,7 +467,7 @@ export const zh = {
   'ledger.relay.hintSolo': '只装 Slate：接力内容不含折叠摘要',
   'ledger.relay.failed': '没能开新对话，请稍后再试',
   'ledger.relay.cardDone': '已带上进度，接着「{title}」',
-  'ledger.relay.cardPending': '发第一条消息时会带上「{title}」的进度',
+  'ledger.relay.cardPending': '下一条消息会带上「{title}」的进度',
   'ledger.relay.cardSubFold': '折叠摘要 1 段 · 项目记忆 {m} 条 · 未完待办 {t} 条；原对话完整保留',
   'ledger.relay.cardSubRecap': '最近进展 2 句 · 项目记忆 {m} 条 · 未完待办 {t} 条；原对话完整保留',
   'ledger.relay.goneExpired': '没带上进度：已超过 7 天',
