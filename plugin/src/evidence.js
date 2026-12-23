@@ -4,7 +4,7 @@
  */
 
 import { isWindowsPathQuoteEnd } from './shell-command.js';
-import { stripHostTempPaths } from './redact.js';
+import { redactSecrets, stripHostTempPaths } from './redact.js';
 
 const SHELL_TOOL_NAMES = new Set([
   'bash',
@@ -806,7 +806,8 @@ export function parseShellOutputStatus(text, isError, command = '') {
 export function summarizeOutput(text) {
   // Host temp paths go before the cut (SPEC §5.6): cut first, the host's truncation notice
   // may lose its `)` and the path its tail, and no longer read as one.
-  const clean = stripHostTempPaths(String(text || '')).trim().replace(/\r\n/g, '\n');
+  // So do secrets: a multi-line one may lose its end.
+  const clean = stripHostTempPaths(redactSecrets(text || '')).trim().replace(/\r\n/g, '\n');
   if (!clean) return '(无输出)';
   if (clean.length <= MAX_SUMMARY_CHARS) return clean;
   const lines = clean.split('\n').filter((line) => line.trim().length > 0);

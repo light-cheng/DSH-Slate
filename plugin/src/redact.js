@@ -76,6 +76,67 @@ const SLATE_SECRET_PATTERNS = [
   [/(\b(?:AccountKey|SharedAccessKey)=)(?!\[REDACTED\])[^;\s"']+/g, '$1[REDACTED]'],
 ];
 
+// Words of the quoted-value pattern above, for the values that run over several lines.
+const SECRET_KEY = 'api[_-]?key|apikey|secret|client[_-]?secret|secret[_-]?key|private[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|id[_-]?token|token|password|passwd|pwd|credentials?';
+
+/**
+ * Quoted values over several lines: `password="aaa⏎bbb"`. A quote may be missing or belong to
+ * the words that follow, so the value ends at a blank line, after 64 lines or 4096 characters at
+ * the latest; without a closing quote by then the text stays as it is.
+ */
+const QUOTED_VALUE_HEAD = new RegExp(String.raw`(?<![A-Za-z0-9_-])(["']?)(?:${SECRET_KEY})\1[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?(["'])`, 'gi');
+const QUOTED_MAX_LINES = 64;
+const QUOTED_MAX_CHARS = 4096;
+
+/** Whether the quote at `i` opens another quoted text: an odd number of them follows on its line. */
+function opensQuote(text, i, quote) {
+  if (/[\s,;)}\]]/.test(text[i + 1] ?? ' ')) return false;
+  let odd = false;
+  for (let j = i + 1; j < text.length && j < i + QUOTED_MAX_CHARS && text[j] !== '\n'; j += 1) {
+    if (text[j] === '\\') j += 1;
+    else if (text[j] === quote) odd = !odd;
+  }
+  return odd;
+}
+
+/** Index of the quote closing a value that starts at `start` and spans lines, else -1. */
+function multilineQuoteEnd(text, start, quote) {
+  const limit = Math.min(text.length, start + QUOTED_MAX_CHARS);
+  let lines = 0;
+  let blank = false;
+  for (let i = start; i < limit; i += 1) {
+    const ch = text[i];
+    if (ch === '\n') {
+      if (blank || lines === QUOTED_MAX_LINES) return -1;
+      lines += 1;
+      blank = true;
+    } else if (ch === quote) {
+      if (quote === "'" && /[A-Za-z]/.test(text[i - 1]) && /[A-Za-z]/.test(text[i + 1] ?? '')) continue;
+      return lines > 0 && !opensQuote(text, i, quote) ? i : -1;
+    } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      blank = false;
+      // An escaped character, unless it is the line break itself.
+      if (ch === '\\' && text[i + 1] !== '\n' && text[i + 1] !== '\r') i += 1;
+    }
+  }
+  return -1;
+}
+
+function redactMultilineQuotes(text) {
+  let out = '';
+  let done = 0;
+  QUOTED_VALUE_HEAD.lastIndex = 0;
+  for (let m = QUOTED_VALUE_HEAD.exec(text); m; m = QUOTED_VALUE_HEAD.exec(text)) {
+    const start = QUOTED_VALUE_HEAD.lastIndex;
+    const end = multilineQuoteEnd(text, start, m[2]);
+    if (end < 0) continue;
+    out += `${text.slice(done, start)}[REDACTED]`;
+    done = end;
+    QUOTED_VALUE_HEAD.lastIndex = end + 1;
+  }
+  return done ? out + text.slice(done) : text;
+}
+
 export const SECRET_PATTERNS = Object.freeze([...SLATE_SHELL_PRE_PATTERNS, ...MEM0_SECRET_PATTERNS, ...SLATE_SECRET_PATTERNS]);
 
 /**
@@ -96,6 +157,7 @@ export function redactSecrets(value) {
   }
   try {
     for (const [pattern, replacement] of SECRET_PATTERNS) text = text.replace(pattern, replacement);
+    if (text.includes('\n')) text = redactMultilineQuotes(text);
   } catch {
     return '';
   }

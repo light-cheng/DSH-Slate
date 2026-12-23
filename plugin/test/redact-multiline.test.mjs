@@ -26,7 +26,7 @@ const QUOTED = {
   'value on the line below': ['"password":\n  "aaa\n  bbb"\nnext', '"password":\n  "[REDACTED]"\nnext'],
   'text right after the quote': ['password="aaa\nbbb"帮我看看', 'password="[REDACTED]"帮我看看'],
   'other quotes later on the line': ['password="aaa\nbbb" and "hello"', 'password="[REDACTED]" and "hello"'],
-  'apostrophe in a single-quoted value': ["password='it isn't\nbbb' b", "password='[REDACTED]' b"],
+  'apostrophe in a single-quoted value': ["password='aaa\nisn't it' b", "password='[REDACTED]' b"],
   'two in a row': ['password="a1\na2"\ntoken="b1\nb2"\nend', 'password="[REDACTED]"\ntoken="[REDACTED]"\nend'],
   'partly redacted already': ['password="[REDACTED]\nbbb"', 'password="[REDACTED]"'],
 };
@@ -57,7 +57,8 @@ const UNTOUCHED = {
   'unclosed quote, then another key': same('password="aaa\nuser="bob"\nprose'),
   'unclosed quote, then a paragraph': same('password="aaa\n\nnew paragraph 5" wide'),
   'unclosed single quote, then an apostrophe': same("password='aaa\nwe don't know\nthe rest"),
-  'the word, quotes some lines later': same('about the password:\nsee below\n\n"a quoted\nsentence"\nend'),
+  'the word, quotes some lines later': same('about the password, see:\nbelow\n\n"a quoted\nsentence"\nend'),
+  'the word and a colon, a quote after a blank line': same('about the password:\n\n"a quoted\nsentence"\nend'),
   'the word without a separator': same('the password\n"a quoted\nsentence"'),
   'a longer word': same('passwordless="aaa\nbbb"'),
   'other keys': same('note: |\n  aaa\n  bbb\nuser: bob'),

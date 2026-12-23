@@ -22,6 +22,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
+import { redactSecrets } from '../redact.js';
 import { sanitizeExportText } from '../slate-context.js';
 import { detectVetoText } from '../docs/managed-store.js';
 import { completeWithDecisionModel } from '../learn/llm.js';
@@ -127,7 +128,7 @@ function firstClause(text, re) {
 }
 
 function tidy(text, max) {
-  const clean = sanitizeExportText(String(text ?? '').replace(/\s+/g, ' ').trim(), max);
+  const clean = sanitizeExportText(text, max);
   return clean.replace(/^[，,、:：\s]+/, '').trim();
 }
 
@@ -272,6 +273,8 @@ export function validateLedgerOps(rawOps, { memories = [], todos = [], minConfid
  * Plan ledger ops for one user message. Returns `{ ops, llmCalls, planner, skip? }`.
  */
 export async function planLedgerOps({ ctx = null, settings = {}, text, memories = [], todos = [], env, fetchImpl, useModel = true } = {}) {
+  // Before anything flattens the text or cuts a clause out of it.
+  text = redactSecrets(text);
   const pre = prefilterLedgerText(text);
   if (pre.skip) return { ops: [], llmCalls: 0, planner: 'none', skip: pre.skip };
   let called = false;
