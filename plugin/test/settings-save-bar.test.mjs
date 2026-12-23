@@ -109,6 +109,8 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
     actions: () => find(render(), (n) => n.props?.className === 'slate-actions'),
     reset: () => find(render(), (n) => n.props?.['data-slate-reset'] === 'true'),
     page: () => render(),
+    /** The first-turn handoff switch, inside its own card. */
+    handoff: () => find(find(render(), (n) => n.props?.['data-slate-handoff'] === 'true'), (n) => n.type?.name === 'SlateToggle'),
     /** One change in each card: status bar, 边聊边记 (决策模型). */
     editAll() {
       find(render(), (n) => n.type?.name === 'SlateToggle' && !n.props.hint).props.onChange(false);
@@ -293,4 +295,64 @@ test('Reset stays in the bottom row: two clicks, its own status, no save bar', a
   await tick();
   assert.equal(failing.text(failing.actions()), 'Restore defaultsCould not save settings.');
   assert.equal(failing.bar(), null);
+});
+
+test('first-turn handoff switch: shown in both languages, saved as handoffEnabled and read back', async () => {
+  const words = {
+    zh: ['新对话首轮静默交接', '开场自动带上当前阶段、已定约束和未决问题。关掉后，点「带着进度开新对话」仍会带上进度。'],
+    en: ['Quiet first-turn handoff', 'Carries stage, agreed rules, and open items into new sessions. When off, “New chat with progress” still carries progress over.'],
+  };
+  for (const [locale, [label, hint]] of Object.entries(words)) {
+    const stored = {};
+    const mutate = async (ops) => {
+      for (const op of ops) {
+        if (op.op === 'set') stored[op.path[0]] = op.value;
+        else delete stored[op.path[0]];
+      }
+      return true;
+    };
+    const p = mount({ locale, value: stored, mutate });
+    assert.ok(p.handoff(), `${locale}: the page has the switch`);
+    assert.deepEqual([p.handoff().props.label, p.handoff().props.hint, p.handoff().props.checked], [label, hint, true]);
+    assert.equal(p.bar(), null);
+
+    // Off → save bar → saved as `false`; a page opened afterwards reads it back.
+    p.handoff().props.onChange(false);
+    assert.equal(p.handoff().props.checked, false);
+    assert.equal(p.bar().props['data-slate-savebar'], 'warn');
+    p.inBar('data-slate-save').props.onClick();
+    await tick();
+    assert.deepEqual(p.calls[0].ops, [{ op: 'set', path: ['handoffEnabled'], value: false }]);
+    assert.equal(p.bar().props['data-slate-savebar'], 'ok');
+    p.unmount();
+    const off = mount({ locale, value: stored, mutate });
+    assert.equal(off.handoff().props.checked, false, `${locale}: read back as off`);
+
+    // Discard keeps the saved value; back on is the default, so the key is unset.
+    off.handoff().props.onChange(true);
+    off.inBar('data-slate-discard').props.onClick();
+    assert.equal(off.handoff().props.checked, false);
+    assert.equal(off.bar(), null);
+    off.handoff().props.onChange(true);
+    off.inBar('data-slate-save').props.onClick();
+    await tick();
+    assert.deepEqual(off.calls[0].ops, [{ op: 'unset', path: ['handoffEnabled'] }]);
+    off.unmount();
+    const on = mount({ locale, value: stored, mutate });
+    assert.equal(on.handoff().props.checked, true, `${locale}: read back as on`);
+    on.unmount();
+  }
+});
+
+test('first-turn handoff switch: read-only page disables it, Restore defaults unsets it', async () => {
+  const locked = mount({ writable: false });
+  assert.equal(locked.handoff()?.props.disabled, true);
+  locked.unmount();
+  const p = mount({ value: { handoffEnabled: false } });
+  p.reset().props.onClick();
+  p.reset().props.onClick();
+  await tick();
+  assert.ok(p.calls[0].ops.some((op) => op.op === 'unset' && op.path[0] === 'handoffEnabled'));
+  assert.equal(p.handoff().props.checked, true);
+  p.unmount();
 });

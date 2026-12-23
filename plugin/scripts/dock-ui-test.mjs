@@ -219,10 +219,10 @@ async function main() {
       // Fields and defaults (§4.9.2)
       assert.equal(await sp.locator('[role=radio]').count(), 0, 'no refresh / keep-done choices (0.3.2: internal values)');
       const toggles = await sp.locator('[role=switch]').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-checked')]));
-      assert.deepEqual(toggles, [['Note as you chat', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false']], 'no interop toggles without Strata / Mem0');
+      assert.deepEqual(toggles, [['Note as you chat', 'true'], ['Show in status bar', 'true'], ['Show details in the status bar', 'false'], ['Quiet first-turn handoff', 'true']], 'no interop toggles without Strata / Mem0');
       // 0.3.2: card order; only 边聊边记 (with 决策模型), status bar and Works with are left.
       const cards = await sp.locator('.slate-card-title').allInnerTexts();
-      assert.deepEqual(cards, ['Note as you chat', 'Status bar', 'Works with'], 'card order');
+      assert.deepEqual(cards, ['Note as you chat', 'Status bar', 'New chat', 'Works with'], 'card order');
       note('AC-18 0.3.2: card order (no reminder, rule learning, board or refresh card)');
       const text = await sp.innerText();
       // Works with (user 2026-12-01): status only, read from the real Host loader.
@@ -245,7 +245,7 @@ async function main() {
           headerText: header.innerText.split('\n').filter(Boolean).join('\n'),
           images: root.querySelectorAll('img,svg,picture,canvas').length,
           gradients: all.filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length,
-          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|offerSaveToMemory|otherSessionAction|awaySummary|learnEnabled|learnFrequency|learnOnSessionEnd|learnDisableApplied|learnRunInputCap|learnRunOutputCap|learnMonthlyCap)\b/.test(root.innerText),
+          keyNames: /\b(refreshSeconds|recentDoneHours|dockEnabled|dockDetails|handoffEnabled|offerSaveToMemory|otherSessionAction|awaySummary|learnEnabled|learnFrequency|learnOnSessionEnd|learnDisableApplied|learnRunInputCap|learnRunOutputCap|learnMonthlyCap)\b/.test(root.innerText),
           version: /\b\d+\.\d+\.\d+\b/.test(root.innerText),
           width: /width|宽度|栏宽/i.test(root.innerText),
           maxWidth: getComputedStyle(root).maxWidth,
@@ -303,6 +303,21 @@ async function main() {
       assert.match(patch, /dockEnabled: false/, 'other edits untouched');
       note('unset: back to the default value, other edits untouched (Host writes the row back with effective values)');
 
+      // First-turn handoff: off → written to the profile, and a reopened page reads it back.
+      await sp.getByRole('switch', { name: 'Quiet first-turn handoff' }).click();
+      await sp.locator('[data-slate-savebar=warn]').waitFor();
+      await sp.locator('[data-slate-save]').click();
+      await sp.locator('[data-slate-savebar=ok]').waitFor();
+      assert.match(await readFile(patchPath, 'utf8'), /handoffEnabled: false/);
+      await sp.locator('.slate-savebar').waitFor({ state: 'detached' });
+      {
+        const again = await newPage({ height: 2400 });
+        const reopened = await openSettings(again);
+        assert.equal(await reopened.getByRole('switch', { name: 'Quiet first-turn handoff' }).getAttribute('aria-checked'), 'false');
+        await again.context().close();
+      }
+      note('first-turn handoff switch: saved off, read back by a new page, save bar goes away');
+
       // Restore defaults: two clicks, everything unset.
       const reset = sp.locator('[data-slate-reset]');
       await reset.click();
@@ -312,7 +327,7 @@ async function main() {
       await sp.locator('.slate-ok').waitFor();
       assert.equal(await sp.locator('.slate-ok').innerText(), 'Defaults restored');
       patch = await readFile(patchPath, 'utf8');
-      assert.equal(/dockDetails: true|dockEnabled: false|refreshSeconds: (?!60\b)/.test(patch), false, `restore defaults unsets every key:\n${patch}`);
+      assert.equal(/dockDetails: true|dockEnabled: false|handoffEnabled: false|refreshSeconds: (?!60\b)/.test(patch), false, `restore defaults unsets every key:\n${patch}`);
       await page.waitForTimeout(600);
       note('restore defaults: confirm step, all keys unset, Host back to defaults');
 
