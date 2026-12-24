@@ -6,10 +6,10 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const KEYS = ['password', 'pwd', 'dbPassword', 'secret', 'api_key', 'access_token', 'accessToken', 'auth_token', 'token', 'private_key', '密码', '令牌', '--password', 'DB_PASSWORD'];
-/** `":` closes a quote that opens before the key. */
-export const SEPARATORS = ['=', ': ', ' = ', '：', ':\n  ', '": ', ' => '];
-export const QUOTES = ['', '""', "''", '``', '“”', '「」', '**', '()', '（）', '"'];
+export const KEYS = ['password', 'pwd', 'dbPassword', 'secret', 'api_key', 'access_token', 'accessToken', 'auth_token', 'token', 'private_key', '密码', '令牌', '--password', 'DB_PASSWORD', 'authToken', 'userToken'];
+/** `":` and `"=` close a quote that opens before the key. */
+export const SEPARATORS = ['=', ': ', ' = ', '：', ':\n  ', '": ', ' => ', '"=', ':\n\n'];
+export const QUOTES = ['', '""', "''", '``', '“”', '「」', '**', '()', '（）', '"', '“'];
 export const CONTEXTS = [(x) => x, (x) => `{${x}}`, (x) => `${x}\nnext line`, (x) => `${x}, "b": 2`];
 export const VALUES = [
   'Zq7fakeA9', 'fakepass', 'FakePass', 'fakeCamel', '87654321', '12-34-56-78', '芝麻开门', '芝麻fake9', 'пароль9', 'fake🙂9',
@@ -34,7 +34,7 @@ export const wordsOf = (value) => (value.match(/[\p{L}\p{N}]+/gu) ?? []).filter(
 
 /** Calls `visit(text, index)` for every key, separator and context with this value in these quotes. */
 export function visitCases(value, quotes, visit) {
-  const [open, close] = quotes.length === 2 ? quotes : [quotes, quotes === '"' ? '' : quotes];
+  const [open, close] = quotes.length === 2 ? quotes : [quotes, '"“'.includes(quotes) ? '' : quotes];
   let index = 0;
   for (const key of KEYS) {
     for (const separator of SEPARATORS) {

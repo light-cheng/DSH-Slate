@@ -28,11 +28,11 @@ const goes = (texts) => {
 
 test('directories: only for pwd, two parts or more, nothing random in them', () => {
   goes([
-    'db_pwd=⟦/Users/x/proj⟧', 'user_pwd="⟦/Users/x/proj⟧"', 'password=⟦/Users/x/proj⟧', '--pwd=⟦/Users/x/proj⟧', 'OLDPWD=⟦/Users/x/proj⟧', 'Pwd=⟦/Users/x/proj⟧',
+    'db_pwd=⟦/Users/x/proj⟧', 'user_pwd="⟦/Users/x/proj⟧"', 'password=⟦/Users/x/proj⟧', '--pwd=⟦/Users/x/proj⟧', 'Pwd=⟦Zq7fakeA9⟧', 'Pwd="⟦/fake⟧"', 'Pwd=“⟦/Users/aB3xQ9z/a⟧”', 'db_oldpwd=⟦/fake⟧',
     'pwd=⟦/aB3xQ/9KdZ+w==⟧', 'PWD=⟦/fake⟧', 'pwd=⟦/fake/⟧', 'pwd=⟦~/fake⟧', 'pwd="⟦/Users/x=9/a⟧"', 'pwd=⟦/Users/a+b/c⟧', 'pwd=⟦/Users/aB3xQ9z/a⟧', 'pwd="⟦/Users/aB3xQ9z/a⟧"',
     'pwd=⟦./src/app⟧', 'pwd=⟦../src/app⟧', raw`pwd=⟦C:\proj\a⟧`, 'pwd: ⟦/Users//x⟧', 'pwd=⟦/8765/4321⟧', 'pwd=⟦/a/8f3k2j5h6g7d8s9a0q1w⟧', 'pwd=⟦/Users/x!9/a⟧', '密码=⟦/Users/x/proj⟧',
   ]);
-  stays(['pwd=/Users/x/proj', 'PWD="/Users/x/my-proj"', 'pwd: ~/code/app', 'pwd=“/Users/x/proj”', "pwd='/srv/app_1/v2.3/'", 'PWD="/Users/x/my proj"', '(pwd=/Users/x/proj)', 'pwd: /Users/x/项目, next', 'cd x; pwd=/a/b; ls']);
+  stays(['OLDPWD=/Users/x/proj', 'OLDPWD=/', 'OLDPWD="/root"', 'Pwd=/Users/x/proj', 'Pwd=/tmp', 'Pwd=./src', 'pwd=/Users/x/proj', 'PWD="/Users/x/my-proj"', 'pwd: ~/code/app', 'pwd=“/Users/x/proj”', "pwd='/srv/app_1/v2.3/'", 'PWD="/Users/x/my proj"', '(pwd=/Users/x/proj)', 'pwd: /Users/x/项目, next', 'cd x; pwd=/a/b; ls']);
 });
 
 test('calls: names and properties only, nothing stuck to the end', () => {
@@ -49,6 +49,25 @@ test('calls: names and properties only, nothing stuck to the end', () => {
   ]);
 });
 
+test('calls: an argument like a random string goes, by parts between dots', () => {
+  goes(['text(Zq7fakeA9)', 'load(config.Zq7fakeA9)', 'load(Zq7fakeA9.value)', 'load(abcdefghij0123456789)', 'load(oauth2Token)', 'load(config.oauth2Token)', 'load(a.oauth2Tk.b)', 'load(userKey1)', 'load(auth2Tk)', 'a(b(Zq7fakeA9))', 'load(name, Zq7fakeA9)', 'cfg.load(name).get(Zq7fakeA9)', 'load(x, config.oauth2Token)', 'load(x).get(config.oauth2Token)']
+    .flatMap((call) => [`password: ⟦${call}⟧`, `apiKey = ⟦${call}⟧;`]));
+  goes(['nextToken = ⟦load(config.oauth2Token)⟧;', 'token = ⟦load(config.oauth2Token)⟧;']);
+  // One character or one case short of it, or no digit. `auth2Tk` goes: a digit inside a name.
+  stays(['load(config.api_key)', 'load(key2)', 'load(config.db1)', 'load(userKy1)', 'load(config.apiKey2.x)', 'load(my_long_key_name_1)', 'load(configurationOfTheWholeApp)', 'load(name, key2)', 'load(x).get(key2)'].map((call) => `password: ${call}`));
+});
+
+test('a name in escaped quotes in a text in quotes: what is in brackets or marks goes', () => {
+  const values = ['<Zq7fakeA9>', '(Zq7fakeA9)', '{Zq7fakeA9}', '[Zq7fakeA9]', '$Zq7fakeA9', '%Zq7fakeA9%', '{{Zq7fakeA9}}', '（Zq7fakeA9）', '<Zq7fakeA9', '(Zq7fakeA9', 'Zq7fakeA9', '芝麻开门'];
+  const shown = [];
+  for (const key of ['password', 'api_key', 'token', 'authToken', 'secret', '密码']) for (const separator of [':', '=', ': ', ' = ', '：']) for (const value of values) for (const quote of ['\\"', "\\'"]) {
+    const text = `"${quote}${key}${quote}${separator}"${value}""`;
+    const out = redactSecrets(text);
+    if (/Zq7|芝麻/.test(out) || redactSecrets(out) !== out) shown.push(`${text} -> ${out}`);
+  }
+  assert.deepEqual(shown, []);
+});
+
 test('Chinese marks: prose after a value without Chinese, part of any other', () => {
   goes([
     '密码：⟦芝麻，开门⟧', 'password: ⟦芝麻，开门⟧', 'password：⟦芝麻，开门⟧', 'password: ⟦Zq7芝麻，开门⟧', 'password: ⟦(Zq7fake，开门)⟧', '密码：⟦（芝麻，开门）⟧', '密码：⟦芝麻，开门⟧。然后登录', '密码：⟦芝麻、开门：大吉⟧ 然后', '密码：⟦芝麻，开门⟧！好',
@@ -56,6 +75,27 @@ test('Chinese marks: prose after a value without Chinese, part of any other', ()
     'password: ⟦Zq7fake⟧，然后登录', '密码：⟦Zq7fake⟧，然后登录', '密码：⟦Zq7fake⟧。然后登录', 'password: ⟦Zq7fake，A9b⟧',
   ]);
   stays(['密码：至少 8 位，区分大小写', '密码：必填，不能为空', '密码：请输入密码，然后登录', '忘记密码：联系管理员，然后重置']);
+});
+
+test('quotes that nothing closes: the first word at least, up to the end of the text they are in', () => {
+  goes([
+    'password:\n\n⟦“hunterfake⟧ one\nnext', 'password:\n\n⟦"hunterfake⟧ one\nnext', 'password: ⟦“{"fake":9}⟧\nnext', 'password: \n\n⟦"芝麻开门⟧\nnext', 'authToken:\n\n⟦“芝麻开门⟧\nnext',
+    'password:⟦“fake"mid9⟧', 'password:⟦“fake"mid9⟧ next', '{"a":1, password:⟦“aaa bbb ccc⟧, "b": 2}', '{"a":1, password: \n\n⟦"aaa bbb ccc⟧, "b": 2}', 'a password:⟦“lookup("Zq7fakeA9")⟧.', 'password:⟦“hunterfake。然后重启⟧\nnext',
+  ]);
+  // Cut off: all of it.
+  assert.equal(redactSecrets('apiKey: \n\n"小明a'), 'apiKey: \n\n"[REDACTED]"');
+  assert.equal(redactSecrets('password:\n\n“hunterfake one'), 'password:\n\n“[REDACTED]”');
+  assert.equal(redactSecrets(raw`"\"password\":"<Zq7fakeA9>"`), raw`"\"password\":"[REDACTED]"`);
+  stays(['about the password:\n\n"first line\nsecond line" and more']);
+});
+
+test('names of tokens: with something before `token` as after access_token, but code stays', () => {
+  for (const key of ['access_token', 'accessToken', 'auth_token', 'authToken', 'userToken', 'user_token', 'id_token']) {
+    goes([...['fake’mid9', 'fake|pipe9', 'fake,comma9', '$ummerfake9'].map((value) => `${key} = ⟦${value}⟧`), ...['$ummerfake', '{Zq7fakeA9}', '<Zq7fakeA9>'].map((value) => `${key}:\`⟦${value}⟧\``), `"${key}"=⟦芝麻开门⟧`, `${key}=⟦芝麻开门⟧`, `${key}: ⟦hunterfake⟧`]);
+  }
+  goes(['"token"=⟦芝麻开门⟧', '"令牌"=⟦芝麻开门⟧', '"secret"=⟦芝麻开门⟧', '"password"=⟦芝麻开门⟧']);
+  stays(['prevToken = token;', 'const leftToken = left[i],', 'isAToken = isAToken;', 'nextToken = source.getTokenAfter(node, 1);', 'let firstToken = node.callee;', 'type NodeOrToken = Node | Token;', 'getFirstToken: SourceCode.Options;',
+    '{ setupToken: token }', '{ setupToken: tok }', 'idToken: IdToken', 'idToken = (lastToken = a.b(c))', 'd ? firstToken : offsetBase', 'id-token: write', 'if [ -n "${NPM_TOKEN:-}" ]; then', 'accessToken:`<token>`', 'the `{token}` part', 'token:`$TOKEN`']);
 });
 
 // ---- after an escape ----
