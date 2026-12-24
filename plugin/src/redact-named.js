@@ -607,6 +607,19 @@ function valueInFence(text, at, strong) {
   return looksSecret(line, 8) || (strong && !(closed && lines > 1)) ? start : -1;
 }
 
+/** Whether the item of a list at `at` can be a value: one word or one text in quotes and no more, or like a secret. */
+function isItem(text, at, strong) {
+  const line = matchAt(/[^\r\n]{1,1000}/y, text, at).trimEnd();
+  const open = matchAt(QUOTE, text, at);
+  if (open) {
+    const from = at + open.length;
+    const close = closingQuote(text, from, CLOSERS[open.at(-1)], open.length - 1, true);
+    if (close < 0) return strong;
+    return looksSecret(text.slice(from, close), 8) || (strong && /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + open.length, close + open.length + NAME_LOOK)));
+  }
+  return looksSecret(/^\S*/.exec(line)[0], 8) || (strong && !/\s/.test(line));
+}
+
 /** `"x y, "next": 1`: a quote that was left out, by the field after it. The comma, else -1. */
 function beforeField(text, from, quote) {
   let i = from;
@@ -866,7 +879,10 @@ const HTML_TAG = /^<(?:\/[a-z]|(?:a|abbr|article|aside|b|body|br|button|center|c
  * quotes are not here. Right before other text it may start the value: `\nZq7fake`.
  */
 const ESCAPED_SPACE = /(?:\\+[nrt])+(?:[ \t]+(?=\S)|(?=\\*["'`]?\[REDACTED\]))/y;
-const BULLET = /(?:[-*•]|\d{1,2}[.)])[ \t]+(?=[!-~]{8})/y;
+/** The first item of a list, not a box to tick. */
+const BULLET = /(?:[-*+•]|\d{1,2}[.)、])[ \t]+(?!\[[ xX]?\])(?=\S)/y;
+/** `> ` before a value, with the lines of the quote that have nothing on them. */
+const QUOTED_LINE = /(?:>[ \t]*)+(?:\r?\n[ \t]*(?:>[ \t]*)*)*(?=[^\s>])/y;
 const CELL = /[ \t]*\|[ \t]*(["'`]?)([^\s|"'`]+)\1[ \t]*\|/y;
 
 /** `password="x"`, `"dbToken": "x"`, `密码：x`, `<password>x</password>`: quotes stay, values go. */
@@ -1001,15 +1017,20 @@ function redactOnce(text) {
     let breaks = separator.split('\n').length - 1;
     /** Names whose value goes also when its marks do not fit together. */
     const strong = kind.password || kind.wide || (tight && text.startsWith('--', begin));
+    // `密码：` and the value in the quote or the list below it.
+    if (breaks > 0 && text[start] === '>') {
+      const marks = matchAt(QUOTED_LINE, text, start);
+      breaks += marks.split('\n').length - 1;
+      start += marks.length;
+    }
+    const bullet = breaks > 0 ? matchAt(BULLET, text, start) : '';
+    start += bullet.length;
     const fenced = valueInFence(text, start, strong && !strict);
     if (fenced < 0) continue;
     if (fenced > 0) {
       start = fenced;
       breaks = 1;
-    }
-    // `密码：` and the value in the list below it.
-    const bullet = breaks > 0 && kind.password ? matchAt(BULLET, text, start) : '';
-    start += bullet.length;
+    } else if (bullet && !isItem(text, start, strong && !strict)) continue;
 
     // `password=("x")`
     if (strong && text[start] === '(' && matchAt(/\((["'`])[^"'`\r\n]{1,200}\1\)/y, text, start)) start += 1;
@@ -1172,7 +1193,7 @@ function redactOnce(text) {
     if (colon && (!kind.wide || kind.code) && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
     if (quote.endsWith('`') && colon && /^[A-Za-z]+$/.test(value) && /^[ \t]+[A-Za-z`]/.test(text.slice(end, end + 20))) continue;
-    if (bullet && !looksSecret(value, 8)) continue;
+    if (bullet && CHINESE_ONLY.test(value) && isNoteText(value, '忘记')) continue; // steps: `1. 打开设置`
     if (loose) {
       if (kind.token && /^[A-Za-z_$]+\$\d+$/.test(value)) continue; // `ArrowToken$1`
       if (!(/^\s*is\s|^\s+$/i.test(separator) ? looksSecret : isMixed)(value, loose)) continue;
