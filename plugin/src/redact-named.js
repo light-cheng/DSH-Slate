@@ -607,6 +607,12 @@ function valueInFence(text, at, strong) {
   return looksSecret(line, 8) || (strong && !(closed && lines > 1)) ? start : -1;
 }
 
+/** Whether the quoted text at `from` has words of letters only: no digit and no mark in or before one. */
+function isPlainProse(text, from, close, depth) {
+  const end = closingQuote(text, from, close, depth, true);
+  return end < 0 || (end - from <= BLOCK_LOOK && text.slice(from, end).trim().split(/\s+/).every((word) => /^[("'“‘]*[A-Za-z]+(?:['’-][A-Za-z]+)*[.,;:!?)"'”’\\]*$/.test(word)));
+}
+
 /** Whether the item of a list at `at` can be a value: one word or one text in quotes and no more, or like a secret. */
 function isItem(text, at, strong) {
   const line = matchAt(/[^\r\n]{1,1000}/y, text, at).trimEnd();
@@ -1045,9 +1051,9 @@ function redactOnce(text) {
       if (inside && (from >= text.length || matchAt(LABEL_NEXT, text, from))) continue;
       const opens = !inside || LETTER_OR_DIGIT.test(text[from]);
       // Below a blank line a text of several lines may be prose: after an English key when it starts with
-      // a function word (`"See the guide …"`), after `token` and `credentials` always, but not in curly
+      // a function word (`"See the guide …"`) and all of its words are plain, after `token` and `credentials` always, but not in curly
       // quotes, in single ones after a strong key, or when it starts like a secret.
-      const far = breaks > 1 && !kind.chinese && !curly && !(strong && (mark === "'" || !matchAt(SENTENCE, text, from))) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6);
+      const far = breaks > 1 && !kind.chinese && !curly && !(strong && (mark === "'" || !matchAt(SENTENCE, text, from) || !isPlainProse(text, from, CLOSERS[mark], depth))) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6);
       const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && !far);
       // `密码: ""x`, `密码: "{"x":9}"`: a quote right after the first one, or after marks only.
       if (end >= from && depth === 0 && (kind.password || curly) && !strict && !arrow && !inside && !(quote && kind.chinese && end > from) && (end === from || kind.chinese) && !HAS_TEXT.test(text.slice(from, Math.min(end, from + 9))) && end - from < 9
