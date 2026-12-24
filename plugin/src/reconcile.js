@@ -1,7 +1,8 @@
 /**
  * Reconcile track (SPEC §2.4.2 / §2.4.3, FR-03 / FR-04).
  *
- * One cycle: enumerate (registry ∪ live sessions ∪ `session/list`, minus archived) →
+ * One cycle: enumerate (registry ∪ live sessions ∪ `session/list`, minus archived and minus
+ * sessions whose log was deleted) →
  * metadata from `session/list` → filters (§2.5.3) → fingerprint compare → recompute
  * (live: tracker wins, only title / branch refreshed; cold: projcache fast path, log tail
  * decode only when the log fingerprint moved) → identity, goals, migration → snapshot.
@@ -225,6 +226,8 @@ export function createReconciler(deps) {
   let draining = false;
   const stats = { cycles: 0, timedCycles: 0, lastDurationMs: 0, lastCpuMs: 0, decodes: 0, backlog: 0, lastReconciledAt: 0 };
   let inFlight = null;
+  /** Sessions `session/list` called blank drafts the last time it named them. */
+  const blankDrafts = new Set();
   let cacheLoaded = false;
   let lastCacheWrite = 0;
 
@@ -559,6 +562,20 @@ export function createReconciler(deps) {
     }
   }
 
+  /**
+   * Of the sessions `session/list` left out, those deleted on disk. The host's registry is an
+   * in-memory index built at start: it lists a session until DSH restarts even when its log is
+   * gone, while `session/list` reads the disk. Both must agree with what Slate reads itself,
+   * and a session the host holds live is never deleted, whatever the disk says.
+   */
+  async function deletedOnDisk(ids, list, listFailed) {
+    if (listFailed || typeof locator.withoutLog !== 'function') return [];
+    if (typeof get('typertGateway')?.invoke !== 'function' || typeof get('sessions')?.get !== 'function') return [];
+    const unlisted = [...ids].filter((id) => !list.has(id) && !getLiveSession(ctx, id));
+    if (unlisted.length === 0) return [];
+    return [...await locator.withoutLog(unlisted)].filter((id) => !getLiveSession(ctx, id));
+  }
+
   async function cycle() {
     const startedAt = now();
     const cpu0 = process.cpuUsage();
@@ -568,6 +585,10 @@ export function createReconciler(deps) {
     listFailedThisCycle = false;
     const list = await listSessions(ctx);
     const listFailed = listFailedThisCycle;
+    for (const [id, item] of list) {
+      if (item?.blank === true) blankDrafts.add(id);
+      else blankDrafts.delete(id);
+    }
     // The locator rebuilds itself when older than its TTL or asked for an unknown id, so a
     // cycle does not force a full rebuild of the sessions tree.
     pcNames = await listProjcacheNames();
@@ -575,6 +596,17 @@ export function createReconciler(deps) {
     for (const s of liveSessions(ctx)) ids.add(s.id);
     for (const rec of index.values()) if (rec.live) ids.add(rec.id);
     for (const id of archived) {
+      ids.delete(id);
+      index.delete(id);
+    }
+    // A draft the list no longer names (it failed, or the disk is away) is not known to have
+    // become a chat: keep it off the board, unless the live track has seen it do something
+    // since (it has a record then).
+    for (const id of blankDrafts) {
+      if (!ids.has(id)) blankDrafts.delete(id);
+      else if (!list.has(id) && !index.has(id)) ids.delete(id);
+    }
+    for (const id of await deletedOnDisk(ids, list, listFailed)) {
       ids.delete(id);
       index.delete(id);
     }

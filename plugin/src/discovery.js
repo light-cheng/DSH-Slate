@@ -92,7 +92,9 @@ export async function listHostSessions(ctx, options = {}) {
     });
     const items = Array.isArray(listed)
       ? listed
-      : (Array.isArray(listed?.items) ? listed.items : []);
+      : (Array.isArray(listed?.items) ? listed.items : null);
+    // An answer that carries no list is not an empty list.
+    if (!items) throw new Error('session/list returned no list');
     for (const item of items) {
       const sid = item?.sessionId || item?.id;
       if (typeof sid === 'string' && sid) {
@@ -261,6 +263,15 @@ export async function readProjcache(dshHome, sessionId) {
   };
 }
 
+/** A session log of any format version, compressed or not. */
+const ANY_LOG_FILE = /^session\b.*\.jsonl(\.zstd)?$/;
+
+/** `dev:ino` of a directory: tells the sessions root from an empty mount point in its place. */
+async function directoryIdentity(dir) {
+  const st = await stat(dir, { bigint: true });
+  return `${st.dev}:${st.ino}`;
+}
+
 /**
  * Index of session logs under `$DSH_HOME/sessions/<escaped-cwd>/<id>/session.v4.jsonl.zstd`,
  * rebuilt at most every `ttlMs`.
@@ -269,9 +280,11 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
   let builtAt = 0;
   let map = new Map();
   let building = null;
+  const root = join(resolveDshHome(dshHome), 'sessions');
+  /** Identity of the root the first time a session was seen in it ('' until then). */
+  let knownRoot = '';
   async function rebuild() {
     const next = new Map();
-    const root = join(resolveDshHome(dshHome), 'sessions');
     let dirs = [];
     try {
       dirs = await readdir(root, { withFileTypes: true });
@@ -288,8 +301,34 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
       }
       for (const ent of ids) if (ent.isDirectory()) next.set(ent.name, join(root, dir.name, ent.name, LOG_FILE_NAME));
     }
+    if (!knownRoot && next.size > 0) knownRoot = await directoryIdentity(root).catch(() => '');
     map = next;
     builtAt = now();
+  }
+
+  /**
+   * Which of `sessionIds` certainly have no log on disk, read now (not from the index).
+   * Any doubt answers "none": the root is not the directory sessions were seen in earlier
+   * (missing, not mounted, another volume), or a directory cannot be read.
+   */
+  async function withoutLog(sessionIds) {
+    const wanted = new Set(sessionIds.filter((id) => projcachePath(dshHome, id)));
+    if (!knownRoot || wanted.size === 0) return new Set();
+    try {
+      if ((await directoryIdentity(root)) !== knownRoot) return new Set();
+      for (const dir of await readdir(root, { withFileTypes: true })) {
+        if (!dir.isDirectory()) continue;
+        for (const ent of await readdir(join(root, dir.name), { withFileTypes: true })) {
+          if (!ent.isDirectory() || !wanted.has(ent.name)) continue;
+          const files = await readdir(join(root, dir.name, ent.name));
+          if (files.some((name) => ANY_LOG_FILE.test(name))) wanted.delete(ent.name);
+        }
+      }
+      // Still the same root after the walk: it was not unmounted halfway.
+      return (await directoryIdentity(root)) === knownRoot ? wanted : new Set();
+    } catch {
+      return new Set();
+    }
   }
   return {
     async locate(sessionId, { refresh = false } = {}) {
@@ -303,6 +342,7 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
       building ||= rebuild().finally(() => { building = null; });
       await building;
     },
+    withoutLog,
     size: () => map.size,
   };
 }
