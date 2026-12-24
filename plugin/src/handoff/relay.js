@@ -21,12 +21,15 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { plainClip } from '../plain-text.js';
 import { sanitizeExportText } from '../slate-context.js';
-import { acquireFileLock, isProcessAlive, removeStoragePath, RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson } from '../store.js';
+import {
+  acquireFileLock, createExclusiveJsonSync, isProcessAlive, removeStorageFileSync, removeStoragePath,
+  RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson,
+} from '../store.js';
 
 /** A pack lives 7 days after it was made (after it was delivered, once it was). */
 export const RELAY_PACK_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -568,13 +571,12 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       const file = fileOf(sessionId);
       let mine = '';
       try {
-        mkdirSync(dir, { recursive: true });
         const last = lastClaim(file);
         const holder = last ? claimHolder(claimOf(file, last)) : '';
         if (holder === owner) return true;
         if (holder) return false;
         mine = claimOf(file, last + 1);
-        writeFileSync(mine, JSON.stringify({ pid: process.pid, owner }), { flag: 'wx', mode: 0o600 });
+        createExclusiveJsonSync(dir, mine, { pid: process.pid, owner });
       } catch (error) {
         // Taken a moment ago, or gone while it was looked at: the next step sees how that went.
         if (error?.code === 'EEXIST' || error?.code === 'ENOENT') return false;
@@ -585,7 +587,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       const disk = readPackFile(file);
       const pending = !existsSync(sentFlagOf(file)) && !existsSync(removedFlagOf(file))
         && (disk.kind !== 'none' || local.has(sessionId));
-      if (!pending) rmSync(mine, { force: true });
+      if (!pending) removeStorageFileSync(dir, mine);
       return pending;
     },
     /** Whether the session had a pack that expired, or cannot be read, before it was used. */

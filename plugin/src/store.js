@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -200,6 +200,18 @@ export async function removeStoragePath(storageRoot, targetPath, opts = {}) {
     throw createStoreError('slate/invalid-params', 'Cannot remove storage root');
   }
   await rm(abs, { force: true, recursive: Boolean(opts.recursive) });
+}
+
+/** Create a small JSON file at once, or throw EEXIST: of several processes only one succeeds. */
+export function createExclusiveJsonSync(storageRoot, filePath, value) {
+  const abs = assertInsideStorage(storageRoot, filePath);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+}
+
+/** Remove one file strictly inside `storageRoot`, at once. */
+export function removeStorageFileSync(storageRoot, filePath) {
+  rmSync(assertInsideStorage(storageRoot, filePath), { force: true });
 }
 
 /**

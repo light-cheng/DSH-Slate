@@ -403,6 +403,11 @@ const X4_BANNED_DOM = [
 ];
 
 async function auditOverlayLayout(page, label) {
+  // The overlay follows the window on its next resize event: give a busy machine time for it.
+  await page.waitForFunction(() => {
+    const r = document.querySelector('[data-slate-overlay]')?.getBoundingClientRect();
+    return r && r.left >= 0 && r.right <= window.innerWidth;
+  }, null, { timeout: 2000 }).catch(() => {});
   const res = await page.evaluate(() => {
     const card = document.querySelector('[data-slate-overlay]');
     if (!card) return { ok: false, reason: 'overlay missing' };

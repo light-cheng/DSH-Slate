@@ -231,7 +231,10 @@ function SlateStatusOverlay({
   anchorRef,
 }) {
   const [selectedProjectId, setSelectedProjectId] = React.useState(null);
-  const [overlayState, setOverlayState] = React.useState(null);
+  /** The last state received, with the chat it was asked for: `{ sessionId, state }`. */
+  const [held, setHeld] = React.useState(null);
+  const overlayState = ovHeldState(held, sessionId, selectedProjectId);
+  const setOverlayState = (state) => setHeld({ sessionId, state });
   const [loading, setLoading] = React.useState(false);
   const [memInput, setMemInput] = React.useState('');
   const [addingTodo, setAddingTodo] = React.useState(false);
@@ -253,6 +256,8 @@ function SlateStatusOverlay({
   const [searchDetail, setSearchDetail] = React.useState(null);
   const [relayView, setRelayView] = React.useState(false);
   const [dismissedRelayGone, setDismissedRelayGone] = React.useState([]);
+  /** A new chat whose progress is not on disk yet: `{ from, sessionId }`. */
+  const [relayUnsaved, setRelayUnsaved] = React.useState(null);
   const [dismissedSyncAt, setDismissedSyncAt] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [loadErrorKey, setLoadErrorKey] = React.useState('');
@@ -279,6 +284,28 @@ function SlateStatusOverlay({
   foldOpenRef.current = Boolean(foldViewRef);
   searchStateRef.current = { open: searchOpen, detail: Boolean(searchDetail), relay: relayView };
 
+  /** Call before a request; afterwards it tells whether the chat or project was left meanwhile. */
+  const leavingWatch = () => {
+    const epoch = projectEpochRef.current;
+    return () => epoch !== projectEpochRef.current;
+  };
+
+  /** Everything on view that belongs to the chat and project just left. */
+  const resetView = () => {
+    autoSeqRef.current = null;
+    projectEpochRef.current += 1;
+    setFoldViewRef(null);
+    setUndoBar(null);
+    setAddingTodo(false);
+    setSearchRes(null);
+    setSearchDetail(null);
+    setRelayView(false);
+    setRelayUnsaved(null);
+    setLoadErrorKey('');
+    setMemInput('');
+    setTodoInput('');
+  };
+
   const fetchState = React.useCallback(async (explicitPid) => {
     if (!api?.getOverlayState) return;
     const seq = ++reqSeqRef.current;
@@ -293,7 +320,7 @@ function SlateStatusOverlay({
       if (seq !== reqSeqRef.current || epoch !== projectEpochRef.current) return;
       if (targetPid && res?.projectId && res.projectId !== targetPid) return;
       setLoadErrorKey('');
-      setOverlayState(res || null);
+      setHeld({ sessionId, state: res || null });
       if (res?.projectId && !targetPid) setSelectedProjectId(res.projectId);
     } catch (err) {
       if (seq === reqSeqRef.current && epoch === projectEpochRef.current) {
@@ -303,6 +330,17 @@ function SlateStatusOverlay({
       if (seq === reqSeqRef.current && epoch === projectEpochRef.current) setLoading(false);
     }
   }, [api, selectedProjectId, sessionId]);
+
+  // Another chat, before anything is painted: what is on hand or on its way belongs to the last one.
+  const lastSessionRef = React.useRef(sessionId);
+  React.useLayoutEffect(() => {
+    if (lastSessionRef.current === sessionId) return;
+    lastSessionRef.current = sessionId;
+    resetView();
+    setSelectedProjectId(null);
+    setLoading(false);
+    if (open) fetchState(null);
+  }, [sessionId]);
 
   React.useEffect(() => {
     if (!open) {
@@ -316,6 +354,7 @@ function SlateStatusOverlay({
       setSearchRes(null);
       setSearchDetail(null);
       setRelayView(false);
+      setRelayUnsaved(null);
       searchComposingRef.current = false;
       memComposingRef.current = false;
       todoComposingRef.current = false;
@@ -498,11 +537,12 @@ function SlateStatusOverlay({
   if (!open) return null;
 
   const activePid = selectedProjectId || overlayState?.projectId || null;
-  const projectsList = Array.isArray(overlayState?.projects) ? overlayState.projects : [];
+  // The list of projects is the same from any chat: it stays while the new state is on its way.
+  const projectsList = Array.isArray(held?.state?.projects) ? held.state.projects : [];
   const projectName = ovProjectDisplayName({
     projectId: activePid,
     snapshot,
-    overlayState,
+    overlayState: held?.state || null,
     fallbackName: t('overlay.defaultProject'),
   });
   const ledger = overlayState?.v3Ledger || null;
@@ -534,9 +574,11 @@ function SlateStatusOverlay({
 
   const handleUndoActivity = async (activityId) => {
     if (!activePid || !activityId || !api?.undoLedgerActivity || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.undoLedgerActivity({ projectId: activePid, activityId, ...(sessionId ? { sessionId } : {}) });
+      if (left()) return;
       if (res?.overlayState) {
         autoSeqRef.current = Number(res.overlayState?.v3Ledger?.autoLedger?.seq) || autoSeqRef.current;
         setOverlayState(res.overlayState);
@@ -549,6 +591,7 @@ function SlateStatusOverlay({
         setLoadErrorKey('overlay.actionFailed');
       }
     } catch {
+      if (left()) return;
       setUndoBar(null);
       setLoadErrorKey('overlay.actionFailed');
     } finally {
@@ -563,9 +606,13 @@ function SlateStatusOverlay({
     try {
       const res = await api.setAutoLedger({ enabled: next });
       if (res?.ok) {
-        setOverlayState((cur) => (cur?.v3Ledger ? {
+        // One switch for all chats: right for whichever state is on hand by now.
+        setHeld((cur) => (cur?.state?.v3Ledger ? {
           ...cur,
-          v3Ledger: { ...cur.v3Ledger, autoLedger: { ...(cur.v3Ledger.autoLedger || {}), enabled: res.enabled } },
+          state: {
+            ...cur.state,
+            v3Ledger: { ...cur.state.v3Ledger, autoLedger: { ...(cur.state.v3Ledger.autoLedger || {}), enabled: res.enabled } },
+          },
         } : cur));
         showInfo((tt) => tt(res.enabled ? 'ledger.auto.switchOn' : 'ledger.auto.switchOff'));
       } else {
@@ -579,17 +626,8 @@ function SlateStatusOverlay({
   };
 
   const handleProjectChange = (nextPid) => {
-    autoSeqRef.current = null;
-    projectEpochRef.current += 1;
+    resetView();
     setSelectedProjectId(nextPid);
-    setFoldViewRef(null);
-    setUndoBar(null);
-    setAddingTodo(false);
-    setSearchRes(null);
-    setSearchDetail(null);
-    setRelayView(false);
-    setMemInput('');
-    setTodoInput('');
     fetchState(nextPid);
   };
 
@@ -598,9 +636,11 @@ function SlateStatusOverlay({
     if (ovIsImeEvent(e, memComposingRef, memCompEndedAtRef)) return;
     const text = memInput.trim();
     if (!text || !activePid || !api?.addLedgerMemory || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const nextState = await api.addLedgerMemory({ projectId: activePid, text, ...(sessionId ? { sessionId } : {}) });
+      if (left()) return;
       if (nextState) setOverlayState(nextState);
       setMemInput('');
     } finally {
@@ -610,6 +650,7 @@ function SlateStatusOverlay({
 
   const handleDeleteMemory = async (m) => {
     if (!activePid || !m?.id || !api?.deleteLedgerMemory || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.deleteLedgerMemory({
@@ -619,6 +660,7 @@ function SlateStatusOverlay({
         ...(m.docSection ? { docSection: m.docSection } : {}),
         ...(sessionId ? { sessionId } : {}),
       });
+      if (left()) return;
       if (res?.overlayState) setOverlayState(res.overlayState);
       if (res?.ok) {
         setLoadErrorKey('');
@@ -638,6 +680,7 @@ function SlateStatusOverlay({
 
   const handlePromoteMemory = async (m) => {
     if (!activePid || !m?.id || !api?.promoteLedgerMemory || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.promoteLedgerMemory({
@@ -647,6 +690,7 @@ function SlateStatusOverlay({
         confirmedByUser: true,
         ...(sessionId ? { sessionId } : {}),
       });
+      if (left()) return;
       if (res?.overlayState) setOverlayState(res.overlayState);
       if (res?.ok) {
         setLoadErrorKey('');
@@ -675,6 +719,7 @@ function SlateStatusOverlay({
       handleUndoActivity(undoBar.activityId);
       return;
     }
+    const left = leavingWatch();
     setBusy(true);
     try {
       let res = null;
@@ -683,6 +728,7 @@ function SlateStatusOverlay({
       } else if (undoBar.type === 'promote' && api?.unpromoteLedgerMemory) {
         res = await api.unpromoteLedgerMemory({ ...undoBar.payload, ...(sessionId ? { sessionId } : {}) });
       }
+      if (left()) return;
       if (res?.overlayState) setOverlayState(res.overlayState);
       if (undoBar.type === 'delete' && res?.ok) showInfo((tt) => tt('ledger.undo.restoredDelete'));
       else setUndoBar(null);
@@ -693,6 +739,7 @@ function SlateStatusOverlay({
 
   const handleToggleTodo = async (td) => {
     if (!activePid || !td?.id || !api?.toggleLedgerTodo || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.toggleLedgerTodo({
@@ -701,6 +748,7 @@ function SlateStatusOverlay({
         done: !td.done,
         ...(sessionId ? { sessionId } : {}),
       });
+      if (left()) return;
       if (res?.overlayState) setOverlayState(res.overlayState);
     } finally {
       setBusy(false);
@@ -714,9 +762,11 @@ function SlateStatusOverlay({
     setAddingTodo(false);
     setTodoInput('');
     if (!text || !activePid || !api?.addLedgerTodo || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.addLedgerTodo({ projectId: activePid, text, ...(sessionId ? { sessionId } : {}) });
+      if (left()) return;
       if (res?.overlayState) setOverlayState(res.overlayState);
     } finally {
       setBusy(false);
@@ -725,18 +775,24 @@ function SlateStatusOverlay({
 
   const handleStartRelay = async () => {
     if (!sessionId || !api?.startRelaySession || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.startRelaySession({ sessionId, locale });
       if (res?.ok && res.sessionId) {
-        setLoadErrorKey('');
+        if (!left()) setLoadErrorKey('');
+        if (res.unsaved && !left() && wasOpenRef.current) {
+          // Quitting DSH now would lose the progress: say so before going there.
+          setRelayUnsaved({ from: sessionId, sessionId: res.sessionId });
+          return;
+        }
         onClose();
         onJumpSession?.(res.sessionId);
-      } else {
+      } else if (!left()) {
         setLoadErrorKey('ledger.relay.failed');
       }
     } catch {
-      setLoadErrorKey('ledger.relay.failed');
+      if (!left()) setLoadErrorKey('ledger.relay.failed');
     } finally {
       setBusy(false);
     }
@@ -744,12 +800,17 @@ function SlateStatusOverlay({
 
   const handleDismissRelayGone = async () => {
     if (!relayGone || !api?.dismissRelayNotice || busy) return;
+    const left = leavingWatch();
     setBusy(true);
     try {
       const res = await api.dismissRelayNotice({ sessionId: relayGone.sessionId });
-      if (res?.ok) setDismissedRelayGone((prev) => [...prev, ovRelayGoneKey(relayGone)]);
+      if (left()) return;
+      if (!res?.ok) setLoadErrorKey('overlay.actionFailed');
+      // Not on disk: the notice stays and says so; pressing again tries again.
+      else if (res.saved === false) await fetchState(activePid || undefined);
+      else setDismissedRelayGone((prev) => [...prev, ovRelayGoneKey(relayGone)]);
     } catch {
-      // The notice stays; pressing again retries.
+      if (!left()) setLoadErrorKey('overlay.actionFailed');
     } finally {
       setBusy(false);
     }
@@ -803,6 +864,7 @@ function SlateStatusOverlay({
 
   const loadFoldRaw = async () => {
     if (!activeFoldArchiveRef || !activePid || !api?.readStrataFoldDetail) return;
+    const left = leavingWatch();
     setFoldRawLoading(true);
     try {
       const res = await api.readStrataFoldDetail({
@@ -812,9 +874,11 @@ function SlateStatusOverlay({
         includeRaw: true,
         locale,
       });
+      if (left()) return;
       // Speaker labels are localized on the server: remember which language they are in.
       setFoldRawResult({ ...(res?.rawArchive || { ok: false, status: 'unavailable' }), locale });
     } catch {
+      if (left()) return;
       setFoldRawResult({ ok: false, status: 'error', locale });
     } finally {
       setFoldRawLoading(false);
@@ -899,6 +963,7 @@ function SlateStatusOverlay({
   const crossSync = ledger?.crossSync || null;
   const relayIncoming = relayInfo?.incoming || null;
 
+  const startedUnsaved = relayUnsaved && relayUnsaved.from === sessionId ? relayUnsaved.sessionId : '';
   const relayGone = ovVisibleRelayGone(relayInfo?.gone, sessionId, dismissedRelayGone);
 
   /** This chat was to carry progress, but its pack expired or cannot be read. */
@@ -912,6 +977,7 @@ function SlateStatusOverlay({
       h('span', null, t(relayGone.reason === 'expired' ? 'ledger.relay.goneExpired' : 'ledger.relay.goneUnreadable'))
     ),
     relayGone.fromSessionId ? h('div', { className: 'sl-v3-relay-card-sub' }, t('ledger.relay.goneSub')) : null,
+    relayGone.unsaved ? h('div', { className: 'sl-v3-relay-card-sub', 'data-slate-relay-unsaved': 'true' }, t('ledger.relay.goneUnsaved')) : null,
     h(
       'div',
       { className: 'sl-v3-relay-card-acts' },
@@ -951,6 +1017,9 @@ function SlateStatusOverlay({
           : t('ledger.relay.cardPending', { title: relayIncoming.fromTitle }))
       ),
       h('div', { className: 'sl-v3-relay-card-sub' }, t(subKey, { m: relayIncoming.memories.length, t: relayIncoming.todos.length })),
+      relayIncoming.unsaved && !relayIncoming.delivered
+        ? h('div', { className: 'sl-v3-relay-card-sub', 'data-slate-relay-unsaved': 'true' }, t('ledger.relay.cardUnsaved'))
+        : null,
       h(
         'div',
         { className: 'sl-v3-relay-card-acts' },
@@ -1064,7 +1133,7 @@ function SlateStatusOverlay({
   };
 
   const hasStrataFolds = folds.length > 0;
-  const isAllEmpty = !loading && !ledger?.progressRecap?.now && memories.length === 0 && todos.length === 0 && folds.length === 0;
+  const isAllEmpty = !loading && Boolean(ledger) && !ledger?.progressRecap?.now && memories.length === 0 && todos.length === 0 && folds.length === 0;
 
   const pendingMsg = pending
     ? (pending.kind === 'done'
@@ -1409,7 +1478,26 @@ function SlateStatusOverlay({
               h('div', null, loading && !overlayState ? t('shell.loading') : recapNow),
               h('div', { className: 'sl-v3-recap-muted' }, recapNext)
             ),
-            relayInfo?.canStart && sessionId && api?.startRelaySession
+            startedUnsaved
+              ? h(
+                  'div',
+                  { className: 'sl-v3-relay-row', role: 'status', 'data-slate-relay-started-unsaved': 'true' },
+                  h('span', { className: 'sl-v3-relay-hint is-accent' }, t('ledger.relay.startedUnsaved')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'sl-v3-mini-btn is-pri',
+                      'data-slate-relay-open-new': 'true',
+                      onClick: () => {
+                        onClose();
+                        onJumpSession?.(startedUnsaved);
+                      },
+                    },
+                    t('ledger.relay.openNew')
+                  )
+                )
+              : relayInfo?.canStart && sessionId && api?.startRelaySession
               ? h(
                   'div',
                   { className: 'sl-v3-relay-row', 'data-slate-relay-row': relayInfo.contextHigh ? 'high' : (relayInfo.strataOn ? 'trio' : 'solo') },
