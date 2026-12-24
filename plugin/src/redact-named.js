@@ -1313,7 +1313,10 @@ function stringsOf(text) {
   let next = 0;
   // JSON that was cut at the front: `… password:\n x", "next": 1}`.
   const front = matchAt(/(?:[^"\\\r\n]|\\[^\r\n]){1,100000}(?="[ \t]*(?:[,}\]]|$))/y, text, 0);
-  if (front.includes('\\') && !WRITTEN_PATH.test(front)) {
+  // With nothing after the quote it may as well be a text that ends in one: `password=a\nb, x"`. Then only
+  // letters written as `\u5bc6` speak for JSON.
+  const alone = !HAS_TEXT.test(text.slice(front.length, front.length + NAME_LOOK)) && !/["}\],]/.test(text.slice(front.length + 1, front.length + NAME_LOOK));
+  if (front.includes('\\') && !WRITTEN_PATH.test(front) && !(alone && !/\\u[\da-f]{4}/i.test(front))) {
     const value = decodeString(front);
     if (value !== undefined) {
       found.push({ from: 0, to: front.length, value });
