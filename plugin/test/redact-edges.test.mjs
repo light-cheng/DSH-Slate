@@ -459,6 +459,53 @@ test('a list below NAME_PASSWORD= and --password: the first item is the value, i
   assert.doesNotMatch(redactSecrets('DB_PASSWORD=-Zq7fakeA9'), /Zq7/);
 });
 
+// ---- marks around a value ----
+
+const leaves = (text) => /Zq7fake|fakeB8|sunshine|芝麻|horse/.test(redactSecrets(text));
+const inJson = (text) => JSON.stringify({ text, user: 'bob' });
+
+test('a value in marks on the line below its name goes: tags, brackets, emphasis, quotes in them', () => {
+  const leaks = [];
+  for (const head of ['password:\n', 'password=\n  ', '密码:\n', '"password":\r\n', 'DB_PASSWORD:\n\n', "'secret':\n"]) {
+    for (const [open, close] of [['<b>', '</b>'], ['<code>', '</code>'], ['<span class="x">', '</span>'], ['(', ')'], ['（', '）'], ['[', ']'], ['{', '}'], ['<', '>'], ['**', '**'], ['_', '_']]) {
+      for (const value of ['sunshine', '"sunshine"', '\\"sunshine\\"', "'\"sunshine\"'", '「sunshine」', '「Zq7fakeA9」', '“correct horse”', '芝麻开门', 'Zq7fakeA9']) {
+        for (const after of ['', '\nafter', '; next', '。后面']) {
+          const text = `${head}${open}${value}${close}${after}`;
+          for (const t of [text, inJson(text)]) if (leaves(t) || redactSecrets(redactSecrets(t)) !== redactSecrets(t) || (after && !redactSecrets(t).includes(after.trim()))) leaks.push([t, redactSecrets(t)]);
+        }
+      }
+    }
+  }
+  assert.deepEqual(leaks.slice(0, 8), []);
+  for (const text of ['密码是\n[芝麻开门 sunshine]', '密码是 \n_芝麻开门 sunshine_', '密码是\n**芝麻开门**; next', '密码是\n<芝麻开门>。后面', '密码是\n{芝麻开门}, user: bob', 'token:\n<code>「Zq7fakeA9」</code>', 'token:\n<b>“Zq7fakeA9</b>', '密码:""芝麻开门""', "token:\n\n'isn't\nsunshine'"]) {
+    for (const t of [text, inJson(text)]) assert.ok(!leaves(t), `${t} -> ${redactSecrets(t)}`);
+  }
+  for (const text of ['password:\n<b>Click reset</b>', 'password:\n<ul>\n<li>at least 8 characters</li>', 'password:\n<div class="x">', 'password:\n(optional)', '密码:\n<b>必填</b>', '密码是\n（必填）', 'password:\n<b>Note:</b> ask the admin', 'password:\n**至少八位**']) {
+    assert.equal(redactSecrets(text), text);
+  }
+});
+
+test('in a string of JSON: an open quote takes its line, `=` and a line break go before a value', () => {
+  assert.equal(redactSecrets(String.raw`{"text":"api_key:'correct horse\n- other"}`), String.raw`{"text":"api_key:[REDACTED]\n- other"}`);
+  assert.equal(redactSecrets(String.raw`{"text":"password:“sunshine horse\n\nafter text"}`), String.raw`{"text":"password:[REDACTED]\n\nafter text"}`);
+  assert.equal(redactSecrets("api_key:'correct horse\n- other"), 'api_key:[REDACTED] horse\n- other');
+  for (const text of ['密码=\n芝麻开门 sunshine', '密码=\n芝麻开门; next', 'token=\nsunshine', 'token=~~~\nsunshine\n~~~', '密码是 ~~~sh\n芝麻开门\n~~~', '密码:```text\n""芝麻开门""\n```']) assert.ok(!/sunshine\\n|sunshine"|芝麻/.test(redactSecrets(inJson(text))), redactSecrets(inJson(text)));
+});
+
+test('a block of code with a longer fence, or in <pre>', () => {
+  for (const [open, close] of [['````', '````'], ['~~~~~', '~~~~~'], ['````text', '````'], ['<pre>', '</pre>'], ['<pre class="x">', '</pre>']]) {
+    for (const value of ['芝麻开门', 'sunshine', 'Zq7fakeA9']) {
+      const text = `密码:\n${open}\n${value}\n${close}\nafter`;
+      assert.equal(redactSecrets(text), `密码:\n${open}\n[REDACTED]\n${close}\nafter`);
+      assert.equal(JSON.parse(redactSecrets(inJson(text))).text, `密码:\n${open}\n[REDACTED]\n${close}\nafter`);
+    }
+    assert.equal(redactSecrets(`password:${open}\nZq7fakeA9 more\nls\n${close}`), `password:${open}\n[REDACTED]\nls\n${close}`);
+    assert.equal(redactSecrets(`password:\n${open}\nnpm run reset\n${close}`), `password:\n${open}\nnpm run reset\n${close}`);
+  }
+  // The shorter fence in it closes nothing.
+  assert.equal(redactSecrets('密码:\n````\n```\nx Zq7fakeA9\n```\n````'), '密码:\n````\n```\n[REDACTED]\n```\n````');
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
