@@ -366,6 +366,19 @@ test('an apostrophe does not end a value in single quotes after NAME_PASSWORD= a
   assert.equal(redactSecrets("DB_PASSWORD='star'def and 'more' text"), "DB_PASSWORD=[REDACTED] and 'more' text");
 });
 
+test('JSON that was cut right after a quote inside a string: a written line break stays part of the value', () => {
+  for (const head of ['DB_PASSWORD=', 'password: ', '密码:', 'accessToken = ', '--password ']) {
+    for (const tail of ['"', ' x"', ', x"', ', secret: Zq7fakeA9"']) {
+      const whole = `some words before ${head}fake\\nid9${tail}`;
+      const once = JSON.stringify({ text: whole });
+      const twice = JSON.stringify({ in: once, n: 1 });
+      for (const cut of [whole, once.slice(0, -2), twice.slice(0, twice.lastIndexOf('\\"}')), `${once.slice(0, -2)}…`, `${once.slice(0, -2)}\n(cut)\nnext`]) {
+        assert.doesNotMatch(redactSecrets(cut), /fake|id9|Zq7/, cut);
+      }
+    }
+  }
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
