@@ -210,6 +210,49 @@ test('a second key after an escaped quote, in a string that is not closed or tha
   assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} texts`);
 });
 
+/** Texts whose value is still there (`go`) or that did not stay, as written and in 1 and 2 layers of JSON. */
+function wrongIn({ go = [], stay = [] }, pieces = /Zq7fakeA9|fakeB8|sunshine|moon|芝麻|天王/) {
+  const wrong = [];
+  for (const [texts, hide] of [[go, true], [stay, false]]) {
+    for (const text of texts) {
+      for (let layer = 0, t = text; layer < 3; layer += 1, t = JSON.stringify({ text: t, user: 'bob' })) {
+        const out = redactSecrets(t);
+        if ((hide ? pieces.test(out) || !out.includes('[REDACTED]') : out !== t) || redactSecrets(out) !== out) wrong.push(`${t} -> ${out}`);
+        if (layer > 0) JSON.parse(out);
+      }
+    }
+  }
+  return wrong;
+}
+
+test('a value on a line below 是, below blank lines or in an open curly quote', () => {
+  assert.deepEqual(wrongIn({
+    go: ['密码是\nZq7fakeA9', '密码是\nsunshine', '密码是\n"芝麻开门"', '密码是\n芝麻开门', '密码是\n\n"芝麻开门\n天王盖地虎"', '密码为\r\n\r\nsunshine',
+      '密码=\n\n芝麻开门', '口令 =\n\n\n芝麻开门', '密码:"芝麻开门\n\n天王盖地虎" 后面', "password:'sunshine\n\nmoonlight' and more"],
+    stay: ['密码是\n\n请在设置里改', '密码是\n必填项', '密码=\n\n请输入密码', 'about the password:\n\n"a quoted\nsentence"'],
+  }), []);
+  assert.equal(redactSecrets('token=\n“芝麻开门\nabc'), 'token=\n[REDACTED]\nabc');
+});
+
+test('a value in a code block below its name', () => {
+  const block = (code, language = '') => `\`\`\`${language}\n${code}\n\`\`\``;
+  const go = [];
+  for (const key of ['密码:', '密码：', 'password:', 'api_key:', '密码 =']) {
+    for (const gap of [' ', '\n', '\n\n', '\r\n']) {
+      for (const language of ['', 'text', 'sh']) {
+        for (const value of ['Zq7fakeA9', 'sunshine', '芝麻开门', '"芝麻开门"', "'sunshine'", '"sunshine\nmoonlight"', '\nsunshine']) {
+          for (const after of ['', '\nafter']) go.push(key + gap + block(value, language) + after);
+        }
+      }
+    }
+  }
+  go.push("密码:\n```\n'芝麻开门'", `密码:\n${block('Zq7fakeA9\nmore of it')}`, `token:\n${block('Zq7fakeA9')}`, '- 密码:\n  ```\n  sunshine\n  ```');
+  const stay = [block('const a = load(x);', 'js'), block('npm run reset'), block('{"a": 1}', 'json'), block('const\na'), block('load(name)'), block('"use strict";\nrun();', 'js'), block(''), block('required'), block('usage: login\nlogout')].map((code) => `password:\n${code}`);
+  stay.push(`token:\n${block('code')}`);
+  assert.deepEqual(wrongIn({ go, stay }).slice(0, 20), []);
+  assert.equal(redactSecrets(`password:\n${block('sunshine', 'text')}\nafter`), `password:\n${block('[REDACTED]', 'text')}\nafter`);
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
