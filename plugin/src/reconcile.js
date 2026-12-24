@@ -673,8 +673,14 @@ export function createReconciler(deps) {
         continue;
       }
     }
-    // Sessions that disappeared from every source.
-    for (const rec of [...index.values()]) if (!ids.has(rec.id) && !rec.live) index.delete(rec.id);
+    // Sessions that disappeared from every source. One outside every workspace is named by
+    // `session/list` alone: while that fails, or the disk it reads is away, a session already on
+    // the board stays (a record from the cache that was never placed in a project does not).
+    const unplaced = [...index.values()].filter((rec) => !ids.has(rec.id) && !rec.live);
+    if (unplaced.length > 0) {
+      const listBlind = listFailed || Boolean(await locator.rootAway?.());
+      for (const rec of unplaced) if (!listBlind || !rec.projectId) index.delete(rec.id);
+    }
 
     const recs = [...index.values()].filter((r) => !r.hidden);
     for (const rec of recs) {

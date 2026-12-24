@@ -343,6 +343,10 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
       await building;
     },
     withoutLog,
+    /** The sessions root is not the directory sessions were seen in earlier, or cannot be read. */
+    async rootAway() {
+      return Boolean(knownRoot) && (await directoryIdentity(root).catch(() => '')) !== knownRoot;
+    },
     size: () => map.size,
   };
 }
