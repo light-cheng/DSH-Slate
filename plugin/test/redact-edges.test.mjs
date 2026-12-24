@@ -361,6 +361,18 @@ test('an apostrophe does not end a value in single quotes after NAME_PASSWORD= a
       assert.deepEqual(wrongIn({ go: [`${head}'${value}'`, `${head}'${value}' `] }, /Zq7|star|light|isn|don/), []);
     }
   }
+  for (const head of ['--password ', '--password=', 'DB_PASSWORD=', 'DB_PASSWORD = ']) {
+    assert.deepEqual(wrongIn({ go: [`${head}"a isn't Zq7fakeA9"`, `${head}"a isn't Zq7fakeA9" `, `${head}"star don't light\nZq7fakeA9"`] }, /Zq7|star|light|isn|don/), []);
+    // What comes after it stays, also with an apostrophe of its own.
+    for (const quote of ["'", '"']) {
+      for (const rest of [" --host 'db'", " DB_HOST='db'", " --note 'it isn't here' --host 'db'", ` --note "it isn't here"`, " # don't share"]) {
+        for (const wrap of [(t) => t, (t) => JSON.stringify({ t })]) {
+          const out = redactSecrets(wrap(`${head}${quote}a isn't Zq7fakeA9${quote}${rest}`));
+          assert.equal(out, wrap(`${head}[REDACTED]${rest}`));
+        }
+      }
+    }
+  }
   // A word right after the quote, and an apostrophe in the text after it.
   assert.equal(redactSecrets("DB_PASSWORD='Zq7'def and don't stop"), "DB_PASSWORD=[REDACTED] and don't stop");
   assert.equal(redactSecrets("DB_PASSWORD='star'def and 'more' text"), "DB_PASSWORD=[REDACTED] and 'more' text");
@@ -379,18 +391,19 @@ test('JSON that was cut right after a quote inside a string: a written line brea
   }
 });
 
-test('a block of code below the name: words like a random string go on every line, all else stays', () => {
+test('a block of code below the name: a line with a word like a random string goes whole, all else stays', () => {
   const block = (key, body, fence = '```', end = `\n${fence}`) => `${key}${fence}\n${body}${end}`;
   const both = (text) => [[text, (t) => t], [JSON.stringify({ t: text }), (t) => JSON.stringify({ t })], [JSON.stringify({ in: JSON.stringify({ t: text }) }), (t) => JSON.stringify({ in: JSON.stringify({ t }) })]];
   const same = (text, want) => { for (const [source, wrap] of both(text)) assert.equal(redactSecrets(source), wrap(want), source); };
   for (const key of ['密码:\n', 'password:\n', 'DB_PASSWORD = \n', 'DB_PASSWORD=', 'api_key:\n\n', '密码是\n']) {
-    for (const fence of ['```', '~~~', '```sh', '~~~text']) {
+    for (const fence of ['```', '~~~', '```sh', '~~~text', '```js ']) {
       const close = fence.slice(0, 3);
       for (const [body, want] of [
-        ['correct Zq7fakeA9', 'correct [REDACTED]'], ['admin Zq7fakeA9', 'admin [REDACTED]'], ['Zq7fakeA9 # note', '[REDACTED] # note'],
-        ['Zq7fakeA9 correct', '[REDACTED] correct'], ['correct horse\nZq7fakeA9', 'correct horse\n[REDACTED]'], ['Zq7fakeA9', '[REDACTED]'],
-        ['npm run reset\n\necho "Zq7fakeA9"\nls', 'npm run reset\n\necho "[REDACTED]"\nls'], ['user: admin\nlogin Zq7!fakeA9#x now', 'user: admin\nlogin [REDACTED] now'],
+        ['correct Zq7fakeA9', '[REDACTED]'], ['admin Zq7fakeA9', '[REDACTED]'], ['Zq7fakeA9 # note', '[REDACTED]'],
+        ['Zq7fakeA9 correct', '[REDACTED]'], ['correct horse\nZq7fakeA9', 'correct horse\n[REDACTED]'], ['Zq7fakeA9', '[REDACTED]'], ['sunshine', '[REDACTED]'],
+        ['npm run reset\n\n  echo "Zq7fakeA9" x\nls', 'npm run reset\n\n  [REDACTED]\nls'], ['user: admin\nlogin Zq7!fakeA9#x now', 'user: admin\n[REDACTED]'],
         ['first line\nfake-dash-99', 'first line\n[REDACTED]'], ['run it\nDB_PASSWORD=sunshine\nZq7fakeA9', 'run it\nDB_PASSWORD=[REDACTED]\n[REDACTED]'],
+        ['run it\n\tDB_HOST=db DB_PASSWORD=star Zq7fakeA9 x\nend it', 'run it\n\t[REDACTED]\nend it'], ['correct horse', 'correct horse'], ['correct horse\nbattery staple', 'correct horse\nbattery staple'],
       ]) {
         same(block(key, body, fence, `\n${close}\nafter Zq7Other9`), block(key, want, fence, `\n${close}\nafter Zq7Other9`));
         same(block(key, body, fence, ''), block(key, want, fence, ''));
