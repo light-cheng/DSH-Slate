@@ -299,6 +299,20 @@ test('the line below: only a real line break in a string of JSON leaves it', () 
   assert.equal(redactSecrets(String.raw`"密码:'load(name)\nnext"`), String.raw`"密码:[REDACTED]\nnext"`);
 });
 
+test('JSON that was cut: `--password` at the end of the line keeps the value below it, also after an open quote', () => {
+  for (const open of ['\\"', "'", '“', '「', '']) {
+    for (const between of [' ', '\\n', '\\n\\n']) {
+      for (const flag of ['--password', '--token', '--api-key', '--password ']) {
+        const text = `{"text":"secret=${open}Zq7fakeA9${between}${flag}\nZq7fakeB8 and more`;
+        const out = redactSecrets(text);
+        assert.doesNotMatch(out, /Zq7fake/, text);
+        assert.ok(out.endsWith(' and more'), out);
+        assert.equal(redactSecrets(out), out);
+      }
+    }
+  }
+});
+
 test('a quote over several lines: closed, all of it goes; never closed, the lines below stay', () => {
   for (const key of ['密码:', 'password:', 'api_key=']) {
     for (const gap of ['', '\n', '\n\n']) {
