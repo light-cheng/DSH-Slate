@@ -271,6 +271,56 @@ test('a value in a quote or in the first item of a list below its name', () => {
   assert.equal(redactSecrets('密码:\n1. sunshine\n2. moon'), '密码:\n1. [REDACTED]\n2. moon');
 });
 
+/** The text as written and in 1 and 2 layers of JSON, each decoded again after redaction. */
+function decoded(text) {
+  return [0, 1, 2].map((layers) => {
+    let t = text;
+    for (let i = 0; i < layers; i += 1) t = JSON.stringify({ text: t });
+    t = redactSecrets(t);
+    assert.equal(redactSecrets(t), t);
+    for (let i = 0; i < layers; i += 1) t = JSON.parse(t).text;
+    return t;
+  });
+}
+
+test('the line below: only a real line break in a string of JSON leaves it', () => {
+  // A line break in JSON: the value is on the first line.
+  assert.equal(redactSecrets(String.raw`{"t":"password:Zq7fakeA9\nnext line"}`), String.raw`{"t":"password:[REDACTED]\nnext line"}`);
+  // Written out in plain text, or as a backslash and an n in JSON: part of the value.
+  assert.equal(redactSecrets(String.raw`password:Zq7fakeA9\nnext line`), 'password:[REDACTED] line');
+  assert.equal(redactSecrets(String.raw`{"t":"password:Zq7fakeA9\\nnext line"}`), '{"t":"password:[REDACTED] line"}');
+  assert.equal(redactSecrets(String.raw`"密码:'load(name)\nnext"`), String.raw`"密码:[REDACTED]\nnext"`);
+});
+
+test('a quote over several lines: closed, all of it goes; never closed, the lines below stay', () => {
+  for (const key of ['密码:', 'password:', 'api_key=']) {
+    for (const gap of ['', '\n', '\n\n']) {
+      for (const [open, close] of [['"', '"'], ["'", "'"], ['“', '”'], ['「', '」']]) {
+        for (const between of ['\n', '\n\n', '\nstarlight\n', '\n\nstarlight\ndaylight\n\n', '\nstar'.repeat(30) + '\n']) {
+          for (const out of decoded(`${key}${gap}${open}sunshine${between}moonlight${close}\nafter`)) assert.ok(!/sunshine|star|daylight|moonlight/.test(out) && out.endsWith('after'), `${key}${gap}${open}${between}: ${out}`);
+        }
+        for (const out of decoded(`${key}${gap}${open}sunshine\nmoonlight\nafter`)) assert.equal(out.replace(/["'“「]?\[REDACTED\]["'”」]?/, '*'), `${key}${gap}*\nmoonlight\nafter`);
+      }
+    }
+  }
+});
+
+test('a closing quote far away counts only where nothing goes on after it', () => {
+  const far = '\nline'.repeat(70);
+  assert.equal(redactSecrets(`password:"sunshine${far}\nmoonlight"\nafter`), 'password:"[REDACTED]"\nafter');
+  // Over 64 lines or 4096 characters with text after the quote: read as never closed.
+  assert.equal(redactSecrets(`password:"sunshine${far}\nmoonlight" and more`), `password:[REDACTED]${far}\nmoonlight" and more`);
+});
+
+test('a call that is not closed stays when the string around it ends there', () => {
+  const same = ['"密码:load(name,"', '"password:load(name,"', '{"a":"password:load(name,","b":1}', '["password: load(name,"]', '{"password:load(name,":1}', '"password=load("', '"password=load(name"'];
+  assert.deepEqual(same.filter((text) => redactSecrets(text) !== text), []);
+  const go = ['password:load(name,"hunter2")', 'password:load(name,"hunter2', 'password=load("hunter2")', 'password=load("hunter2', 'password:load(name, "hunter2"', '"password:load(name,"hunter2', '"password:load(name," hunter2',
+    "password:load(name,'hunter2')", 'password:load(name,`hunter2`)', '{"password:load(\\"hunter2\\",":1}'];
+  assert.deepEqual(go.filter((text) => redactSecrets(text).includes('hunter2')), []);
+  assert.equal(redactSecrets('{"password:hunter2":1}'), '{"password:[REDACTED]":1}');
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
