@@ -14,13 +14,13 @@
  * When a value and ordinary text look the same the value goes. What stays has a shape of its own:
  *  - a whole value that stands for another one: `null`, `true`, `$TOKEN`, `${x}`, `<token>`, by a name in
  *    capitals or with a key in it: `$summer`, `%summer%`, `{summer}`, `<summer>` go;
- *  - code by its form: a type after a colon (`password: string;`), a call or an index by its name
- *    (`getPassword()`, `load(x)`, `argv[1]`, not `summer(9)`, `summer[9]`), a call only when its
+ *  - code by its form: a type after a colon (`password: string;`), a call by its name
+ *    (`getPassword()`, `load(x)`, not `summer(9)`), only when its
  *    arguments are names or properties and no part of them between dots has a digit and 20 characters
- *    or more, or 8 or more and letters of both cases (`load(Zq7fakeA9)`, `load(oauth2Token)` go), a property
- *    (`config.db.password`), an object, a comparison; for `token` names a variable: `x = newToken;`;
- *  - what is in brackets when it is a note or code as a whole: `(see wiki)`, `（至少 8 位）`,
- *    `(a) => …`. `(summer)` goes;
+ *    or more, or 8 or more and letters of both cases (`load(Zq7fakeA9)`, `load(oauth2Token)` go) and no index follows it (`load(x)[0]` goes), a property
+ *    (`config.db.password`), an object, a comparison; for `token` names, but not
+ *    `accessToken`, `refreshToken`, `sessionToken`, a variable: `x = newToken;`, an index: `x = args[name];`,
+ *    and a note in brackets: `(optional)`. For other names what is indexed, in brackets or in backticks goes;
  *  - `required`, `optional`, and a sentence that starts with a function word (`the one from …`) or, on
  *    the line below the name, with an instruction (`explain how …`). Of other words below the name
  *    the first goes;
@@ -87,7 +87,7 @@ const STATEMENT = /return[ \t]+["'`\w$({[]|\/\*/y;
 const PERMISSION = new RegExp(`(?:read|write)${VALUE_END}`, 'y');
 /** What stands before the brackets of a call: `getToken`, `db.get`, `await load`, `new Key`, `function`, `$`. */
 const CALLEE = /(?:(?:async[ \t]+)?function\b[ \t*]*[\w$]*[ \t]*|(?:await[ \t]+)?(?:new[ \t]+)?[A-Za-z_$][\w$]*(?:[?!]?\.[\w$]+)*[ \t]?)(?=\()/y;
-const CHAINED = /(?:[?!]?\.[A-Za-z_$][\w$]*|\[[\w$.]{1,20}\])+/y;
+const CHAINED = /(?:[?!]?\.[A-Za-z_$][\w$]*|(?:\?\.)?\[[^\]\r\n]{1,200}\])+/y;
 const ARGUMENT = String.raw`(?:\.\.\.)?[A-Za-z_$][\w$]*(?:[?!]?\.[A-Za-z_$][\w$]*)*!?`;
 const ARGUMENTS = new RegExp(`^\\s*(?:${ARGUMENT}(?:\\s*,\\s*${ARGUMENT})*\\s*,?\\s*)?$`);
 /** What code goes on with after a call. `getPassword()x9`, `load(x)!9` are no calls. */
@@ -112,7 +112,8 @@ const FIELD = /[A-Za-z_$]+(?=[ \t]*\}|,[ \t]*\.\.\.)/y;
 const CAMEL = new RegExp(`[a-z]+(?:[A-Z][a-z]+)+${VALUE_END}`, 'y');
 const IDENTIFIER = new RegExp(`[A-Za-z_$]+${VALUE_END}`, 'y');
 const OBJECT = /(?:[[{(]+(?=$|[\s"'`])|\{[A-Za-z_]\w*\??:)/y;
-const INDEXED = /\$?[A-Za-z_][\w$.]*\[(?:["'][^"'\r\n]{1,80}["']|\d{1,4})\]/y;
+/** `argv[1]`, `os.environ["DB"]`, `rows[0].name` */
+const INDEXED = /[A-Za-z_$][\w$]*(?:[?!]?\.[A-Za-z_$][\w$]*)*(?:(?:\?\.)?\[(?:"[^"\r\n]{1,80}"|'[^'\r\n]{1,80}'|[^\]"'\r\n]{1,80})\])+(?:[?!]?\.[A-Za-z_$][\w$]*|(?:\?\.)?\[(?:"[^"\r\n]{1,80}"|'[^'\r\n]{1,80}'|[^\]"'\r\n]{1,80})\]|\(\)){0,8}/y;
 const PROPERTY = new RegExp(String.raw`[A-Za-z_$][\w$]*(?:[?!]?\.[A-Za-z_$][\w$]*)+[!?]?` + VALUE_END, 'y');
 /** `newToken`, `new_token`, `token`, not `mytoken`. */
 const KEYED = /^(?:token|secret|password|key|credentials?)$|[a-z\d](?:Token|Secret|Password|Passphrase|Key|Credentials?)$|_(?:token|secret|password|key|credentials?)$/;
@@ -215,6 +216,7 @@ function nameOnly(text, at, kind, tight = false) {
 
 /** Code in backticks: a variable, an option, one word (`token: \`start\` and \`end\``), a template. */
 function staysInBackticks(text, at, value, kind) {
+  if (!kind.loose && !(kind.code && /['"]/.test(value))) return false;
   if (standIn(text, at) === value || (kind.loose && matchAt(VARIABLE, text, at) === value)) return true;
   if (kind.token && /^--[a-z][\w{},-]*$/.test(value)) return true;
   if (kind.token && /^[A-Za-z]{1,12}$/.test(value) && /^`,? (?:and|or) `/.test(text.slice(at + value.length, at + value.length + 8))) return true;
@@ -307,7 +309,13 @@ function callAt(text, at, kind, spaced) {
     names &&= namesOnly(name === '$' ? inner.replace(/(?<=\w)-(?=[a-z])/g, '_') : inner);
     end = closed ? close + 1 : stop;
     if (!closed) break;
-    end += matchAt(CHAINED, text, end).length;
+    // `load(x).Zq7fakeA9`: as for an argument. `load(x)[0]`: no index stays.
+    const chain = matchAt(CHAINED, text, end);
+    for (const [part, index] of chain.matchAll(/\[([^\]]*)\]|[\w$]+/g)) {
+      args += ` ${index ?? part}`;
+      names &&= index === undefined && namesOnly(part);
+    }
+    end += chain.length;
   }
   AFTER_CALL.lastIndex = end;
   return { end, closed, args, stays: names && (!closed || AFTER_CALL.test(text)) };
@@ -319,13 +327,6 @@ const hasSecret = (args) => (args.match(/[^\s"'`(),]+/g) ?? []).some((part) => i
 /** Whether a call stays. Right after `=` a variable gets no more room than a password. */
 const keepsCall = (call, kind, tight) => call.stays || ((kind.loose || kind.code) && !tight && call.closed && !hasSecret(call.args) && !hasRandomPart(call.args));
 
-/** `os.environ["DB"]`, `argv[1]`, `row["password"]`, not `summer[9]`. */
-function isIndexed(text, at) {
-  const found = matchAt(INDEXED, text, at);
-  const open = found.indexOf('[');
-  return found !== '' && !/[\w$]/.test(text[at + found.length] ?? '') && (isCodeName(found.slice(0, open), LISTS) || SECRET_NAME.test(found.slice(open + 1).replace(/["'\]]/g, '')));
-}
-
 /** An object or a list. `{summer:9}` without a space or a quote may be the value. */
 function isObject(text, at, kind, quoted) {
   if (!matchAt(OBJECT, text, at)) return false;
@@ -334,16 +335,21 @@ function isObject(text, at, kind, quoted) {
 }
 
 const GROUP_WORD = /^(?:none|null|unchanged|hidden|masked|redacted|removed|omitted|empty|blank|unset|not (?:set|shown|changed))$/i;
-/** `(see wiki)`, `（至少 8 位）`, `(config.db.password)`: a note or a reference as a whole. */
-function isGroup(text, at, kind, options) {
+/** Index of the bracket that closes the one at `at`, on the line and near, else -1. */
+function closingBracketOf(text, at) {
   const close = CLOSE[text[at]];
   let depth = 0;
-  let end = at;
-  for (; end < text.length && end < at + VALUE_LOOK && text[end] !== '\n'; end += 1) {
+  for (let end = at; end < text.length && end < at + VALUE_LOOK && text[end] !== '\n'; end += 1) {
     if (text[end] === text[at]) depth += 1;
-    else if (text[end] === close && (depth -= 1) === 0) break;
+    else if (text[end] === close && (depth -= 1) === 0) return end;
   }
-  if (text[end] !== close || depth !== 0) return false;
+  return -1;
+}
+
+/** `(see wiki)`, `（至少 8 位）`, `(config.db.password)`: a note or a reference as a whole. */
+function isGroup(text, at, kind, options) {
+  const end = closingBracketOf(text, at);
+  if (end < 0) return false;
   // `(value) => …` for a variable in code.
   if (/^[ \t]*(?::[^=\r\n]{1,40})?=>/.test(text.slice(end + 1, end + 60))) return kind.loose || kind.code;
   if (!/^(?:$|[\s,.;:!?)}\]"'`，。；：、！？）】」]|[.[]\w)/.test(text.slice(end + 1, end + 3))) return false;
@@ -356,6 +362,11 @@ function isGroup(text, at, kind, options) {
   return stays(inner, 0, kind, options);
 }
 
+/** What stays on its own goes in brackets, `password: (required)`, but not for a token that is a variable. */
+function bracketsGo(text, at, kind, tight) {
+  return !(kind.token && !kind.access && (text[at] === '(' || !tight)) && !/^[(（][ \t]*[)）]/.test(text.slice(at, at + 9));
+}
+
 /** Whether the text at `at` is a stand-in, code or a note, not a value. */
 function stays(text, at, kind, { colon = false, tight = false, spaced = false, quoted = false } = {}) {
   // `token: $summer` is code or prose, as before.
@@ -363,9 +374,13 @@ function stays(text, at, kind, { colon = false, tight = false, spaced = false, q
   if (nameOnly(text, at, kind, tight)) return false;
   const call = callAt(text, at, kind, spaced);
   if (call) return keepsCall(call, kind, tight) || (!call.closed && !tight && !kind.password && !hasSecret(call.args) && !hasRandomPart(call.args));
-  if ((!tight && matchAt(FIXED_WORD, text, at)) || (kind.token && matchAt(OPERATOR, text, at)) || isObject(text, at, kind, quoted) || isIndexed(text, at)) return true;
+  if ((!tight && matchAt(FIXED_WORD, text, at)) || (kind.token && matchAt(OPERATOR, text, at)) || isObject(text, at, kind, quoted)) return true;
   if (colon && (matchAt(TYPE, text, at) || (kind.permission && matchAt(PERMISSION, text, at)))) return true;
-  if (/[(（]/.test(text[at]) && isGroup(text, at, kind, {})) return true;
+  // An index stays only for a token that is a variable in code: `token = args[name]`. `tokens[0]`, 8
+  // characters with a digit before the bracket closes, goes, as before 0.3.6.
+  const index = matchAt(INDEXED, text, at);
+  if (index) return kind.token && !kind.access && !tight && !isMixed(/^[^\s\]]*/.exec(index)[0], 8);
+  if (/[(（]/.test(text[at]) && isGroup(text, at, kind, {})) return !bracketsGo(text, at, kind, tight);
   const property = matchAt(PROPERTY, text, at);
   if (property && isPath(property) && (PROPERTY_ROOT.test(property) || PROPERTY_LEAF.test(property))) return true;
   if (kind.code) {
@@ -378,7 +393,7 @@ function stays(text, at, kind, { colon = false, tight = false, spaced = false, q
   if (quoted && !kind.password && colon && matchAt(CAMEL, text, at) && PROPERTY_LEAF.test(matchAt(CAMEL, text, at))) return true;
   const element = kind.token ? matchAt(ELEMENT, text, at) : '';
   if (element && ((kind.code && spaced) || isCodeName(element.slice(0, element.indexOf('[')), LISTS))) return true;
-  if (kind.token && spaced && isIdentifier(text, at, kind)) return true;
+  if (kind.token && !kind.access && spaced && isIdentifier(text, at, kind)) return true;
   // Right after `=` it is a value, not a note.
   return !tight && (matchAt(LENGTH, text, at) !== '' || matchAt(SENTENCE, text, at) !== '');
 }
@@ -554,6 +569,21 @@ function beforeField(text, from, quote) {
   if (text[i] !== quote || !matchAt(FIELD_NAME, text, i)) return -1;
   while (i > from && /[ \t]/.test(text[i - 1])) i -= 1;
   return text[i - 1] === ',' ? i - 1 : -1;
+}
+
+/** End of the text before the next quote from `at` on, else -1. In `\"x` and `O'Neil` it is part of the text. */
+function nextQuote(text, from, at, quote) {
+  const limit = Math.min(text.length, from + QUOTE_LOOK);
+  let end = -1;
+  for (let i = at; i < limit && text[i] !== '\n'; i += 1) {
+    if (text[i] !== quote) continue;
+    if (text[i - 1] !== '\\' && !(LETTER_OR_DIGIT.test(text[i - 1]) && LETTER_OR_DIGIT.test(text[i + 1] ?? ''))) {
+      while (i > from && /[ \t]/.test(text[i - 1])) i -= 1;
+      return i;
+    }
+    end = i + 1;
+  }
+  return end < 0 ? -1 : end + matchAt(/[^\s,;)}\]]{0,1000}/y, text, end).length;
 }
 
 /** Whether a `"` follows on the line. `stops.line`: where the last look ended. */
@@ -746,6 +776,7 @@ function kindOf(name, key) {
     chinese,
     camel: /[a-z][A-Z][a-z]+$/.test(name),
     token: /(?:token|令牌)$/i.test(name),
+    access: /(?:access|refresh|session)[_-]?token$/i.test(name),
     password: /(?:pass(?:word|wd|phrase|code)|pwd|密码|口令)$|_pass$/i.test(name),
     directory: /^(?:pwd|PWD|Pwd)$/.test(name) && name,
     wide: KEEPS_WIDE.test(name),
@@ -987,7 +1018,30 @@ function redactOnce(text) {
       const ends = !curly || (!strict && !arrow && hasQuoteAhead(text, from, stops));
       let field = ends && depth === 0 && !strict && !arrow && (breaks < 2 ? opens : below && !inside) ? beforeField(text, from, curly ? '"' : mark) : -1;
       // `"password=“x y", …`: up to the end of the text it is in.
-      if (field < 0 && curly && ends) field = outerQuote(text, from);
+      if (field < 0 && curly && ends) {
+        field = outerQuote(text, from);
+        // `password=“x y "c" d`: up to the quote. `“x["c"]` and `“x“y”z”` are read as one word below.
+        if (field < 0 && stops.line < from + QUOTE_LOOK && /^[^”」』]*[ \t][^”」』]*$/.test(text.slice(from, stops.line)) && !callAt(text, from, kind, false)) {
+          field = nextQuote(text, from, stops.line, '"');
+          if (field > from) field = beforeNextKey(text, from, field);
+        }
+      }
+      // `password="x y "c" d`: up to the next quote of the kind on the line, or the next name.
+      if (field < 0 && !curly && depth === 0 && !strict && !arrow && (breaks < 2 ? opens : below && !inside)) {
+        isCutOff(text, from, mark, stops);
+        field = text[stops[mark]] === mark ? nextQuote(text, from, stops[mark], mark) : -1;
+        if (field > from) field = beforeNextKey(text, from, field);
+      }
+      // `\"x y "c" d\"`: the same one layer down, but not over an escaped line break.
+      if (field < 0 && !curly && depth > 0 && breaks < 2 && opens && !strict && !arrow) {
+        isCutOff(text, from, mark, stops);
+        field = stops[mark];
+        if (text[field] !== mark || field > from + QUOTE_LOOK || /\\[nr]/.test(text.slice(from, field))) field = -1;
+        else {
+          while (field > from && /[ \t\\]/.test(text[field - 1])) field -= 1;
+          field = /[ \t]/.test(text.slice(from, field)) ? beforeNextKey(text, from, field) : -1;
+        }
+      }
       if (field > from && HAS_TEXT.test(text.slice(from, field)) && !text.startsWith(MARK, from)) {
         cut(start, field);
         continue;
@@ -1009,7 +1063,7 @@ function redactOnce(text) {
       }
       const word = text.slice(from, Math.min(valueEnd, from + VALUE_LOOK));
       const more = /^[ \t]*\S/.test(text.slice(valueEnd, valueEnd + NAME_LOOK));
-      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (breaks > 0 && below && strong && !strict && HAS_TEXT.test(word) && (kind.chinese || /^[ \t]*(?:$|[\r\n])/.test(text.slice(valueEnd, valueEnd + NAME_LOOK)))) || (breaks === 0 && !arrow && !strict && (kind.chinese || (more && depth === 0 && HAS_TEXT.test(word)))) || (breaks > 0 && below && more && depth === 0 && !arrow && !strict && HAS_TEXT.test(word)) || (curly && below && !arrow && !strict && HAS_TEXT.test(word) && (strong || tight)))) cut(start, widen(from, valueEnd, kind, tight));
+      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (breaks > 0 && below && strong && !strict && HAS_TEXT.test(word) && (kind.chinese || /^[ \t]*(?:$|[\r\n])/.test(text.slice(valueEnd, valueEnd + NAME_LOOK)))) || (breaks === 0 && depth === 0 && (strong || !(kind.loose || kind.code)) && !arrow && !strict && /[:=：＝]/.test(separator) && HAS_TEXT.test(word) && closingQuote(text, from, CLOSERS[mark], depth, true) < 0) || (breaks === 0 && !arrow && !strict && (kind.chinese || (more && depth === 0 && HAS_TEXT.test(word)))) || (breaks > 0 && below && more && depth === 0 && !arrow && !strict && HAS_TEXT.test(word)) || (curly && below && !arrow && !strict && HAS_TEXT.test(word) && (strong || tight)))) cut(start, widen(from, valueEnd, kind, tight));
       continue;
     }
 
@@ -1039,6 +1093,10 @@ function redactOnce(text) {
     if (end <= start) continue;
     const call = callAt(text, start, kind, /^[ \t]+[=:][ \t]+$/.test(separator));
     if (call && !keepsCall(call, kind, tight)) end = Math.max(end, call.end);
+    const bracket = text[start] === '(' ? 1 : 0;
+    const index = matchAt(INDEXED, text, start + bracket);
+    if (index) end = Math.max(end, start + bracket + index.length + (text[start + bracket + index.length] === ')' ? bracket : 0));
+    if (/[(（]/.test(first) && isGroup(text, start, kind, {}) && bracketsGo(text, start, kind, tight || /^[=＝]$/.test(separator))) end = Math.max(end, closingBracketOf(text, start) + 1);
     // `summer["x9"]`
     if (/[[(]/.test(text[end - 1])) end += matchAt(/(["'`])[^"'`\r\n]{0,200}\1[\])]+/y, text, end).length;
     if (strong || tight) {

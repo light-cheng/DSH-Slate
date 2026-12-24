@@ -31,7 +31,7 @@ const AGREED = {
   21: [`password="${lines(65)}\nend"`, 'password="[R]"'],
   22: [`password="${lines(70)}\nend"`, 'password="[R]"'],
   23: [`password="a\n${'x'.repeat(4100)}"`, 'password="[R]"'],
-  24: ['password="aaa\nprose goes on'],
+  24: ['password="aaa\nprose goes on', 'password=[R]\nprose goes on'],
   25: ['token: abcdefgh'],
   26: ['token: 12345678'],
   27: ['user_token = abcdef', 'user_token = [R]'],
@@ -126,8 +126,9 @@ const REDACTED = {
   'YAML in a quote': ['> password: |\n>   aaa\n>   bbb\n> user: bob', '> password: [R]\n> user: bob'],
   'YAML in a nested quote': ['> > db:\n> >   密码: |\n> >     aaa\n> >\n> >     bbb\n> > 正文', '> > db:\n> >   密码: [R]\n> > 正文'],
   'unclosed, first word': ['password="Zq8kfake1 and so on\nnext', 'password=[R] and so on\nnext'],
-  'unclosed, quoted words later': ['password="aaa then he said "hello" to me', 'password=[R] then he said "hello" to me'],
-  'unclosed, Chinese': ['密码: "aaa 见 "(附录)" 里', '密码: [R] 见 "(附录)" 里'],
+  'unclosed, quoted words later': ['password="aaa then he said "hello" to me', 'password=[R] "hello" to me'],
+  'unclosed, lines': ['password="aaa\n\nuser="bob"\n\n"x", y', 'password=[R]\n\nuser="bob"\n\n"x", y'],
+  'unclosed, Chinese': ['密码: "aaa 见 "(附录)" 里', '密码: [R] "(附录)" 里'],
   'scheme before the token': ['access_token: Bearer abcdef1234567890xyz b', 'access_token: Bearer [R] b'],
   'Chinese is/为 after an English key': ['password是Zq7fakeA9 token 为 Zq7fakeA9', 'password是[R] token 为 [R]'],
   'a literal in a comparison': ['if (password == "hunter2") token==Zq7fakeA9', 'if (password == "[R]") token==[R]'],
@@ -150,7 +151,7 @@ const KEPT = {
   'other names': 'tokenizer: x1 max_tokens=x1 passwordless=x secretary: abcd1234 tokenize("x")',
   types: 'password: string | null; token: Uint8Array; secret?: string; password: Optional[str] = None, idToken: IdToken',
   variables: 'password=%PASSWORD% password=$env:DB_PASSWORD password={{password}} password: <your password> password=$1 password: ${{ secrets.DB }}',
-  properties: "password: process.env.DB_PASSWORD, password = ENV['X'] password=$_POST['password'] password: this.password",
+  properties: "password: process.env.DB_PASSWORD, password: this.password",
   expressions: "const initToken = typeof x === 'string' ? x : ''; token = await load(); apiKey: new Key(x)",
   'workflow, CSS': 'id-token: write\n颜色 token：`--dsw-label-{1,2}`',
   comparisons: 'password==x password !== y password === "x"',
@@ -160,7 +161,6 @@ const KEPT = {
   'table head': '| password | string |\n| 密码 | 说明 |\n| password | description |',
   element: 'type <password> here, <password></password>',
   'Chinese, then a word': '密码 sha256 加密，密码 见 README',
-  'unclosed, lines': 'password="aaa\n\nuser="bob"\n\n"x", y',
   'usage numbers': 'token: 1200 令牌：1200 max_token = 4096 token: 12345678 access_token: 1200 access_token=1234567 token: "850" {"token":"1,200"} "access_token": "1234567"',
 };
 
@@ -199,7 +199,7 @@ test('cost is linear in long names and repeated words', () => {
     }
     return best;
   };
-  for (const unit of ['密码是', '密码为', 'password是', '密码改', '密码（', 'password (', 'a.', 'a+', 'password=“a', 'password=“a ', 'password=‘a ', 'password=「a ', 'token: "a, ', '`password`:`', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.']) {
+  for (const unit of ['密码是', '密码为', 'password是', '密码改', '密码（', 'password (', 'a.', 'a+', 'password=“a', 'password=“a ', 'password=‘a ', 'password=「a ', 'token: "a, ', '`password`:`', 'eyJaaaaaaaa-', 'eyJaaaaaaaa_', 'a_', 'A_', '_', 'a_TOKEN', 'curl ', 'mysql ', 'cookie', '-----BEGIN PRIVATE KEY-----', '密码', '密码 ', '密码: "a', "password='a ", 'password="a"b"', '密码: "a b"好', '"密码', '“password', '`token`:`', '<password>', '| password | a', 'password: {', 'token=(', 'token=a,', 'password\n', 'password:\n', '--password ', 'password is ', '**密码', '> password: |\n', 'password=“a\n\n', 'token=$', 'token={{', 'password: a.', 'secret：“a"', 'password=\\"a b "c" ']) {
     // The end of the line matters: a look for a closing quote stops there.
     for (const [end, n] of [['', 200_000], ['\n', 200_000], [' and more text，然后。\nnext "line" (x)\n', 100_000]]) {
       const small = Math.max(2, cost(unit.repeat(n / 8 / unit.length) + end));
@@ -368,11 +368,10 @@ test('values with brackets, marks and quotes in odd places', table({
 }));
 
 test('notes in brackets, code and tags stay', table(Object.fromEntries([
-  'password: (see wiki)', 'password: (required) secret: (optional)', 'password: (at least 8 characters)', 'password: (none)', '密码：（至少 8 位）', '密码：（必填）', '密码：（见文档）',
-  'accessToken = newToken;', 'accessToken = session.accessToken', 'token = peek();',
-  'password = os.environ["DB_PASSWORD"]', 'password = sys.argv[1]', 'password = rows[0]["password"]', 'password=$(get_password)',
+  'token: (see wiki)', 'token: (optional)', 'token: `<token>` token=`$TOKEN`', 'token = newToken;', 'accessToken = session.accessToken', 'token = peek();',
+  'password=$(get_password)',
   'password: z.string().min(limits.password)', 'apiKey: text(config.api_key)', 'token: (value) => value.length > 8',
-  'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'accessToken:`<token>` accessToken:`{token}` auth_token:`$TOKEN`', 'xs.map(password=>hash(password))', 'token=>token',
+  'password:\n  <input type="password">', 'password:\n  </div>', '{"密码":"","x":"yy"}', 'password="" # none', 'xs.map(password=>hash(password))', 'token=>token',
 ].map((text) => [text, [text]]))));
 
 test('strings in JSON: each on its own, what stays keeps its bytes', table({

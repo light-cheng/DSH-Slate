@@ -167,11 +167,11 @@ const CHINESE_QUOTED = {
   unclosed: ['密码: "aaa 后面 的话', '密码: "[REDACTED]"'],
   'unclosed, a mark': ["密码：'aaa，后面的话", "密码：'[REDACTED]'"],
   'unclosed, lines': ['密码: "aaa 后面\n他说 "好" 然后\n"走了"', '密码: [REDACTED] 后面\n他说 "好" 然后\n"走了"'],
-  'unclosed, quoted words later': ['密码: "aaa 然后他说"你好"走了', '密码: [REDACTED] 然后他说"你好"走了'],
-  'unclosed, quoted words later, spaces': ['密码: "aaa 然后他说 "你好" 走了', '密码: [REDACTED] 然后他说 "你好" 走了'],
-  'unclosed, bold quoted words later': ['密码: "aaa 后面 **"重点"** 和 "*重点*" 的', '密码: [REDACTED] 后面 **"重点"** 和 "*重点*" 的'],
-  'unclosed, a quoted path later': ['密码: "aaa 放在 "/目录" 里', '密码: [REDACTED] 放在 "/目录" 里'],
-  'unclosed, an apostrophe later': ["密码: 'aaa we don't know", "密码: [REDACTED] we don't know"],
+  'unclosed, quoted words later': ['密码: "aaa 然后他说"你好"走了', '密码: [REDACTED]"你好"走了'],
+  'unclosed, quoted words later, spaces': ['密码: "aaa 然后他说 "你好" 走了', '密码: [REDACTED] "你好" 走了'],
+  'unclosed, bold quoted words later': ['密码: "aaa 后面 **"重点"** 和 "*重点*" 的', '密码: [REDACTED]"重点"** 和 "*重点*" 的'],
+  'unclosed, a quoted path later': ['密码: "aaa 放在 "/目录" 里', '密码: [REDACTED] "/目录" 里'],
+  'unclosed, an apostrophe later': ["密码: 'aaa we don't know", '密码: [REDACTED] know'],
   empty: [`密码: "" b 密码：'' c "d"`, `密码: "" b 密码：'' c "d"`],
   'more right after the quote': ['密码: "aaa"bbb c', '密码: "[REDACTED]" c'],
   'more right after the quote, marks': ['密码: "aaa"*bbb 密码: "aaa"/bbb 密码: "aaa"~bbb 密码: "aaa"_bbb 密码: "aaa"(bbb c', '密码: "[REDACTED]"*bbb 密码: "[REDACTED]"/bbb 密码: "[REDACTED]"~bbb 密码: "[REDACTED]" 密码: "[REDACTED]"(bbb c'],
@@ -230,12 +230,12 @@ for (const ind of ['|-', '|+', '>-', '>+', '|2', '|2-', '|-2', '>2+']) {
 }
 
 const UNTOUCHED = {
-  'unclosed quote': same('password="aaa\nprose goes on\nand on'),
-  'unclosed quote, then a quoted word': same('password="aaa\nthen he said "hello" to me\nand left'),
-  'unclosed quote, then CJK quotes': same('password="aaa\n他说"你好"然后走了'),
-  'unclosed quote, then another key': same('password="aaa\nuser="bob"\nprose'),
-  'unclosed quote, then a paragraph': same('password="aaa\n\nnew paragraph 5" wide'),
-  'unclosed single quote, then an apostrophe': same("password='aaa\nwe don't know\nthe rest"),
+  'unclosed quote': ['password="aaa\nprose goes on\nand on', 'password=[REDACTED]\nprose goes on\nand on'],
+  'unclosed quote, then a quoted word': ['password="aaa\nthen he said "hello" to me\nand left', 'password=[REDACTED]\nthen he said "hello" to me\nand left'],
+  'unclosed quote, then CJK quotes': ['password="aaa\n他说"你好"然后走了', 'password=[REDACTED]\n他说"你好"然后走了'],
+  'unclosed quote, then another key': ['password="aaa\nuser="bob"\nprose', 'password=[REDACTED]\nuser="bob"\nprose'],
+  'unclosed quote, then a paragraph': ['password="aaa\n\nnew paragraph 5" wide', 'password=[REDACTED]\n\nnew paragraph 5" wide'],
+  'unclosed single quote, then an apostrophe': ["password='aaa\nwe don't know\nthe rest", "password=[REDACTED]\nwe don't know\nthe rest"],
   'the word, quotes some lines later': same('about the password, see:\nbelow\n\n"a quoted\nsentence"\nend'),
   'the word and a colon, a quote after a blank line': same('about the password:\n\n"a quoted\nsentence"\nend'),
   'the word without a separator': same('the password\n"a quoted\nsentence"'),
@@ -315,7 +315,7 @@ test('a YAML indicator without a block below it takes nothing with it', () => {
   assert.equal(redactSecrets('const f = password =>\n  check(password)'), 'const f = password =>\n  check(password)');
 });
 
-test('unclosed quotes, prose and other keys are left alone', () => {
+test('what is below an unclosed quote, prose and other keys are left alone', () => {
   for (const [name, [input, want]] of Object.entries(UNTOUCHED)) assert.equal(redactSecrets(input), want, name);
 });
 
@@ -323,7 +323,7 @@ test('a quoted value over many lines goes as a whole, when nothing follows its q
   for (const value of ['aaa\n'.repeat(80), 'aaa\n'.repeat(60), `aaa\n${'b'.repeat(5000)}`, 'aaa\n\nbbb']) {
     assert.equal(redactSecrets(`password="${value}"\nb`), 'password="[REDACTED]"\nb');
   }
-  assert.equal(redactSecrets(`password="${'aaa\n'.repeat(80)}" b`), `password="${'aaa\n'.repeat(80)}" b`);
+  assert.equal(redactSecrets(`password="${'aaa\n'.repeat(80)}" b`), `password=[REDACTED]\n${'aaa\n'.repeat(79)}" b`);
 });
 
 test('redacting twice changes nothing more', () => {

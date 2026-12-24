@@ -44,7 +44,7 @@ test('calls: names and properties only, nothing stuck to the end', () => {
   ]);
   stays([
     'apiKey: text(config.api_key)', 'apiKey: text(config.api_key),', 'password: getPassword();', 'password: await load()', 'password: new Password(x)', 'password: getPassword(user, config.db.name)', 'password: getPassword(...args)',
-    '{ password: getPassword() }', '(password = getPassword())', 'password: getPassword().trim()', 'password: load(x).get(y.z).trim();', 'password: getPassword()?.value', 'password = os.environ["DB"]', 'password = argv[1]', 'password: getPassword() || x',
+    '{ password: getPassword() }', '(password = getPassword())', 'password: getPassword().trim()', 'password: load(x).get(y.z).trim();', 'password: getPassword()?.value', 'password: getPassword() || x',
     '`password = getPassword()`', '密码=getPwd()，然后', 'password: getPassword(', 'token = tokens.slice(1, 3)', 'password=$(get_password)', 'password: function (x) {',
   ]);
 });
@@ -55,6 +55,41 @@ test('calls: an argument like a random string goes, by parts between dots', () =
   goes(['nextToken = ⟦load(config.oauth2Token)⟧;', 'token = ⟦load(config.oauth2Token)⟧;']);
   // One character or one case short of it, or no digit. `auth2Tk` goes: a digit inside a name.
   stays(['load(config.api_key)', 'load(key2)', 'load(config.db1)', 'load(userKy1)', 'load(config.apiKey2.x)', 'load(my_long_key_name_1)', 'load(configurationOfTheWholeApp)', 'load(name, key2)', 'load(x).get(key2)'].map((call) => `password: ${call}`));
+});
+
+test('calls: an index or a property after the brackets, as an argument', () => {
+  const texts = (calls, mark) => calls.flatMap((call) => ['password=', 'apiKey: ', 'authToken = '].map((key) => `${key}${mark ? `⟦${call}⟧` : call}`));
+  goes(texts(['load(x)[Zq7fakeA9]', 'load(x)[0][Zq7fakeA9]', 'load(x)[Zq7fakeA9].get(y)', 'load(x)[config.oauth2Token]', 'load(x)["Zq7fakeA9"]', 'load(x)[abcdefghij0123456789xyz]', 'load(x).Zq7fakeA9', 'load(x).Zq7fakeA9.y', 'load(x).oauth2Token'], true));
+  // Any index: something right after the bracket. Without a call an index stays.
+  goes(['password=', 'apiKey: ', 'auth_token=', '密码:'].flatMap((key) => ['load(x)[0]', 'load(x)[i]', 'load(x)[987654]', 'load(x)?.[0].name', 'load(x)[config.db1]', 'load()[0].y'].map((call) => `${key}⟦${call}⟧`)));
+  stays(texts(['load(x).value', 'load(x).toString()']));
+  stays(['nextToken = tokens.filter(x)[0];', 'firstToken = load(x)[i]']);
+});
+
+test('an index without a call goes as a whole, as before 0.3.6', () => {
+  const indexes = ['args[name]', 'argv[1]', 'process.argv[2]', 'os.environ["DB"]', "row['password']", 'rows[0]["password"]', 'args[i + 1]', 'config.db[0].password', 'summer[9]', 'args?.[0]'];
+  const separators = ['=', ' = ', ': '];
+  for (const key of ['password', 'apiKey', 'api_key', 'secret', '密码', 'access_token', 'accessToken', 'refresh_token', 'refreshToken', 'session_token', 'sessionToken', 'client_secret', 'clientSecret']) goes(separators.flatMap((separator) => indexes.flatMap((index) => [`${key}${separator}⟦${index}⟧`, `${key}${separator}⟦${index}⟧;`])));
+  // A token that is a variable in code.
+  const tokens = ['token', 'authToken', 'auth_token', 'userToken', 'user_token', 'leftToken'];
+  goes(tokens.flatMap((key) => indexes.map((index) => `${key}=⟦${index}⟧`)));
+  goes(tokens.flatMap((key) => [' = ', ': '].flatMap((separator) => ['process.argv[2]', 'tokens[0]', 'summer[9]', 'load[Zq7fakeA9]'].map((index) => `${key}${separator}⟦${index}⟧;`))));
+  stays(tokens.flatMap((key) => [' = ', ': '].flatMap((separator) => ['args[name]', 'argv[1]', 'match[0]', 'left[i]', 'tokens[i - 1]', 'os.environ["DB"]'].map((index) => `${key}${separator}${index};`))));
+});
+
+test('a note, a call or a stand-in goes in brackets and in backticks, as before 0.3.6', () => {
+  const inner = ['required', 'see wiki', 'the one from', 'at least 8 characters', 'none', '至少 8 位', '必填', '见文档', '$DB_PASSWORD', '<your-password>', 'config.db.password', 'text(config.api_key)'];
+  const keys = ['password', 'apiKey', 'secret', '密码', 'accessToken', 'refresh_token'];
+  goes(keys.flatMap((key) => ['=', ' = ', ': '].flatMap((separator) => inner.map((value) => `${key}${separator}⟦(${value})⟧`))));
+  goes(keys.flatMap((key) => inner.slice(0, 8).map((value) => `${key}: ⟦（${value}）⟧`)));
+  goes([...keys, 'authToken'].flatMap((key) => ['none', '$DB_PASSWORD', '<your-password>', '${TOKEN}'].map((value) => `${key}: \`⟦${value}⟧\``)));
+  goes(["password = ⟦ENV['X']⟧", "password=⟦$_POST['password']⟧ b", 'accessToken = ⟦newToken⟧;']);
+  stays(['password: required', 'password: $DB_PASSWORD', 'password: getPassword()', 'token: (optional)', 'token: `$TOKEN`', 'authToken = newToken;', "initToken = `setup_${randomBytes(16).toString('hex')}`;"]);
+});
+
+test('a directory in `Pwd`: not in quotes when it looks like more than one', () => {
+  goes(['Pwd="⟦/fakeone⟧"', 'Pwd="⟦/fake/sla+sh9⟧"', 'Pwd="⟦/fake/aB3xQ9z⟧"']);
+  stays(['Pwd="/Users/x/proj"', 'Pwd=/fake/slash9']);
 });
 
 test('a name in escaped quotes in a text in quotes: what is in brackets or marks goes', () => {
@@ -86,6 +121,16 @@ test('quotes that nothing closes: the first word at least, up to the end of the 
   assert.equal(redactSecrets('apiKey: \n\n"小明a'), 'apiKey: \n\n"[REDACTED]"');
   assert.equal(redactSecrets('password:\n\n“hunterfake one'), 'password:\n\n“[REDACTED]”');
   assert.equal(redactSecrets(raw`"\"password\":"<Zq7fakeA9>"`), raw`"\"password\":"[REDACTED]"`);
+  // Another quote of the kind on the line: up to it, as before 0.3.6, but not over the next name.
+  goes([
+    'password=⟦"aaa bbb b⟧ "c" d', "api_key: ⟦'aaa;x⟧ 'c' d 'e'", '密码：⟦"芝麻开门 b⟧ "c" d', 'token=⟦"aaa bbb b⟧ "c" d', 'password=⟦"aaa \\"bbb⟧ "c" d', 'password=⟦"aaa bbb⟧ token="⟦fake9 x⟧" y',
+    'password: \n\n⟦"aaa bbb b⟧ "c" d', '"密码=⟦"aaa bbb⟧ "c" d""', "'密码=⟦'aaa bbb⟧ 'c' d''", 'password=⟦“aaa bbb⟧ "c" d', '--password=⟦\\"aaa bbb⟧ "c" d\\""', '{"a":"password=⟦\\"aaa bbb⟧ "c" d\\""}', 'password=⟦“fake“mid”9”⟧ b "c"', '密码:⟦\\"fake"mid9\\"⟧', '密码:⟦\\"lookup("Zq7fakeA9")\\"⟧', 'passwd:\n\n⟦“aaa bbb⟧ "c" d', '密码：⟦“aaa，bbb⟧ "c" d',
+    'passwd:\n\n⟦"aaa⟧ bbb \'c\' d\nnext', "密码:⟦'O'Neil9fake⟧\nnext", "password: \n\n⟦'O'Neil9fake⟧\nnext", "password=⟦'O'Neil9 x⟧ 'c' d",
+  ]);
+  assert.equal(redactSecrets('passwd:\n\n"aaa bbb \'c\' d'), 'passwd:\n\n"[REDACTED]"');
+  // One word: right after `=` or `:` of a name for secrets.
+  goes(['password', 'auth_token', 'authToken', 'api_key', 'DB_PASSWORD', '密码', 'credentials', 'secret_key', 'private_key', 'access_key'].flatMap((key) => ['=', ': ', '：', ' = '].flatMap((separator) => ['sunshine', 'fake9', '芝麻开门'].map((value) => `${key}${separator}⟦"${value}⟧\nnext`))));
+  stays(['token="sunshine\nnext', 'the password "sunshine\nnext', 'password: "\nnext']);
   stays(['about the password:\n\n"first line\nsecond line" and more']);
 });
 
@@ -95,7 +140,7 @@ test('names of tokens: with something before `token` as after access_token, but 
   }
   goes(['"token"=⟦芝麻开门⟧', '"令牌"=⟦芝麻开门⟧', '"secret"=⟦芝麻开门⟧', '"password"=⟦芝麻开门⟧']);
   stays(['prevToken = token;', 'const leftToken = left[i],', 'isAToken = isAToken;', 'nextToken = source.getTokenAfter(node, 1);', 'let firstToken = node.callee;', 'type NodeOrToken = Node | Token;', 'getFirstToken: SourceCode.Options;',
-    '{ setupToken: token }', '{ setupToken: tok }', 'idToken: IdToken', 'idToken = (lastToken = a.b(c))', 'd ? firstToken : offsetBase', 'id-token: write', 'if [ -n "${NPM_TOKEN:-}" ]; then', 'accessToken:`<token>`', 'the `{token}` part', 'token:`$TOKEN`']);
+    '{ setupToken: token }', '{ setupToken: tok }', 'idToken: IdToken', 'idToken = (lastToken = a.b(c))', 'd ? firstToken : offsetBase', 'id-token: write', 'if [ -n "${NPM_TOKEN:-}" ]; then', 'the `{token}` part', 'token:`$TOKEN`']);
 });
 
 // ---- after an escape ----

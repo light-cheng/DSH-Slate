@@ -24,7 +24,7 @@ export const VALUES = [
   'fake(9)', 'fake(x)', 'Fake(9)', 'fake.Dot()', '$fake(x)', '$(fake)', '$(fake x)', 'fake[9]', 'fake[x]', 'fake["x9"]', '`$ummerfake`', '`fake(9)`',
   // words of code and notes, and what only starts like them
   'nullfake', 'truefake', 'stringfake', 'requiredfake', 'awaitfake9', 'newfake9', 'thefake', 'functionfake', 'write', 'string', 'required', '(required)', '(see wiki)',
-  '$DB_PASSWORD', '<your-password>', 'newToken', 'getPassword(9)', 'fakeFn(x)', 'load(name)', 'getPassword("fake9")', 'text(config.api_key)', 'text(config.api_key)!fake9', 'load(name).get("fake9")', 'await load(name)', 'await load("fake9")', 'config.db.password', 'os.environ["DB"]', 'argv[1]', 'the one from', 'at least 8 characters', '至少八位', '（至少 8 位）',
+  '$DB_PASSWORD', '<your-password>', 'newToken', 'getPassword(9)', 'fakeFn(x)', 'load(name)', 'getPassword("fake9")', 'text(config.api_key)', 'text(config.api_key)!fake9', 'load(name).get("fake9")', 'load(x)[Zq7fakeA9]', 'load(x).Zq7fakeA9', 'await load(name)', 'await load("fake9")', 'config.db.password', 'os.environ["DB"]', 'argv[1]', 'the one from', 'at least 8 characters', '至少八位', '（至少 8 位）',
   // directories, and Chinese after a mark
   '/Users/fake/proj', '~/fake/app', './fake/app', '/fake/Zq7fA9b', '/fake/a+b9=', '芝麻，开门', 'Zq7芝麻，开门', '(Zq7fake，开门)', 'Zq7fake，然后登录',
 ];

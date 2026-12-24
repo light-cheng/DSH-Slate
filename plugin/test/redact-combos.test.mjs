@@ -6,25 +6,20 @@ import { redactNamedValues, redactSecrets } from '../src/redact.js';
 import { redactYamlBlocks } from '../src/redact-named.js';
 import { CONTEXTS, KEYS, QUOTES, SEPARATORS, VALUES, cellOf, readBefore, visitCases, wordsOf } from './redact-combos.cases.mjs';
 
-const BARE = ['', '()'];
+const BARE = [''];
 /**
  * `separators` and `keys`: where it is allowed, else everywhere. `approved`: the decision that allows
- * it. What has none is a leak: mend the rule, a reason of one's own is not enough.
+ * it: a case of the agreed list, or one of the three of 2026-12-24 (calls, Chinese marks, directories).
+ * What has none is a leak, the same value in brackets or backticks too: mend the rule.
  */
 const ALLOWED = [
   { why: 'a call with names only', approved: 'calls, 2026-12-24', values: ['fakeFn(x)', 'load(name)', 'text(config.api_key)', 'await load(name)'], quotes: BARE },
-  { why: 'an index into what programs read values from', approved: 'calls, 2026-12-24: an index stays as it was', values: ['os.environ["DB"]', 'argv[1]'], quotes: BARE },
   { why: 'a property with a name about secrets', approved: 'agreed case 58', values: ['config.db.password'], quotes: BARE },
-  { why: 'a stand-in: a variable by its name, a placeholder', approved: 'agreed cases 54 to 56', values: ['$DB_PASSWORD', '<your-password>'], quotes: [...BARE, '``'] },
-  { why: 'a variable with a name about secrets', approved: 'list of 2026-12-23: `accessToken = newToken;`', values: ['newToken'], quotes: [''], keys: /^access_?token$/i, separators: [' = '] },
+  { why: 'a stand-in: a variable by its name, a placeholder', approved: 'agreed cases 54 to 56', values: ['$DB_PASSWORD', '<your-password>'], quotes: BARE },
   { why: 'a type after a colon', approved: 'agreed case 49', values: ['string'], quotes: [''], separators: [': ', '：', ':\n  ', ':\n\n'] },
   { why: 'a note: required, not right after `=`', approved: 'agreed case 66', values: ['required'], quotes: [''], separators: [': ', ' = ', '：', ':\n  ', ':\n\n'] },
-  { why: 'a note in brackets as a whole', approved: 'review of 27bed58, 1', values: ['(required)', '(see wiki)'], quotes: BARE },
-  { why: 'a note in brackets as a whole', approved: 'review of 27bed58, 1', values: ['required'], quotes: ['()', '（）'] },
   { why: 'a sentence that starts with a function word, not right after `=`', approved: 'agreed cases 74, 76, 77', values: ['the one from'], quotes: [''], separators: [': ', ' = ', '：', ':\n  ', ':\n\n'] },
-  { why: 'a sentence in brackets', approved: 'review of 27bed58, 1', values: ['the one from'], quotes: ['()', '（）'] },
-  { why: 'a length', approved: 'agreed case 68', values: ['至少八位'], quotes: ['', '()', '（）'] },
-  { why: 'a length', approved: 'review of 27bed58, 1', values: ['（至少 8 位）'], quotes: BARE },
+  { why: 'a length', approved: 'agreed case 68', values: ['至少八位'], quotes: BARE },
   { why: 'the working directory', approved: 'directories, 2026-12-24', values: ['/Users/fake/proj', '~/fake/app'], quotes: QUOTES, keys: /^pwd$/ },
   { why: 'Chinese after a mark after a value without any', approved: 'Chinese marks, 2026-12-24', values: ['Zq7fake，然后登录'], quotes: ['', '**'], words: ['然后登录'] },
 ];
