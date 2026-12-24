@@ -573,8 +573,8 @@ const NAME_ALONE = new RegExp(String.raw`[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KE
 /**
  * The value in the block of code that opens at `at`: its index, -1 when the block has none, undefined
  * when there is no block. Only the first line with something on it counts: one word or one text in
- * quotes, alone in the block or like a secret. All else is code: `npm run reset`. What looks like a
- * random string goes from every line, see `randomParts`.
+ * quotes, alone in the block or like a secret. All else is code: `npm run reset`. A line
+ * with a word like a random string goes whole, see `hasRandomWord`.
  */
 function valueInFence(text, at, strong) {
   const fence = matchAt(FENCE, text, at);
@@ -613,19 +613,16 @@ function valueInFence(text, at, strong) {
 const RANDOM_LONG = /(?=[A-Za-z]*\d)[A-Za-z\d]{20}/;
 
 /**
- * The parts of `word`, one from a block of code, that look like a random string: `[from, to]`. By the
- * measure for the argument of a call, with the marks of a password in it. `alone` on its line 8 characters with
- * a letter and a digit will do. Of a path or a URL only a long one.
+ * Whether `line`, one from a block of code, has a word like a random string. By the measure for the
+ * argument of a call, with the marks of a password in it. In a word alone on the line 8 characters
+ * with a letter and a digit will do. Of a path or a URL only a long one.
  */
-function randomParts(word, alone) {
-  const found = [];
-  for (const { 0: run, index } of word.matchAll(/[!#-&*+\-./\d?@A-Z\\^_a-z~]+/g)) {
-    const secret = /^(?:~|\.{1,2})?\//.test(run) ? RANDOM_LONG.test(run)
-      : (run.match(/[\w$!#%^&*+~?]+/g) ?? []).some((part) => hasRandomPart(part.replace(/[^\w$]/g, '_')))
-        || (alone && looksSecret(run, 8) && /^["'`]?$/.test(word.slice(0, index)) && /^["'`]?$/.test(word.slice(index + run.length)));
-    if (secret) found.push([index, index + run.length - /\.*$/.exec(run)[0].length]);
-  }
-  return found;
+function hasRandomWord(line) {
+  if (!/\d/.test(line)) return false;
+  const runs = line.match(/[!#-&*+\-./\d?@A-Z\\^_a-z~]+/g) ?? [];
+  if (runs.length === 1 && /^(["'`]?)[^"'`]+\1$/.test(line) && line.length - runs[0].length <= 2 && !/^(?:~|\.{1,2})?\//.test(runs[0]) && looksSecret(runs[0], 8)) return true;
+  return runs.some((run) => (/^(?:~|\.{1,2})?\//.test(run) ? RANDOM_LONG.test(run)
+    : (run.match(/[\w$!#%^&*+~?]+/g) ?? []).some((part) => hasRandomPart(part.replace(/[^\w$]/g, '_')))));
 }
 
 /** Whether the text at `from` starts like a sentence; `the first-time login` and `a isn't` do too. */
@@ -969,11 +966,10 @@ function redactOnce(text) {
     const last = beforeNextKey(text, from, lastWordEnd(text, from, kind.chinese, whole, nextNamed(Math.max(end, from + 1))));
     return clauseEnd(text, from, last > end && (whole || all || isMixed(text.slice(from, last), 6)) ? last : end, nextNamed);
   };
-  // The blocks of code below the names of passwords: what looks like a random string goes in all of
-  // the block. The names in it have their turn as everywhere, what is before each is done first.
+  // The blocks of code below the names of passwords: a line with a word like a random string goes whole.
+  // In the other lines the names have their turn as everywhere. `block` is the next line to look at.
   let block = 0;
   let blockEnd = 0;
-  let wait = 0; // the end of a word that is not over yet
   const closings = {};
   const openBlock = (at) => {
     const from = at + matchAt(FENCE, text, at).length;
@@ -988,25 +984,20 @@ function redactOnce(text) {
     blockEnd = Math.max(blockEnd, closings[mark].at);
   };
   const hideInBlock = (upTo) => {
-    const end = Math.min(upTo, blockEnd);
-    if (block >= end || end < Math.min(wait, blockEnd)) return;
-    const words = /\S+/g;
-    words.lastIndex = Math.max(block, done);
-    for (let m = words.exec(text); m && m.index < end; m = words.exec(text)) {
-      if (words.lastIndex > end) {
-        wait = words.lastIndex;
-        block = m.index;
-        return;
-      }
-      if (/\d/.test(m[0])) {
-        const alone = /^[ \t]*(?:[\r\n]|$)/.test(text.slice(words.lastIndex, words.lastIndex + NAME_LOOK)) && /(?:^|\n)[ \t]*(?:>[ \t]*)*$/.test(text.slice(Math.max(0, m.index - NAME_LOOK), m.index));
-        for (const [from, to] of randomParts(m[0], alone)) {
-          out += text.slice(done, m.index + from) + MARK;
-          done = m.index + to;
-        }
-      }
+    while (block < blockEnd && block <= upTo) {
+      const newline = text.indexOf('\n', block);
+      const end = newline < 0 || newline > blockEnd ? blockEnd : newline;
+      // Indentation and the marks of a quote stay.
+      const from = block + matchAt(/[ \t]*(?:>[ \t]*)*/y, text, block).length;
+      block = end + 1;
+      if (done >= end) continue;
+      const line = text.slice(Math.max(from, done), end).trimEnd();
+      if (!hasRandomWord(line)) continue;
+      const start = Math.max(from, done);
+      const quote = /^(["'`])[^"'`]+\1$/.exec(line)?.[1].length ?? 0;
+      out += text.slice(done, start + quote) + MARK;
+      done = start + line.length - quote;
     }
-    block = end;
   };
   // The word the last name was in: `密码是密码是…` is one word, gone back through once.
   let word = 0;
@@ -1016,7 +1007,13 @@ function redactOnce(text) {
     const key = m[0];
     let at = m.index + key.length;
     const next = text[at];
-    if (blockEnd > block) hideInBlock(m.index);
+    if (blockEnd > block) {
+      hideInBlock(m.index);
+      if (done > m.index) {
+        KEY.lastIndex = done;
+        continue;
+      }
+    }
     // Most names are words of a sentence: go on at once.
     if (next === undefined || !AFTER_NAME.test(next) || (next === '_' && /\w/.test(text[at + 1] ?? '') && text[at + 1] !== '_')) continue;
 
