@@ -421,6 +421,22 @@ test('a block of code below the name: a line with a word like a random string go
   }
 });
 
+test('a list below NAME_PASSWORD= and --password: the first item is the value, its mark stays', () => {
+  for (const head of ['DB_PASSWORD=\n', 'API_KEY = \n', 'AUTH_TOKEN=\n\n', '--password \n', '--password=\n', '--api-key\n', 'DB_PASSWORD=\r\n']) {
+    for (const mark of ['- ', '* ', '+ ', '1. ', '1) ', '  - ', '> - ']) {
+      for (const [item, want] of [['Zq7fakeA9', '[REDACTED]'], ['"Zq7fakeA9"', '"[REDACTED]"'], ['sunshine', '[REDACTED]'], ['Zq7fakeA9\n- next item', '[REDACTED]\n- next item'],
+        ['[ ] do it', '[ ] do it'], ['[x] do it', '[x] do it'], ['open the settings page', 'open the settings page'], ['at least 8 characters', 'at least 8 characters'], ['打开设置', '打开设置']]) {
+        if (!mark.endsWith('- ') && item.startsWith('[')) continue;
+        for (const wrap of [(t) => t, (t) => JSON.stringify({ t }), (t) => JSON.stringify({ in: JSON.stringify({ t }) })]) {
+          assert.equal(redactSecrets(wrap(`${head}${mark}${item}`)), wrap(`${head}${mark}${want}`));
+        }
+      }
+    }
+  }
+  // On the same line the mark belongs to the value.
+  assert.doesNotMatch(redactSecrets('DB_PASSWORD=-Zq7fakeA9'), /Zq7/);
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
