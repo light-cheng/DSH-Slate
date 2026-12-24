@@ -268,7 +268,7 @@ const UNTOUCHED = {
   'Chinese, not the end of the name, escaped': same(raw`{\"密码强度\": \"高\"}`),
   'Chinese, variables and calls': same('密码=$DB_PWD 密码=${DB_PWD} 密码 = null，密码=getPwd() 密码=config.db.pwd'),
   'Chinese, comparisons': same('if (密码 == x) if (密码 === "x") 密码 => x'),
-  'Chinese, nothing after it': same('密码=\nabc 口令 =\n\nabc'),
+  'Chinese, nothing after it': ['密码=\nabc 口令 =\n\nabc', '密码=\n[REDACTED] 口令 =\n\n[REDACTED]'],
   'other keys': same('note: |\n  aaa\n  bbb\nuser: bob'),
   'table cells': same('| token: | note |\n| --- | --- |\n| a | b |'),
   'table, last cell, indented rows': same('| x | token: |\n  | --- | --- |\n  | a | b |'),

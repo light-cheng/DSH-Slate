@@ -138,7 +138,7 @@ test('quotes that nothing closes: the first word at least, up to the end of the 
   // One word: right after `=` or `:` of a name for secrets.
   goes(['password', 'auth_token', 'authToken', 'api_key', 'DB_PASSWORD', '密码', 'credentials', 'secret_key', 'private_key', 'access_key'].flatMap((key) => ['=', ': ', '：', ' = '].flatMap((separator) => ['sunshine', 'fake9', '芝麻开门'].map((value) => `${key}${separator}⟦"${value}⟧\nnext`))));
   stays(['token="sunshine\nnext', 'the password "sunshine\nnext', 'password: "\nnext']);
-  stays(['about the password:\n\n"first line\nsecond line" and more']);
+  stays(['about the password:\n\n"the first line\nsecond line" and more']);
 });
 
 test('names of tokens: with something before `token` as after access_token, but code stays', () => {
@@ -182,7 +182,7 @@ test('a quoted value over several lines goes as a whole, blank lines before it o
 });
 
 test('below a blank line: prose in straight quotes after an English key and code fences stay', () => {
-  stays(['password:\n\n"See the guide\nfor details."', 'about the secret:\n\n"first line\nsecond line" and more', "token:\n\n'first line\nsecond line'", 'password:\n\n```\ncode\n```', 'password:\n\n```js\ncode9x\n```', '密码：\n\n```\ncode\n```', '密码：\n```sh\nnpm run dev\n```\nend']);
+  stays(['password:\n\n"See the guide\nfor details."', 'about the secret:\n\n"the first line\nsecond line" and more', "token:\n\n'first line\nsecond line'", 'password:\n\n```\nsome code\n```', 'password:\n\n```js\ncode\nmore\n```', '密码：\n\n```\nsome code\n```', '密码：\n```sh\nnpm run dev\n```\nend']);
   // Never closed: the first word, as on the line of the key.
   goes(['密码:\n\n⟦"sunshine⟧\nmoonlight\nafter']);
 });

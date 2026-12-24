@@ -232,8 +232,8 @@ function staysInBackticks(text, at, value, kind) {
  */
 function isChineseNote(kind, value, before, separator, quote) {
   if (!CHINESE_ONLY.test(value)) return false;
-  if (!/[:：=＝]/.test(separator)) return true;
-  if (!kind.password && !(/^[=＝]$/.test(separator) || (!kind.weak && !kind.chinese && (quote ? /[=＝]/ : /[:=]/).test(separator)))) return true;
+  if (!/[:：=＝]/.test(separator) && !(kind.password && separator.includes('\n'))) return true;
+  if (!kind.password && !(/^[=＝]\s*$/.test(separator) || (!kind.weak && !kind.chinese && (quote ? /[=＝]/ : /[:=]/).test(separator)))) return true;
   if (quote.endsWith('`')) return true; // "`apiKey`：优先使用…" in documentation
   return isNoteText(value.replace(/^（/, ''), before);
 }
@@ -542,7 +542,9 @@ function closingQuote(text, start, close, depth, lines) {
         if (!letters || matchAt(NEXT_NAMED, text, i + 1)) {
           if (depth > 0 || close === '”' || close === '」' || close === '』') return i - depth;
           if (breaks > 0 && (gap || breaks > 64 || i - start > 4096)) {
-            // Far away: only where nothing goes on after it, and not a quote that opens.
+            // Far away: only where nothing goes on after it, and not a quote that opens. Over blank lines
+            // that are near a space will do, but not after `5"`.
+            if (breaks <= 64 && i - start <= 4096 && AFTER_VALUE.test(next) && !/(?:[\s=:(,[{]|\s\d{1,3})$/.test(text.slice(Math.max(start, i - 8), i))) return i;
             return /[\r\n,;)}\]]/.test(next) && !/[=:(,[{]\s*$/.test(text.slice(Math.max(start, i - 8), i)) ? i : -1;
           }
           // `token="x y, secret="z"`: this one opens.
@@ -563,8 +565,47 @@ function closingQuote(text, start, close, depth, lines) {
   return -1;
 }
 
-/** A block of code: the fence, its language, and a fence that closes it. */
-const CODE_FENCE = /```[\w+-]{0,20}[ \t]*\r?\n(?=(?:(?!```)[\s\S]){0,4000}```)/y;
+const FENCE = /(?:```|~~~)[\w+-]{0,20}[ \t]*\r?\n/y;
+const BLOCK_LOOK = 4000;
+
+/**
+ * The value in the block of code that opens at `at`: its index, -1 when the block has none, undefined
+ * when there is no block. Only the first line with something on it counts: one word or one text in
+ * quotes, alone in the block or like a secret. All else is code: `npm run reset`.
+ */
+function valueInFence(text, at, strong) {
+  const fence = matchAt(FENCE, text, at);
+  if (!fence) return undefined;
+  const limit = Math.min(text.length, at + BLOCK_LOOK);
+  let start = -1;
+  let lines = 0;
+  let last = 0;
+  let closed = false;
+  for (let i = at + fence.length; i < limit && !closed;) {
+    let end = text.indexOf('\n', i);
+    if (end < 0 || end > limit) end = limit;
+    const from = i + matchAt(/[ \t]*(?:>[ \t]*)*/y, text, i).length;
+    closed = text.startsWith(fence.slice(0, 3), from);
+    if (!closed && from < end && /\S/.test(text.slice(from, end))) {
+      if (start < 0) start = from;
+      lines += 1;
+      last = end;
+    }
+    i = end + 1;
+  }
+  if (start < 0) return -1;
+  const open = matchAt(QUOTE, text, start);
+  const from = start + open.length;
+  const close = open ? closingQuote(text, from, CLOSERS[open.at(-1)], open.length - 1, true) : -1;
+  if (close > from && close < last) {
+    const rest = text.slice(close + open.length, last);
+    if (!/^[ \t]*(?:[\r\n]|$)/.test(rest)) return -1;
+    return looksSecret(text.slice(from, close), 8) || (strong && !(closed && rest.trim())) ? start : -1;
+  }
+  const line = /^[^\r\n]*/.exec(text.slice(start, last))[0].trim();
+  if (/\s/.test(line) && !(open && close < 0)) return -1;
+  return looksSecret(line, 8) || (strong && !(closed && lines > 1)) ? start : -1;
+}
 
 /** `"x y, "next": 1`: a quote that was left out, by the field after it. The comma, else -1. */
 function beforeField(text, from, quote) {
@@ -926,7 +967,7 @@ function redactOnce(text) {
     if (!separator) {
       loose = 0;
       if (kind.chinese && !quote) {
-        separator = matchAt(/\s*[是为][ \t]*(?=[!-~“‘「『])/y, text, at);
+        separator = matchAt(/\s*[是为](?:[ \t]*(?=[!-~“‘「『])|[ \t]*\r?\n\s*(?=\S))/y, text, at);
         if (!separator) {
           separator = matchAt(/[ \t]+(?=[A-Za-z0-9])/y, text, at);
           loose = 8;
@@ -957,9 +998,15 @@ function redactOnce(text) {
     let start = at + separator.length;
     start += matchAt(ESCAPED_SPACE, text, start).length;
     start += matchAt(EMPHASIS_AFTER, text, start).length;
-    const breaks = separator.split('\n').length - 1;
+    let breaks = separator.split('\n').length - 1;
     /** Names whose value goes also when its marks do not fit together. */
     const strong = kind.password || kind.wide || (tight && text.startsWith('--', begin));
+    const fenced = valueInFence(text, start, strong && !strict);
+    if (fenced < 0) continue;
+    if (fenced > 0) {
+      start = fenced;
+      breaks = 1;
+    }
     // `密码：` and the value in the list below it.
     const bullet = breaks > 0 && kind.password ? matchAt(BULLET, text, start) : '';
     start += bullet.length;
@@ -967,7 +1014,6 @@ function redactOnce(text) {
     // `password=("x")`
     if (strong && text[start] === '(' && matchAt(/\((["'`])[^"'`\r\n]{1,200}\1\)/y, text, start)) start += 1;
 
-    if (breaks > 0 && text.startsWith('```', start) && matchAt(CODE_FENCE, text, start)) continue;
     const open = matchAt(QUOTE, text, start);
     if (open) {
       const mark = open.at(-1);
@@ -977,9 +1023,10 @@ function redactOnce(text) {
       const from = start + open.length;
       if (inside && (from >= text.length || matchAt(LABEL_NEXT, text, from))) continue;
       const opens = !inside || LETTER_OR_DIGIT.test(text[from]);
-      // Below a blank line a text of several lines may be prose: not after a Chinese key, in curly quotes,
-      // in single ones after a strong key, or when it starts like a secret.
-      const far = breaks > 1 && !kind.chinese && !curly && !(mark === "'" && strong) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6);
+      // Below a blank line a text of several lines may be prose: after an English key when it starts with
+      // a function word (`"See the guide …"`), after `token` and `credentials` always, but not in curly
+      // quotes, in single ones after a strong key, or when it starts like a secret.
+      const far = breaks > 1 && !kind.chinese && !curly && !(strong && (mark === "'" || !matchAt(SENTENCE, text, from))) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6);
       const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && !far);
       // `密码: ""x`, `密码: "{"x":9}"`: a quote right after the first one, or after marks only.
       if (end >= from && depth === 0 && (kind.password || curly) && !strict && !arrow && !inside && !(quote && kind.chinese && end > from) && (end === from || kind.chinese) && !HAS_TEXT.test(text.slice(from, Math.min(end, from + 9))) && end - from < 9
@@ -993,7 +1040,7 @@ function redactOnce(text) {
       if (end === from) continue; // empty
       if (end > from) {
         const value = text.slice(from, Math.min(end, from + NAME_LOOK));
-        if ((strict && !isMixed(value, 6)) || isCount(kind, value, true) || isDirectory(kind, text.slice(from, Math.min(end, from + QUOTE_LOOK + 1)), true) || (mark === '`' && staysInBackticks(text, from, value, kind))) {
+        if ((strict && !isMixed(value, 6) && !(/[是为]/.test(separator) && value.includes('\n'))) || isCount(kind, value, true) || isDirectory(kind, text.slice(from, Math.min(end, from + QUOTE_LOOK + 1)), true) || (mark === '`' && staysInBackticks(text, from, value, kind))) {
           KEY.lastIndex = end;
           continue;
         }
@@ -1070,7 +1117,7 @@ function redactOnce(text) {
       }
       const word = text.slice(from, Math.min(valueEnd, from + VALUE_LOOK));
       const more = /^[ \t]*\S/.test(text.slice(valueEnd, valueEnd + NAME_LOOK));
-      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (breaks > 0 && below && strong && !strict && HAS_TEXT.test(word) && (kind.chinese || /^[ \t]*(?:$|[\r\n])/.test(text.slice(valueEnd, valueEnd + NAME_LOOK)))) || (breaks === 0 && depth === 0 && (strong || !(kind.loose || kind.code)) && !arrow && !strict && /[:=：＝]/.test(separator) && HAS_TEXT.test(word) && closingQuote(text, from, CLOSERS[mark], depth, true) < 0) || (breaks === 0 && !arrow && !strict && (kind.chinese || (more && depth === 0 && HAS_TEXT.test(word)))) || (breaks > 0 && below && more && depth === 0 && !arrow && !strict && HAS_TEXT.test(word)) || (curly && below && !arrow && !strict && HAS_TEXT.test(word) && (strong || tight)))) cut(start, widen(from, valueEnd, kind, tight));
+      if (word && !word.startsWith(MARK) && (isMixed(word, 6) || (!strict && /^\d{8,}$/.test(word)) || (breaks > 0 && below && strong && !strict && HAS_TEXT.test(word) && (kind.chinese || /^[ \t]*(?:$|[\r\n])/.test(text.slice(valueEnd, valueEnd + NAME_LOOK)))) || (breaks === 0 && depth === 0 && (strong || !(kind.loose || kind.code)) && !arrow && !strict && /[:=：＝]/.test(separator) && HAS_TEXT.test(word) && closingQuote(text, from, CLOSERS[mark], depth, true) < 0) || (breaks === 0 && !arrow && !strict && (kind.chinese || (more && depth === 0 && HAS_TEXT.test(word)))) || (breaks > 0 && below && more && depth === 0 && !arrow && !strict && HAS_TEXT.test(word)) || (curly && below && !arrow && !strict && HAS_TEXT.test(word) && (strong || /^\s*[=＝]\s*$/.test(separator))))) cut(start, widen(from, valueEnd, kind, tight));
       continue;
     }
 
@@ -1140,10 +1187,10 @@ function redactOnce(text) {
         continue;
       }
       if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
-      // `口令 =` with nothing after it: only a word alone on the very next line.
-      if (kind.chinese && !colon && !isMixed(value, 6) && (breaks > 1 || !/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
-      if (!isMixed(value, 6) && (!(kind.wide || kind.password) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
-    } else if (!tight && kind.weak && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
+      // `口令 =`, `密码是` with nothing after it: only a word alone on its line.
+      if (kind.chinese && !colon && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
+      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && HAN.test(value)) || (!kind.token && /^\d{6,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
+    } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
     cut(start, widen(start, end, kind, tight));
   }
   return done ? out + text.slice(done) : text;
