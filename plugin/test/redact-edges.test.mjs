@@ -397,6 +397,8 @@ test('a block of code below the name: words like a random string go on every lin
       }
     }
   }
+  // The line in the block is a name of its own, its value is below.
+  for (const name of ['password是', 'DB_PASSWORD=', 'api_key: ']) same(`MY_SECRET=~~~\n${name}\n~~~\nZq7fakeA9\n~~~\n`, `MY_SECRET=~~~\n${name}\n~~~\n[REDACTED]\n~~~\n`);
   const far = `${'plain words\n'.repeat(2000)}login Zq7fakeA9`;
   assert.doesNotMatch(redactSecrets(block('密码:\n', far)), /Zq7/);
   for (const key of ['密码:\n', 'password:\n', 'DB_PASSWORD = \n']) {
