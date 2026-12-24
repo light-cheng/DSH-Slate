@@ -7,10 +7,11 @@
 // does not exist reads as an empty list, not as a failure.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createSlateEngine } from '../index.js';
+import { buildRelayPack } from '../src/handoff/relay.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { dockAttentionTotal, dockCounts, dockOthers } from '../src/dock-model.js';
 import { ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
@@ -248,5 +249,108 @@ test('kept: a session outside every workspace while session/list fails or the se
     host.state.list = listed.filter((i) => i.sessionId !== 'gone');
     await engine.reconciler.run();
     assert.deepEqual(ids(), ['keep'], 'a good list without it');
+  });
+});
+
+/** Stage a relay pack for `id`, as "new chat with progress" does. */
+async function stagePack(engine, id) {
+  await engine.relayPacks.put(id, buildRelayPack({ fromSessionId: 'keep', fromTitle: 'Orders', projectId: 'p', at: Date.now(), strataOn: false, recap: { now: 'Paging uses a cursor now.', next: 'Add tests.' } }));
+  assert.ok(engine.relayPacks.pending(id), 'pack staged');
+}
+
+/** The host lets go of a session: out of the store first, then `session/disposed`. */
+async function close(host, engine, id) {
+  const session = host.liveMap.get(id);
+  host.liveMap.delete(id);
+  engine.tracker.handleDisposed(session);
+  await engine.reconciler.runFresh();
+  await new Promise((r) => setTimeout(r, 50));
+  await engine.relayPacks.flush();
+}
+
+/** `gone` lives on under "Ungrouped": its workspace was removed, another one is still there. */
+function ungroup(host) {
+  host.state.workspaces = [{ id: 'w2', path: '/other', sessionIds: ['zzz'] }];
+}
+
+test('closed: an ungrouped session keeps its record and its relay pack', async () => {
+  await withBoard(async ({ host, engine, ids }) => {
+    ungroup(host);
+    await engine.reconciler.run();
+    await stagePack(engine, 'gone');
+    await close(host, engine, 'gone');
+    assert.deepEqual(ids(), ['gone', 'keep']);
+    assert.equal(engine.index.get('gone').live, false);
+    assert.ok(engine.relayPacks.pending('gone'), 'relay pack');
+  }, { live: ['gone'] });
+});
+
+test('closed: DSH shutting down (services going away one by one) deletes nothing', async () => {
+  for (const kind of ['no gateway', 'session/list fails', 'empty list']) {
+    await withBoard(async ({ host, engine, ids }) => {
+      ungroup(host);
+      await engine.reconciler.run();
+      await stagePack(engine, 'gone');
+      const gateway = host.ctx.get('typertGateway');
+      if (kind === 'no gateway') gateway.invoke = undefined;
+      else if (kind === 'session/list fails') gateway.invoke = async () => { throw new Error('stopping'); };
+      else host.state.list = [];
+      await close(host, engine, 'gone');
+      assert.ok(engine.relayPacks.pending('gone'), `${kind}: relay pack`);
+      if (kind !== 'empty list') assert.ok(ids().includes('gone'), `${kind}: record`);
+    }, { live: ['gone'] });
+  }
+});
+
+test('closed: a new session whose log was never written keeps its relay pack', async () => {
+  await withBoard(async ({ repo, host, engine }) => {
+    ungroup(host);
+    const fresh = { id: 'fresh', header: { cwd: repo } };
+    host.liveMap.set('fresh', fresh);
+    engine.tracker.handleEvent(fresh, ev.turnStart(1, Date.now()));
+    await engine.reconciler.run();
+    await stagePack(engine, 'fresh');
+    await close(host, engine, 'fresh');
+    assert.ok(engine.relayPacks.pending('fresh'));
+  });
+});
+
+test('closed: a session whose log was deleted goes, and its relay pack with it', async () => {
+  await withBoard(async ({ home, host, engine, ids, unlist, goneDir }) => {
+    ungroup(host);
+    await engine.reconciler.run();
+    await stagePack(engine, 'gone');
+    await rename(goneDir, join(home, 'trash'));
+    unlist('gone');
+    await close(host, engine, 'gone');
+    assert.deepEqual(ids(), ['keep']);
+    assert.equal(engine.relayPacks.pending('gone'), null);
+  }, { live: ['gone'] });
+});
+
+test('kept: a project or session directory replaced by a symlink', { skip: process.platform === 'win32' }, async () => {
+  for (const kind of ['project', 'session', 'session, dangling', 'project, dangling']) {
+    await withBoard(async ({ home, engine, ids, unlist, goneDir }) => {
+      const dir = kind.startsWith('project') ? dirname(goneDir) : goneDir;
+      await rename(dir, join(home, 'moved'));
+      await symlink(join(home, kind.endsWith('dangling') ? 'nowhere' : 'moved'), dir);
+      // The host does not follow these links, so its list has none of what is behind them.
+      unlist('gone', ...(kind.startsWith('project') ? ['keep'] : []));
+      await engine.reconciler.run();
+      assert.deepEqual(ids(), ['gone', 'keep'], kind);
+    });
+  }
+});
+
+test('deleted log: a symlink to something else does not keep it', { skip: process.platform === 'win32' }, async () => {
+  await withBoard(async ({ home, engine, ids, unlist, root, goneDir }) => {
+    await rename(goneDir, join(home, 'trash'));
+    await writeFile(join(home, 'note.txt'), 'x');
+    await symlink(join(home, 'note.txt'), join(root, 'note'));
+    await mkdir(join(home, 'empty'));
+    await symlink(join(home, 'empty'), goneDir);
+    unlist('gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep']);
   });
 });
