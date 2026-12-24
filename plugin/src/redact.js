@@ -89,6 +89,52 @@ const MEM0_SECRET_PATTERNS = [
   ),
 ];
 
+const CUT_MARK = /(?:…|\.\.\.)$/;
+/** A port at the end of a text, with closing marks at most. */
+const AFTER_PORT = /^\d{1,5}[)\]},;.）】｝，；。、]*$/;
+const PORT_NAME = /^(?:PORT|\$PORT|\$?\{port\}|<port>|:port|\*)[)\]},;.）】｝，；。、]*$/;
+/** As for the arguments of a call: a digit, and 20 characters or 8 with letters of both cases. */
+const looksRandom = (part) => /\d/.test(part) && (part.length >= 20 || (part.length >= 8 && /[a-z]/.test(part) && /[A-Z]/.test(part)));
+
+/** `3000`, `3000)`, `3000?x=1`, `3000#a`, `${port}`. */
+function isPort(value) {
+  if (AFTER_PORT.test(value) || PORT_NAME.test(value)) return true;
+  const rest = /^\d{1,5}(?:\?(?:[\w.-]+=.*)?|#.*)$/.test(value) ? value.replace(/^\d+/, '') : '';
+  return rest !== '' && !rest.split(/[?#&=.]/).some(looksRandom);
+}
+
+/** The end of a string in JSON that is a value, seen from its closing quote. */
+const VALUE_CLOSES = /"\s*(?:[,}\]]|$)/y;
+
+/**
+ * `postgres://u:pa` where the text ends, or a string in JSON: cut before the `@` that the rules for URLs
+ * need. A password that is 1 to 5 digits so far looks like a port and stays. Every character is
+ * looked at once: what follows a `://` ends at the next slash.
+ */
+function redactCutUrls(text) {
+  let out = '';
+  let done = 0;
+  for (let at = text.indexOf('://'); at >= 0; at = text.indexOf('://', at + 3)) {
+    const from = at + 3;
+    let end = from;
+    while (end < text.length && !/[\s/@"'\x60“”‘’「」『』]/.test(text[end])) end += 1;
+    if (end < text.length) {
+      VALUE_CLOSES.lastIndex = end;
+      if (!VALUE_CLOSES.test(text)) continue;
+      while (end > from && text[end - 1] === '\\') end -= 1;
+    }
+    const word = text.slice(from, end).replace(CUT_MARK, '');
+    const colon = word.indexOf(':');
+    const value = word.slice(colon + 1);
+    if (colon < 0 || value === '' || /^\[REDACTED\]\\*$/.test(value) || !/[a-z\d+.-]/i.test(text[at - 1] ?? '')) continue;
+    // `http://h?t=12:30`, `http://[::1]:3000`
+    if (/[?#]/.test(word.slice(0, colon)) || /^\[[\da-f:.]*(?:\]|$)/i.test(word) || isPort(value)) continue;
+    out += `${text.slice(done, from + colon + 1)}[REDACTED]`;
+    done = from + word.length;
+  }
+  return done ? out + text.slice(done) : text;
+}
+
 /** The value of a shell assignment, up to the next key: `A_KEY=x|token="y"`. */
 function redactShellValue(match, head, at, text) {
   const start = at + head.length;
@@ -112,6 +158,7 @@ const SLATE_SECRET_PATTERNS = [
   // URL credentials including empty-username (`redis://:pass@host`), empty-password (`https://token:@host`), token-only userinfo (`https://token@github.com`), and underscore-prefixed (`demo_https://...`) forms.
   [/(?<![A-Za-z0-9])([a-z][a-z0-9+.-]{0,40}:\/\/(?:[^\s:/@]+)?:)[^\s@/]+(@)/gi, '$1[REDACTED]$2'],
   [/(?<![A-Za-z0-9])([a-z][a-z0-9+.-]{0,40}:\/\/)(?!(?:[^\s/@]*:)?\[REDACTED\]@)[^\s/@]+(@)/gi, '$1[REDACTED]$2'],
+  redactCutUrls,
   // URL query-parameter secrets (`?token=...`, `&api_key=...`, including quoted values with spaces and `[REDACTED]+suffix`).
   [/([?&](?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|id[_-]?token|token|secret|password|passwd|pwd|key|credential)=)(?!\[REDACTED\](?:[&\s"#]|$))(?:"(?:[^"\\]|\\[\s\S])*"|[^&\s"#]+)(?:"[^"\s&#]*"|[^&\s"#])*/gi, '$1[REDACTED]'],
   // Underscore-boundary (`_token` / `token_`) counterparts where `\b` fails around `_`.

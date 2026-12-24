@@ -150,6 +150,64 @@ test('names of tokens: with something before `token` as after access_token, but 
     '{ setupToken: token }', '{ setupToken: tok }', 'idToken: IdToken', 'idToken = (lastToken = a.b(c))', 'd ? firstToken : offsetBase', 'id-token: write', 'if [ -n "${NPM_TOKEN:-}" ]; then', 'the `{token}` part', 'token:`$TOKEN`']);
 });
 
+// ---- URLs that were cut in the password ----
+
+test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
+  for (const password of ['Zq7fakeA9Zq7fa', 'sunshine', '12345678', '123!Zq7fakeA9', '(Zq7;fake,A9)', 'pa:ss9', '$ummer?x=9#a', '芝麻开门']) {
+    for (const head of ['postgres://u:', 'see redis://:', 'https://a.b-c:', 'DATABASE_URL=mysql://u:']) {
+      for (let length = 1; length <= password.length; length += 1) {
+        const cut = password.slice(0, length);
+        const port = /^\d{1,5}$/.test(cut);
+        for (const mark of ['', '…', '...']) {
+          const out = redactSecrets(`${head}${cut}${mark}`);
+          assert.equal(out, port ? `${head}${cut}${mark}` : `${head}[REDACTED]${mark}`, cut);
+          assert.equal(redactSecrets(out), out);
+        }
+        const json = JSON.stringify({ url: head + cut, list: [head + cut, 1], n: 1 });
+        const want = JSON.stringify({ url: head + (port ? cut : MARK), list: [head + (port ? cut : MARK), 1], n: 1 });
+        assert.equal(redactSecrets(json), want);
+        assert.equal(redactSecrets(JSON.stringify({ json })), JSON.stringify({ json: want }));
+        // The JSON was cut too.
+        if (!port) assert.equal(redactSecrets(json.slice(0, json.indexOf(head + cut) + head.length + cut.length)), `{"url":"${head}[REDACTED]`);
+      }
+    }
+  }
+});
+
+test('a port, a stand-in for one and an address stay at the end of a text', () => {
+  const after = (values) => values.map((value) => `http://localhost:${value}`);
+  stays(after(['3', '3000', '65535', '3000)', '3000],', '3000.', '3000。', '3000）；', '3000…', '3000...', '3000?', '3000?x=1', '3000?x=1&y=ab', '3000#a', '3000#top)', 'PORT', '$PORT', '${port}', '<port>', '{port}', ':port', '*', '${port})']));
+  stays(['http://[::1]:3000', 'http://[::1', 'http://localhost', 'http://localhost:', 'http://h?t=12:x', 'postgres://u:', 'note: x', '“http://localhost:3000”', 'postgres://u:Zq7fakeA9 next', 'f("http://h:%d")']);
+  goes(after(['123456', '123!Zq7fakeA9', '123,Zq7fakeA9', '12$ab', '123#Zq7fakeA9', '123?Zq7fakeA9', '123?x=Zq7fakeA9', '123?x=1&y=Zq7fakeA9']).map((text) => text.replace(/:(?!\/)(.*)$/, ':⟦$1⟧')));
+});
+
+test('a cut URL in JSON with a line break and a backslash: the second run changes nothing', () => {
+  for (const end of ['\n\\', '\n9=}=a\\', 'Zq7fakeA9\\', 'Zq7fakeA9\\\\']) {
+    const out = redactSecrets(JSON.stringify({ u: `http://h:${end}`, k: 1 }));
+    assert.equal(JSON.parse(out).k, 1);
+    assert.ok(!shows(out), out);
+    assert.equal(redactSecrets(out), out);
+  }
+});
+
+test('many cut URLs: linear', () => {
+  for (const unit of ['a://b:', 'a://b:c', '"a://b:c",', 'a://b:c" ', 'a://', '"   ']) {
+    const cost = (length) => {
+      const text = unit.repeat(length / unit.length);
+      let best = Infinity;
+      for (let i = 0; i < 3; i += 1) {
+        const t = performance.now();
+        redactSecrets(text);
+        best = Math.min(best, performance.now() - t);
+      }
+      return best;
+    };
+    const small = Math.max(2, cost(25_000));
+    const big = cost(200_000);
+    assert.ok(big < Math.max(400, small * 24), `${unit}: ${small.toFixed(1)} ms, 8 times as long: ${big.toFixed(1)} ms`);
+  }
+});
+
 // ---- after an escape ----
 
 const R = 'Zq7fakeA9b'.repeat(4);
@@ -158,7 +216,7 @@ const SAMPLES = [
   `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=${R}`,
   `-----BEGIN PRIVATE KEY-----\n${R}\n-----END PRIVATE KEY-----`, `Authorization: Bearer ${R}`, `Bearer ${R}`, 'postgres://u:Zq7fakeA9b@h/db', `password=${R}`,
   `sk-${R}`, `ghp_${R}`, `sk_live_${R}`, `glpat-${R}`, `hf_${R}`, 'AKIAZQ7FAKEA9BCDEFGH', `tvly-${R}`, `AIza${R.slice(0, 35)}`, `eyJhbGciOiJI.eyJzdWIiOiIx.${R}`,
-  'redis://:Zq7fakeA9b@h', 'https://Zq7fakeA9b@h/x', `https://h/x?token=${R}`,
+  'redis://:Zq7fakeA9b@h', 'https://Zq7fakeA9b@h/x', 'postgres://u:Zq7fakeA9b', `https://h/x?token=${R}`,
   `psk-${R}`, `github_pat_${R}`, 'ASIAZQ7FAKEA9BCDEFGH', `x_tvly-${R}`, `x_AIza${R.slice(0, 35)}`, `x_eyJhbGciOiJI.eyJzdWIiOiIx.${R}`, `xoxa-${R}`,
   `rk_live_${R}`, `whsec_${R}`, `x_glpat-${R}`, `npm_${R}`, `x_hf_${R}`, `gho_${R}`,
   `Authorization: Basic ${R}`, `Cookie: a=${R}`, `curl -u bob:${R} x`, `mysql -p${R} x`, `AccountKey=${R}`,
@@ -175,7 +233,8 @@ test('every rule has a sample of its own', () => {
 
 test('right after \\n, \\r\\n or \\t in JSON: whole, cut at either end, or in a log', () => {
   const shown = [];
-  for (const sample of SAMPLES) {
+  // A cut URL counts only where the text ends.
+  for (const sample of SAMPLES.filter((text) => !/^postgres:[^@]*$/.test(text))) {
     for (const before of ['\n', '\r\n', '\t', '\n\n', '\n\t', 'x\n', '。\n']) {
       let json = `note:${before}${sample}\nend`;
       for (let layer = 1; layer <= 5; layer += 1) {
