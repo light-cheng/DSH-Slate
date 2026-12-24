@@ -433,6 +433,8 @@ test('a list below NAME_PASSWORD= and --password: the first item is the value, i
       }
     }
   }
+  assert.equal(redactSecrets('--password \n> at least 8 characters'), '--password \n> at least 8 characters');
+  assert.equal(redactSecrets('--password \n> Zq7fakeA9'), '--password \n> [REDACTED]');
   // On the same line the mark belongs to the value.
   assert.doesNotMatch(redactSecrets('DB_PASSWORD=-Zq7fakeA9'), /Zq7/);
 });

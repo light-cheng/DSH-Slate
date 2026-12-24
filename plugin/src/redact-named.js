@@ -1062,8 +1062,9 @@ function redactOnce(text) {
           loose = 8;
         }
       } else if (/--[\w-]*$/.test(text.slice(Math.max(begin, m.index - NAME_LOOK), m.index))) {
-        separator = matchAt(/[ \t]+(?!-)/y, text, at);
-        tight = !quote;
+        // Below it only a list or a quote, all else on the next line went before.
+        separator = (quote ? '' : matchAt(/[ \t]*\r?\n\s*(?=(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)/y, text, at)) || matchAt(/[ \t]+(?!-)/y, text, at);
+        tight = !quote && !separator.includes('\n');
         loose = quote ? 8 : 0; // "`--api-key` sets the key"
       } else {
         separator = matchAt(/[ \t]+is[ \t]+|[ \t]*[是为](?:[ \t]*\r?\n)?\s*(?=[!-~“‘「『])/iy, text, at);
