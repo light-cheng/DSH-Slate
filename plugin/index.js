@@ -588,13 +588,7 @@ export function createSlateEngine(ctx, options = {}) {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
       if (info?.type === 'session/archived') sessionSetHooks?.trackerDroppedArchived();
-      else if (info?.type === 'session/removed') {
-        // The one sure sign of a deleted session. Missing from a list is not: a chat just
-        // started with progress is still blank, and the host's list leaves it out. Nor is an
-        // archived chat, or a registry that lists no session at all (starting or stopping).
-        if (info.sessionId && !isArchivedSession(ctx, info.sessionId) && registrySessions(ctx).size > 0) relayPacks.remove(info.sessionId);
-        sessionSetHooks?.trackerRemoved();
-      }
+      else if (info?.type === 'session/unlisted') sessionSetHooks?.trackerUnlisted(info.sessionId);
       if (rec?.projectId && (info?.type === 'workspace/changes' || info?.type === 'tool/result')) scheduleChecklist(rec.projectId);
     },
     onSessionSeen: (rec) => {
@@ -775,6 +769,23 @@ export function createSlateEngine(ctx, options = {}) {
   let retryAtTick = 0;
   let retryCount = 0;
   let sessionSetDisposed = false;
+  /** Sessions closed while in no workspace: the next good reconcile says whether they are deleted. */
+  const closedUnlisted = new Set();
+  /**
+   * After a good reconcile. A relay pack cannot be brought back, so it goes only with a session
+   * that left every source and whose log Slate saw on disk and no longer finds. Anything less
+   * keeps the pack (it expires by itself): a chat closed before its log was written, an archived
+   * chat, a registry that lists no session at all (DSH is starting or stopping).
+   */
+  const dropDeletedPacks = async () => {
+    const closed = [...closedUnlisted];
+    closedUnlisted.clear();
+    const gone = closed.filter((id) => !index.has(id) && !isArchivedSession(ctx, id));
+    if (gone.length === 0 || registrySessions(ctx).size === 0) return;
+    for (const id of await reconciler.locator.deletedLogs(gone)) {
+      if (!sessionSetDisposed && !index.has(id)) relayPacks.remove(id);
+    }
+  };
   const scheduleSessionSetRetry = () => {
     if (retryCount >= SESSION_SET_MAX_RETRIES) return;
     retryCount += 1;
@@ -787,7 +798,10 @@ export function createSlateEngine(ctx, options = {}) {
     scheduler.runFresh().then((result) => {
       if (sessionSetDisposed || result?.disposed) return;
       if (result?.error || result?.listFailed) scheduleSessionSetRetry();
-      else retryCount = 0;
+      else {
+        retryCount = 0;
+        dropDeletedPacks().catch(() => {});
+      }
     }, () => {
       if (!sessionSetDisposed) scheduleSessionSetRetry();
     });
@@ -821,9 +835,10 @@ export function createSlateEngine(ctx, options = {}) {
     trackerDroppedArchived: () => {
       sessionSetForceNext = true;
     },
-    // The tracker dropped a deleted session at its dispose: re-enumerate at once (a session
-    // still listed by `session/list` comes back).
-    trackerRemoved: () => {
+    // A session in no workspace was closed: re-enumerate at once. It goes if it was deleted
+    // and stays if `session/list` still names it ("Ungrouped").
+    trackerUnlisted: (sessionId) => {
+      closedUnlisted.add(sessionId);
       sessionSetSig = sessionSetSignature();
       reconcileSessionSet();
     },

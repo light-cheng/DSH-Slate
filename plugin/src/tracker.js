@@ -291,14 +291,10 @@ export function createTracker(ctx, deps) {
       const rec = index.get(id);
       if (!rec) return;
       rec.live = false;
-      // Deleted: the registry dropped the session before the host disposed it. A reconcile
-      // that ran in between kept it because it was still live; nothing would run another.
-      if (!inRegistry(id)) {
-        index.delete(id);
-        onChange(null, { type: 'session/removed', at: now(), sessionId: id });
-        return;
-      }
-      onChange(rec, { type: 'session/disposed', at: now() });
+      // In no workspace: deleted, or only closed while "Ungrouped" (its workspace was removed),
+      // or DSH is stopping. This alone cannot tell, so nothing is dropped here: the engine runs
+      // a reconcile, since one that ran before kept the session because it was still live.
+      onChange(rec, { type: inRegistry(id) ? 'session/disposed' : 'session/unlisted', at: now(), sessionId: id });
     } catch {
       // ignore
     }
