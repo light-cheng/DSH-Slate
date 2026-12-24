@@ -157,7 +157,7 @@ test('a URL cut at any place in the password: only 1 to 5 digits, a port so far,
     for (const head of ['postgres://u:', 'see redis://:', 'https://a.b-c:', 'DATABASE_URL=mysql://u:']) {
       for (let length = 1; length <= password.length; length += 1) {
         const cut = password.slice(0, length);
-        const port = /^\d{1,5}$/.test(cut);
+        const port = /^\d{1,5}!?$/.test(cut);
         for (const mark of ['', '…', '...']) {
           const out = redactSecrets(`${head}${cut}${mark}`);
           assert.equal(out, port ? `${head}${cut}${mark}` : `${head}[REDACTED]${mark}`, cut);
@@ -176,9 +176,20 @@ test('a URL cut at any place in the password: only 1 to 5 digits, a port so far,
 
 test('a port, a stand-in for one and an address stay at the end of a text', () => {
   const after = (values) => values.map((value) => `http://localhost:${value}`);
-  stays(after(['3', '3000', '65535', '3000)', '3000],', '3000.', '3000。', '3000）；', '3000…', '3000...', '3000?', '3000?x=1', '3000?x=1&y=ab', '3000#a', '3000#top)', 'PORT', '$PORT', '${port}', '<port>', '{port}', ':port', '*', '${port})']));
-  stays(['http://[::1]:3000', 'http://[::1', 'http://localhost', 'http://localhost:', 'http://h?t=12:x', 'postgres://u:', 'note: x', '“http://localhost:3000”', 'postgres://u:Zq7fakeA9 next', 'f("http://h:%d")']);
-  goes(after(['123456', '123!Zq7fakeA9', '123,Zq7fakeA9', '12$ab', '123#Zq7fakeA9', '123?Zq7fakeA9', '123?x=Zq7fakeA9', '123?x=1&y=Zq7fakeA9']).map((text) => text.replace(/:(?!\/)(.*)$/, ':⟦$1⟧')));
+  const ports = ['3', '3000', '65535'];
+  const punctuation = ['', ')', '],', '.', '。', '）；', '…', '...', '**', '|', '>', ':', '!', '~', '-3005', '（开发）', '即可', '，然后登录', '，打开Chrome即可', '？x=1'];
+  stays(after(ports.flatMap((port) => punctuation.map((end) => port + end))));
+  stays(after(['3000?', '3000?x=1', '3000?x=1&y=ab', '3000#a', '3000#top)', '3306;databaseName=x', '3306;databaseName=x;user=sa', '3000,http', '6379,h2:6379', '6379,cache-b.example.com:6379,h3', '3000\n', '3000\r\n\t', '3000 ', raw`3000\n`, raw`3000\r\n`, '3000\n…']));
+  const names = ['${PORT}', '${port}', '${process.env.PORT}', '${APP_PORT}', '$PORT', '$port', '$APP_PORT', '%PORT%', '{port}', '{{port}}', '{{ .Values.port }}', '<port>', '<PORT>', '<your-port>', 'PORT', ':port', '端口'];
+  stays(after([...names, ...names.map((name) => `${name})。`), ...names.map((name) => `${name}，然后登录`), '*', '***']));
+  stays(['<http://localhost:3000>', '**http://localhost:3000**', '`http://localhost:3000`', '“http://localhost:3000”', 'http://[::1]:3000', 'http://[::1', 'http://localhost', 'http://localhost:', 'http://h?t=12:x', 'jdbc:mysql://localhost:3306', 'redis://h1:6379,h2:6379', 'postgres://u:', 'note: x', 'postgres://u:Zq7fakeA9 next', 'f("http://h:%d")']);
+  stays([raw`file://C:\work\a.txt`, raw`FILE://C:\work`, 'see file://C:x']);
+});
+
+test('what is no port goes, also before a line break at the end', () => {
+  const passwords = ['123456', '123456，然后', '123!Zq7fakeA9', '123,Zq7fakeA9', '123,Zq7fakeA9:1', '123，Zq7fakeA9', '123，打开Zq7fakeA9', '12$ab', '123#Zq7fakeA9', '123?Zq7fakeA9', '123?x=Zq7fakeA9', '123?x=1&y=Zq7fakeA9', '123;x=Zq7fakeA9', '芝麻开门', '${Zq7fakeA9', '${Zq7fakeA9}', '${PORT}Zq7fakeA9', '$portZq7fakeA9', '%Zq7fakeA9%', '*123', '*Zq7', 'Zq7:fakeA9', '[Zq7fakeA9'];
+  goes(passwords.flatMap((password) => ['', '\n', '\r\n', ' \t', '\n…', raw`\n`, raw`\r\n`, raw`\t…`].map((end) => `postgres://u:⟦${password}⟧${end}`)));
+  goes(['xfile://u:⟦Zq7fakeA9⟧']);
 });
 
 test('a cut URL in JSON with a line break and a backslash: the second run changes nothing', () => {
@@ -191,7 +202,7 @@ test('a cut URL in JSON with a line break and a backslash: the second run change
 });
 
 test('many cut URLs: linear', () => {
-  for (const unit of ['a://b:', 'a://b:c', '"a://b:c",', 'a://b:c" ', 'a://', '"   ']) {
+  for (const unit of ['a://b:', 'a://b:c', '"a://b:c",', 'a://b:c" ', 'a://b:1,c:2,', 'a://b:port', 'a://b:c\\n', 'a://b:c   ', 'a://b:c……', 'a://', '"   ']) {
     const cost = (length) => {
       const text = unit.repeat(length / unit.length);
       let best = Infinity;

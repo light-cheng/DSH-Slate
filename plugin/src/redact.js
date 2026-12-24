@@ -89,22 +89,48 @@ const MEM0_SECRET_PATTERNS = [
   ),
 ];
 
-const CUT_MARK = /(?:…|\.\.\.)$/;
-/** A port at the end of a text, with closing marks at most. */
-const AFTER_PORT = /^\d{1,5}[)\]},;.）】｝，；。、]*$/;
-const PORT_NAME = /^(?:PORT|\$PORT|\$?\{port\}|<port>|:port|\*)[)\]},;.）】｝，；。、]*$/;
 /** As for the arguments of a call: a digit, and 20 characters or 8 with letters of both cases. */
 const looksRandom = (part) => /\d/.test(part) && (part.length >= 20 || (part.length >= 8 && /[a-z]/.test(part) && /[A-Z]/.test(part)));
+/** `3000`, or a stand-in for it: `${PORT}`, `{{port}}`, `$port`, `%PORT%`, `<port>`, `port`. */
+const PORT = /^(?:(\d{1,5})(?!\d)|\$?\{\{?([^{}]*)\}?\}|\$(\w+)|%([^%]*)%|<([^<>]*)>|:?port(?![A-Za-z\d])|端口)/i;
+const CHINESE = /^[\p{Script=Han}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65—·]/u;
 
-/** `3000`, `3000)`, `3000?x=1`, `3000#a`, `${port}`. */
+/** Whether what follows `scheme://name:` is a port and what may come after one, not a password. */
 function isPort(value) {
-  if (AFTER_PORT.test(value) || PORT_NAME.test(value)) return true;
-  const rest = /^\d{1,5}(?:\?(?:[\w.-]+=.*)?|#.*)$/.test(value) ? value.replace(/^\d+/, '') : '';
-  return rest !== '' && !rest.split(/[?#&=.]/).some(looksRandom);
+  if (/^\*[^\p{L}\p{N}]*$/u.test(value)) return true;
+  const port = PORT.exec(value);
+  if (!port) return false;
+  const name = port[2] ?? port[3] ?? port[4] ?? port[5];
+  if (name !== undefined && (!/port/i.test(name) || looksRandom(name))) return false;
+  const rest = value.slice(port[0].length);
+  // `3000**`, `3000-3005`, `3000即可`
+  if (!/[A-Za-z]/.test(rest) && !(port[1] ? /\d{6}/ : /\d/).test(rest)) return true;
+  // `3000，打开Chrome即可`
+  if (CHINESE.test(rest)) return !(rest.match(/[A-Za-z\d]+/g) ?? []).some((run) => /\d/.test(run) && /[A-Za-z]/.test(run));
+  // `3306;databaseName=x`, `3000#top`
+  if (/^(?:[?;][\w.-]+=|#)/.test(rest)) return !rest.split(/[?#&=.;]/).some(looksRandom);
+  // `h1:6379,h2:6379`, `a:3000,http`
+  return rest[0] === ',' && rest.slice(1).split(',').every((host) => {
+    const [read] = /^[\w.-]*(?::\d{0,5}(?!\d))?/.exec(host);
+    return !/[A-Za-z\d]/.test(host.slice(read.length)) && !(/\d/.test(read) && /[a-z]/.test(read) && /[A-Z]/.test(read));
+  });
 }
 
-/** The end of a string in JSON that is a value, seen from its closing quote. */
-const VALUE_CLOSES = /"\s*(?:[,}\]]|$)/y;
+/** Where `word` ends without `…`, `...` and line breaks as they are written in a string. */
+function withoutCutMarks(word) {
+  let end = word.length;
+  for (;;) {
+    if (word.endsWith('…', end)) end -= 1;
+    else if (word.endsWith('...', end)) end -= 3;
+    else if (end > 1 && word[end - 2] === '\\' && 'nrt'.includes(word[end - 1])) {
+      end -= 2;
+      while (end > 0 && word[end - 1] === '\\') end -= 1;
+    } else return word.slice(0, end);
+  }
+}
+
+/** Nothing but space and a mark that the text was cut, then the end or the closing quote of a value in JSON. */
+const TEXT_ENDS = /\s*(?:(?:…|\.\.\.)\s*)?(?:$|"\s*(?:[,}\]]|$))/y;
 
 /**
  * `postgres://u:pa` where the text ends, or a string in JSON: cut before the `@` that the rules for URLs
@@ -118,17 +144,15 @@ function redactCutUrls(text) {
     const from = at + 3;
     let end = from;
     while (end < text.length && !/[\s/@"'\x60“”‘’「」『』]/.test(text[end])) end += 1;
-    if (end < text.length) {
-      VALUE_CLOSES.lastIndex = end;
-      if (!VALUE_CLOSES.test(text)) continue;
-      while (end > from && text[end - 1] === '\\') end -= 1;
-    }
-    const word = text.slice(from, end).replace(CUT_MARK, '');
+    TEXT_ENDS.lastIndex = end;
+    if (!TEXT_ENDS.test(text)) continue;
+    if (text[end] === '"') while (end > from && text[end - 1] === '\\') end -= 1;
+    const word = withoutCutMarks(text.slice(from, end));
     const colon = word.indexOf(':');
     const value = word.slice(colon + 1);
     if (colon < 0 || value === '' || /^\[REDACTED\]\\*$/.test(value) || !/[a-z\d+.-]/i.test(text[at - 1] ?? '')) continue;
-    // `http://h?t=12:30`, `http://[::1]:3000`
-    if (/[?#]/.test(word.slice(0, colon)) || /^\[[\da-f:.]*(?:\]|$)/i.test(word) || isPort(value)) continue;
+    // `http://h?t=12:30`, `http://[::1]:3000`, `file://C:\x`
+    if (/[?#]/.test(word.slice(0, colon)) || /^\[[\da-f:.]*(?:\]|$)/i.test(word) || /(?<![a-z\d+.-])file$/i.test(text.slice(Math.max(0, at - 5), at)) || isPort(value)) continue;
     out += `${text.slice(done, from + colon + 1)}[REDACTED]`;
     done = from + word.length;
   }
