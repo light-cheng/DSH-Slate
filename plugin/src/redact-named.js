@@ -569,6 +569,8 @@ const FENCE = /(?:```|~~~)[\w+-]{0,20}[ \t]*\r?\n/y;
 const BLOCK_LOOK = 4000;
 /** `DB_PASSWORD=` with nothing after it on the line: its value is below. */
 const NAME_ALONE = new RegExp(String.raw`[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:[:：＝=是为]|is)[ \t]*(?=[\r\n]|$)`, 'iy');
+/** A name at the end of a line, with its value on the lines below: `x api_key:`, also with the fence or the `|` after it. */
+const NAME_LAST = new RegExp(String.raw`(?:^|[\s,;"'\x60*(|>])(["'\x60*]{0,3}[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:=>|[:：＝=是为]|is)[ \t]*(?:(?:\x60\x60\x60|~~~)[\w+-]{0,20}|[|>][+-]?)?[ \t]*)$`, 'i');
 
 /**
  * The value in the block of code that opens at `at`: its index, -1 when the block has none, undefined
@@ -995,8 +997,11 @@ function redactOnce(text) {
       if (!hasRandomWord(line)) continue;
       const start = Math.max(from, done);
       const quote = /^(["'`])[^"'`]+\1$/.exec(line)?.[1].length ?? 0;
+      const name = NAME_LAST.exec(line.slice(-NAME_LOOK))?.[1] ?? '';
+      const last = name && !hasRandomWord(name) ? line.slice(0, line.length - name.length).trimEnd().length : line.length - quote;
+      if (last <= quote) continue;
       out += text.slice(done, start + quote) + MARK;
-      done = start + line.length - quote;
+      done = start + last;
     }
   };
   // The word the last name was in: `密码是密码是…` is one word, gone back through once.

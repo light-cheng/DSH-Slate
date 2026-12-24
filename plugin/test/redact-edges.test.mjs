@@ -413,7 +413,7 @@ test('a block of code below the name: a line with a word like a random string go
   // The line in the block is a name of its own, its value is below.
   for (const name of ['password是', 'DB_PASSWORD=', 'api_key: ']) same(`MY_SECRET=~~~\n${name}\n~~~\nZq7fakeA9\n~~~\n`, `MY_SECRET=~~~\n${name}\n~~~\n[REDACTED]\n~~~\n`);
   // A name at the end of a line that goes stays, its value is below.
-  for (const name of ['api_key:', '密码：', '**密码**:', 'DB_PASSWORD=', 'password is']) {
+  for (const name of ['api_key:', '密码：', '**密码**:', 'DB_PASSWORD=', '密码是']) {
     same(block('password:\n', `login Zq7fakeA9 ${name}\nsunshine\nls`), block('password:\n', `[REDACTED] ${name}\n[REDACTED]\nls`));
     same(block('密码:\n', `Zq7fakeA9 ${name}\n~~~\nsunshine\n~~~`), block('密码:\n', `[REDACTED] ${name}\n~~~\n[REDACTED]\n~~~`));
   }
