@@ -253,6 +253,13 @@ test('a value in a code block below its name', () => {
   assert.equal(redactSecrets(`password:\n${block('sunshine', 'text')}\nafter`), `password:\n${block('[REDACTED]', 'text')}\nafter`);
 });
 
+test('prose in quotes below a blank line stays only when all of its words are plain', () => {
+  const texts = (rest) => ['password', 'api_key'].map((key) => `${key}:\n\n"the word ${rest}"`);
+  assert.deepEqual(wrongIn({ stay: ['is\nnot here.', "isn't\nhere, well-known; (see below)!"].flatMap(texts) }), []);
+  const left = ['is\nZq7fakeA9', 'is\n1234', 'is\nmoon$', 'is\nmoon_light', 'is\n芝麻开门', 'a@b\nmore'].flatMap(texts).concat('密码:\n\n"the word\nis here"').filter((text) => !/\n\n"\[REDACTED\]"$/.test(redactSecrets(text)));
+  assert.deepEqual(left, []);
+});
+
 test('a value in a quote or in the first item of a list below its name', () => {
   const go = ['> 密码:\n> "芝麻开门"', '> 密码:\n> sunshine', '密码:\n> "芝麻开门"', '> 密码:\n>\n> 芝麻开门\n\nafter', '> password:\n> "sunshine\n> moonlight"\n\nafter', '>> api_key:\n>> Zq7fakeA9',
     '> 密码:\n> ```\n> sunshine\n> ```', '密码:\n> - sunshine', '密码:\n- ```\n  sunshine\n  ```', 'token是"芝麻开门\n天王盖地虎"', 'password是\n"芝麻开门\n天王盖地虎"', 'password是\nZq7fakeA9', 'credentials=\nsunshine', '密码 => \n\n"sunshine\nmoon"'];
