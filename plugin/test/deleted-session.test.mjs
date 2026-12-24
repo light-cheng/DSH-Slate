@@ -225,3 +225,28 @@ test('blank draft: a failing or empty session/list does not put it on the board;
     assert.deepEqual(ids(), ['draft', 'gone', 'keep'], 'no longer blank');
   });
 });
+
+test('kept: a session outside every workspace while session/list fails or the sessions root is away', async () => {
+  await withBoard(async ({ host, engine, ids, root }) => {
+    // Its workspace was removed: only session/list still names it ("Ungrouped" in DSH).
+    host.state.workspaces = [];
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep']);
+    const listed = host.state.list;
+    host.state.list = [];
+    await rename(root, `${root}.away`);
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'sessions root away');
+    await rename(`${root}.away`, root);
+    host.state.list = listed;
+    const gateway = host.ctx.get('typertGateway');
+    const invoke = gateway.invoke;
+    gateway.invoke = async () => { throw new Error('listing failed'); };
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'session/list failed');
+    gateway.invoke = invoke;
+    host.state.list = listed.filter((i) => i.sessionId !== 'gone');
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['keep'], 'a good list without it');
+  });
+});
