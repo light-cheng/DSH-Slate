@@ -319,8 +319,8 @@ test('#17 a pack that lands after the first turn is carried by the next message'
     await a.engine.managedStore.preloadAll();
     const { projectId: pid } = await a.engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
     await a.engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
-    await a.engine.ledgerHooks.onUserText('sess-1', '以后都按 cursor 分页', { id: 'a1' });
     Object.assign(a.engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, listTitle: 'Orders paging', turn: 40, live: true });
+    await a.engine.ledgerHooks.onUserText('sess-1', '以后都按 cursor 分页', { id: 'a1' });
     const release = await lockOf(relayDir);
     try {
       assert.equal((await a.engine.endpoints.startRelaySession({ sessionId: 'sess-1' })).ok, true);

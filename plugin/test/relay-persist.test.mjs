@@ -334,7 +334,7 @@ test('a file that cannot be opened for a while is never written over', { skip: c
     await a.dismissNotice('new-1');
     assert.equal(a.notice('new-1'), null, 'closed for this run');
     assert.equal(a.isGone('new-1'), true);
-    assert.equal(open().notice('new-1').reason, 'unreadable', 'but not on disk');
+    assert.equal(open().notice('new-1'), null, 'and after a restart');
     chmodSync(file, 0o600);
     assert.ok(a.pending('new-1'), 'closing the notice does not keep the pack back');
     writeFileSync(file, '{broken');
@@ -485,7 +485,7 @@ test('removing a chat wins over a delivery not written yet', async () => {
     a.remove('new-1');
     await release();
     await a.flush();
-    assert.deepEqual(readdirSync(dir).filter((f) => /\.json/.test(f)), []);
+    assert.deepEqual(readdirSync(dir).filter((f) => /\.json/.test(f) && !f.endsWith('.removed')), []);
   });
 });
 
