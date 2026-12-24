@@ -78,8 +78,8 @@ test('deleted log: only the log file removed, its directory left behind', async 
 
 test('deleted log: the last sessions of the store', async () => {
   await withBoard(async ({ engine, ids, unlist, goneDir, keepDir }) => {
-    await rm(goneDir, { recursive: true });
-    await rm(keepDir, { recursive: true });
+    await rm(goneDir, { recursive: true, maxRetries: 10, retryDelay: 100 });
+    await rm(keepDir, { recursive: true, maxRetries: 10, retryDelay: 100 });
     unlist('gone', 'keep');
     await engine.reconciler.run();
     assert.deepEqual(ids(), []);
