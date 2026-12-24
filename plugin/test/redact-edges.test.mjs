@@ -355,6 +355,17 @@ test('an open call in the name of a field: the fields after it are read on their
   }
 });
 
+test('an apostrophe does not end a value in single quotes after NAME_PASSWORD= and --password', () => {
+  for (const head of ['DB_PASSWORD=', 'API_KEY=', 'AUTH_TOKEN = ', '--password ', '--password=', 'DB_PASSWORD=\n', 'DB_PASSWORD=\n\n']) {
+    for (const value of ["a isn't Zq7fakeA9", "a isn't Zq7fakeA9\nstar", "star don't light\nZq7fakeA9"]) {
+      assert.deepEqual(wrongIn({ go: [`${head}'${value}'`, `${head}'${value}' `] }, /Zq7|star|light|isn|don/), []);
+    }
+  }
+  // A word right after the quote, and an apostrophe in the text after it.
+  assert.equal(redactSecrets("DB_PASSWORD='Zq7'def and don't stop"), "DB_PASSWORD=[REDACTED] and don't stop");
+  assert.equal(redactSecrets("DB_PASSWORD='star'def and 'more' text"), "DB_PASSWORD=[REDACTED] and 'more' text");
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {

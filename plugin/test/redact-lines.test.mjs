@@ -41,7 +41,7 @@ test('redactLines: one entry per line, each at its place', () => {
 
 test('redactLines: random texts keep their number of lines and show no part of a secret', () => {
   let seed = 7;
-  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const rnd = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
   const blocks = [
     () => ['- [ ] same'], () => [''], () => ['## h'], () => ['same', 'same'], () => ['password="Zq1', '', 'Zq2"'], () => ['密码: |', '  Zq1', '  Zq2'],
     () => ['a password: "Zq1', 'Zq2" b'], () => KEY, () => ['token=Zq1fakefake9'], () => ['- x: 密码：', 'Zq1fake9'], () => ['same'],
