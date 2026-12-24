@@ -255,7 +255,7 @@ test('a value in a code block below its name', () => {
 
 test('a value in a quote or in the first item of a list below its name', () => {
   const go = ['> 密码:\n> "芝麻开门"', '> 密码:\n> sunshine', '密码:\n> "芝麻开门"', '> 密码:\n>\n> 芝麻开门\n\nafter', '> password:\n> "sunshine\n> moonlight"\n\nafter', '>> api_key:\n>> Zq7fakeA9',
-    '> 密码:\n> ```\n> sunshine\n> ```', '密码:\n> - sunshine', '密码:\n- ```\n  sunshine\n  ```', 'token是"芝麻开门\n天王盖地虎"', '密码 => \n\n"sunshine\nmoon"'];
+    '> 密码:\n> ```\n> sunshine\n> ```', '密码:\n> - sunshine', '密码:\n- ```\n  sunshine\n  ```', 'token是"芝麻开门\n天王盖地虎"', 'password是\n"芝麻开门\n天王盖地虎"', 'password是\nZq7fakeA9', 'credentials=\nsunshine', '密码 => \n\n"sunshine\nmoon"'];
   for (const key of ['密码:', '密码：', 'password:', 'api_key:', 'client_secret:', '**密码**：']) {
     for (const gap of ['\n', '\n  ', '\n\n', '\r\n']) {
       for (const mark of ['- ', '* ', '+ ', '1. ', '2) ']) {
@@ -263,7 +263,7 @@ test('a value in a quote or in the first item of a list below its name', () => {
       }
     }
   }
-  const stay = ['密码:\n- 至少 8 位\n- 必须有数字', 'password:\n- at least 8 characters\n- one digit', 'Reset the password:\n1. Open settings\n2. Click reset', '忘记密码:\n1. 打开设置\n2. 点重置', '密码:\n1. 打开设置',
+  const stay = ['密码:\n- 至少 8 位\n- 必须有数字', 'password:\n- at least 8 characters\n- one digit', 'Reset the password:\n1. Open settings\n2. Click reset', '忘记密码:\n1. 打开设置\n2. 点重置', '密码:\n1. 打开设置', '密码=\n\n* 打开设置',
     '修改密码:\n- [ ] 打开设置', '修改密码:\n- [x] done', '> 密码:\n> 至少 8 位', 'password:\n- "Forgot it" opens a form', 'password:\n- must be long', 'token:\n- code', 'token:\n> code', 'password:\n- required', 'credentials:\n- user name\n- password',
     'password:\n- load(name)', '密码:\n- 见文档', 'password:\n- user: bob'];
   assert.deepEqual(wrongIn({ go, stay }).slice(0, 20), []);

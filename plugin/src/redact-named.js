@@ -993,7 +993,7 @@ function redactOnce(text) {
         tight = !quote;
         loose = quote ? 8 : 0; // "`--api-key` sets the key"
       } else {
-        separator = matchAt(/[ \t]+is[ \t]+|[ \t]*[是为][ \t]*(?=[!-~“‘「『])/iy, text, at);
+        separator = matchAt(/[ \t]+is[ \t]+|[ \t]*[是为](?:[ \t]*\r?\n)?\s*(?=[!-~“‘「『])/iy, text, at);
         loose = kind.password || /[是为]/.test(separator) ? 6 : 8;
       }
       if (!separator) {
@@ -1013,8 +1013,8 @@ function redactOnce(text) {
     const arrow = separator.includes('=>');
     let start = at + separator.length;
     start += matchAt(ESCAPED_SPACE, text, start).length;
-    start += matchAt(EMPHASIS_AFTER, text, start).length;
     let breaks = separator.split('\n').length - 1;
+    if (breaks === 0) start += matchAt(EMPHASIS_AFTER, text, start).length; // on the next line `* ` opens an item
     /** Names whose value goes also when its marks do not fit together. */
     const strong = kind.password || kind.wide || (tight && text.startsWith('--', begin));
     // `密码：` and the value in the quote or the list below it.
@@ -1210,7 +1210,7 @@ function redactOnce(text) {
       if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
       // `口令 =`, `密码是` with nothing after it: only a word alone on its line.
       if (kind.chinese && !colon && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
-      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && HAN.test(value)) || (!kind.token && /^\d{6,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
+      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && (!kind.token || HAN.test(value))) || (!kind.token && /^\d{6,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
     } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
     cut(start, widen(start, end, kind, tight));
   }
