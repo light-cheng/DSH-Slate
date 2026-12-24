@@ -91,8 +91,8 @@ const MEM0_SECRET_PATTERNS = [
 
 /** As for the arguments of a call: a digit, and 20 characters or 8 with letters of both cases. */
 const looksRandom = (part) => /\d/.test(part) && (part.length >= 20 || (part.length >= 8 && /[a-z]/.test(part) && /[A-Z]/.test(part)));
-/** `3000`, or a stand-in for it: `${PORT}`, `{{port}}`, `$port`, `%PORT%`, `<port>`, `port`. */
-const PORT = /^(?:(\d{1,5})(?!\d)|\$?\{\{?([^{}]*)\}?\}|\$(\w+)|%([^%]*)%|<([^<>]*)>|:?port(?![A-Za-z\d])|端口)/i;
+/** `3000`, or a stand-in for it: `${PORT}`, `{{port}}`, `$port`, `%PORT%`, `<port>`, `port`, `xxxx`. */
+const PORT = /^(?:(\d{1,5})(?!\d)|\$?\{\{?([^{}]*)\}?\}|\$(\w+)|%([^%]*)%|<([^<>]*)>|:?port(?![A-Za-z\d])|端口|x{2,5}(?![A-Za-z\d])|n{2,5}(?![A-Za-z\d]))/i;
 const CHINESE = /^[\p{Script=Han}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65—·]/u;
 
 /** Whether what follows `scheme://name:` is a port and what may come after one, not a password. */
@@ -101,7 +101,7 @@ function isPort(value) {
   const port = PORT.exec(value);
   if (!port) return false;
   const name = port[2] ?? port[3] ?? port[4] ?? port[5];
-  if (name !== undefined && (!/port/i.test(name) || looksRandom(name))) return false;
+  if (name !== undefined && (!/port|端口/i.test(name) || looksRandom(name))) return false;
   const rest = value.slice(port[0].length);
   // `3000**`, `3000-3005`, `3000即可`
   if (!/[A-Za-z]/.test(rest) && !(port[1] ? /\d{6}/ : /\d/).test(rest)) return true;

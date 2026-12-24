@@ -563,6 +563,9 @@ function closingQuote(text, start, close, depth, lines) {
   return -1;
 }
 
+/** A block of code: the fence, its language, and a fence that closes it. */
+const CODE_FENCE = /```[\w+-]{0,20}[ \t]*\r?\n(?=(?:(?!```)[\s\S]){0,4000}```)/y;
+
 /** `"x y, "next": 1`: a quote that was left out, by the field after it. The comma, else -1. */
 function beforeField(text, from, quote) {
   let i = from;
@@ -964,6 +967,7 @@ function redactOnce(text) {
     // `password=("x")`
     if (strong && text[start] === '(' && matchAt(/\((["'`])[^"'`\r\n]{1,200}\1\)/y, text, start)) start += 1;
 
+    if (breaks > 0 && text.startsWith('```', start) && matchAt(CODE_FENCE, text, start)) continue;
     const open = matchAt(QUOTE, text, start);
     if (open) {
       const mark = open.at(-1);
@@ -973,7 +977,10 @@ function redactOnce(text) {
       const from = start + open.length;
       if (inside && (from >= text.length || matchAt(LABEL_NEXT, text, from))) continue;
       const opens = !inside || LETTER_OR_DIGIT.test(text[from]);
-      const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && breaks < 2);
+      // Below a blank line a text of several lines may be prose: not after a Chinese key, in curly quotes,
+      // in single ones after a strong key, or when it starts like a secret.
+      const far = breaks > 1 && !kind.chinese && !curly && !(mark === "'" && strong) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6);
+      const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && !far);
       // `密码: ""x`, `密码: "{"x":9}"`: a quote right after the first one, or after marks only.
       if (end >= from && depth === 0 && (kind.password || curly) && !strict && !arrow && !inside && !(quote && kind.chinese && end > from) && (end === from || kind.chinese) && !HAS_TEXT.test(text.slice(from, Math.min(end, from + 9))) && end - from < 9
         && (LETTER_OR_DIGIT.test(text[end + 1] ?? '') || (end === from && /["'`$%#@!<([{「『“‘]/.test(text[end + 1] ?? '')))) {
@@ -1014,8 +1021,7 @@ function redactOnce(text) {
         done = text.length;
         break;
       }
-      // A quoted text of several lines below a blank one is prose.
-      const below = breaks < 2 || closingQuote(text, from, CLOSERS[mark], depth, true) < 0;
+      const below = !far || closingQuote(text, from, CLOSERS[mark], depth, true) < 0;
       const ends = !curly || (!strict && !arrow && hasQuoteAhead(text, from, stops));
       let field = ends && depth === 0 && !strict && !arrow && (breaks < 2 ? opens : below && !inside) ? beforeField(text, from, curly ? '"' : mark) : -1;
       // `"password=“x y", …`: up to the end of the text it is in.
@@ -1155,6 +1161,9 @@ const WRITTEN_PATH = /(?<![A-Za-z\\])[A-Za-z]:\\[A-Za-z]|(?<!\\)(?:\\\\)*\\token
 /** A name at the end of a line whose value is still to come, or is in a quote that is still open. */
 const OPEN_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?:(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*([|>][-+\\d]*[ \\t]*|\\\\*(["'\x60])(?:(?!\\2)[^\\r\\n])*|[“‘「『][^”’」』\\r\\n]*)?)?$`, 'i');
 
+/** The last name of a line when nothing follows its separator: `"a password is \"x\" secret:`. */
+const LAST_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*$`, 'i');
+
 /** How much of the source of a string is well written: a cut can go through an escape. */
 function wellWritten(source) {
   let i = source.indexOf('\\');
@@ -1260,10 +1269,17 @@ function stringsOf(text) {
     if (!closed) {
       source = source.slice(0, wellWritten(source));
       // `"… password:` with the value on the next line: the name stays with it.
-      const last = end < text.length ? OPEN_AT_END.exec(source.slice(-QUOTE_LOOK)) : null;
+      const tail = end < text.length ? source.slice(-QUOTE_LOOK) : '';
+      const last = LAST_AT_END.exec(tail) ?? OPEN_AT_END.exec(tail);
       // Not when it starts here, after an escape: JSON has no line breaks, the rest was cut.
       if (last && !(last[1]?.includes('\\') && HAS_TEXT.test(last[1].replace(/\\+[nrt]/g, '')))) {
-        const name = nameStart(source, Math.max(0, source.length - QUOTE_LOOK) + last.index);
+        let name = nameStart(source, Math.max(0, source.length - QUOTE_LOOK) + last.index);
+        // `\"the password\":`: the quote that opens the name stays with it as well.
+        if (/[^\s:=：＝]\\*["'`][ \t]*[:=：＝][^"'`]*$/.test(last[0].slice(0, NAME_LOOK))) {
+          let open = name;
+          while (open > 0 && name - open < NAME_LOOK && !/["'`“”‘’「」『』\\\r\n]/.test(source[open - 1])) open -= 1;
+          if (/["'`]/.test(source[open - 1] ?? '')) name = open;
+        }
         source = source.slice(0, name && /["'`]/.test(source[name - 1]) ? beforeMark(source, name) : name).replace(/[\s,;，；。、！？{}(<|]{1,20}$/, '');
       }
       source = source.slice(0, wellWritten(source));
@@ -1273,8 +1289,10 @@ function stringsOf(text) {
     if (value === undefined) continue;
     // `"\"password\":"<x>"`: the value is behind the quote.
     if (closed && follows !== '' && !',:}]'.includes(follows) && /["'][ \t]*[:=：＝][ \t]*$/.test(value) && OPEN_AT_END.test(value.slice(-VALUE_LOOK))) continue;
-    const name = follows === ':' && value.length < 80 && KEY_NAME.test(value) && !/["'`\\\r\n]/.test(value);
-    found.push({ from: i + 1, to: i + 1 + source.length, value, name });
+    // `"a\" password": "x"`: the name is what follows the last mark in it.
+    const label = follows === ':' || follows === '=' ? /[^"'`\\\r\n]{0,79}$/.exec(value.slice(-80))[0] : '';
+    const name = label !== '' && KEY_NAME.test(label) && (label.length === value.length || value.length > 80 || /["'`\\\r\n]/.test(value));
+    found.push({ from: i + 1, to: i + 1 + source.length, value: name && label.length < value.length ? label.trimStart() : value, name });
   }
   return found;
 }

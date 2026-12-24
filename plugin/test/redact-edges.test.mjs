@@ -173,7 +173,7 @@ test('a quoted value over several lines goes as a whole, blank lines before it o
     for (const gap of GAPS) {
       for (const value of ['sunshine', '芝麻开门', 'fake-dash', '12345678', 'correct horse', 'load(name)', 'Zq7fakeA9']) {
         for (const key of ['密码', '口令', '数据库密码', '**密码**', '- 密码']) for (const open of Object.keys(CLOSING)) check(key, separator, gap, open, value);
-        for (const key of ['password', 'DB_PASSWORD', 'api_key', 'access_token', 'secret']) for (const open of ['“', '「']) check(key, separator, gap, open, value);
+        for (const key of ['password', 'DB_PASSWORD', 'api_key', 'access_token', 'secret', 'token']) for (const open of key === 'token' ? ['“', '「'] : ['“', '「', "'"]) check(key, separator, gap, open, value);
       }
       for (const key of ['password', 'DB_PASSWORD', 'api_key', 'access_token', 'secret']) for (const open of ['"', "'", '`']) check(key, separator, gap, open, 'Zq7fakeA9');
     }
@@ -182,9 +182,32 @@ test('a quoted value over several lines goes as a whole, blank lines before it o
 });
 
 test('below a blank line: prose in straight quotes after an English key and code fences stay', () => {
-  stays(['password:\n\n"See the guide\nfor details."', "about the secret:\n\n'first line\nsecond line' and more", 'password:\n\n```\ncode\n```', 'password:\n\n```js\ncode9x\n```', '密码：\n\n```\ncode\n```', '密码：\n```sh\nnpm run dev\n```\nend', 'token:\n\n“first line\nsecond line”']);
+  stays(['password:\n\n"See the guide\nfor details."', 'about the secret:\n\n"first line\nsecond line" and more', "token:\n\n'first line\nsecond line'", 'password:\n\n```\ncode\n```', 'password:\n\n```js\ncode9x\n```', '密码：\n\n```\ncode\n```', '密码：\n```sh\nnpm run dev\n```\nend']);
   // Never closed: the first word, as on the line of the key.
   goes(['密码:\n\n⟦"sunshine⟧\nmoonlight\nafter']);
+});
+
+test('a second key after an escaped quote, in a string that is not closed or that is the name', () => {
+  const wrong = [];
+  for (const key of ['密码', 'password', 'secret', 'api_key']) {
+    for (const start of ['', '密码is', 'password: ', 'note ']) {
+      for (const escape of ['\\"', '\\n', '\\"x\\" ', 'a\\nb ']) {
+        // A quote after the name counts only when one opens before it.
+        for (const quote of key === '密码' && escape === '\\"' ? ['', '\\"'] : ['']) {
+          for (const separator of [':', '：', '=', ' = ']) {
+            for (const gap of ['\n', '\n  ', '\r\n']) {
+              for (const value of ['Zq7fakeA9', "'Zq7fakeA9'", '"Zq7fakeA9"', "'sunshine'"]) {
+                const text = `"${start}${escape}${key}${quote}${separator}${gap}${value}\nend`;
+                const out = redactSecrets(text);
+                if (/Zq7|sunshine/.test(out) || !out.endsWith('end') || redactSecrets(out) !== out) wrong.push(`${text} -> ${out}`);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} texts`);
 });
 
 // ---- URLs that were cut in the password ----
