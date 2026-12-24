@@ -204,7 +204,7 @@ test('kept: an archived session whose log is there comes back on unarchive', asy
   });
 });
 
-test('blank draft: a failing session/list does not put it on the board; a draft that started a turn meanwhile shows', async () => {
+test('blank draft: a failing or empty session/list does not put it on the board; a draft that started a turn meanwhile shows', async () => {
   await withBoard(async ({ repo, host, engine, ids, item }) => {
     const draft = { id: 'draft', header: { cwd: repo } };
     host.liveMap.set('draft', draft);
@@ -212,6 +212,11 @@ test('blank draft: a failing session/list does not put it on the board; a draft 
     host.state.list.push({ ...item('draft'), blank: true });
     await engine.reconciler.run();
     assert.deepEqual(ids(), ['gone', 'keep']);
+    const listed = host.state.list;
+    host.state.list = [];
+    await engine.reconciler.run();
+    assert.deepEqual(ids(), ['gone', 'keep'], 'blank draft while the sessions root is away (empty list)');
+    host.state.list = listed;
     host.ctx.get('typertGateway').invoke = async () => { throw new Error('listing failed'); };
     await engine.reconciler.run();
     assert.deepEqual(ids(), ['gone', 'keep'], 'blank draft while the listing fails');
