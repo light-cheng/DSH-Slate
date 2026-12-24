@@ -1310,8 +1310,8 @@ const WRITTEN_PATH = /(?<![A-Za-z\\])[A-Za-z]:\\[A-Za-z]|(?<!\\)(?:\\\\)*\\token
 /** A name at the end of a line whose value is still to come, or is in a quote that is still open. */
 const OPEN_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?:(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*([|>][-+\\d]*[ \\t]*|\\\\*(["'\x60])(?:(?!\\2)[^\\r\\n])*|[“‘「『][^”’」』\\r\\n]*)?)?$`, 'i');
 
-/** The last name of a line when nothing follows its separator: `"a password is \"x\" secret:`. */
-const LAST_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*$`, 'i');
+/** The last name of a line when nothing follows its separator: `"a password is \"x\" secret:`, or `--password`, which needs none. */
+const LAST_AT_END = new RegExp(`(?:(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?::=|=>|={1,3}|[:：＝是为]|is\\b)|(?<=--[\\w-]{0,40})(?:${LATIN_KEY}))[ \\t]*$`, 'i');
 
 /** How much of the source of a string is well written: a cut can go through an escape. */
 function wellWritten(source) {
