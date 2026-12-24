@@ -18,6 +18,7 @@
 // Flags:
 //   --keep-screenshots=<dir>  Save verification screenshots there.
 //   --readme-shots=<dir>      Save showcase screenshots there.
+//   --combos=zh-light,en-dark Only these; without it all four. Several runs may go side by side.
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -402,6 +403,11 @@ const X4_BANNED_DOM = [
 ];
 
 async function auditOverlayLayout(page, label) {
+  // The overlay follows the window on its next resize event: give a busy machine time for it.
+  await page.waitForFunction(() => {
+    const r = document.querySelector('[data-slate-overlay]')?.getBoundingClientRect();
+    return r && r.left >= 0 && r.right <= window.innerWidth;
+  }, null, { timeout: 2000 }).catch(() => {});
   const res = await page.evaluate(() => {
     const card = document.querySelector('[data-slate-overlay]');
     if (!card) return { ok: false, reason: 'overlay missing' };
@@ -447,6 +453,25 @@ async function auditOverlayLayout(page, label) {
   return res;
 }
 
+/**
+ * The host remounts the dock for every chat. This one stays mounted and only gets another
+ * `sessionId`, so what the overlay itself keeps apart is not hidden by a remount.
+ */
+function renderKeptDock(sid) {
+  if (!window.__keptDock) {
+    const el = document.querySelector('.slate-dock-wrap');
+    let fiber = el[Object.keys(el).find((k) => k.startsWith('__reactFiber$'))];
+    while (fiber && !(typeof fiber.type === 'function' && fiber.memoizedProps?.feed && fiber.memoizedProps?.api)) fiber = fiber.return;
+    const box = document.createElement('div');
+    box.id = 'slate-kept';
+    box.style.cssText = 'position:fixed;left:420px;bottom:8px;z-index:99999;background:Canvas';
+    document.body.append(box);
+    window.__keptDock = { type: fiber.type, props: fiber.memoizedProps, root: window.__slateRequire('react-dom/client').createRoot(box) };
+  }
+  const { type, props, root } = window.__keptDock;
+  root.render(window.__slateRequire('react').createElement(type, { ...props, sessionId: sid }));
+}
+
 async function openFreshSession(page) {
   await page.locator('[contenteditable], textarea').first().click();
   await page.keyboard.type('ui stress check');
@@ -459,6 +484,9 @@ async function main() {
   const keepShotsDir = keepShotsArg ? resolve(keepShotsArg.split('=')[1]) : '';
   const readmeArg = process.argv.find((a) => a.startsWith('--readme-shots='));
   const readmeDir = readmeArg ? resolve(readmeArg.split('=')[1]) : '';
+
+  const combosArg = process.argv.find((a) => a.startsWith('--combos='));
+  const onlyCombos = combosArg ? combosArg.split('=')[1].split(',').filter(Boolean) : null;
 
   const preSnapshot = snapshotExistingDsh();
   const tmpBase = join(REPO_ROOT, '.tmp');
@@ -498,6 +526,7 @@ async function main() {
     for (const theme of ['light', 'dark']) {
       for (const locale of ['zh', 'en']) {
         const combo = `${locale}-${theme}`;
+        if (onlyCombos && !onlyCombos.includes(combo)) continue;
         console.log(`[ui-stress] ${combo}`);
         const context = await browser.newContext({
           viewport: { width: 1440, height: 960 },
@@ -522,6 +551,12 @@ async function main() {
         let fx = buildOverlayFixture(locale, 'ses_live_1');
         let failNextOverlayGet = false;
         let secondProjectStaleList = false;
+        let closeFails = false;
+        let relaySaveState = 'unsaved';
+        /** What another chat's overlay holds: { sessionId, patch(ledger) }. */
+        let otherChat = null;
+        /** Holds back matching responses until released: { endpoint, match(payload), open: Promise, seen }. */
+        let gate = null;
         const rpcCalls = [];
         const deletedMemories = new Map();
         const t = (zh, en) => (locale === 'zh' ? zh : en);
@@ -529,6 +564,7 @@ async function main() {
         await page.route('**/api/dsh-slate/rpc', async (route) => {
           const { endpoint, payload } = JSON.parse(route.request().postData() || '{}');
           rpcCalls.push({ endpoint, payload });
+          const held = gate && gate.endpoint === endpoint && gate.match(payload || {}) ? gate : null;
           let value = { ok: true };
           const st = fx.overlay;
           const led = st.v3Ledger;
@@ -565,6 +601,7 @@ async function main() {
                 crossSync: null,
               };
             }
+            if (otherChat && payload?.sessionId === otherChat.sessionId) otherChat.patch(base.v3Ledger);
             value = base;
           } else if (endpoint === 'addLedgerMemory') {
             const nm = {
@@ -636,8 +673,14 @@ async function main() {
             ].sort((a, b) => (b.at || 0) - (a.at || 0));
             value = { ok: true, projectId: led.projectId, query: q, includeFolds: true, foldCount: led.strataFolds.length, total: results.length, results };
           } else if (endpoint === 'dismissRelayNotice') {
-            led.relay = { ...led.relay, gone: null };
-            value = { ok: true };
+            // `closeFails`: the disk refused it, so the notice stays and says so.
+            const saved = !closeFails;
+            led.relay = { ...led.relay, gone: saved ? null : { ...led.relay.gone, unsaved: true } };
+            value = { ok: true, saved };
+          } else if (endpoint === 'startRelaySession') {
+            value = { ok: true, sessionId: 'ses_relay_new', renamed: true, persisted: false, unsaved: true };
+          } else if (endpoint === 'getRelaySaveState') {
+            value = { state: relaySaveState };
           } else if (endpoint === 'setAutoLedger') {
             led.autoLedger = { ...led.autoLedger, enabled: payload?.enabled === true };
             value = { ok: true, enabled: led.autoLedger.enabled, overlayState: structuredClone(st) };
@@ -658,10 +701,21 @@ async function main() {
                 : null,
             };
           }
-          return route.fulfill({ json: { ok: true, value } });
+          if (held) {
+            held.seen += 1;
+            await held.open;
+          }
+          return route.fulfill({ json: { ok: true, value } }).catch(() => {});
         });
 
         await page.addInitScript(installFakeEventSource, null);
+        // Keep the `require` the host gives this plugin, so a check can mount the real dock itself.
+        await page.route(/\/plugins\/.*dsh-slate/, async (route) => {
+          const response = await route.fetch();
+          const body = await response.text();
+          const head = /(id: "@lightcheng\/dsh-slate",\s*factory: \(require\) => \{)/;
+          return route.fulfill({ response, body: body.replace(head, '$1 window.__slateRequire = require;') });
+        });
         await page.addInitScript((l) => {
           try { localStorage.setItem('dsh-slate:locale', l); } catch {}
         }, locale);
@@ -943,6 +997,13 @@ async function main() {
           assert.equal(await gone.locator('.sl-v3-relay-card-sub').count(), reason === 'expired' ? 1 : 0, `${combo}: no advice to go back without a chat to go back to`);
           if (keepShotsDir || readmeDir) await restingShot(`v3-relay-${reason}-${combo}.png`);
         }
+        // #7: the disk refused to remember it. Still there, says why, and can be pressed again.
+        closeFails = true;
+        await ov.locator('[data-slate-relay-gone-dismiss]').click();
+        await ov.locator('[data-slate-relay-gone] [data-slate-relay-unsaved]').waitFor({ state: 'visible', timeout: 3000 });
+        assert.match(await ov.locator('[data-slate-relay-unsaved]').innerText(), locale === 'zh' ? /没存到磁盘/ : /not saved to disk/);
+        if (keepShotsDir || readmeDir) await restingShot(`v3-relay-gone-unsaved-${combo}.png`);
+        closeFails = false;
         const goneLate = structuredClone(fx.overlay.v3Ledger.relay.gone);
         await ov.locator('[data-slate-relay-gone-dismiss]').click();
         await ov.locator('[data-slate-relay-gone]').waitFor({ state: 'detached', timeout: 3000 });
@@ -962,6 +1023,62 @@ async function main() {
         }
         fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, gone: null };
         pass(`${combo}: relay pack expired / unreadable notice`);
+
+        // 8c-3. #11: the pack is not on disk yet. Said on the card, and before the new chat is opened.
+        {
+          fx.overlay.v3Ledger.relay = {
+            ...fx.overlay.v3Ledger.relay,
+            incoming: { fromSessionId: 'ses_approval_other', fromTitle: t('实现订单列表 cursor 分页', 'Add cursor pagination for orders'), at: Date.now(), stageKind: 'recap', stageText: 'x', memories: [], todos: [], delivered: false, unsaved: true },
+          };
+          const unsavedSnap = structuredClone(fx.snapshot);
+          unsavedSnap.revision += 1;
+          await pushSnap(unsavedSnap);
+          fx.snapshot = unsavedSnap;
+          const card = ov.locator('[data-slate-relay-card="pending"]');
+          await card.locator('[data-slate-relay-unsaved]').waitFor({ state: 'visible', timeout: 3000 });
+          assert.match(await card.innerText(), locale === 'zh' ? /还没存到磁盘/ : /not saved to disk yet/i);
+          if (keepShotsDir || readmeDir) await restingShot(`v3-relay-card-unsaved-${combo}.png`);
+          // Written behind it: the card stops warning on its own, with no new snapshot.
+          fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: { ...fx.overlay.v3Ledger.relay.incoming, unsaved: false } };
+          relaySaveState = 'saved';
+          await card.locator('[data-slate-relay-unsaved]').waitFor({ state: 'detached', timeout: 6000 });
+          assert.equal(await card.count(), 1);
+          relaySaveState = 'unsaved';
+          fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: null };
+          const plain = structuredClone(fx.snapshot);
+          plain.revision += 1;
+          await pushSnap(plain);
+          fx.snapshot = plain;
+          await card.waitFor({ state: 'detached', timeout: 3000 });
+
+          await ov.locator('[data-slate-relay-start]').click();
+          const started = ov.locator('[data-slate-relay-started-unsaved]');
+          await started.waitFor({ state: 'visible', timeout: 3000 });
+          assert.match(await started.innerText(), locale === 'zh' ? /还没存到磁盘[\s\S]*去新对话/ : /not saved to disk yet[\s\S]*Open the new chat/);
+          assert.equal(await ov.locator('[data-slate-relay-start]').count(), 0, `${combo}: no second new chat by mistake`);
+          assert.equal(await started.locator('[data-slate-relay-open-new]').count(), 1);
+          for (const w of [360, 1440]) {
+            await page.setViewportSize({ width: w, height: 960 });
+            await page.waitForTimeout(120);
+            await auditOverlayLayout(page, `${combo}-unsaved-${w}`);
+          }
+          if (keepShotsDir || readmeDir) await restingShot(`v3-relay-started-unsaved-${combo}.png`);
+          // Written behind it: the warning goes, the way to the new chat stays.
+          relaySaveState = 'saved';
+          const nowSaved = ov.locator('[data-slate-relay-started-saved]');
+          await nowSaved.waitFor({ state: 'visible', timeout: 6000 });
+          assert.equal(await started.count(), 0);
+          assert.doesNotMatch(await nowSaved.innerText(), locale === 'zh' ? /还没存|先别退出/ : /not saved|Do not quit/);
+          assert.equal(await nowSaved.locator('[data-slate-relay-open-new]').count(), 1);
+          assert.equal(await ov.locator('[data-slate-relay-start]').count(), 0);
+          await auditOverlayLayout(page, `${combo}-saved`);
+          if (keepShotsDir || readmeDir) await restingShot(`v3-relay-started-saved-${combo}.png`);
+          await ov.locator('[data-slate-project-select]').selectOption('p_sample_other');
+          await nowSaved.waitFor({ state: 'detached', timeout: 3000 });
+          await ov.locator('[data-slate-project-select]').selectOption('p_sample_ledger');
+          await ov.locator('[data-slate-relay-start]').waitFor({ state: 'visible', timeout: 3000 });
+        }
+        pass(`${combo}: a pack not on disk yet is said to be so`);
 
         // 8d. ① Strata says the current chat's context is high -> the dock icon glows, with a hint
         {
@@ -1025,6 +1142,121 @@ async function main() {
         await page.keyboard.press('Escape');
         await ov.waitFor({ state: 'detached', timeout: 3000 });
 
+        // 9b. Nothing of one chat (or project) shows in another while the new state is on its way
+        {
+          const hold = (endpoint, match) => {
+            let release;
+            gate = { endpoint, match, seen: 0, open: new Promise((done) => { release = done; }) };
+            const mine = gate;
+            return {
+              arrived: async () => {
+                for (let i = 0; i < 80 && mine.seen === 0; i += 1) await page.waitForTimeout(50);
+                assert.ok(mine.seen > 0, `${combo}: ${endpoint} was asked for`);
+              },
+              release: async () => {
+                if (gate === mine) gate = null;
+                release();
+                await page.waitForTimeout(200);
+              },
+            };
+          };
+          const sidB = 'ses_chat_b';
+          const dock = page.locator('#slate-kept .slate-dock');
+          const goTo = async (sid) => {
+            await page.evaluate(renderKeptDock, sid);
+            await page.locator(`#slate-kept [data-session-id="${sid}"]`).waitFor({ state: 'attached', timeout: 3000 });
+          };
+
+          const T_A = t('只属于甲对话的来源', 'Source of chat A only');
+          const MEM_A = t('甲对话那份里的记忆', 'Memory in the state of chat A');
+          const REC_A = t('甲对话的进展', 'Progress of chat A');
+          const REC_B = t('乙对话的进展', 'Progress of chat B');
+          fx.overlay.v3Ledger.memories.unshift({ ...fx.overlay.v3Ledger.memories[0], id: 'mem_a', text: MEM_A });
+          fx.overlay.v3Ledger.progressRecap = { ...fx.overlay.v3Ledger.progressRecap, now: REC_A };
+          fx.overlay.v3Ledger.crossSync = { fromSessionId: 'ses_approval_other', fromTitle: T_A, count: 1, at: Date.now() };
+          fx.overlay.v3Ledger.relay = {
+            ...fx.overlay.v3Ledger.relay,
+            incoming: { fromSessionId: 'ses_approval_other', fromTitle: T_A, at: Date.now(), stageKind: 'recap', stageText: 'x', memories: [], todos: [], delivered: true },
+          };
+          otherChat = {
+            sessionId: sidB,
+            patch: (led) => {
+              led.relay = { ...led.relay, incoming: null, gone: null, canStart: true };
+              led.crossSync = null;
+              led.progressRecap = { ...led.progressRecap, now: REC_B };
+            },
+          };
+          const bothSnap = structuredClone(fx.snapshot);
+          bothSnap.revision += 10;
+          bothSnap.sessions.push({ ...bothSnap.sessions.find((x) => x.id === activeSid), id: sidB, title: 'B' });
+          await pushSnap(bothSnap);
+          const bText = async () => ov.innerText();
+          const nothingOfA = async (when) => {
+            const text = await bText();
+            for (const s of [T_A, REC_A]) assert.equal(text.includes(s), false, `${combo}: ${when}: "${s}" belongs to the other chat`);
+            assert.equal(await ov.locator('[data-slate-relay-card], [data-slate-relay-gone], [data-slate-cross-sync], [data-slate-relay-page]').count(), 0, `${combo}: ${when}`);
+          };
+          const openIn = async (sid) => {
+            await goTo(sid);
+            await dock.click();
+            await ov.waitFor({ state: 'visible', timeout: 4000 });
+          };
+
+          // Reopened in another chat before its state arrived.
+          await openIn(activeSid);
+          await ov.locator('[data-slate-relay-card="delivered"]').waitFor({ state: 'visible', timeout: 3000 });
+          await page.keyboard.press('Escape');
+          let held = hold('getOverlayState', (p) => p.sessionId === sidB);
+          await openIn(sidB);
+          await held.arrived();
+          await nothingOfA('reopened in B');
+          assert.equal(await ov.locator('[data-slate-empty-guide]').count(), 0, `${combo}: loading is not empty`);
+          await held.release();
+          await ov.getByText(REC_B).first().waitFor({ state: 'visible', timeout: 3000 });
+          await nothingOfA('B loaded');
+          await page.keyboard.press('Escape');
+
+          // Switched with the overlay and the carried page open; then A's own late response.
+          await openIn(activeSid);
+          await ov.locator('[data-slate-relay-view]').click();
+          await ov.locator('[data-slate-relay-page]').waitFor({ state: 'visible', timeout: 3000 });
+          const lateA = hold('getOverlayState', (p) => p.sessionId === activeSid);
+          await pushSnap({ ...fx.snapshot, revision: fx.snapshot.revision + 1 });
+          await lateA.arrived();
+          held = hold('getOverlayState', (p) => p.sessionId === sidB);
+          await goTo(sidB);
+          await held.arrived();
+          await nothingOfA('switched with the overlay open');
+          await lateA.release();
+          await nothingOfA('late response of A');
+          await held.release();
+          await ov.getByText(REC_B).first().waitFor({ state: 'visible', timeout: 3000 });
+          await page.keyboard.press('Escape');
+
+          // An action started in A answers in B.
+          await openIn(activeSid);
+          const lateTodo = hold('toggleLedgerTodo', () => true);
+          await ov.locator('[data-slate-todo-checkbox]').first().click();
+          await lateTodo.arrived();
+          await goTo(sidB);
+          await ov.getByText(REC_B).first().waitFor({ state: 'visible', timeout: 3000 });
+          await lateTodo.release();
+          await nothingOfA('late action of A');
+          assert.equal((await bText()).includes(REC_B), true, `${combo}: B keeps its own state`);
+
+          // Another project chosen: the old project's memory is not offered under the new name.
+          held = hold('getOverlayState', (p) => p.projectId === 'p_sample_other');
+          await ov.locator('[data-slate-project-select]').selectOption('p_sample_other');
+          await held.arrived();
+          assert.equal((await bText()).includes(MEM_A), false, `${combo}: no memory of the project just left`);
+          await held.release();
+          await page.keyboard.press('Escape');
+          await ov.waitFor({ state: 'detached', timeout: 3000 });
+          otherChat = null;
+          await page.evaluate(() => { window.__keptDock.root.unmount(); document.getElementById('slate-kept').remove(); });
+        }
+        pass(`${combo}: chat and project switches show nothing of the one just left`);
+
         // 10. Settings page sticky save bar across 1600 / 800 / 400 / 360 px + 220px narrow check
         {
           await page.getByRole('button', { name: /^(?:Plugins|插件)$/ }).first().click();
@@ -1057,6 +1289,7 @@ async function main() {
       }
     }
 
+    assert.ok(checks.length > 0, 'no combo ran');
     assert.deepEqual(errors, [], `browser errors:\n${errors.join('\n')}`);
     console.log(`[dsh-slate ui-stress] PASSED ${checks.length} checks, 0 browser errors`);
   } finally {

@@ -30,7 +30,7 @@ import { createChecklistEndpoints } from './src/checklist-rpc.js';
 import { createUserMessageCache } from './src/docs/user-messages.js';
 import { createManagedDocStore } from './src/docs/managed-store.js';
 import { mountWriteTools } from './src/docs/write-tools.js';
-import { createExternalEditNoticePlanner, createHandoffPlanner, createRelayHandoffStager, createRuleNoticePlanner } from './src/handoff/brief.js';
+import { createExternalEditNoticePlanner, createHandoffPlanner, createRelayHandoffStager, createRuleNoticePlanner, relayInHistory } from './src/handoff/brief.js';
 import { parseTestCounts } from './src/evidence.js';
 import { createSlateContext, SLATE_CONTEXT_SERVICE } from './src/slate-context.js';
 
@@ -552,6 +552,23 @@ export function createSlateEngine(ctx, options = {}) {
   });
   /** 0.3.2 ① 带着进度开新对话: packs waiting for a new session's first turn. */
   const relayPacks = createRelayPackStore({ dir: relayPackDir(options.dshHome), now });
+  /** What the overlay says about the progress `sid` was started with: its pack, or why there is none. */
+  function relayStateOf(sid) {
+    let pack = relayPacks.get(sid);
+    let gone = pack ? null : relayPacks.notice(sid);
+    if (gone || (pack && !pack.delivered)) {
+      // DSH may have quit between carrying it and writing that down: the chat itself knows.
+      const carried = relayInHistory(get('sessions')?.get?.(sid));
+      if (carried) {
+        relayPacks.markCarried(sid);
+        pack = relayPacks.get(sid);
+        gone = null;
+      } else if (gone?.claimed && carried === null) {
+        gone = null;
+      }
+    }
+    return { pack, gone, unsaved: relayPacks.isUnsaved(sid) };
+  }
   /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
   const crossSyncLog = createCrossSyncLog({ now });
   /** Set once the archive watcher exists: the tracker's hints about the session set. */
@@ -850,6 +867,7 @@ export function createSlateEngine(ctx, options = {}) {
     ctx,
     ledgerHooks,
     relayPacks,
+    relayStateOf,
     crossSyncLog,
     store,
     index,
@@ -967,6 +985,7 @@ export function createSlateEngine(ctx, options = {}) {
     managedStore,
     ledgerHooks,
     relayPacks,
+    relayStateOf,
     crossSyncLog,
     slateContext,
     handleFoldLandedM3,
@@ -999,7 +1018,9 @@ export function createSlateEngine(ctx, options = {}) {
         getRelay: (sid) => relayPacks.pending(sid),
         isRelayGone: (sid) => relayPacks.isGone(sid),
         onGoneRelayTurn: (sid) => relayPacks.markGoneUsed(sid),
-        onRelayAlreadyCarried: (sid, pack) => relayPacks.markDelivered(sid, pack),
+        isRelayDelivered: (sid) => Boolean(relayPacks.get(sid)?.delivered),
+        claimRelay: (sid) => relayPacks.claim(sid),
+        onRelayAlreadyCarried: (sid) => relayPacks.markCarried(sid),
         onHandoff: (brief, pack) => {
           if (disposed) return;
           if (pack) relayPacks.markDelivered(brief.sessionId, pack);

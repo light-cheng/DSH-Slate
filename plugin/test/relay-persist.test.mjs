@@ -5,48 +5,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createSlateEngine } from '../index.js';
-import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { acquireFileLock } from '../src/store.js';
 import * as relay from '../src/handoff/relay.js';
 import { createHandoffPlanner } from '../src/handoff/brief.js';
+import { DAY, packFiles, packOf, rawOf, T0, withDir, withEngines } from './helpers/relay-harness.mjs';
 
 const { buildRelayPack, createRelayPackStore } = relay;
-const DAY = 24 * 3600 * 1000;
-const T0 = 1_800_000_000_000;
-
-function packOf(over = {}) {
-  return buildRelayPack({
-    fromSessionId: 'sess-1', fromTitle: 'Orders paging', projectId: 'p0123456789abcdef', at: T0, strataOn: false,
-    recap: { now: '分页已改成 cursor。', next: '补测试。' },
-    memories: [{ text: '按 cursor 分页' }], todos: [{ text: '补测试', done: false }],
-    ...over,
-  });
-}
-
-async function withDir(fn) {
-  const home = mkdtempSync(join(tmpdir(), 'dsh-slate-relay-disk-'));
-  const dir = join(home, 'storages', 'dsh-slate', 'v3', 'state', 'relay');
-  const clock = { t: T0 };
-  const stores = [];
-  const open = (opts = {}) => {
-    const store = createRelayPackStore({ dir, now: () => clock.t, writeWaitMs: 60_000, ...opts });
-    stores.push(store);
-    return store;
-  };
-  try {
-    await fn({ home, dir, clock, open });
-  } finally {
-    for (const s of stores) await s.dispose?.();
-    rmSync(home, { recursive: true, force: true });
-  }
-}
-
-const packFiles = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')) : []);
-const rawOf = (dir) => packFiles(dir).map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
 
 test('a pack survives a restart and is there on the first synchronous read', async () => {
   await withDir(async ({ open }) => {
@@ -367,7 +334,7 @@ test('a file that cannot be opened for a while is never written over', { skip: c
     await a.dismissNotice('new-1');
     assert.equal(a.notice('new-1'), null, 'closed for this run');
     assert.equal(a.isGone('new-1'), true);
-    assert.equal(open().notice('new-1').reason, 'unreadable', 'but not on disk');
+    assert.equal(open().notice('new-1'), null, 'and after a restart');
     chmodSync(file, 0o600);
     assert.ok(a.pending('new-1'), 'closing the notice does not keep the pack back');
     writeFileSync(file, '{broken');
@@ -518,7 +485,7 @@ test('removing a chat wins over a delivery not written yet', async () => {
     a.remove('new-1');
     await release();
     await a.flush();
-    assert.deepEqual(readdirSync(dir).filter((f) => /\.json/.test(f)), []);
+    assert.deepEqual(readdirSync(dir).filter((f) => /\.json/.test(f) && !f.endsWith('.removed')), []);
   });
 });
 
@@ -538,81 +505,6 @@ test('sweep removes a sent flag whose pack is gone, and only that', async () => 
 });
 
 // ---- through the engine ----
-
-function makeEngine(home, clock, { settings = {}, services = {} } = {}) {
-  const handlers = new Map();
-  const ctx = {
-    get: (name) => services[name],
-    on: (name, fn) => {
-      handlers.set(name, fn);
-      return () => {};
-    },
-    emit: () => {},
-  };
-  services.typertGateway ||= {
-    async invoke(req) {
-      return req.method === 'create' ? { sessionId: 'sess-new' } : {};
-    },
-  };
-  services.workspaceRegistry ||= { list: () => [] };
-  const engine = createSlateEngine(ctx, {
-    dshHome: home,
-    getSettings: () => ({ ...DEFAULT_SETTINGS, ...settings }),
-    now: () => clock.t,
-    archiveWatchMs: 0,
-  });
-  engine.mountHooks(ctx);
-  const step = async (sid, cwd, text = '继续') => {
-    const messages = [{ role: 'user', content: [{ type: 'text', text }] }];
-    const out = await handlers.get('agent/pre-step')(
-      { agent: { id: sid, session: { id: sid, cwd } } },
-      async () => ({ kind: 'enter', messages }),
-    );
-    return out.messages.filter((m) => m.source?.form === 'notice');
-  };
-  return { engine, step, services };
-}
-
-async function withEngines(fn) {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-slate-relay-restart-'));
-  const home = join(root, 'dsh-home');
-  const repo = join(root, 'orders-api');
-  mkdirSync(repo, { recursive: true });
-  const clock = { t: T0 };
-  const engines = [];
-  const open = (opts) => {
-    const h = makeEngine(home, clock, opts);
-    engines.push(h.engine);
-    return h;
-  };
-  const close = async (h) => {
-    h.engine.dispose();
-    await h.engine.relayPacks.flush?.();
-  };
-  /** The first DSH run: a managed project with a memory, then "New chat with progress". */
-  const firstRun = async () => {
-    const h = open();
-    const { engine } = h;
-    await engine.managedStore.preloadAll();
-    const { projectId: pid } = await engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
-    await engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
-    Object.assign(engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, listTitle: 'Orders paging', turn: 40, live: true, lastEventAt: T0 - 1000 });
-    await engine.ledgerHooks.onUserText('sess-1', '以后都按 cursor 分页', { id: 'a1' });
-    const res = await engine.endpoints.startRelaySession({ sessionId: 'sess-1' });
-    assert.equal(res.ok, true);
-    await close(h);
-    return pid;
-  };
-  const noteNew = (h, pid) => Object.assign(h.engine.index.ensure('sess-new'), { projectId: pid, cwd: repo, listTitle: '新对话', turn: 1, live: true });
-  try {
-    await fn({ home, repo, clock, open, close, firstRun, noteNew, relayDir: join(home, 'storages', 'dsh-slate', 'v3', 'state', 'relay') });
-  } finally {
-    for (const e of engines) e.dispose();
-    for (const e of engines) await e.relayPacks.flush?.();
-    await new Promise((r) => setTimeout(r, 50));
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  }
-}
 
 test('restart: the first turn right after start carries the pack, once', async () => {
   await withEngines(async ({ repo, open, close, firstRun, noteNew }) => {
