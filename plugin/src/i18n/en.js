@@ -484,6 +484,7 @@ export const en = {
   'ledger.relay.none': 'None',
   'ledger.relay.keep': 'The original chat stays as it is',
   'ledger.relay.startedUnsaved': 'The new chat is ready, but its progress is not saved to disk yet. Do not quit DSH before you send its first message',
+  'ledger.relay.startedSaved': 'The new chat is ready, and its progress is saved',
   'ledger.relay.openNew': 'Open the new chat',
   'ledger.relay.cardUnsaved': 'Not saved to disk yet: do not quit DSH before you send the next message',
   'ledger.relay.goneUnsaved': 'Dismissing this was not saved to disk, so it may show again after a restart. You can choose Dismiss again',

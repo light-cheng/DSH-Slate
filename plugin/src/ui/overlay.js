@@ -256,7 +256,7 @@ function SlateStatusOverlay({
   const [searchDetail, setSearchDetail] = React.useState(null);
   const [relayView, setRelayView] = React.useState(false);
   const [dismissedRelayGone, setDismissedRelayGone] = React.useState([]);
-  /** A new chat whose progress is not on disk yet: `{ from, sessionId }`. */
+  /** A new chat whose progress was not on disk when it opened: `{ from, sessionId, saved }`. */
   const [relayUnsaved, setRelayUnsaved] = React.useState(null);
   const [dismissedSyncAt, setDismissedSyncAt] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
@@ -380,6 +380,41 @@ function SlateStatusOverlay({
       fetchState(selectedProjectId || undefined);
     }
   }, [snapshot?.revision]);
+
+  // "Not saved yet" goes as soon as it is saved: the write goes on behind it and sends no snapshot.
+  const shownRelay = overlayState?.v3Ledger?.relay;
+  const shownUnsaved = Boolean((shownRelay?.incoming?.unsaved && !shownRelay.incoming.delivered) || shownRelay?.gone?.unsaved);
+  const waitingChat = relayUnsaved && !relayUnsaved.saved ? relayUnsaved.sessionId : '';
+  React.useEffect(() => {
+    if (!open || !api?.getRelaySaveState || (!waitingChat && !shownUnsaved)) return undefined;
+    let stopped = false;
+    let timer = null;
+    const stateOf = async (sid) => (await api.getRelaySaveState({ sessionId: sid }))?.state;
+    const check = async () => {
+      try {
+        if (waitingChat) {
+          const state = await stateOf(waitingChat);
+          if (stopped) return;
+          if (state === 'saved') setRelayUnsaved((cur) => (cur?.sessionId === waitingChat ? { ...cur, saved: true } : cur));
+          // Neither waiting nor on disk (DSH restarted, or the chat was deleted): the user can start again.
+          else if (state === 'none') setRelayUnsaved(null);
+        }
+        if (shownUnsaved && sessionId) {
+          const state = await stateOf(sessionId);
+          if (stopped) return;
+          if (state && state !== 'unsaved') await fetchState(selectedProjectId || undefined);
+        }
+      } catch {
+        // Asked again below.
+      }
+      if (!stopped) timer = setTimeout(check, 2000);
+    };
+    timer = setTimeout(check, 2000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [open, api, waitingChat, shownUnsaved, sessionId, selectedProjectId]);
 
   const updatePosition = React.useCallback(() => {
     if (!open || typeof window === 'undefined') return;
@@ -783,7 +818,7 @@ function SlateStatusOverlay({
         if (!left()) setLoadErrorKey('');
         if (res.unsaved && !left() && wasOpenRef.current) {
           // Quitting DSH now would lose the progress: say so before going there.
-          setRelayUnsaved({ from: sessionId, sessionId: res.sessionId });
+          setRelayUnsaved({ from: sessionId, sessionId: res.sessionId, saved: false });
           return;
         }
         onClose();
@@ -963,7 +998,7 @@ function SlateStatusOverlay({
   const crossSync = ledger?.crossSync || null;
   const relayIncoming = relayInfo?.incoming || null;
 
-  const startedUnsaved = relayUnsaved && relayUnsaved.from === sessionId ? relayUnsaved.sessionId : '';
+  const startedChat = relayUnsaved && relayUnsaved.from === sessionId ? relayUnsaved : null;
   const relayGone = ovVisibleRelayGone(relayInfo?.gone, sessionId, dismissedRelayGone);
 
   /** This chat was to carry progress, but its pack expired or cannot be read. */
@@ -1478,11 +1513,15 @@ function SlateStatusOverlay({
               h('div', null, loading && !overlayState ? t('shell.loading') : recapNow),
               h('div', { className: 'sl-v3-recap-muted' }, recapNext)
             ),
-            startedUnsaved
+            startedChat
               ? h(
                   'div',
-                  { className: 'sl-v3-relay-row', role: 'status', 'data-slate-relay-started-unsaved': 'true' },
-                  h('span', { className: 'sl-v3-relay-hint is-accent' }, t('ledger.relay.startedUnsaved')),
+                  { className: 'sl-v3-relay-row', role: 'status', [startedChat.saved ? 'data-slate-relay-started-saved' : 'data-slate-relay-started-unsaved']: 'true' },
+                  h(
+                    'span',
+                    { className: `sl-v3-relay-hint${startedChat.saved ? '' : ' is-accent'}` },
+                    t(startedChat.saved ? 'ledger.relay.startedSaved' : 'ledger.relay.startedUnsaved')
+                  ),
                   h(
                     'button',
                     {
@@ -1491,7 +1530,7 @@ function SlateStatusOverlay({
                       'data-slate-relay-open-new': 'true',
                       onClick: () => {
                         onClose();
-                        onJumpSession?.(startedUnsaved);
+                        onJumpSession?.(startedChat.sessionId);
                       },
                     },
                     t('ledger.relay.openNew')

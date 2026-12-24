@@ -581,14 +581,19 @@ function countRealUserTurns(session, messages, rec) {
 
 const isRelayNotice = (m) => m?.source?.kind === NOTICE_SOURCE_KIND && m.source.purpose === 'relay';
 
-/** Whether a loaded chat already holds the progress it was to carry; null when its history is not at hand. */
-export function relayInHistory(session) {
+/** The whole conversation, or null when it is not at hand. DSH builds it anew each time: not for every step. */
+function historyOf(session) {
   try {
     const all = typeof session?.deriveMessages === 'function' ? session.deriveMessages() : session?.messages;
-    return Array.isArray(all) ? all.some(isRelayNotice) : null;
+    return Array.isArray(all) ? all : null;
   } catch {
     return null;
   }
+}
+
+/** Whether a loaded chat already holds the progress it was to carry; null when its history is not at hand. */
+export function relayInHistory(session) {
+  return historyOf(session)?.some(isRelayNotice) ?? null;
 }
 
 /**
@@ -612,6 +617,8 @@ export function createHandoffPlanner(deps) {
    * asked for a pack: another process may have written it after this one took the first turn.
    */
   const settled = new Map();
+  /** Chats whose pack is gone and whose history does not hold it: read once, as nothing will add it. */
+  const goneChecked = new Set();
   /** Session ids that began turn 1 and yielded for another plugin notice; retried on same user turn. */
   const pendingYielded = new Map();
 
@@ -637,15 +644,26 @@ export function createHandoffPlanner(deps) {
     const relay = getRelay(sid) || null;
     if (!relay && settled.has(sid)) return null;
     const list = Array.isArray(messages) ? messages : [];
+    const gone = !relay && isRelayGone(sid);
     // Already in the conversation, whatever was or was not written down about it: DSH may have
-    // quit before the delivery was saved, and the pack may have expired since.
-    if (list.some(isRelayNotice) || relayInHistory(session)) {
+    // quit before the delivery was saved, and the pack may have expired since. The whole history
+    // is read only for a chat that has a pack or a marker.
+    let carried = list.some(isRelayNotice);
+    if (!carried && (relay || (gone && !goneChecked.has(sid)))) {
+      const inHistory = relayInHistory(session);
+      carried = inHistory === true;
+      if (gone && inHistory === false) {
+        goneChecked.add(sid);
+        while (goneChecked.size > ATTEMPTED_SESSION_CAP) goneChecked.delete(goneChecked.values().next().value);
+      }
+    }
+    if (carried) {
       markSettled(sid, 'relay');
       tell(deps.onRelayAlreadyCarried, sid);
       return null;
     }
     // The automatic handoff never quietly stands in for progress the user asked to carry.
-    if (!relay && isRelayGone(sid)) {
+    if (gone) {
       tell(deps.onGoneRelayTurn, sid);
       return null;
     }
@@ -662,7 +680,10 @@ export function createHandoffPlanner(deps) {
 
     // A pack waits until it has gone out: no first-turn limit, any later step may carry it.
     if (!relay && !prevPending) {
-      if (!isFirstTurnSession(session, rec)) {
+      // One read for both questions. No automatic handoff on top of progress already carried, even
+      // when its record is gone.
+      const history = Number(rec?.turn) > 1 ? null : historyOf(session);
+      if (history?.some(isRelayNotice) || !isFirstTurnSession({ messages: history }, rec)) {
         markSettled(sid);
         return null;
       }

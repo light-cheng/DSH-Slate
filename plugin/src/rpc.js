@@ -3191,6 +3191,17 @@ export function createEngineEndpoints(engine) {
       };
     },
 
+    /** Whether what a chat was told is "not on disk yet" has been written since. Cheap: asked every 2 s. */
+    async getRelaySaveState(payload) {
+      const body = requirePayloadObject(payload);
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      if (!sessionId || sessionId.length > 200) throw rpcError('slate/invalid-params', 'sessionId is required');
+      if (!engine.relayPacks) throw rpcError('slate/unavailable', 'Relay is not available');
+      const packs = engine.relayPacks;
+      if (packs.isUnsaved(sessionId) || packs.notice(sessionId)?.unsaved) return { state: 'unsaved' };
+      return { state: packs.get(sessionId) ? 'saved' : 'none' };
+    },
+
     /** 知道了 on "no progress carried over": not shown again for this chat. */
     async dismissRelayNotice(payload) {
       const body = requirePayloadObject(payload);

@@ -484,6 +484,7 @@ export const zh = {
   'ledger.relay.none': '无',
   'ledger.relay.keep': '原对话完整保留',
   'ledger.relay.startedUnsaved': '新对话已建好，但进度还没存到磁盘：在新对话发出第一条消息之前，先别退出 DSH',
+  'ledger.relay.startedSaved': '新对话已建好，进度已存到磁盘',
   'ledger.relay.openNew': '去新对话',
   'ledger.relay.cardUnsaved': '还没存到磁盘：发出下一条消息之前，先别退出 DSH',
   'ledger.relay.goneUnsaved': '「知道了」没存到磁盘，重启后可能再出现；可以再点一次',
