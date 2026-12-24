@@ -30,7 +30,7 @@ import { createChecklistEndpoints } from './src/checklist-rpc.js';
 import { createUserMessageCache } from './src/docs/user-messages.js';
 import { createManagedDocStore } from './src/docs/managed-store.js';
 import { mountWriteTools } from './src/docs/write-tools.js';
-import { createExternalEditNoticePlanner, createHandoffPlanner, createRelayHandoffStager, createRuleNoticePlanner } from './src/handoff/brief.js';
+import { createExternalEditNoticePlanner, createHandoffPlanner, createRelayHandoffStager, createRuleNoticePlanner, relayInHistory } from './src/handoff/brief.js';
 import { parseTestCounts } from './src/evidence.js';
 import { createSlateContext, SLATE_CONTEXT_SERVICE } from './src/slate-context.js';
 
@@ -552,6 +552,23 @@ export function createSlateEngine(ctx, options = {}) {
   });
   /** 0.3.2 ① 带着进度开新对话: packs waiting for a new session's first turn. */
   const relayPacks = createRelayPackStore({ dir: relayPackDir(options.dshHome), now });
+  /** What the overlay says about the progress `sid` was started with: its pack, or why there is none. */
+  function relayStateOf(sid) {
+    let pack = relayPacks.get(sid);
+    let gone = pack ? null : relayPacks.notice(sid);
+    if (gone || (pack && !pack.delivered)) {
+      // DSH may have quit between carrying it and writing that down: the chat itself knows.
+      const carried = relayInHistory(get('sessions')?.get?.(sid));
+      if (carried) {
+        relayPacks.markCarried(sid);
+        pack = relayPacks.get(sid);
+        gone = null;
+      } else if (gone?.claimed && carried === null) {
+        gone = null;
+      }
+    }
+    return { pack, gone, unsaved: relayPacks.isUnsaved(sid) };
+  }
   /** 0.3.2 ② 热汇流: the latest sync each chat received, for the overlay strip. */
   const crossSyncLog = createCrossSyncLog({ now });
   /** Set once the archive watcher exists: the tracker's hints about the session set. */
@@ -588,13 +605,7 @@ export function createSlateEngine(ctx, options = {}) {
       if (info?.at > eventAt) eventAt = info.at;
       hub.markDirty();
       if (info?.type === 'session/archived') sessionSetHooks?.trackerDroppedArchived();
-      else if (info?.type === 'session/removed') {
-        // The one sure sign of a deleted session. Missing from a list is not: a chat just
-        // started with progress is still blank, and the host's list leaves it out. Nor is an
-        // archived chat, or a registry that lists no session at all (starting or stopping).
-        if (info.sessionId && !isArchivedSession(ctx, info.sessionId) && registrySessions(ctx).size > 0) relayPacks.remove(info.sessionId);
-        sessionSetHooks?.trackerRemoved();
-      }
+      else if (info?.type === 'session/unlisted') sessionSetHooks?.trackerUnlisted(info.sessionId);
       if (rec?.projectId && (info?.type === 'workspace/changes' || info?.type === 'tool/result')) scheduleChecklist(rec.projectId);
     },
     onSessionSeen: (rec) => {
@@ -775,6 +786,23 @@ export function createSlateEngine(ctx, options = {}) {
   let retryAtTick = 0;
   let retryCount = 0;
   let sessionSetDisposed = false;
+  /** Sessions closed while in no workspace: the next good reconcile says whether they are deleted. */
+  const closedUnlisted = new Set();
+  /**
+   * After a good reconcile. A relay pack cannot be brought back, so it goes only with a session
+   * that left every source and whose log Slate saw on disk and no longer finds. Anything less
+   * keeps the pack (it expires by itself): a chat closed before its log was written, an archived
+   * chat, a registry that lists no session at all (DSH is starting or stopping).
+   */
+  const dropDeletedPacks = async () => {
+    const closed = [...closedUnlisted];
+    closedUnlisted.clear();
+    const gone = closed.filter((id) => !index.has(id) && !isArchivedSession(ctx, id));
+    if (gone.length === 0 || registrySessions(ctx).size === 0) return;
+    for (const id of await reconciler.locator.deletedLogs(gone)) {
+      if (!sessionSetDisposed && !index.has(id)) relayPacks.remove(id);
+    }
+  };
   const scheduleSessionSetRetry = () => {
     if (retryCount >= SESSION_SET_MAX_RETRIES) return;
     retryCount += 1;
@@ -787,7 +815,10 @@ export function createSlateEngine(ctx, options = {}) {
     scheduler.runFresh().then((result) => {
       if (sessionSetDisposed || result?.disposed) return;
       if (result?.error || result?.listFailed) scheduleSessionSetRetry();
-      else retryCount = 0;
+      else {
+        retryCount = 0;
+        dropDeletedPacks().catch(() => {});
+      }
     }, () => {
       if (!sessionSetDisposed) scheduleSessionSetRetry();
     });
@@ -821,9 +852,10 @@ export function createSlateEngine(ctx, options = {}) {
     trackerDroppedArchived: () => {
       sessionSetForceNext = true;
     },
-    // The tracker dropped a deleted session at its dispose: re-enumerate at once (a session
-    // still listed by `session/list` comes back).
-    trackerRemoved: () => {
+    // A session in no workspace was closed: re-enumerate at once. It goes if it was deleted
+    // and stays if `session/list` still names it ("Ungrouped").
+    trackerUnlisted: (sessionId) => {
+      closedUnlisted.add(sessionId);
       sessionSetSig = sessionSetSignature();
       reconcileSessionSet();
     },
@@ -835,6 +867,7 @@ export function createSlateEngine(ctx, options = {}) {
     ctx,
     ledgerHooks,
     relayPacks,
+    relayStateOf,
     crossSyncLog,
     store,
     index,
@@ -952,6 +985,7 @@ export function createSlateEngine(ctx, options = {}) {
     managedStore,
     ledgerHooks,
     relayPacks,
+    relayStateOf,
     crossSyncLog,
     slateContext,
     handleFoldLandedM3,
@@ -984,7 +1018,9 @@ export function createSlateEngine(ctx, options = {}) {
         getRelay: (sid) => relayPacks.pending(sid),
         isRelayGone: (sid) => relayPacks.isGone(sid),
         onGoneRelayTurn: (sid) => relayPacks.markGoneUsed(sid),
-        onRelayAlreadyCarried: (sid, pack) => relayPacks.markDelivered(sid, pack),
+        isRelayDelivered: (sid) => Boolean(relayPacks.get(sid)?.delivered),
+        claimRelay: (sid) => relayPacks.claim(sid),
+        onRelayAlreadyCarried: (sid) => relayPacks.markCarried(sid),
         onHandoff: (brief, pack) => {
           if (disposed) return;
           if (pack) relayPacks.markDelivered(brief.sessionId, pack);

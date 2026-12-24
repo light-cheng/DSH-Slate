@@ -330,6 +330,15 @@
    - 首条用户消息只看 `source.kind === 'user'` 的那条，`runtime-context` 快照不算；
    - 冷会话拿不到首条消息时只按标题判断；
 4. 拿不到工作目录，且也不在任何工作区里。
+5. 日志已从磁盘删掉（0.3.6）。宿主没有「删除会话」入口（界面只有归档会话和删除工作区），但会话目录或日志文件可能被直接移走。宿主的 `workspaceRegistry` 是启动时建的内存索引，重启前一直列着它，`session/list` 则每次读盘。以下条件全部满足时，在下一次对账删掉它的记录，提示、计数和浮窗一起消失；Slate 不改动任何会话文件，文件放回来后照常重新出现：
+   - `session/list` 这一次成功返回了列表，且没有它；
+   - `ctx.sessions` 里没有它的活跃对象（活跃会话无论磁盘怎样都保留：宿主自己也还列着它、能继续操作）；
+   - Slate 自己在 `$DSH_HOME/sessions` 下也找不到它的任何版本的日志，并且这个目录还是先前见过会话的那一个（`dev:ino` 相同）。
+   - 有疑问就保留：列表接口失败或没给出列表、目录读不了、`sessions` 目录不在（没挂上）、空挂载点或换成了别的卷，或项目目录、会话目录换成了打不开的符号链接（打得开的跟过去看；宿主的 `session/list` 不跟）。
+
+   会话关闭（`session/disposed`）不等于删除：工作区被移除后，会话在「未分组」里还在，但不在任何工作区里；DSH 退出时也会逐个关闭会话。所以关闭时不删记录，不在任何工作区里的立即再对账一次，由上面的规则决定去留。它的接力包删了就找不回来，条件更严：对账成功后它已不在任何来源里，并且 Slate 先前见过它的日志、现在确实没有了。日志从未写盘的新会话、已归档的会话都保留接力包，到期自己清。
+
+列表接口失败、不可用或 `sessions` 目录不在时，已在面板上的会话保留（包括不属于任何工作区的「未分组」会话），空白草稿也不会冒出来。
 
 Slate 自己派发的会话不加机器前缀，按普通会话显示。
 
@@ -486,8 +495,21 @@ ${DSH_HOME}/storages/dsh-slate/
   v3/state/remind/log/<projectId>.jsonl  # 新方向：提醒记录（只追加；超 200 条或 7 天时整文件重写裁剪），加锁
   v3/state/remind/lineage.json        # 新方向：Slate 派发 / 接手产生的父子关系 { child, parent, kind, at }，≤ 500 条，供后续会话树
   v3/state/relay/<sha256(sessionId) 前 32 位>.json  # 0.3.6：「带着进度开新对话」的接力包 { version, pack }（已脱敏），7 天；没送达就过期的改存不含内容的标记 { version, gone }，保留到该对话发出首轮之后 90 天。已送达的另有空文件 <同名>.json.sent。加锁（relay.lock）原子写；超过 200 个时只清已送达的，未送达的不清
+                                      # 同名旁边还可能有（都不含内容，规则见下）：.claim.<n> 认领、.closed 已关提示、.removed 对话已删
   v3/cache/sessions.json              # 新：派生缓存（可重建），无锁原子写，≤2 MiB，cacheVersion 不匹配就丢弃
 ```
+
+接力包在多个 DSH 进程、写盘失败和中途退出时的行为（0.3.6，对应 PR #77 列过的 6 条已知限制）：
+
+- **只带一次**（#13）：进程把包放进对话前先独占创建 `<包>.claim.<n>`（同步，不等锁）。别的进程看到有效认领就不带，也不发自动交接。送达写盘后清掉认领。认领进程已退出，或认领超过 15 分钟，由下一个编号接管，同时接管也只有一个成功。
+- **可能重复还是可能丢失**：认领之后、送达写盘之前退出时，以对话历史为准。历史里有接力提示就算已送达，没有就重新带。历史也无从判断时（例如另一个进程写盘一直失败超过 15 分钟，而本进程的历史里还没有那一条），宁可再带一次，不丢。认领写不进磁盘时照常带。
+- **不误报没带上**（#16）：判断过期、读不出来之前先看对话历史，历史里有就清掉过期标记；只有存在接力包或标记的对话才为此读历史，普通对话最多在首轮读一次；读不出来的文件不动，只在旁边写 `.sent`。有认领、但对话没加载看不到历史时，先不提示，等对话加载或下一条消息再定。
+- **晚到的包**（#17）：别的进程先发了首轮，包才写进磁盘时，下一条消息带上；这时该对话可能已经收过一份自动交接。
+- **删除对话**（#18）：删除会写 `<包>.removed`，即使当时没有包。别的进程排队中的写入看到它就作废。7 天后清掉。
+- **没存到磁盘要说明**（#7、#11）：点击最多等 1 秒，之后在后台继续写。开新对话时没存上，浮窗不直接跳走，先说明「在新对话发出第一条消息之前，先别退出 DSH」，再由用户点「去新对话」；新对话的卡片也写着。后台存上后 2 秒左右，浮窗里的警告自己去掉，「去新对话」保留。「知道了」没存上时提示留着并说明，可以再点。文件打不开时，「知道了」记在 `.closed`，重启后仍有效，原文件不动。
+- 这时仍退出 DSH、或进程崩溃，没存到磁盘的包会丢：磁盘上没有任何内容可以恢复。
+
+浮窗的内容按「对话 + 项目」认领：换了对话或项目后，之前的内容和晚到的响应都不显示，新内容到之前显示加载中（项目列表和自动记录开关对所有对话相同，不受此限）。
 
 #### 2.9.2 项目状态（`schemaVersion: 3`）
 
@@ -1597,7 +1619,9 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 | `spawnTakeover` | `{ sessionId, causeId }` | `{ sessionId }` | 新方向（§2.11.5「开新会话接手」）。只接受本进程活跃会话、且该原因已升级或设置为 `spawn`；简报由 Host 生成，客户端不能传正文 |
 | `acknowledgeReminder` | `{ sessionId, causeId }` | `{ acknowledged, escalated }` | 0.2.1「知道了」（§2.11.2 第 7 条）。`sessionId` 须在索引里（不要求在本窗口打开），`causeId` 为 `c` + 16 位十六进制。原因还开着（待回应或已升级，含重启后只在记录里的升级）时关闭为 `acknowledged` 并返回 `acknowledged: true`；已回应、已失效的原因不改，返回 `false`。`escalated` 是处理后会话是否仍带升级标记 |
 | `acknowledgeState` | `{ sessionId }` | `{ acknowledged: true, state, escalated }` | 0.2.2 failing / 报错行的「知道了」（用户 2026-12-05，§4.2.4）。只传 id。`sessionId` 须在索引里，否则 `slate/session-not-found`（缺省或超长为 `slate/invalid-params`）；提醒引擎没加载时 `slate/unavailable`。会话的状态（不计已有的确认）为 `failing` 或 `error` 时记一条状态确认 `{ state, stateAt, at, projectId }`：`stateAt` 是被确认的那次状态的时刻，写进 `v3/state/remind/acks.json`（`{ version: 1, sessions: { [sessionId]: ack } }`，加锁原子写，最多 500 条、最多保留 7 天，重启后读回）。确认生效期间（会话还停在同一个状态、`stateAt` 不变）会话读作 `idle`：不在「需要确认」、不计数、Dock 不红，快照带 `ackedState` / `ackedAt`（§5.3）；会话下一轮开始（`turn/start`）或状态变了就失效并从 `acks.json` 删掉，所以下一轮的新失败照常出现，同一次失败从日志重放不会再冒。同一次点击把这个会话所有已升级的原因（含重启后只在记录里的升级）记为 `acknowledged`：`failing` 原因像回复一样关闭、会**重新武装**（它的 runner 再通过后，之后的新失败会开新一轮提醒），提醒记录这一条带 `rearm: true`，重启读回时照样重新武装；其他种类照旧永久关闭（同 `acknowledgeReminder`）。也接受状态已经变了、只剩已升级 failing 原因的会话（只关原因）。Slate 在管、还没升级的 failing（`failingOwned` 为真）返回 `slate/cause-not-found`；既没有可确认的状态也没有可关的原因也返回 `slate/cause-not-found`。返回的 `state` 是处理后的有效状态，`escalated` 是处理后会话是否仍带升级标记 |
-| `dismissRelayNotice` | `{ sessionId }` | `{ ok: true }` | 0.3.6。「没带上进度」提示（接力包过期或读不出来）的「知道了」，写盘后重启也不再显示；该对话首轮仍不发自动交接 |
+| `startRelaySession` | `{ sessionId, locale? }` | `{ ok: true, sessionId, renamed, persisted, unsaved, stageKind, memoryCount, todoCount }` | 「带着进度开新对话」。0.3.6 起带 `unsaved`：有进度、但 1 秒内没写进磁盘（没有内容可带时为 `false`）。对话已建好，写盘在后台继续（§2.9.1） |
+| `getRelaySaveState` | `{ sessionId }` | `{ state: 'unsaved' \| 'saved' \| 'none' }` | 0.3.6。该对话的接力包或「知道了」存上没有；`none` 表示没有接力包。浮窗显示「没存到磁盘」时每 2 秒问一次，不显示就不问 |
+| `dismissRelayNotice` | `{ sessionId }` | `{ ok: true, saved }` | 0.3.6。「没带上进度」提示（接力包过期或读不出来）的「知道了」。`saved: true` 时重启也不再显示；`false` 表示 1 秒内没写进磁盘，提示保留，可再点（§2.9.1）。该对话首轮仍不发自动交接 |
 | `dispatchFixInPlace` | `{ sessionId, causeId?, locale?, preview? }` | 发送：`{ sessionId, replied, escalated }`；`preview: true`：`{ sessionId, prompt }` | 0.2.2「在原会话修复」/「在原会话处理」（用户 2026-12-05，E6）。`causeId`（`c` + 16 位十六进制，格式不对为 `slate/invalid-params`）须是这个会话**任意种类**的已升级原因（含重启后 7 天内只在记录里的升级），否则 `slate/cause-not-found`：`failing` 原因生成修复提示词，其他种类（`stale` / `gap` / `loop` / `regress` / `conflict` / `relay` / `recon`）生成「在原会话处理」提示词（说明这条提醒是什么、已经指出过几次，再给步骤；`gap` 带上这个会话最近跑过的验证命令；指向一条具体命令的种类要求补跑那条命令）。不传 `causeId` 时只接受：会话状态为 `error`，或 `failing` 且不是 Slate 在管（兜底路径）或已升级。宿主不能派发时 `slate/dispatch-unavailable`；没有工作区时 `slate/invalid-workspace`。**`preview: true`**：只生成并返回提示词（经 §5.6 脱敏），不发送、不检查会话是否在跑、不改任何原因，供悬停预览。发送时：会话正在跑（本轮未结束，或 `running` / `approval` / `question`）返回 `slate/session-busy`；在其他进程里活跃返回 `slate/session-elsewhere`。提示词由 Host 生成（失败命令、exit、时间、第几次、输出末尾 ≤ 15 行 / 1200 字，经 §5.6 脱敏；升级时写明已提醒过几次；报错写报错原文和时间），客户端不能传正文；按会话语言写，没有时用客户端 `locale`。**合并 gap / stale**：只在修 failing（带 failing `causeId`，或不带 `causeId` 且会话是 failing）时做，这个会话已升级的 `gap` / `stale` 原因一起处理：failing 提示词第 3 步后加一句「这条命令覆盖了你改的 {文件}；前面提醒过 N 次没补跑测试，这次一起补上。」（文件取第一条 gap / stale 原因，最多列 3 个；没有文件时只说提醒过几次），发送后这些原因和 failing 原因一样记为 `replied`；带其他种类 `causeId` 时不合并。报错行（不带 `causeId`、会话是 error）的在原会话修复只处理报错：提示词不提 gap / stale，这些原因保持升级，不记 `replied`。经 `session/prompt`（`mode: 'queue'`，`requestId` 前缀 `slate-fixhere`）投给原会话。这是用户点击后的派发（§2.11.2 第 8 条），算用户回应：原因经 `closeByUser` 写 `replied`；`replied` 为真表示至少关了一个原因，`escalated` 是处理后会话是否仍带升级标记 |
 | `dispatchFix` | `{ sessionId, evidenceId? }` | `{ sessionId }` | 在同一工作区新建会话（优先传 `workspaceId`，没有再传 `cwd`，两者互斥），投递修复提示词 |
 | `dispatchSession` | `{ projectId, brief, targetSessionId?, checklistItem?, resume? }` | `{ sessionId, reused }` | 投递到新会话，或投递到同项目内未归档的 `idle` / `done` / `interrupted` 会话。`brief` ≤ 2000 字。新方向：`checklistItem: { file, index, textHash }` 用于「从清单派发」（标题设为条目文字，记录到 `lineage.json`）；`resume: true` 用于「中断续跑」（只接受 `interrupted` 会话，文本用固定要求，忽略 `brief`） |

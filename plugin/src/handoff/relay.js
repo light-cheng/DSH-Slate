@@ -12,16 +12,25 @@
  * overlay can say so instead of the automatic handoff quietly standing in. A delivered pack also
  * gets an empty `<file>.sent` beside it: if the pack is damaged later, that it was delivered is
  * still known, and nobody is told that nothing was carried over.
+ *
+ * Several DSH processes may share the folder, and any of them may end at any point. Beside a pack:
+ * - `<file>.claim.<n>`: the process about to put the pack into the chat. The newest one counts;
+ *   the claim of a process that ended is taken over by the next number.
+ * - `<file>.closed`: the notice of a file that cannot be opened was closed; the file is untouched.
+ * - `<file>.removed`: the chat was deleted. A write another process still had waiting is dropped.
  */
 
-import { createHash } from 'node:crypto';
-import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { plainClip } from '../plain-text.js';
 import { redactCutEnd } from '../redact.js';
 import { sanitizeExportText } from '../slate-context.js';
-import { acquireFileLock, removeStoragePath, RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson } from '../store.js';
+import {
+  acquireFileLock, createExclusiveJsonSync, isProcessAlive, removeStorageFileSync, removeStoragePath,
+  RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson,
+} from '../store.js';
 
 /** A pack lives 7 days after it was made (after it was delivered, once it was). */
 export const RELAY_PACK_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -39,6 +48,14 @@ const ORPHAN_TMP_MS = 3600 * 1000;
 const WRITE_WAIT_MS = 1000;
 /** Retries of a failed write, counted per change; the pack stays usable in memory meanwhile. */
 const WRITE_RETRY_MS = Object.freeze([5_000, 30_000, 120_000, 600_000]);
+
+/**
+ * A claim lasts from picking the pack until its delivery is on disk: normally milliseconds. One of
+ * a living process is respected this long; after that the pid may be another program's by now.
+ */
+export const RELAY_CLAIM_HOLD_MS = 15 * 60 * 1000;
+/** A claim without readable content: its process may be writing it this moment, or it stopped there. */
+const CLAIM_BLANK_MS = 10 * 1000;
 
 export const RELAY_MEMORY_MAX = 5;
 export const RELAY_TODO_MAX = 5;
@@ -150,11 +167,45 @@ function normalizeGone(g) {
     at: g.at,
     seen: g.seen === true,
     usedAt: Number(g.usedAt) || 0,
+    ...(g.claimed === true ? { claimed: true } : {}),
   };
 }
 
 const NONE = Object.freeze({ kind: 'none' });
+/** The chat was deleted: whatever is or was to be written for it goes. */
+const REMOVED = Object.freeze({ kind: 'removed' });
+/** Delivered, but the pack file is damaged: only the flag beside it is written. */
+const SENT = Object.freeze({ kind: 'sent' });
 const sentFlagOf = (file) => `${file}.sent`;
+const closedFlagOf = (file) => `${file}.closed`;
+const removedFlagOf = (file) => `${file}.removed`;
+const claimOf = (file, n) => `${file}.claim.${n}`;
+const BESIDE_PACK = /\.json\.(?:sent|closed|claim\.\d+)$/;
+
+/** Stores of this process that are in use: a claim by any other one of the same pid is left over. */
+const liveOwners = (globalThis[Symbol.for('dsh-slate.relay.owners')] ||= new Set());
+
+/** The number of the newest claim on `file`, 0 without one. */
+function lastClaim(file) {
+  let n = 0;
+  while (existsSync(claimOf(file, n + 1))) n += 1;
+  return n;
+}
+
+/** Who holds a claim: its owner id, or '' when that process ended before it could deliver. */
+function claimHolder(path) {
+  const age = Date.now() - statSync(path).mtimeMs;
+  if (age > RELAY_CLAIM_HOLD_MS) return '';
+  let claim = null;
+  try {
+    claim = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    // blank or cut off: below
+  }
+  if (typeof claim?.owner !== 'string') return age > CLAIM_BLANK_MS ? '' : 'unknown';
+  const alive = claim.pid === process.pid ? liveOwners.has(claim.owner) : isProcessAlive(claim.pid);
+  return alive ? claim.owner : '';
+}
 
 /** Whether `file` is known not to exist; one that cannot be looked at is not known to. */
 function isMissing(file) {
@@ -203,6 +254,8 @@ function readPackFile(file) {
       break;
     }
   }
+  // Deleted by a process that ended before the pack file was gone too.
+  if (existsSync(removedFlagOf(file))) return NONE;
   if (text) {
     try {
       const raw = JSON.parse(text);
@@ -246,8 +299,12 @@ function readPackFile(file) {
 export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_PACK_TTL_MS, cap = RELAY_PACK_CAP, writeWaitMs = WRITE_WAIT_MS, retryMs = WRITE_RETRY_MS } = {}) {
   /** @type {Map<string, { value: object, fromDisk: boolean, tries: number }>} `value` as `readPackFile` returns it */
   const local = new Map();
-  /** Notices closed while the file could not be opened: kept here only, the file stays as it is. */
-  const closedUnopened = new Set();
+  /** Notices of files that cannot be opened, closed here: whether that is on its way to disk or failed. */
+  const closing = new Map();
+  /** Notices closed here whose marker did not reach the disk in time. */
+  const unsavedClose = new Set();
+  const owner = randomUUID();
+  liveOwners.add(owner);
   const lockPath = dir ? join(dir, 'relay.lock') : '';
   let tail = Promise.resolve();
   const retryTimers = new Set();
@@ -256,16 +313,22 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
 
   const fileOf = (sid) => join(dir, `${createHash('sha256').update(sid).digest('hex').slice(0, 32)}.json`);
   const expired = (p) => now() - Math.max(p.at, p.deliveredAt) > ttlMs;
-  const expiredMark = (p) => ({
+  /** `claimed`: a process was about to send it and never said how that went. Only the chat can tell. */
+  const expiredMark = (p, file) => ({
     kind: 'gone',
-    gone: { reason: 'expired', projectId: p.projectId, fromSessionId: p.fromSessionId, at: now(), seen: false, usedAt: 0 },
+    gone: {
+      reason: 'expired', projectId: p.projectId, fromSessionId: p.fromSessionId, at: now(), seen: false, usedAt: 0,
+      ...(dir && lastClaim(file) ? { claimed: true } : {}),
+    },
   });
 
   /** What to write for `entry` over what is on disk now, or null to leave the disk as it is. */
   function merge({ value, fromDisk }, disk) {
+    if (value.kind === 'removed') return value;
     // Removed by another process since it was read: never written back.
     if (fromDisk && disk.kind === 'none') return null;
     if (value.kind === 'pack' && value.pack.delivered) return value;
+    if (value.kind === 'sent') return value;
     const usable = disk.kind === 'pack' && !expired(disk.pack);
     if (value.kind === 'none') return fromDisk && usable ? null : value;
     // Delivered by another process: that is final, short of removing the session.
@@ -278,17 +341,31 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     if (disk.damaged === 'io') throw new Error('relay pack file cannot be opened');
     const seen = value.gone.seen || disk.gone.seen;
     const usedAt = Math.min(...[value.gone.usedAt, disk.gone.usedAt].filter(Boolean));
-    return { kind: 'gone', gone: { ...(disk.damaged ? value : disk).gone, seen, usedAt: Number.isFinite(usedAt) ? usedAt : 0 } };
+    const { claimed, ...gone } = (disk.damaged ? value : disk).gone;
+    return {
+      kind: 'gone',
+      gone: { ...gone, seen, usedAt: Number.isFinite(usedAt) ? usedAt : 0, ...(claimed && value.gone.claimed ? { claimed } : {}) },
+    };
+  }
+
+  /** Highest first: a claim is only new to others once all of them are gone. */
+  async function dropClaims(file) {
+    for (let n = lastClaim(file); n > 0; n -= 1) await removeStoragePath(dir, claimOf(file, n));
   }
 
   async function write(file, value) {
-    if (value.kind === 'none') {
+    if (value.kind === 'none' || value.kind === 'removed') {
+      if (value.kind === 'removed') await writeAtomicJson(removedFlagOf(file), {});
       await removeStoragePath(dir, file);
       await removeStoragePath(dir, sentFlagOf(file));
+      await removeStoragePath(dir, closedFlagOf(file));
+      await dropClaims(file);
       return;
     }
-    if (value.kind === 'pack' && value.pack.delivered) await writeAtomicJson(sentFlagOf(file), {});
-    await writeAtomicJson(file, { version: RELAY_FILE_VERSION, [value.kind]: value[value.kind] });
+    if (value.kind === 'sent' || value.pack?.delivered) await writeAtomicJson(sentFlagOf(file), {});
+    if (value.kind !== 'sent') await writeAtomicJson(file, { version: RELAY_FILE_VERSION, [value.kind]: value[value.kind] });
+    // Only now: a claim made after this finds the flag or the marker.
+    if (value.kind !== 'pack' || value.pack.delivered) await dropClaims(file);
   }
 
   function enqueue(fn) {
@@ -313,7 +390,8 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     try {
       await locked(async () => {
         const file = fileOf(sid);
-        const value = merge(entry, readPackFile(file));
+        // Deleted meanwhile, maybe by another process: nothing is written for it any more.
+        const value = entry.value.kind !== 'removed' && existsSync(removedFlagOf(file)) ? null : merge(entry, readPackFile(file));
         if (value) await write(file, value);
       });
     } catch {
@@ -339,7 +417,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
   /** Takes effect at once; resolves to whether it reached the disk. */
   function set(sid, value, fromDisk = false) {
     const prev = local.get(sid);
-    if (!dir && value.kind === 'none') {
+    if (!dir && (value.kind === 'none' || value.kind === 'removed')) {
       local.delete(sid);
       return Promise.resolve(false);
     }
@@ -363,10 +441,12 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     }
     const value = entry ? entry.value : (dir ? readPackFile(fileOf(sid)) : NONE);
     if (value.kind !== 'pack' || !expired(value.pack)) return value;
-    const next = value.pack.delivered ? NONE : expiredMark(value.pack);
+    const next = value.pack.delivered ? NONE : expiredMark(value.pack, fileOf(sid));
     set(sid, next, !entry);
     return next;
   }
+
+  const ageOf = (file) => Date.now() - statSync(file).mtimeMs;
 
   /** Expired packs become markers or go, old markers go, and the cap on delivered packs holds. */
   async function sweepNow() {
@@ -377,21 +457,30 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
         let packs = 0;
         for (const name of await readdir(dir)) {
           const file = join(dir, name);
-          if (name.endsWith('.json.sent')) {
-            if (isMissing(file.slice(0, -'.sent'.length))) await removeStoragePath(dir, file);
-            continue;
-          }
           if (name.endsWith('.tmp')) {
             // Left by a crash mid-write.
-            if (Date.now() - statSync(file).mtimeMs > ORPHAN_TMP_MS) await removeStoragePath(dir, file);
+            if (ageOf(file) > ORPHAN_TMP_MS) await removeStoragePath(dir, file);
             continue;
           }
-          if (!name.endsWith('.json')) continue;
+          if (BESIDE_PACK.test(name)) {
+            // A claim may be there before its pack: that one is still waiting to be written.
+            if (isMissing(join(dir, name.replace(BESIDE_PACK, '.json')))
+              && (!name.includes('.claim.') || ageOf(file) > RELAY_CLAIM_HOLD_MS)) await removeStoragePath(dir, file);
+            continue;
+          }
+          if (name.endsWith('.json.removed')) {
+            const pack = file.slice(0, -'.removed'.length);
+            // Cut off halfway: finish it. A pack still waiting elsewhere after 7 days is expired itself.
+            if (!isMissing(pack)) await write(pack, NONE);
+            else if (ageOf(file) > ttlMs) await removeStoragePath(dir, file);
+            continue;
+          }
+          if (!name.endsWith('.json') || isMissing(file)) continue;
           const value = readPackFile(file);
           // It may open again: looked at next time.
           if (value.damaged === 'io') continue;
           if (value.kind === 'pack') {
-            if (expired(value.pack)) await write(file, value.pack.delivered ? NONE : expiredMark(value.pack));
+            if (expired(value.pack)) await write(file, value.pack.delivered ? NONE : expiredMark(value.pack, file));
             else {
               packs += 1;
               if (value.pack.delivered) delivered.push({ file, at: value.pack.deliveredAt });
@@ -425,17 +514,33 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
     return sweepQueued;
   };
 
+  /** Remember on disk that this notice was closed, without touching the file that cannot be opened. */
+  async function closeUnopened(sid) {
+    try {
+      await locked(async () => {
+        const file = fileOf(sid);
+        if (!isMissing(file)) await writeAtomicJson(closedFlagOf(file), {});
+      });
+      closing.delete(sid);
+      return true;
+    } catch {
+      closing.set(sid, 'failed');
+      return false;
+    }
+  }
+
   return {
     /**
-     * Usable at once, even when the disk refuses it or is busy (`persisted: false`; a busy one
-     * is written later). A pack with nothing in it is not kept: that chat is an ordinary one.
+     * Usable at once, even when the disk refuses it or is busy (`persisted: false`; it is written
+     * later, and lost if DSH quits first). A pack with nothing in it is not kept (`kept: false`):
+     * that chat is an ordinary one.
      */
     async put(sessionId, pack) {
       const clean = redactPack(pack);
-      if (typeof sessionId !== 'string' || !sessionId || !clean || !hasContent(clean)) return { persisted: false };
+      if (typeof sessionId !== 'string' || !sessionId || !clean || !hasContent(clean)) return { kept: false, persisted: false };
       const written = set(sessionId, { kind: 'pack', pack: clean });
       if (dir) sweep();
-      return { persisted: await within(writeWaitMs, written) };
+      return { kept: true, persisted: await within(writeWaitMs, written) };
     },
     get(sessionId) {
       const v = read(sessionId);
@@ -446,42 +551,104 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       const p = this.get(sessionId);
       return p && !p.delivered ? p : null;
     },
+    /** Whether the pack is only in this process so far: quitting now would lose it. */
+    isUnsaved(sessionId) {
+      const value = local.get(sessionId)?.value;
+      return Boolean(dir && value?.kind === 'pack' && !value.pack.delivered);
+    },
+    /**
+     * Take the pending pack for this process, right before it goes into the chat. False when
+     * another process has it, or it is not pending any more.
+     *
+     * A process that ends after this and before the delivery is on disk leaves it open whether the
+     * chat got the pack. Its history decides: with the notice in it the pack counts as delivered,
+     * without it the pack is sent again. Where even that is not known, twice is better than never.
+     */
+    claim(sessionId) {
+      if (!dir) return true;
+      const file = fileOf(sessionId);
+      let mine = '';
+      try {
+        const last = lastClaim(file);
+        const holder = last ? claimHolder(claimOf(file, last)) : '';
+        if (holder === owner) return true;
+        if (holder) return false;
+        mine = claimOf(file, last + 1);
+        createExclusiveJsonSync(dir, mine, { pid: process.pid, owner });
+      } catch (error) {
+        // Taken a moment ago, or gone while it was looked at: the next step sees how that went.
+        if (error?.code === 'EEXIST' || error?.code === 'ENOENT') return false;
+        // No claim can be written here, so none keeps the progress back.
+        return true;
+      }
+      // Whoever delivered or removed the pack said so before dropping their claim.
+      const disk = readPackFile(file);
+      const pending = !existsSync(sentFlagOf(file)) && !existsSync(removedFlagOf(file))
+        && (disk.kind !== 'none' || local.has(sessionId));
+      if (!pending) removeStorageFileSync(dir, mine);
+      return pending;
+    },
     /** Whether the session had a pack that expired, or cannot be read, before it was used. */
     isGone(sessionId) {
       return read(sessionId).kind === 'gone';
     },
-    /** What to tell the user about such a pack, until they dismiss it. */
+    /** What to tell the user about such a pack, until they dismiss it; `unsaved`: they did, but not on disk yet. */
     notice(sessionId) {
       const v = read(sessionId);
-      if (v.kind !== 'gone' || v.gone.seen || (v.damaged === 'io' && closedUnopened.has(sessionId))) return null;
-      return v.gone;
-    },
-    dismissNotice(sessionId) {
-      const v = read(sessionId);
-      if (v.kind !== 'gone' || v.gone.seen) return Promise.resolve(false);
+      if (v.kind !== 'gone') return null;
       if (v.damaged === 'io') {
-        closedUnopened.add(sessionId);
-        return Promise.resolve(false);
+        const state = closing.get(sessionId);
+        if (state === 'failed') return { ...v.gone, unsaved: true };
+        return state || existsSync(closedFlagOf(fileOf(sessionId))) ? null : v.gone;
       }
-      return within(writeWaitMs, set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true));
+      if (!v.gone.seen) return v.gone;
+      if (unsavedClose.has(sessionId) && local.has(sessionId)) return { ...v.gone, unsaved: true };
+      unsavedClose.delete(sessionId);
+      return null;
     },
-    /** The chat of a gone pack has started: from now on its marker may age out. */
+    /** Resolves to whether the notice stays closed after a restart; if not, calling again tries again. */
+    async dismissNotice(sessionId) {
+      const v = read(sessionId);
+      if (v.kind !== 'gone' || (v.gone.seen && !local.has(sessionId))) return true;
+      if (v.damaged === 'io') {
+        closing.set(sessionId, 'waiting');
+        const saved = await within(writeWaitMs, enqueue(() => closeUnopened(sessionId)));
+        if (!saved && closing.has(sessionId)) closing.set(sessionId, 'failed');
+        return saved;
+      }
+      unsavedClose.delete(sessionId);
+      const saved = await within(writeWaitMs, set(sessionId, { kind: 'gone', gone: { ...v.gone, seen: true } }, true));
+      if (!saved) unsavedClose.add(sessionId);
+      return saved || !dir;
+    },
+    /** The chat of a gone pack has started, without it: from now on its marker may age out. */
     markGoneUsed(sessionId) {
       const v = read(sessionId);
       // A file that only could not be opened may open again: it is not written over.
-      if (v.kind !== 'gone' || v.gone.usedAt || v.damaged === 'io') return Promise.resolve(false);
-      return set(sessionId, { kind: 'gone', gone: { ...v.gone, usedAt: now() } }, true);
+      if (v.kind !== 'gone' || (v.gone.usedAt && !v.gone.claimed) || v.damaged === 'io') return Promise.resolve(false);
+      const { claimed, ...gone } = v.gone;
+      return set(sessionId, { kind: 'gone', gone: { ...gone, usedAt: gone.usedAt || now() } }, true);
+    },
+    /** The chat's history holds the pack, whatever was or was not written down about it. */
+    markCarried(sessionId) {
+      const v = read(sessionId);
+      if (v.kind === 'pack' && !v.pack.delivered) this.markDelivered(sessionId, v.pack);
+      // Nothing is left to tell. A damaged file stays as it is, with the flag beside it.
+      else if (v.kind === 'gone') set(sessionId, v.damaged ? SENT : NONE, true);
     },
     /** `picked`: the pack that went out. Its 7 days may have ended since; it is delivered all the same. */
     markDelivered(sessionId, picked = this.pending(sessionId)) {
       if (picked) set(sessionId, { kind: 'pack', pack: { ...picked, delivered: true, deliveredAt: now() } }, true);
     },
-    /** The session itself is gone: its pack goes with it, without a marker. */
+    /**
+     * The session itself is gone: its pack goes with it, without a marker. Written down even when
+     * there is nothing here: another process may still have the pack waiting to be written.
+     */
     remove(sessionId) {
-      if (!local.has(sessionId) && read(sessionId).kind === 'none') return Promise.resolve(false);
+      if (typeof sessionId !== 'string' || !sessionId) return Promise.resolve(false);
       // Final whatever is on disk by then, unlike an expiry worked out from an earlier read.
       local.delete(sessionId);
-      return set(sessionId, NONE);
+      return set(sessionId, REMOVED);
     },
     sweep,
     start() {
@@ -505,7 +672,7 @@ export function createRelayPackStore({ dir = '', now = Date.now, ttlMs = RELAY_P
       retryTimers.clear();
       // One last try for whatever is not written, whether or not it had tries left.
       if (dir) for (const sid of local.keys()) enqueue(() => commit(sid));
-      return this.flush();
+      return this.flush().finally(() => liveOwners.delete(owner));
     },
   };
 }

@@ -343,6 +343,17 @@ export function ovActionFailureSpec(res) {
   return { key: 'overlay.actionFailed', params: undefined, refresh: false };
 }
 
+/**
+ * The overlay state on hand, or null while it is another chat's or another project's: the new one
+ * is on its way then, and nothing of the old one may show under the new name.
+ * @param {{ sessionId: string | null, state: object | null } | null} held
+ */
+export function ovHeldState(held, sessionId, projectId = null) {
+  const state = held?.state;
+  if (!state || (held.sessionId || null) !== (sessionId || null)) return null;
+  return projectId && state.projectId && state.projectId !== projectId ? null : state;
+}
+
 /** Which "no progress carried over" notice this is: one chat, one reason. */
 export function ovRelayGoneKey(gone) {
   return `${gone?.sessionId || ''}|${gone?.reason || ''}`;

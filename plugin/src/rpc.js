@@ -1640,8 +1640,9 @@ export function createEngineEndpoints(engine) {
     const contextHigh = Boolean(
       strataOn && curRec?.live && typeof curRatio === 'number' && curRatio >= ratioThresholds(curRec.ratio).showMin
     );
-    const incomingPack = currentSessionId ? engine.relayPacks?.get?.(currentSessionId) || null : null;
-    const goneNotice = currentSessionId && !incomingPack ? engine.relayPacks?.notice?.(currentSessionId) || null : null;
+    const relayState = (currentSessionId && engine.relayStateOf?.(currentSessionId)) || null;
+    const incomingPack = relayState?.pack || null;
+    const goneNotice = relayState?.gone || null;
     // An unreadable pack cannot say its project; its chat can.
     const chatProjectId = currentSessionId ? engine.index?.get?.(currentSessionId)?.projectId : '';
     const goneProjectId = goneNotice?.projectId || (isProjectId(chatProjectId) ? chatProjectId : '');
@@ -1660,6 +1661,7 @@ export function createEngineEndpoints(engine) {
             memories: incomingPack.memories.map((m) => cleanOverlayText(m, 150, allRulePrivateList)).filter(Boolean),
             todos: incomingPack.todos.map((m) => cleanOverlayText(m, 120, privateNames)).filter(Boolean),
             delivered: Boolean(incomingPack.delivered),
+            unsaved: Boolean(relayState.unsaved),
           }
         : null,
       // This chat was to carry progress, but the pack expired or cannot be read. The way back is
@@ -1670,6 +1672,7 @@ export function createEngineEndpoints(engine) {
             sessionId: currentSessionId,
             fromSessionId: canOpenSession(goneNotice.fromSessionId) ? goneNotice.fromSessionId : '',
             at: goneNotice.at,
+            unsaved: Boolean(goneNotice.unsaved),
           }
         : null,
     };
@@ -3176,17 +3179,30 @@ export function createEngineEndpoints(engine) {
       const title = body.locale === 'en' ? `New chat · continuing "${fromTitle}"` : `新对话 · 接着「${fromTitle}」`;
       const created = await d.triggerRelaySession(engine.ctx, { workspacePath, sessionId: rec.id, title });
       // The chat exists and the pack works from memory either way: a failed write is not a failure.
-      const { persisted } = await engine.relayPacks.put(created.sessionId, pack);
+      const { kept, persisted } = await engine.relayPacks.put(created.sessionId, pack);
       engine.hub?.markDirty?.();
       return {
         ok: true,
         sessionId: created.sessionId,
         renamed: Boolean(created.renamed),
         persisted,
+        // There is progress, and quitting DSH now would lose it.
+        unsaved: Boolean(kept && !persisted),
         stageKind: pack.stageKind,
         memoryCount: pack.memories.length,
         todoCount: pack.todos.length,
       };
+    },
+
+    /** Whether what a chat was told is "not on disk yet" has been written since. Cheap: asked every 2 s. */
+    async getRelaySaveState(payload) {
+      const body = requirePayloadObject(payload);
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      if (!sessionId || sessionId.length > 200) throw rpcError('slate/invalid-params', 'sessionId is required');
+      if (!engine.relayPacks) throw rpcError('slate/unavailable', 'Relay is not available');
+      const packs = engine.relayPacks;
+      if (packs.isUnsaved(sessionId) || packs.notice(sessionId)?.unsaved) return { state: 'unsaved' };
+      return { state: packs.get(sessionId) ? 'saved' : 'none' };
     },
 
     /** 知道了 on "no progress carried over": not shown again for this chat. */
@@ -3195,9 +3211,10 @@ export function createEngineEndpoints(engine) {
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
       if (!sessionId || sessionId.length > 200) throw rpcError('slate/invalid-params', 'sessionId is required');
       if (!engine.relayPacks) throw rpcError('slate/unavailable', 'Relay is not available');
-      await engine.relayPacks.dismissNotice(sessionId);
+      const saved = await engine.relayPacks.dismissNotice(sessionId);
       engine.hub?.markDirty?.();
-      return { ok: true };
+      // Not saved: closed only here so far, and it may show again after a restart.
+      return { ok: true, saved };
     },
 
     async searchLedger(payload) {
