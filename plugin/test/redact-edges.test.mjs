@@ -66,6 +66,13 @@ test('calls: an index or a property after the brackets, as an argument', () => {
   stays(['nextToken = tokens.filter(x)[0];', 'firstToken = load(x)[i]']);
 });
 
+test('calls: open at the end of the line, with names only too', () => {
+  const keys = ['password', 'api_key', 'apiKey', 'secret', 'access_token', 'refreshToken', 'client_secret', '密码'];
+  goes(keys.flatMap((key) => [' = ', ': '].flatMap((separator) => ['load(987,', 'getPassword(sunshine, 987', 'load(x, 9', 'load("a",'].map((call) => `${key}${separator}⟦${call}⟧\n  y)`))));
+  stays(keys.flatMap((key) => [' = ', ': '].flatMap((separator) => ['load(x,', 'getPassword(user, config.db.name'].map((call) => `${key}${separator}${call}\n  y)`))));
+  stays(['token = load(987,\n  y)', 'nextToken = tokens.slice(1,\n  3)']);
+});
+
 test('an index without a call goes as a whole, as before 0.3.6', () => {
   const indexes = ['args[name]', 'argv[1]', 'process.argv[2]', 'os.environ["DB"]', "row['password']", 'rows[0]["password"]', 'args[i + 1]', 'config.db[0].password', 'summer[9]', 'args?.[0]'];
   const separators = ['=', ' = ', ': '];

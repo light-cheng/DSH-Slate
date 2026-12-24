@@ -373,7 +373,8 @@ function stays(text, at, kind, { colon = false, tight = false, spaced = false, q
   if (kind.loose && !(tight && /[%<]/.test(text[at])) ? isVariable(text, at) : standIn(text, at)) return true;
   if (nameOnly(text, at, kind, tight)) return false;
   const call = callAt(text, at, kind, spaced);
-  if (call) return keepsCall(call, kind, tight) || (!call.closed && !tight && !kind.password && !hasSecret(call.args) && !hasRandomPart(call.args));
+  // Open at the end of the line: names only as well, but for a token that is a variable.
+  if (call) return keepsCall(call, kind, tight) || (!call.closed && !tight && kind.token && !kind.access && !hasSecret(call.args) && !hasRandomPart(call.args));
   if ((!tight && matchAt(FIXED_WORD, text, at)) || (kind.token && matchAt(OPERATOR, text, at)) || isObject(text, at, kind, quoted)) return true;
   if (colon && (matchAt(TYPE, text, at) || (kind.permission && matchAt(PERMISSION, text, at)))) return true;
   // An index stays only for a token that is a variable in code: `token = args[name]`. `tokens[0]`, 8
