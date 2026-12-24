@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHandoffPlanner } from '../src/handoff/brief.js';
 import { acquireFileLock } from '../src/store.js';
 import { DAY, packFiles, packOf, rawOf, T0, withDir, withEngines } from './helpers/relay-harness.mjs';
 
@@ -402,5 +403,63 @@ test('#18 a deletion cut off halfway is finished by the next sweep, and never un
     assert.equal(b.notice('new-1'), null);
     await b.sweep();
     assert.equal(packFiles(dir).length, 0);
+  });
+});
+
+// ---- The history is only read where a pack or a marker asks for it ----
+
+for (const handoffEnabled of [true, false]) {
+  test(`an ordinary chat's history is not read again at every step (automatic handoff ${handoffEnabled ? 'on' : 'off'})`, async () => {
+    await withEngines(async ({ repo, open }) => {
+      const h = open({ settings: { handoffEnabled } });
+      await h.engine.managedStore.preloadAll();
+      const { projectId: pid } = await h.engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
+      await h.engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
+      const settings = () => ({ handoffEnabled });
+      const planned = (session, messages, reads, deps = {}) => {
+        const plan = createHandoffPlanner({
+          getSettings: settings, identity: h.engine.identity, index: h.engine.index, managedStore: h.engine.managedStore, ...deps,
+        });
+        for (let i = 0; i < 20; i += 1) plan(session.id, session, messages, deps.step);
+        return reads();
+      };
+      const chat = (history) => {
+        let n = 0;
+        return [{ id: 'plain', cwd: repo, deriveMessages: () => { n += 1; return history; } }, history, () => n];
+      };
+      const long = [];
+      for (let i = 0; i < 50; i += 1) {
+        long.push({ role: 'user', content: [{ type: 'text', text: 'a' }] }, { role: 'assistant', content: [{ type: 'text', text: 'b' }] });
+      }
+      // On: once, to see whether this is the first turn, as before.
+      const limit = handoffEnabled ? 1 : 0;
+      assert.ok(planned(...chat(long)) <= limit, 'a long chat');
+      assert.ok(planned(...chat([long[0]])) <= limit, 'a new chat');
+      assert.ok(planned(...chat([long[0]]), { step: { hasOtherNotice: true } }) <= limit, 'a first turn that keeps yielding');
+      assert.ok(planned(...chat(long), { isRelayGone: () => true }) <= 1, 'a chat whose pack expired');
+    });
+  });
+}
+
+test('#11 whether a new chat\'s progress is saved can be asked for that chat alone', async () => {
+  await withEngines(async ({ repo, open, relayDir }) => {
+    const h = open();
+    await h.engine.managedStore.preloadAll();
+    const { projectId: pid } = await h.engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
+    await h.engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
+    Object.assign(h.engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, listTitle: 'Orders paging', turn: 40, live: true });
+    await h.engine.ledgerHooks.onUserText('sess-1', '以后都按 cursor 分页', { id: 'a1' });
+    const state = async (sessionId = 'sess-new') => (await h.engine.endpoints.getRelaySaveState({ sessionId })).state;
+    const release = await lockOf(relayDir);
+    try {
+      assert.equal((await h.engine.endpoints.startRelaySession({ sessionId: 'sess-1' })).unsaved, true);
+      assert.equal(await state(), 'unsaved');
+    } finally {
+      await release();
+    }
+    await h.engine.relayPacks.flush();
+    assert.equal(await state(), 'saved');
+    assert.equal(await state('sess-other'), 'none', 'no pack: not called saved');
+    await assert.rejects(h.engine.endpoints.getRelaySaveState({}), /sessionId/);
   });
 });

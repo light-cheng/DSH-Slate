@@ -552,6 +552,7 @@ async function main() {
         let failNextOverlayGet = false;
         let secondProjectStaleList = false;
         let closeFails = false;
+        let relaySaveState = 'unsaved';
         /** What another chat's overlay holds: { sessionId, patch(ledger) }. */
         let otherChat = null;
         /** Holds back matching responses until released: { endpoint, match(payload), open: Promise, seen }. */
@@ -678,6 +679,8 @@ async function main() {
             value = { ok: true, saved };
           } else if (endpoint === 'startRelaySession') {
             value = { ok: true, sessionId: 'ses_relay_new', renamed: true, persisted: false, unsaved: true };
+          } else if (endpoint === 'getRelaySaveState') {
+            value = { state: relaySaveState };
           } else if (endpoint === 'setAutoLedger') {
             led.autoLedger = { ...led.autoLedger, enabled: payload?.enabled === true };
             value = { ok: true, enabled: led.autoLedger.enabled, overlayState: structuredClone(st) };
@@ -1035,6 +1038,12 @@ async function main() {
           await card.locator('[data-slate-relay-unsaved]').waitFor({ state: 'visible', timeout: 3000 });
           assert.match(await card.innerText(), locale === 'zh' ? /还没存到磁盘/ : /not saved to disk yet/i);
           if (keepShotsDir || readmeDir) await restingShot(`v3-relay-card-unsaved-${combo}.png`);
+          // Written behind it: the card stops warning on its own, with no new snapshot.
+          fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: { ...fx.overlay.v3Ledger.relay.incoming, unsaved: false } };
+          relaySaveState = 'saved';
+          await card.locator('[data-slate-relay-unsaved]').waitFor({ state: 'detached', timeout: 6000 });
+          assert.equal(await card.count(), 1);
+          relaySaveState = 'unsaved';
           fx.overlay.v3Ledger.relay = { ...fx.overlay.v3Ledger.relay, incoming: null };
           const plain = structuredClone(fx.snapshot);
           plain.revision += 1;
@@ -1054,8 +1063,18 @@ async function main() {
             await auditOverlayLayout(page, `${combo}-unsaved-${w}`);
           }
           if (keepShotsDir || readmeDir) await restingShot(`v3-relay-started-unsaved-${combo}.png`);
+          // Written behind it: the warning goes, the way to the new chat stays.
+          relaySaveState = 'saved';
+          const nowSaved = ov.locator('[data-slate-relay-started-saved]');
+          await nowSaved.waitFor({ state: 'visible', timeout: 6000 });
+          assert.equal(await started.count(), 0);
+          assert.doesNotMatch(await nowSaved.innerText(), locale === 'zh' ? /还没存|先别退出/ : /not saved|Do not quit/);
+          assert.equal(await nowSaved.locator('[data-slate-relay-open-new]').count(), 1);
+          assert.equal(await ov.locator('[data-slate-relay-start]').count(), 0);
+          await auditOverlayLayout(page, `${combo}-saved`);
+          if (keepShotsDir || readmeDir) await restingShot(`v3-relay-started-saved-${combo}.png`);
           await ov.locator('[data-slate-project-select]').selectOption('p_sample_other');
-          await started.waitFor({ state: 'detached', timeout: 3000 });
+          await nowSaved.waitFor({ state: 'detached', timeout: 3000 });
           await ov.locator('[data-slate-project-select]').selectOption('p_sample_ledger');
           await ov.locator('[data-slate-relay-start]').waitFor({ state: 'visible', timeout: 3000 });
         }
