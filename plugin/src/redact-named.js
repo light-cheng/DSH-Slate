@@ -571,7 +571,8 @@ const BLOCK_LOOK = 4000;
 /**
  * The value in the block of code that opens at `at`: its index, -1 when the block has none, undefined
  * when there is no block. Only the first line with something on it counts: one word or one text in
- * quotes, alone in the block or like a secret. All else is code: `npm run reset`.
+ * quotes, alone in the block or like a secret. All else is code: `npm run reset`. What looks like a
+ * random string goes from every line, see `randomParts`.
  */
 function valueInFence(text, at, strong) {
   const fence = matchAt(FENCE, text, at);
@@ -605,6 +606,24 @@ function valueInFence(text, at, strong) {
   const line = /^[^\r\n]*/.exec(text.slice(start, last))[0].trim();
   if (/\s/.test(line) && !(open && close < 0)) return -1;
   return looksSecret(line, 8) || (strong && !(closed && lines > 1)) ? start : -1;
+}
+
+const RANDOM_LONG = /(?=[A-Za-z]*\d)[A-Za-z\d]{20}/;
+
+/**
+ * The parts of `word`, one from a block of code, that look like a random string: `[from, to]`. By the
+ * measure for the argument of a call, with the marks of a password in it. `alone` on its line 8 characters with
+ * a letter and a digit will do. Of a path or a URL only a long one.
+ */
+function randomParts(word, alone) {
+  const found = [];
+  for (const { 0: run, index } of word.matchAll(/[!#-&*+\-./\d?@A-Z\\^_a-z~]+/g)) {
+    const secret = /^(?:~|\.{1,2})?\//.test(run) ? RANDOM_LONG.test(run)
+      : (run.match(/[\w$!#%^&*+~?]+/g) ?? []).some((part) => hasRandomPart(part.replace(/[^\w$]/g, '_')))
+        || (alone && looksSecret(run, 8) && /^["'`]?$/.test(word.slice(0, index)) && /^["'`]?$/.test(word.slice(index + run.length)));
+    if (secret) found.push([index, index + run.length - /\.*$/.exec(run)[0].length]);
+  }
+  return found;
 }
 
 /** Whether the text at `from` starts like a sentence; `the first-time login` and `a isn't` do too. */
@@ -948,6 +967,45 @@ function redactOnce(text) {
     const last = beforeNextKey(text, from, lastWordEnd(text, from, kind.chinese, whole, nextNamed(Math.max(end, from + 1))));
     return clauseEnd(text, from, last > end && (whole || all || isMixed(text.slice(from, last), 6)) ? last : end, nextNamed);
   };
+  // The blocks of code below the names of passwords: what looks like a random string goes in all of
+  // the block. The names in it have their turn as everywhere, what is before each is done first.
+  let block = 0;
+  let blockEnd = 0;
+  let wait = 0; // the end of a word that is not over yet
+  const closings = {};
+  const openBlock = (at) => {
+    const from = at + matchAt(FENCE, text, at).length;
+    const mark = text.slice(at, at + 3);
+    const known = closings[mark];
+    if (!known || from > known.at) {
+      const closing = mark === '```' ? /^[ \t]*(?:>[ \t]*)*```/gm : /^[ \t]*(?:>[ \t]*)*~~~/gm;
+      closing.lastIndex = from;
+      closings[mark] = { at: closing.exec(text)?.index ?? text.length };
+    }
+    if (from >= blockEnd) block = from;
+    blockEnd = Math.max(blockEnd, closings[mark].at);
+  };
+  const hideInBlock = (upTo) => {
+    const end = Math.min(upTo, blockEnd);
+    if (block >= end || end < Math.min(wait, blockEnd)) return;
+    const words = /\S+/g;
+    words.lastIndex = Math.max(block, done);
+    for (let m = words.exec(text); m && m.index < end; m = words.exec(text)) {
+      if (words.lastIndex > end) {
+        wait = words.lastIndex;
+        block = m.index;
+        return;
+      }
+      if (/\d/.test(m[0])) {
+        const alone = /^[ \t]*(?:[\r\n]|$)/.test(text.slice(words.lastIndex, words.lastIndex + NAME_LOOK)) && /(?:^|\n)[ \t]*(?:>[ \t]*)*$/.test(text.slice(Math.max(0, m.index - NAME_LOOK), m.index));
+        for (const [from, to] of randomParts(m[0], alone)) {
+          out += text.slice(done, m.index + from) + MARK;
+          done = m.index + to;
+        }
+      }
+    }
+    block = end;
+  };
   // The word the last name was in: `密码是密码是…` is one word, gone back through once.
   let word = 0;
   let wordEnd = -1;
@@ -956,6 +1014,7 @@ function redactOnce(text) {
     const key = m[0];
     let at = m.index + key.length;
     const next = text[at];
+    if (blockEnd > block) hideInBlock(m.index);
     // Most names are words of a sentence: go on at once.
     if (next === undefined || !AFTER_NAME.test(next) || (next === '_' && /\w/.test(text[at + 1] ?? '') && text[at + 1] !== '_')) continue;
 
@@ -1041,6 +1100,7 @@ function redactOnce(text) {
     const bullet = breaks > 0 ? matchAt(BULLET, text, start) : '';
     start += bullet.length;
     const fenced = valueInFence(text, start, strong && !strict);
+    if (fenced !== undefined && strong) openBlock(start);
     if (fenced < 0) continue;
     if (fenced > 0) {
       start = fenced;
@@ -1229,6 +1289,7 @@ function redactOnce(text) {
     } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
     cut(start, widen(start, end, kind, tight));
   }
+  hideInBlock(text.length);
   return done ? out + text.slice(done) : text;
 }
 
