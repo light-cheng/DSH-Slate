@@ -334,8 +334,8 @@ test('the exception for prose below a blank line: the same for straight quotes o
   const latin = ['password', 'about the password', 'api_key', 'DB_PASSWORD'];
   assert.deepEqual(wrongIn({ stay: [...all(latin, ['a quoted\nsentence', 'the first-time login,\nis it?']), "password:\n\n'a isn't quoted\nsentence!'", "about the password:\n\n'the dog's\nname'"] }), []);
   const go = [...all(latin, ['a Zq7fakeA9\nstar', 'a dog!9\nstar', 'the code is\n4821', 'the word is\nZq7fakeA9', 'star\nlight']), ...all(['密码', '数据库密码'], ['a quoted\nsentence', 'the word is\nstar']),
-    "password:\n\n'a isn't Zq7fakeA9\nstar'", "密码:\n\n'a isn't quoted\nsentence!'", quoted('token', '"', 'a Zq7fakeA9\nstar'), quoted('token', '"', 'some words\nZq7fakeA9')];
-  assert.deepEqual(wrongIn({ go }, /Zq7|dog|4821|star|light|quoted|sentence/), []);
+    "password:\n\n'a isn't Zq7fakeA9\nstar'", "密码:\n\n'a isn't quoted\nsentence!'", quoted('token', '"', 'a Zq7fakeA9\nstar'), quoted('token', '"', 'some words\nZq7fakeA9'), ...all(['token', 'credentials'], ['12345678\nstar', 'some words\n12345678'])];
+  assert.deepEqual(wrongIn({ go }, /Zq7|dog|4821|1234|star|light|quoted|sentence/), []);
   // A quote that is no apostrophe ends the value.
   assert.equal(redactSecrets("password:\n\n'a sunshine'\nmoonlight'"), "password:\n\n'[REDACTED]'\nmoonlight'");
   for (const key of ['密码', 'password']) assert.equal(redactSecrets(`"${key}:"sunshine\n\nmoonlight""`), `"${key}:"[REDACTED]""`);
