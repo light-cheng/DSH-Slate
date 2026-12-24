@@ -1331,7 +1331,7 @@ function stringsOf(text) {
     if (closed) next = end + 1;
     if (!escaped) {
       // A name (`"api key":`) and a plain word stay where the rules can see them.
-      if (follows !== ':' && ABOUT_SECRETS.test(source) && /[^\w\s.\u3400-\u9fff-]/.test(source)) found.push({ from: i + 1, to: end, value: source });
+      if ((follows !== ':' || (/[:=：＝]/.test(source) && !KEY_NAME.test(source))) && ABOUT_SECRETS.test(source) && /[^\w\s.\u3400-\u9fff-]/.test(source)) found.push({ from: i + 1, to: end, value: source });
       continue;
     }
     if (!closed) {
