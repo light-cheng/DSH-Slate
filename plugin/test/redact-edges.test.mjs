@@ -328,6 +328,33 @@ test('a call that is not closed stays when the string around it ends there', () 
   assert.equal(redactSecrets('{"password:hunter2":1}'), '{"password:[REDACTED]":1}');
 });
 
+test('the exception for prose below a blank line: the same for straight quotes of every kind', () => {
+  const quoted = (key, quote, value) => `${key}:\n\n${quote}${value}${quote}`;
+  const all = (keys, values) => keys.flatMap((key) => ['"', '`', "'"].flatMap((quote) => values.map((value) => quoted(key, quote, value))));
+  const latin = ['password', 'about the password', 'api_key', 'DB_PASSWORD'];
+  assert.deepEqual(wrongIn({ stay: [...all(latin, ['a quoted\nsentence', 'the first-time login,\nis it?']), "password:\n\n'a isn't quoted\nsentence!'", "about the password:\n\n'the dog's\nname'"] }), []);
+  const go = [...all(latin, ['a Zq7fakeA9\nstar', 'a dog!9\nstar', 'the code is\n4821', 'the word is\nZq7fakeA9', 'star\nlight']), ...all(['密码', '数据库密码'], ['a quoted\nsentence', 'the word is\nstar']),
+    "password:\n\n'a isn't Zq7fakeA9\nstar'", "密码:\n\n'a isn't quoted\nsentence!'", quoted('token', '"', 'a Zq7fakeA9\nstar'), quoted('token', '"', 'some words\nZq7fakeA9')];
+  assert.deepEqual(wrongIn({ go }, /Zq7|dog|4821|star|light|quoted|sentence/), []);
+  // A quote that is no apostrophe ends the value.
+  assert.equal(redactSecrets("password:\n\n'a sunshine'\nmoonlight'"), "password:\n\n'[REDACTED]'\nmoonlight'");
+  for (const key of ['密码', 'password']) assert.equal(redactSecrets(`"${key}:"sunshine\n\nmoonlight""`), `"${key}:"[REDACTED]""`);
+});
+
+test('an open call in the name of a field: the fields after it are read on their own', () => {
+  for (const key of ['密码', 'password']) {
+    for (const call of ['load(', 'load(name', 'load(name,']) {
+      for (const nested of [false, true]) {
+        const wrap = (text) => (nested ? JSON.stringify({ in: text, n: 1 }) : text);
+        const build = (name, value) => wrap(`{"${name}": 1,"b":"password: ${value}","password":"${value}","c":2}`);
+        assert.equal(redactSecrets(build(`${key}:${call}`, 'Zq7fakeA9')), build(`${key}:${call}`, '[REDACTED]'));
+        // No code: up to the quote.
+        assert.equal(redactSecrets(build(`${key}:load(9,`, 'Zq7fakeA9')), build(`${key}:[REDACTED]`, '[REDACTED]'));
+      }
+    }
+  }
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
