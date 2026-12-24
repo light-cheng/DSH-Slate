@@ -699,7 +699,7 @@ for (const kind of ['expired', 'unreadable']) {
 }
 
 test('only a session that is really gone takes its pack along', async () => {
-  await withEngines(async ({ clock, open, firstRun, noteNew, relayDir }) => {
+  await withEngines(async ({ home, clock, open, firstRun, noteNew, relayDir }) => {
     const pid = await firstRun();
     const ids = new Set(['sess-1', 'sess-new']);
     const services = {
@@ -707,11 +707,14 @@ test('only a session that is really gone takes its pack along', async () => {
       // The brand-new chat is a blank draft, so the host's list leaves it out.
       typertGateway: { async invoke() { return { items: [] }; } },
     };
+    const log = join(home, 'sessions', '--orders--', 'sess-new');
     const h = open({ services });
     const handlers = new Map();
     h.engine.tracker.mount({ on: (name, fn) => { handlers.set(name, fn); return () => {}; } });
     const disposed = async () => {
       handlers.get('session/disposed')({ id: 'sess-new' });
+      await h.engine.reconciler.runFresh();
+      await new Promise((r) => setTimeout(r, 50));
       await h.engine.relayPacks.flush?.();
     };
     const has = () => Boolean(createRelayPackStore({ dir: relayDir, now: () => clock.t }).get('sess-new'));
@@ -738,6 +741,18 @@ test('only a session that is really gone takes its pack along', async () => {
     assert.ok(has(), 'a registry emptied by a shutdown deletes nothing');
 
     ids.add('sess-1');
+    noteNew(h, pid);
+    await disposed();
+    assert.ok(has(), 'a chat whose log was never written keeps its pack');
+
+    mkdirSync(log, { recursive: true });
+    writeFileSync(join(log, 'session.v4.jsonl.zstd'), 'x');
+    await h.engine.reconciler.locator.refresh();
+    noteNew(h, pid);
+    await disposed();
+    assert.ok(has(), 'a chat in no workspace, its log still there, keeps its pack');
+
+    rmSync(log, { recursive: true, force: true });
     noteNew(h, pid);
     await disposed();
     assert.ok(!has(), 'a deleted chat does not');

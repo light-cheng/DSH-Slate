@@ -272,6 +272,11 @@ async function directoryIdentity(dir) {
   return `${st.dev}:${st.ino}`;
 }
 
+/** Whether a directory entry is a directory or a symlink to one; throws on a link that cannot be followed. */
+async function leadsToDirectory(entry, path) {
+  return entry.isDirectory() || (entry.isSymbolicLink() && (await stat(path)).isDirectory());
+}
+
 /**
  * Index of session logs under `$DSH_HOME/sessions/<escaped-cwd>/<id>/session.v4.jsonl.zstd`,
  * rebuilt at most every `ttlMs`.
@@ -283,6 +288,8 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
   const root = join(resolveDshHome(dshHome), 'sessions');
   /** Identity of the root the first time a session was seen in it ('' until then). */
   let knownRoot = '';
+  /** Every session whose directory was seen there by this process. */
+  const seen = new Set();
   async function rebuild() {
     const next = new Map();
     let dirs = [];
@@ -302,6 +309,7 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
       for (const ent of ids) if (ent.isDirectory()) next.set(ent.name, join(root, dir.name, ent.name, LOG_FILE_NAME));
     }
     if (!knownRoot && next.size > 0) knownRoot = await directoryIdentity(root).catch(() => '');
+    for (const id of next.keys()) seen.add(id);
     map = next;
     builtAt = now();
   }
@@ -309,7 +317,8 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
   /**
    * Which of `sessionIds` certainly have no log on disk, read now (not from the index).
    * Any doubt answers "none": the root is not the directory sessions were seen in earlier
-   * (missing, not mounted, another volume), or a directory cannot be read.
+   * (missing, not mounted, another volume), or a directory cannot be read. Symlinks in place
+   * of a project or session directory are followed (the host's `session/list` does not).
    */
   async function withoutLog(sessionIds) {
     const wanted = new Set(sessionIds.filter((id) => projcachePath(dshHome, id)));
@@ -317,10 +326,12 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
     try {
       if ((await directoryIdentity(root)) !== knownRoot) return new Set();
       for (const dir of await readdir(root, { withFileTypes: true })) {
-        if (!dir.isDirectory()) continue;
-        for (const ent of await readdir(join(root, dir.name), { withFileTypes: true })) {
-          if (!ent.isDirectory() || !wanted.has(ent.name)) continue;
-          const files = await readdir(join(root, dir.name, ent.name));
+        const projectDir = join(root, dir.name);
+        if (!(await leadsToDirectory(dir, projectDir))) continue;
+        for (const ent of await readdir(projectDir, { withFileTypes: true })) {
+          const sessionDir = join(projectDir, ent.name);
+          if (!wanted.has(ent.name) || !(await leadsToDirectory(ent, sessionDir))) continue;
+          const files = await readdir(sessionDir);
           if (files.some((name) => ANY_LOG_FILE.test(name))) wanted.delete(ent.name);
         }
       }
@@ -343,6 +354,8 @@ export function createLogLocator(dshHome, { ttlMs = 15000, now = Date.now } = {}
       await building;
     },
     withoutLog,
+    /** `withoutLog`, for sessions whose directory was seen earlier: one never written is no answer. */
+    deletedLogs: (sessionIds) => withoutLog(sessionIds.filter((id) => seen.has(id))),
     /** The sessions root is not the directory sessions were seen in earlier, or cannot be read. */
     async rootAway() {
       return Boolean(knownRoot) && (await directoryIdentity(root).catch(() => '')) !== knownRoot;
