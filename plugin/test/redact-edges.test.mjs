@@ -379,6 +379,33 @@ test('JSON that was cut right after a quote inside a string: a written line brea
   }
 });
 
+test('a block of code below the name: words like a random string go on every line, all else stays', () => {
+  const block = (key, body, fence = '```', end = `\n${fence}`) => `${key}${fence}\n${body}${end}`;
+  const both = (text) => [[text, (t) => t], [JSON.stringify({ t: text }), (t) => JSON.stringify({ t })], [JSON.stringify({ in: JSON.stringify({ t: text }) }), (t) => JSON.stringify({ in: JSON.stringify({ t }) })]];
+  const same = (text, want) => { for (const [source, wrap] of both(text)) assert.equal(redactSecrets(source), wrap(want), source); };
+  for (const key of ['密码:\n', 'password:\n', 'DB_PASSWORD = \n', 'DB_PASSWORD=', 'api_key:\n\n', '密码是\n']) {
+    for (const fence of ['```', '~~~', '```sh', '~~~text']) {
+      const close = fence.slice(0, 3);
+      for (const [body, want] of [
+        ['correct Zq7fakeA9', 'correct [REDACTED]'], ['admin Zq7fakeA9', 'admin [REDACTED]'], ['Zq7fakeA9 # note', '[REDACTED] # note'],
+        ['Zq7fakeA9 correct', '[REDACTED] correct'], ['correct horse\nZq7fakeA9', 'correct horse\n[REDACTED]'], ['Zq7fakeA9', '[REDACTED]'],
+        ['npm run reset\n\necho "Zq7fakeA9"\nls', 'npm run reset\n\necho "[REDACTED]"\nls'], ['user: admin\nlogin Zq7!fakeA9#x now', 'user: admin\nlogin [REDACTED] now'],
+        ['first line\nfake-dash-99', 'first line\n[REDACTED]'], ['run it\nDB_PASSWORD=sunshine\nZq7fakeA9', 'run it\nDB_PASSWORD=[REDACTED]\n[REDACTED]'],
+      ]) {
+        same(block(key, body, fence, `\n${close}\nafter Zq7Other9`), block(key, want, fence, `\n${close}\nafter Zq7Other9`));
+        same(block(key, body, fence, ''), block(key, want, fence, ''));
+      }
+    }
+  }
+  const far = `${'plain words\n'.repeat(2000)}login Zq7fakeA9`;
+  assert.doesNotMatch(redactSecrets(block('密码:\n', far)), /Zq7/);
+  for (const key of ['密码:\n', 'password:\n', 'DB_PASSWORD = \n']) {
+    for (const body of ['npm install dsh@0.3.6', 'docker run -p 8080:80 nginx:1.25', 'openssl rand -base64 32', 'ssh-keygen -t ed25519', 'cd /Users/x/app2 && ./run.sh',
+      'python3 reset.py --user admin1', '{"a": 1}', 'curl http://localhost:3000/reset', 'UPDATE users SET x = 1', 'cat /Users/x/MyApp2Builder/notes', 'correct horse',
+      'first step\nretry2(attempt);\n/opt/tools2/bin\nhttps://example2.com/a']) same(block(key, body), block(key, body));
+  }
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
