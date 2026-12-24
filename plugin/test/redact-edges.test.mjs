@@ -150,6 +150,43 @@ test('names of tokens: with something before `token` as after access_token, but 
     '{ setupToken: token }', '{ setupToken: tok }', 'idToken: IdToken', 'idToken = (lastToken = a.b(c))', 'd ? firstToken : offsetBase', 'id-token: write', 'if [ -n "${NPM_TOKEN:-}" ]; then', 'the `{token}` part', 'token:`$TOKEN`']);
 });
 
+// ---- a quoted value over several lines, below its key ----
+
+const CLOSING = { '"': '"', "'": "'", '`': '`', '“': '”', '‘': '’', '「': '」' };
+const GAPS = ['', '\n', '\n  ', '\n\n', '\n  \n', '\n\n  ', '\n\n\n', '\r\n\r\n'];
+
+test('a quoted value over several lines goes as a whole, blank lines before it or not, up to 3 layers of JSON', () => {
+  const wrong = [];
+  let count = 0;
+  const check = (key, separator, gap, open, value) => {
+    const end = gap.includes('\r') ? '\r\n' : '\n';
+    let text = `${key}${separator}${gap}${open}${value}${end}moonlight${CLOSING[open]}${end}after`;
+    for (let layer = 0; layer <= 3; layer += 1) {
+      count += 1;
+      const out = redactSecrets(text);
+      if (out.includes(value.split(' ')[0]) || out.includes('moonlight') || !out.includes('after')) wrong.push(`${text} -> ${out}`);
+      else if (count % 5 === 0 && redactSecrets(out) !== out) wrong.push(`twice: ${text}`);
+      text = JSON.stringify({ text });
+    }
+  };
+  for (const separator of [':', '：', '=', ' = ', ': ']) {
+    for (const gap of GAPS) {
+      for (const value of ['sunshine', '芝麻开门', 'fake-dash', '12345678', 'correct horse', 'load(name)', 'Zq7fakeA9']) {
+        for (const key of ['密码', '口令', '数据库密码', '**密码**', '- 密码']) for (const open of Object.keys(CLOSING)) check(key, separator, gap, open, value);
+        for (const key of ['password', 'DB_PASSWORD', 'api_key', 'access_token', 'secret']) for (const open of ['“', '「']) check(key, separator, gap, open, value);
+      }
+      for (const key of ['password', 'DB_PASSWORD', 'api_key', 'access_token', 'secret']) for (const open of ['"', "'", '`']) check(key, separator, gap, open, 'Zq7fakeA9');
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} of ${count}`);
+});
+
+test('below a blank line: prose in straight quotes after an English key and code fences stay', () => {
+  stays(['password:\n\n"See the guide\nfor details."', "about the secret:\n\n'first line\nsecond line' and more", 'password:\n\n```\ncode\n```', 'password:\n\n```js\ncode9x\n```', '密码：\n\n```\ncode\n```', '密码：\n```sh\nnpm run dev\n```\nend', 'token:\n\n“first line\nsecond line”']);
+  // Never closed: the first word, as on the line of the key.
+  goes(['密码:\n\n⟦"sunshine⟧\nmoonlight\nafter']);
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
@@ -180,14 +217,14 @@ test('a port, a stand-in for one and an address stay at the end of a text', () =
   const punctuation = ['', ')', '],', '.', '。', '）；', '…', '...', '**', '|', '>', ':', '!', '~', '-3005', '（开发）', '即可', '，然后登录', '，打开Chrome即可', '？x=1'];
   stays(after(ports.flatMap((port) => punctuation.map((end) => port + end))));
   stays(after(['3000?', '3000?x=1', '3000?x=1&y=ab', '3000#a', '3000#top)', '3306;databaseName=x', '3306;databaseName=x;user=sa', '3000,http', '6379,h2:6379', '6379,cache-b.example.com:6379,h3', '3000\n', '3000\r\n\t', '3000 ', raw`3000\n`, raw`3000\r\n`, '3000\n…']));
-  const names = ['${PORT}', '${port}', '${process.env.PORT}', '${APP_PORT}', '$PORT', '$port', '$APP_PORT', '%PORT%', '{port}', '{{port}}', '{{ .Values.port }}', '<port>', '<PORT>', '<your-port>', 'PORT', ':port', '端口'];
+  const names = ['${PORT}', '${port}', '${process.env.PORT}', '${APP_PORT}', '$PORT', '$port', '$APP_PORT', '%PORT%', '{port}', '{{port}}', '{{ .Values.port }}', '<port>', '<PORT>', '<your-port>', 'PORT', ':port', '端口', '{端口}', '<端口>', '${端口}', 'xxxx', 'XXXX', 'NNNN', 'nn'];
   stays(after([...names, ...names.map((name) => `${name})。`), ...names.map((name) => `${name}，然后登录`), '*', '***']));
   stays(['<http://localhost:3000>', '**http://localhost:3000**', '`http://localhost:3000`', '“http://localhost:3000”', 'http://[::1]:3000', 'http://[::1', 'http://localhost', 'http://localhost:', 'http://h?t=12:x', 'jdbc:mysql://localhost:3306', 'redis://h1:6379,h2:6379', 'postgres://u:', 'note: x', 'postgres://u:Zq7fakeA9 next', 'f("http://h:%d")']);
   stays([raw`file://C:\work\a.txt`, raw`FILE://C:\work`, 'see file://C:x']);
 });
 
 test('what is no port goes, also before a line break at the end', () => {
-  const passwords = ['123456', '123456，然后', '123!Zq7fakeA9', '123,Zq7fakeA9', '123,Zq7fakeA9:1', '123，Zq7fakeA9', '123，打开Zq7fakeA9', '12$ab', '123#Zq7fakeA9', '123?Zq7fakeA9', '123?x=Zq7fakeA9', '123?x=1&y=Zq7fakeA9', '123;x=Zq7fakeA9', '芝麻开门', '${Zq7fakeA9', '${Zq7fakeA9}', '${PORT}Zq7fakeA9', '$portZq7fakeA9', '%Zq7fakeA9%', '*123', '*Zq7', 'Zq7:fakeA9', '[Zq7fakeA9'];
+  const passwords = ['123456', '123456，然后', '123!Zq7fakeA9', '123,Zq7fakeA9', '123,Zq7fakeA9:1', '123，Zq7fakeA9', '123，打开Zq7fakeA9', '12$ab', 'x', 'xxxxxx', 'aaaa', 'xxxx9', 'xxNN', '123#Zq7fakeA9', '123?Zq7fakeA9', '123?x=Zq7fakeA9', '123?x=1&y=Zq7fakeA9', '123;x=Zq7fakeA9', '芝麻开门', '${Zq7fakeA9', '${Zq7fakeA9}', '${PORT}Zq7fakeA9', '$portZq7fakeA9', '%Zq7fakeA9%', '*123', '*Zq7', 'Zq7:fakeA9', '[Zq7fakeA9'];
   goes(passwords.flatMap((password) => ['', '\n', '\r\n', ' \t', '\n…', raw`\n`, raw`\r\n`, raw`\t…`].map((end) => `postgres://u:⟦${password}⟧${end}`)));
   goes(['xfile://u:⟦Zq7fakeA9⟧']);
 });
