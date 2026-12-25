@@ -266,6 +266,12 @@ test('0.3.3 Mem0 without recordDecision: mem0Sync still links, Slate records not
     const accepted = normalizeSupersededEvent(formatted);
     assert.ok(accepted && accepted.decisionId === 'u.abc123', `Mem0 accepts a ${kind} superseded event`);
   }
+  // 0.3.6: a Mem0 that knows `scope` and one that does not both take the event.
+  for (const scope of ['all', 'global', 'project']) {
+    const formatted = formatDecisionSupersededEvent({ projectId: 'p1111222233334444', decisionId: 'u.abc123', oldSummary: 'Use npm', at: 1734300000000, kind: 'rule', scope });
+    assert.equal(formatted.scope, scope);
+    assert.equal(normalizeSupersededEvent(formatted)?.decisionId, 'u.abc123', `Mem0 accepts scope ${scope}`);
+  }
 });
 
 test('0.3.3 Mem0 with recordDecision: Slate calls it with the contract payload and keeps only whitelisted results', { skip }, async () => {
