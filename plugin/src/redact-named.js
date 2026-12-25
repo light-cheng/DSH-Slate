@@ -565,12 +565,14 @@ function closingQuote(text, start, close, depth, lines) {
   return -1;
 }
 
-const FENCE = /(?:```|~~~)[\w+-]{0,20}[ \t]*\r?\n/y;
+const FENCE = /(?:`{3,20}[\w+-]{0,20}|~{3,20}[\w+-]{0,20}|<pre(?:[ \t][^<>\r\n]{0,200})?>)[ \t]*\r?\n/iy;
+/** What closes the block that `fence` opens: as many marks or more. */
+const fenceEnd = (fence) => (fence[0] === '<' ? '</pre>' : /^(?:`+|~+)/.exec(fence)[0]);
 const BLOCK_LOOK = 4000;
 /** `DB_PASSWORD=` with nothing after it on the line: its value is below. */
 const NAME_ALONE = new RegExp(String.raw`[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:[:：＝=是为]|is)[ \t]*(?=[\r\n]|$)`, 'iy');
 /** A name at the end of a line, with its value on the lines below: `x api_key:`, also with the fence or the `|` after it. */
-const NAME_LAST = new RegExp(String.raw`(?:^|[\s,;"'\x60*(|>])(["'\x60*]{0,3}[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:=>|[:：＝=是为]|is)[ \t]*(?:(?:\x60\x60\x60|~~~)[\w+-]{0,20}|[|>][+-]?)?[ \t]*)$`, 'i');
+const NAME_LAST = new RegExp(String.raw`(?:^|[\s,;"'\x60*(|>])(["'\x60*]{0,3}[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:=>|[:：＝=是为]|is)[ \t]*(?:(?:\x60{3,20}|~{3,20})[\w+-]{0,20}|[|>][+-]?)?[ \t]*)$`, 'i');
 
 /**
  * The value in the block of code that opens at `at`: its index, -1 when the block has none, undefined
@@ -590,7 +592,7 @@ function valueInFence(text, at, strong) {
     let end = text.indexOf('\n', i);
     if (end < 0 || end > limit) end = limit;
     const from = i + matchAt(/[ \t]*(?:>[ \t]*)*/y, text, i).length;
-    closed = text.startsWith(fence.slice(0, 3), from);
+    closed = text.startsWith(fenceEnd(fence), from);
     if (!closed && from < end && /\S/.test(text.slice(from, end))) {
       if (start < 0) start = from;
       lines += 1;
@@ -641,6 +643,117 @@ function isPlainProse(text, from, close, depth) {
   const end = closingQuote(text, from, close, depth, true);
   return end < 0 || (end - from <= BLOCK_LOOK && text.slice(from, end).trim().split(/\s+/).every((word) => /^[("'“‘]*[A-Za-z]+(?:['’-][A-Za-z]+)*[.,;:!?)"'”’\\]*$/.test(word)));
 }
+
+/** What can open marks around a value. */
+const MARKED = /[<([{（【《*_~"'\\|#>\-+•\d]/;
+const TAG = /<([a-z][a-z1-6]*)(?:[ \t][^<>\r\n]{0,200})?>[ \t]*/iy;
+/** Of a list, a box to tick, a quote, a table, a comment. */
+const LINE_MARK = /(?:[-*+•]|\d{1,2}[.)、])[ \t]+(?:\[[ xX]?\][ \t]+)?|\[[ xX]?\][ \t]+|>[ \t]*(?=[^\s>])|[|#][ \t]+/y;
+const PAIR = /\*{1,3}|_{1,2}|~~(?!~)|[([{（【《<]/y;
+/** Two quotes in a row, a quote in the other one, three of them over several lines. */
+const QUOTES = /"{3}[ \t]*(?:\r?\n\s*)?|'{3}[ \t]*(?:\r?\n\s*)?|(?:\\?"){2}|''|'"|"'/y;
+const CLOSING_MARK = { '(': ')', '[': ']', '{': '}', '（': '）', '【': '】', '《': '》', '<': '>' };
+
+/** Whether a word of `text` looks like a random string, by the measure for the argument of a call. */
+const hasRandom = (text) => /\d/.test(text) && text.split(/\s+/).some((word) => !/[/(]/.test(word) && (word.match(/[\w$!#%^&*+~?@]+/g) ?? []).some((part) => hasRandomPart(part.replace(/[^\w$]/g, '_'))));
+
+/**
+ * The value at `at` in marks that are not part of it: `<b>x</b>`, `("x")`, `**「x」**`, `""x""`, `- [ ] x`,
+ * without them, else undefined. What looks like a random string goes everywhere. On a line below the name of a
+ * password one word goes, or one text in quotes; in quotes on the same line as well.
+ */
+function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
+  if (matchAt(FENCE, text, at)) return undefined;
+  let from = at;
+  const closers = [];
+  let listed = false; // `- `, `# `: marks of the line, nothing closes them
+  for (let i = 0; i < 4; i += 1) {
+    const line = closers.length ? '' : matchAt(LINE_MARK, text, from);
+    if (line) {
+      listed = true;
+      from += line.length;
+      continue;
+    }
+    const tag = matchAt(TAG, text, from);
+    if (tag && matchAt(HTML_NAME, text, from)) {
+      closers.push('</');
+      from += tag.length;
+      continue;
+    }
+    if (text[from] === '<' && HTML_TAG.test(text.slice(from, from + 12))) return undefined;
+    const pair = matchAt(PAIR, text, from);
+    if (!pair) break;
+    closers.push(CLOSING_MARK[pair] ?? pair);
+    from += pair.length;
+  }
+  const marked = listed || closers.length > 0;
+  const named = /[是为]|is/i.test(separator);
+  const quotes = matchAt(QUOTES, text, from);
+  const open = quotes || matchAt(QUOTE, text, from);
+  if (open) {
+    if (!marked && !quotes && open.length === 1) return undefined;
+    const start = from + open.length;
+    const near = text.slice(start, start + BLOCK_LOOK);
+    if (!/^[^\s"'`,:;)}\]>]/.test(near) || near.startsWith(MARK)) return undefined;
+    let length;
+    if (quotes) {
+      const close = [...quotes.trim()].reverse().join('').replace(/"\\/g, '\\"');
+      length = near.indexOf(close);
+      if (length > 0 && close.length === 2 && ((length > 200 && /\n[ \t]*\r?\n/.test(near.slice(0, length))) || LETTER_OR_DIGIT.test(near[length + 2] ?? ''))) length = -1;
+    } else {
+      length = closingQuote(near, 0, CLOSERS[open.at(-1)], open.length - 1, true);
+      // Never closed: up to the mark around it, or the end of the line.
+      if (length < 0 && marked) {
+        const line = /^[^\r\n]*/.exec(near)[0];
+        const end = closers.length ? line.indexOf(closers.at(-1)) : -1;
+        length = (end < 0 ? line : line.slice(0, end)).trimEnd().length;
+        const ends = end > 0 || (closers.length > 0 && near.includes(closers.at(-1)));
+        if (!hasRandom(near.slice(0, length)) && !(strong && breaks > 0 && ends)) return undefined;
+      }
+    }
+    if (length <= 0) return undefined;
+    const value = near.slice(0, length).trimEnd();
+    if (!HAS_TEXT.test(value) || value.startsWith(MARK)) return undefined;
+    // `{"type": "string"}`: a name.
+    if (/^\\*["'`]?\s*[:：]/.test(near.slice(length + open.length - 1))) return undefined;
+    const random = hasRandom(value) || (looksSecret(value, 8) && !/[/(]/.test(value));
+    if (!random && !(kind.token && /^\d{8,}$/.test(value))) {
+      if (!marked && !quotes) return undefined;
+      if (!strong || strict || isCount(kind, value, true)) return undefined;
+      if (closers.length === 0 && listed) return undefined;
+      if (breaks === 0 && (closers.length > 0 || (/\n/.test(value) && quotes.trim().length !== 2))) return undefined;
+      if (/\n/.test(value) && breaks > 1 && !kind.chinese && startsSentence(text, start)) return undefined;
+      if (named && !kind.chinese) return undefined;
+    }
+    return { from: start, to: start + value.length };
+  }
+  if (!marked) return undefined;
+  if (breaks === 0 && !listed && !named) return undefined;
+  let line = matchAt(/[^\r\n]{1,1000}/y, text, from);
+  let close = closers.length ? line.indexOf(closers.at(-1)) : -1;
+  if (line.startsWith(MARK)) return undefined;
+  if (closers.length && close < 0 && line) {
+    // Closed on another line: all of it, or the first line when a blank one comes before that.
+    const near = text.slice(from, from + VALUE_LOOK);
+    close = near.indexOf(closers.at(-1));
+    if (close > 0 && near.slice(0, close).includes('<')) return undefined;
+    if (close > 0 && /\n[ \t]*\r?\n/.test(near.slice(0, close))) close = line.length;
+    else line = near;
+  }
+  if (closers.length && close <= 0) return undefined;
+  const inner = (close < 0 ? /^[^\s|，。；、]*/.exec(line)[0] : line.slice(0, close)).trimEnd();
+  if (!HAS_TEXT.test(inner) || inner.startsWith(MARK) || /[:：]$/.test(inner) || stays(inner, 0, kind)) return undefined;
+  if (!hasRandom(inner)) {
+    if (!strong || strict || breaks === 0 || listed || GROUP_WORD.test(inner) || /^\d{1,3}$/.test(inner)) return undefined;
+    if (CHINESE_ONLY.test(inner) && isNoteText(inner, '忘记')) return undefined;
+    const words = closers[0] === '</' && !/[:：.?!。？！]$/.test(inner) && !startsSentence(inner, 0) && !matchAt(INSTRUCTION, text, from) && !matchAt(LENGTH, inner, 0) && !UI_TEXT.test(inner);
+    if (/\s/.test(inner) && !words && !(kind.chinese && HAN.test(/^\S+/.exec(inner)[0]) && !isNoteText(/^\S+/.exec(inner)[0], '忘记'))) return undefined;
+  }
+  return { from, to: from + inner.length };
+}
+/** The text of a button or a label. */
+const UI_TEXT = /^(?:Add|Change|Check|Choose|Click|Close|Confirm|Copy|Create|Edit|Enter|Forgot|Go|Hide|New|Note|Old|Open|Optional|Pick|Press|Repeat|Required|Reset|Save|Select|Send|Set|Show|Sign|Tap|Type|Update|View)\s+[A-Za-z]/;
+const HTML_NAME = /<(?:a|b|big|center|code|dd|del|div|dt|em|font|h[1-6]|i|ins|kbd|label|li|mark|p|q|s|samp|small|span|strong|sub|sup|td|th|tt|u|var)(?![\w-])/iy;
 
 /** Whether the item of a list at `at` can be a value: one word or one text in quotes and no more, or like a secret. */
 function isItem(text, at, strong) {
@@ -974,11 +1087,12 @@ function redactOnce(text) {
   let blockEnd = 0;
   const closings = {};
   const openBlock = (at) => {
-    const from = at + matchAt(FENCE, text, at).length;
-    const mark = text.slice(at, at + 3);
+    const fence = matchAt(FENCE, text, at);
+    const from = at + fence.length;
+    const mark = fenceEnd(fence);
     const known = closings[mark];
     if (!known || from > known.at) {
-      const closing = mark === '```' ? /^[ \t]*(?:>[ \t]*)*```/gm : /^[ \t]*(?:>[ \t]*)*~~~/gm;
+      const closing = new RegExp(`^[ \\t]*(?:>[ \\t]*)*${mark}`, 'gm');
       closing.lastIndex = from;
       closings[mark] = { at: closing.exec(text)?.index ?? text.length };
     }
@@ -1104,12 +1218,28 @@ function redactOnce(text) {
     }
     const bullet = breaks > 0 ? matchAt(BULLET, text, start) : '';
     start += bullet.length;
-    const fenced = valueInFence(text, start, strong && !strict);
+    // JSON writes a line break as two characters, which used to count as part of the value.
+    const equals = stringDepth > 0 && /^\s*[=＝]\s*$/.test(separator);
+    let joined = equals && breaks > 0;
+    const boxed = MARKED.test(text[start - bullet.length] ?? '') ? valueInMarks(text, start - bullet.length, kind, { strong, strict, breaks, separator }) : undefined;
+    if (boxed) {
+      cut(boxed.from, boxed.to);
+      continue;
+    }
+    const fenced = valueInFence(text, start, (strong && !strict) || equals);
     if (fenced !== undefined && strong) openBlock(start);
+    // `""x""` in a block
+    const inBlock = fenced === undefined ? 0 : start + matchAt(FENCE, text, start).length + matchAt(/\s{0,80}/y, text, start + matchAt(FENCE, text, start).length).length;
+    const doubled = inBlock && matchAt(/(\\?["'`])\1(?!\1)/y, text, inBlock) ? valueInMarks(text, inBlock, kind, { strong, strict, breaks: 1, separator }) : undefined;
+    if (doubled) {
+      cut(doubled.from, doubled.to);
+      continue;
+    }
     if (fenced < 0) continue;
     if (fenced > 0) {
       start = fenced;
       breaks = 1;
+      joined = equals;
     } else if (bullet && !isItem(text, start, strong && !strict)) continue;
 
     // `password=("x")`
@@ -1127,7 +1257,7 @@ function redactOnce(text) {
       // Below a blank line a text of several lines may be prose: after an English key when it starts with
       // a function word (`"See the guide …"`) and all of its words are plain, after `token` and `credentials` unless a
       // word looks like a secret. Never in curly quotes.
-      const far = breaks > 1 && !kind.chinese && !curly && (strong ? startsSentence(text, from) && isPlainProse(text, from, CLOSERS[mark], depth) : !hasSecretWord(text, from, CLOSERS[mark], depth)) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6);
+      const far = breaks > 1 && !kind.chinese && !curly && (strong ? startsSentence(text, from) && isPlainProse(text, from, CLOSERS[mark], depth) : !hasSecretWord(text, from, CLOSERS[mark], depth)) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6) && !(mark === "'" && !strong && matchAt(/"?(?:[^\s'"]{1,40} ){0,3}[A-Za-z]+'[A-Za-z]/y, text, from) && !startsSentence(text, from));
       const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && !far);
       // `密码: ""x`, `密码: "{"x":9}"`: a quote right after the first one, or after marks only.
       if (end >= from && depth === 0 && (kind.password || curly) && !strict && !arrow && !inside && !(quote && kind.chinese && end > from) && (end === from || kind.chinese) && !HAS_TEXT.test(text.slice(from, Math.min(end, from + 9))) && end - from < 9
@@ -1168,6 +1298,16 @@ function redactOnce(text) {
         out += `${text.slice(done, from)}${MARK}${open.slice(0, -1)}${CLOSERS[mark]}`;
         done = text.length;
         break;
+      }
+      // In a string of JSON the quote has the rest of its line.
+      if (stringDepth > 0 && breaks === 0 && opens && !strict && !arrow && (strong || tight || curly) && !text.startsWith(MARK, from)) {
+        const whole = matchAt(/[^\r\n]{0,1000}/y, text, from);
+        const field = /[,;][ \t]*\\*["'`]/.exec(whole)?.index ?? whole.length;
+        const line = beforeNextKey(text, from, from + whole.slice(0, field).trimEnd().length);
+        if (/[\r\n]/.test(text[from + whole.length] ?? '') && HAS_TEXT.test(text.slice(from, line)) && /\s/.test(text.slice(from, line)) && !callAt(text, from, kind, false)) {
+          cut(start, line);
+          continue;
+        }
       }
       const below = !far || closingQuote(text, from, CLOSERS[mark], depth, true) < 0;
       const ends = !curly || (!strict && !arrow && hasQuoteAhead(text, from, stops));
@@ -1268,7 +1408,7 @@ function redactOnce(text) {
     if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
     // `"token": 芝麻：x9`: more than Chinese.
     const goesOn = quote !== '' && !quote.endsWith('`') && CHINESE_END.test(after) && /[A-Za-z\d]/.test(text[end + 1] ?? '');
-    if ((!goesOn && isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), separator, quote)) || isCount(kind, value, quote !== '') || isDirectory(kind, text.slice(start, Math.min(end, start + QUOTE_LOOK + 1)).replace(/[)\]}>.:]+$/, ''), false) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
+    if ((!goesOn && isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), fenced > 0 ? `${separator}\n` : separator, quote)) || isCount(kind, value, quote !== '') || isDirectory(kind, text.slice(start, Math.min(end, start + QUOTE_LOOK + 1)).replace(/[)\]}>.:]+$/, ''), false) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
     // `idToken: IdToken`, `userToken: token`
     if (colon && (!kind.wide || kind.code) && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
@@ -1289,10 +1429,11 @@ function redactOnce(text) {
       }
       if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
       // `口令 =`, `密码是` with nothing after it: only a word alone on its line.
-      if (kind.chinese && !colon && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
-      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && (!kind.token || HAN.test(value))) || (!kind.token && /^\d{6,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
+      if (kind.chinese && !colon && !joined && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
+      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && ((joined && !value.includes(MARK)) || !kind.token || HAN.test(value))) || (!kind.token && /^\d{6,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
     } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
-    cut(start, widen(start, end, kind, tight));
+    const last = widen(start, end, kind, tight);
+    cut(start, joined && kind.chinese && HAN.test(value) ? last + matchAt(/(?:[ \t]+[^\s,;:，。；：]+)*/y, text, last).length : last);
   }
   hideInBlock(text.length);
   return done ? out + text.slice(done) : text;
@@ -1463,6 +1604,9 @@ function marksOf(marks) {
  * without a meaning stands for each string, so `"password": "…"` still goes by its name. Strings in
  * strings: up to 4 deep, the rest is read as it stands.
  */
+/** How many strings of JSON the text that is read now is in. */
+let stringDepth = 0;
+
 export function redactInStrings(text, redact, layer = 0) {
   if (layer >= LAYERS || !text.includes('"')) return redact(text);
   const strings = stringsOf(text);
@@ -1483,7 +1627,13 @@ export function redactInStrings(text, redact, layer = 0) {
       outer += `${text.slice(done, from - 1)}${id}"${value}`;
       kept.push({ before: '', after: `"${value}`, source: `"${source}` });
     } else {
-      const after = redactInStrings(value, redact, layer + 1);
+      stringDepth += 1;
+      let after;
+      try {
+        after = redactInStrings(value, redact, layer + 1);
+      } finally {
+        stringDepth -= 1;
+      }
       // What the rules ask of a value in quotes: a path for `pwd`, letters and digits after `is`.
       const hint = (isDirectoryPath(value) ? '/a/a' : isMixed(value.slice(0, NAME_LOOK), 6) ? 'x1x1x1' : HAS_TEXT.test(value) ? 'x' : '');
       outer += text.slice(done, from) + hint + id;
