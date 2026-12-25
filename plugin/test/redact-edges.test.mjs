@@ -579,6 +579,29 @@ test('a call that is open where the quote around its name ends: nothing after th
   assert.equal(redactSecrets("password:load('hunter2"), 'password:[REDACTED]');
 });
 
+test('a value that was cut: 4 characters or more before the mark of the cut go, 3 stay', () => {
+  const value = 'Zq7fakeA9';
+  for (const name of ['token：', 'token: ', 'credentials：', 'credentials:', 'token:\n', 'credentials:\n  ', 'DB_PASSWORD是', 'password是', 'api_key是', 'password是\n', 'token: "', 'token:\n- ']) {
+    for (const mark of ['…', '...', ' …', '\n… [truncated]', '\n[output truncated; full output: /tmp/x]', '[...]']) {
+      for (let n = 3; n <= value.length; n += 1) {
+        const text = `${name}${value.slice(0, n)}${mark}`;
+        for (const t of [text, inJson(text)]) {
+          const out = redactSecrets(t);
+          assert.equal(redactSecrets(out), out);
+          assert.equal(out.includes(value.slice(0, 4)), false, `${t} -> ${out}`);
+          if (n === 3 && !name.endsWith('"')) assert.equal(out, t);
+          if (n > 3) assert.ok(!out.includes('Zq7') && out.includes('[REDACTED]') && (t === text ? out : JSON.parse(out).text).endsWith(mark), `${t} -> ${out}`);
+        }
+      }
+    }
+  }
+  for (const name of ['password：', 'secret：', 'access_token：', 'token=']) for (const mark of ['…', '...']) for (let n = 1; n <= 9; n += 1) assert.ok(!redactSecrets(`${name}${value.slice(0, n)}${mark}`).includes(`${value.slice(0, n)}${mark}`));
+  for (const text of ['token: 1200…', 'token: 1200...', '密码是必填…', 'token: 见文档...', 'password是 see the wiki…', 'token: 见第3章…', 'password是Zq7fa', 'token: args[1]…', 'token: used up...']) {
+    assert.equal(redactSecrets(text), text);
+    assert.equal(redactSecrets(inJson(text)), inJson(text));
+  }
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
