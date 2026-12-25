@@ -698,15 +698,76 @@ test('reword: a decision file edited by hand and acknowledged is copied again; i
   });
 });
 
-test('recordDecision: `updated` passes only as true, and makes a queued copy ours', async () => {
-  const ask = (updated) => recordDecisionToMem0(
-    { get: (n) => (n === 'mem0Sync' ? { version: 1, available: () => true, promoteRule() {}, recordDecision: async () => ({ ok: true, event: 'DEDUP', id: 'mem_1', updated }) } : undefined) },
+test('reword: Mem0 cannot reach its embedding service → the edit and its undo succeed, the record is untouched', async () => {
+  for (const first of ['ADD', 'DEDUP']) {
+    await withEngine({}, async (h) => {
+      if (first === 'DEDUP') h.mem0.addExisting(PID, V1);
+      await addDecision(h);
+      const saved = async () => (await h.store.readProject(PID)).meta.recordedMem0Decisions.dec_pg;
+      const before = await saved();
+      assert.equal(before.event, first);
+      h.mem0.state.recordReply = async () => ({ ok: false, reason: 'error' });
+      const editId = await reword(h, V2);
+      assert.ok(await until(() => h.mem0.calls.record.length === 2));
+      assert.equal((await undoDoc(h, editId)).ok, true);
+      assert.ok(await until(() => h.mem0.calls.record.length === 3));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(h.mem0.calls.record.length, 3, 'no retry');
+      assert.deepEqual(await saved(), before);
+      assert.equal((await h.store.readProject(PID)).doc.decision[0].text, V1);
+    });
+  }
+});
+
+test('retire then restore on a clock that stands still: `at` is later than the event, so the mark goes', async () => {
+  const later = (h) => Date.parse(h.mem0.calls.record.at(-1).at) > Date.parse(h.events.at(-1).at);
+  // A docs decision deleted and restored.
+  await withEngine({ frozen: true }, async (h) => {
+    await addDecision(h);
+    h.advance(1000);
+    const target = { projectId: PID, memoryId: 'dec_pg', sourceKind: 'doc', docSection: 'decision' };
+    assert.equal((await h.engine.endpoints.deleteLedgerMemory(target)).ok, true);
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'outdated'));
+    assert.equal((await h.engine.endpoints.restoreLedgerMemory(target)).ok, true);
+    assert.ok(await until(() => h.mem0.calls.record.length === 2));
+    assert.ok(later(h));
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+  });
+  // A decision superseded by a confirmed edit, then that edit undone.
+  await withEngine({ frozen: true }, async (h) => {
+    await addDecision(h);
+    h.advance(1000);
+    const tx = await h.store.transactDocEdit(PID, ({ doc }) => {
+      doc.decision.find((d) => d.id === 'dec_pg').status = 'superseded';
+      const supersededEvent = { projectId: PID, decisionId: 'dec_pg', oldSummary: V1 };
+      return { ok: true, mode: 'pending', targetPath: 'decision', doc, supersededEvent, editMeta: { op: 'supersede:decision', supersededEvent } };
+    });
+    assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId: tx.edit.id })).ok, true);
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'outdated'));
+    assert.equal((await undoDoc(h, tx.edit.id)).ok, true);
+    assert.ok(await until(() => h.mem0.calls.record.length === 2));
+    assert.ok(later(h));
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+  });
+});
+
+test('recordDecision: `updated` and `restored` pass only as true, each on its own, and never change ADD / DEDUP', async () => {
+  const ask = (extra) => recordDecisionToMem0(
+    { get: (n) => (n === 'mem0Sync' ? { version: 1, available: () => true, promoteRule() {}, recordDecision: async () => ({ ok: true, event: 'DEDUP', id: 'mem_1', ...extra }) } : undefined) },
     { decisionId: 'dec_pg', projectId: PID, text: V2, kind: 'decision' },
   );
-  assert.deepEqual(await ask(true), { ok: true, event: 'DEDUP', id: 'mem_1', updated: true });
-  for (const v of [false, 'true', 1, {}, undefined]) assert.deepEqual(await ask(v), { ok: true, event: 'DEDUP', id: 'mem_1' });
-  const res = { event: 'DEDUP', id: 'm1', updated: true };
-  assert.equal(keptMem0Event({ event: 'ADD', id: 'm1' }, res), 'ADD');
-  assert.equal(keptMem0Event({ event: 'DEDUP', id: 'm1' }, res), 'DEDUP');
-  assert.equal(keptMem0Event({ event: 'QUEUED' }, res), 'ADD', 'only what Slate wrote is updated');
+  const plain = { ok: true, event: 'DEDUP', id: 'mem_1' };
+  assert.deepEqual(await ask({ updated: true, restored: true }), { ...plain, updated: true, restored: true });
+  for (const v of [false, 'true', 1, {}, undefined]) {
+    assert.deepEqual(await ask({ updated: v, restored: v }), plain);
+    assert.deepEqual(await ask({ updated: true, restored: v }), { ...plain, updated: true });
+    assert.deepEqual(await ask({ updated: v, restored: true }), { ...plain, restored: true });
+  }
+  for (const flags of [{ updated: true }, { restored: true }, { updated: true, restored: true }]) {
+    const res = { event: 'DEDUP', id: 'm1', ...flags };
+    assert.equal(keptMem0Event({ event: 'ADD', id: 'm1' }, res), 'ADD');
+    assert.equal(keptMem0Event({ event: 'ADD', id: 'm0' }, res), 'ADD');
+    assert.equal(keptMem0Event({ event: 'DEDUP', id: 'm1' }, res), 'DEDUP');
+    assert.equal(keptMem0Event({ event: 'QUEUED' }, res), 'ADD', 'only what Slate wrote is updated or restored');
+  }
 });

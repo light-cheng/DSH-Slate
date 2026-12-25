@@ -436,10 +436,10 @@ function normalizePromotedMem0Rules(raw) {
  */
 export function keptMem0Event(prev, res) {
   if (prev?.event === 'DEDUP') return 'DEDUP';
-  if (res.updated === true) return 'ADD'; // Mem0 only updates what Slate wrote
+  if (res.updated === true || res.restored === true) return 'ADD'; // both only on what Slate wrote
   if (prev?.event !== 'ADD') return res.event;
   const other = Boolean(prev.id && res.id && prev.id !== res.id);
-  return res.event === 'DEDUP' && other && res.restored !== true ? 'DEDUP' : 'ADD';
+  return res.event === 'DEDUP' && other ? 'DEDUP' : 'ADD';
 }
 
 /** 0.3.3: decisions copied to Mem0 via `mem0Sync.recordDecision`, keyed by decision id (kept local, never exported). */

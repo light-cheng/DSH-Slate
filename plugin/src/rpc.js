@@ -1241,11 +1241,18 @@ export function createEngineEndpoints(engine) {
     }
   }
 
-  /** 0.3.6: time sent with a project copy: always later than the one before, as Mem0 goes by it. */
+  /**
+   * 0.3.6: time sent to Mem0 with a copy or a superseded event: always later than the one before. Mem0
+   * takes an equal `at` for a repeat, and clears a mark only for a later one.
+   */
   let lastCopyAt = 0;
   function copyAt() {
     lastCopyAt = Math.max(now(), lastCopyAt + 1);
     return lastCopyAt;
+  }
+  /** An event sent with the time of its edit: the next copy must be later than that. */
+  function noteEventAt(...times) {
+    for (const t of times) if (Number.isFinite(t)) lastCopyAt = Math.max(lastCopyAt, t);
   }
 
   /**
@@ -2104,7 +2111,7 @@ export function createEngineEndpoints(engine) {
         text: cleanRecurringText,
         sourceProjects,
         confirmedByUser: true,
-        at: now(),
+        at: copyAt(),
       });
       if (!res.ok) {
         return res;
@@ -2518,6 +2525,8 @@ export function createEngineEndpoints(engine) {
       const editId = optionalNonEmptyString(body.editId, 'editId');
       const res = await engine.managedStore.undoLastEdit(projectId, editId ? { editId } : {});
       if (res.ok) {
+        const undone = res.undoneEdit;
+        if (undone?.supersededEvent) noteEventAt(undone.at, undone.approvedAt, undone.supersededEvent.at);
         for (const item of decisionsRemovedByUndo(res.undoneEdit)) retireDecisionCopy(projectId, item);
         for (const item of decisionsRestoredByUndo(res.undoneEdit)) recopyDecision(projectId, item);
       }
@@ -3067,7 +3076,7 @@ export function createEngineEndpoints(engine) {
           projectId,
           decisionId: memoryId,
           oldSummary,
-          at: now(),
+          at: copyAt(),
           ...(isDocDecision ? { kind: 'decision' } : { kind: 'rule', scope: 'all' }),
         });
         if (mem0Superseded && typeof engine.managedStore.recordTrioStat === 'function') {
@@ -3187,7 +3196,7 @@ export function createEngineEndpoints(engine) {
           projectId,
           decisionId: memoryId,
           oldSummary: ruleObj.text,
-          at: now(),
+          at: copyAt(),
           kind: 'rule',
           // Only the promotion is taken back: the rule still holds in this project.
           scope: 'global',
