@@ -1,6 +1,7 @@
 /** Shared by the relay pack tests: a temporary DSH_HOME, stores and engines on it. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../../index.js';
@@ -33,7 +34,7 @@ export async function withDir(fn) {
     await fn({ home, dir, clock, open });
   } finally {
     for (const s of stores) await s.dispose?.();
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
@@ -112,6 +113,7 @@ export async function withEngines(fn) {
     for (const e of engines) e.dispose();
     for (const e of engines) await e.relayPacks.flush?.();
     await new Promise((r) => setTimeout(r, 50));
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    // Not rmSync: on Windows it throws at once when a folder inside is still in use (EBUSY), maxRetries or not.
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
