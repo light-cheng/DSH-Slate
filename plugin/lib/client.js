@@ -608,68 +608,9 @@ function apply(ctx) {
 
   const feed = createSnapshotFeed({ callRpc, isLiveHttp });
 
-  // Track window hide/return >= 3 min for Claude Code style Recap capsule (0.3.2).
-  const recapTracker = (() => {
-    const KEY = 'dsh-slate:recap-away';
-    const AWAY_MS_3M = 3 * 60_000;
-    const listeners = new Set();
-    let current = { v: 1, hiddenAt: 0, awayMinutes: 0 };
-    const readStore = () => {
-      try {
-        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null;
-        const parsed = raw ? JSON.parse(raw) : null;
-        if (parsed && parsed.v === 1) return parsed;
-      } catch {}
-      return { v: 1, hiddenAt: 0, awayMinutes: 0 };
-    };
-    const writeStore = (next) => {
-      current = next;
-      try {
-        if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(next));
-      } catch {}
-    };
-    const notify = (mins) => {
-      for (const fn of [...listeners]) {
-        try {
-          fn(mins);
-        } catch {}
-      }
-    };
-    const onHidden = () => {
-      const s = readStore();
-      writeStore({ v: 1, hiddenAt: s.hiddenAt > 0 ? s.hiddenAt : Date.now(), awayMinutes: s.awayMinutes || 0 });
-    };
-    const onVisible = () => {
-      const s = readStore();
-      const nowMs = Date.now();
-      if (s.hiddenAt > 0 && nowMs - s.hiddenAt >= AWAY_MS_3M) {
-        const mins = Math.max(3, Math.floor((nowMs - s.hiddenAt) / 60_000));
-        writeStore({ v: 1, hiddenAt: 0, awayMinutes: mins });
-        notify(mins);
-      } else if (s.hiddenAt > 0) {
-        writeStore({ v: 1, hiddenAt: 0, awayMinutes: 0 });
-      }
-    };
-    if (typeof document !== 'undefined') {
-      ctx.effect(() => {
-        const onVis = () => (document.hidden ? onHidden() : onVisible());
-        document.addEventListener('visibilitychange', onVis);
-        if (typeof window !== 'undefined') window.addEventListener('pagehide', onHidden);
-        return () => {
-          document.removeEventListener('visibilitychange', onVis);
-          if (typeof window !== 'undefined') window.removeEventListener('pagehide', onHidden);
-        };
-      }, 'dsh-slate: recap tracker');
-    }
-    return {
-      getAwayMinutes: () => current.awayMinutes || 0,
-      clearAway: () => writeStore({ v: 1, hiddenAt: 0, awayMinutes: 0 }),
-      subscribe: (fn) => {
-        listeners.add(fn);
-        return () => listeners.delete(fn);
-      },
-    };
-  })();
+  // Time away for the recap capsule over the icon (src/recap-away.js).
+  const recapTracker = createRecapTracker();
+  if (typeof document !== 'undefined') ctx.effect(() => recapTracker.start(), 'dsh-slate: recap tracker');
 
   // ---- Composer Dock (conversation.composer.dock, order 0) & v3 Floating Ledger
   // Both reuse the module-level `feed`: no second SSE.
@@ -745,6 +686,136 @@ function plainClip(text, max) {
   const chars = Array.from(s);
   if (!max || chars.length <= max) return s;
   return `${trimCutMarker(chars.slice(0, Math.max(1, max - 1)).join('').trimEnd())}…`;
+}
+
+// ---- src/recap-away.js
+/**
+ * Time away, for the recap capsule over Slate's icon (0.3.2; reworked in 0.3.6).
+ *
+ * "Away" = no window of this browser shows DSH. All windows share `localStorage('dsh-slate:recap-away')`
+ * (never uploaded):
+ *
+ *   { v: 2, lastSeen, windows: { [id]: at } }
+ *
+ * - `windows`: the windows on screen, each refreshed every minute. An entry not refreshed for three
+ *   minutes is a window that went without saying so; it was last seen then.
+ * - `lastSeen`: when a window was last hidden, closed or reloaded.
+ * - A window that is shown, or loads on screen, ends the absence: it began at the latest of those
+ *   times. Three minutes or more → the capsule. With another window on screen there was no absence.
+ *
+ * Pure helpers; concatenated into lib/client.js and imported by tests.
+ */
+
+const RECAP_KEY = 'dsh-slate:recap-away';
+const RECAP_AWAY_MS = 3 * 60_000;
+const RECAP_HEARTBEAT_MS = 60_000;
+const RECAP_STALE_MS = 3 * 60_000;
+const RECAP_WAIT_MS = 60_000;
+
+const recapTime = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+
+/** The stored state; windows that stopped reporting are folded into `lastSeen`. */
+function recapRead(storage, now) {
+  const state = { v: 2, lastSeen: 0, windows: {} };
+  try {
+    const s = JSON.parse(storage.getItem(RECAP_KEY));
+    if (s?.v !== 2) return state;
+    state.lastSeen = recapTime(s.lastSeen);
+    for (const [id, at] of Object.entries(s.windows || {})) {
+      if (now - recapTime(at) < RECAP_STALE_MS) state.windows[id] = at;
+      else state.lastSeen = Math.max(state.lastSeen, recapTime(at));
+    }
+  } catch {
+    // No storage, or not ours: no absence is known.
+  }
+  return state;
+}
+function createRecapTracker({
+  storage = typeof localStorage === 'undefined' ? null : localStorage,
+  doc = typeof document === 'undefined' ? null : document,
+  win = typeof window === 'undefined' ? null : window,
+  now = () => Date.now(),
+  setTimer = (fn, ms) => setInterval(fn, ms),
+  clearTimer = (timer) => clearInterval(timer),
+} = {}) {
+  const id = Math.random().toString(36).slice(2, 12);
+  const listeners = new Set();
+  let awayMinutes = 0;
+  let timer = null; // Set while this window is on screen.
+
+  const update = (change) => {
+    const at = now();
+    const state = recapRead(storage, at);
+    change(state, at);
+    try {
+      storage.setItem(RECAP_KEY, JSON.stringify(state));
+    } catch {
+      // Without storage no absence is ever reported.
+    }
+  };
+  const beat = () => update((state, at) => { state.windows[id] = at; });
+
+  const onHidden = () => {
+    if (timer === null) return; // Already hidden: closing or reloading must not move the start.
+    clearTimer(timer);
+    timer = null;
+    update((state, at) => {
+      delete state.windows[id];
+      state.lastSeen = at;
+    });
+  };
+  const onVisible = () => {
+    if (timer !== null) return;
+    timer = setTimer(beat, RECAP_HEARTBEAT_MS);
+    awayMinutes = 0;
+    update((state, at) => {
+      const away = at - state.lastSeen;
+      if (state.lastSeen > 0 && Object.keys(state.windows).length === 0 && away >= RECAP_AWAY_MS) awayMinutes = Math.floor(away / 60_000);
+      state.windows[id] = at;
+    });
+    if (awayMinutes === 0) return;
+    for (const fn of [...listeners]) {
+      try {
+        fn(awayMinutes);
+      } catch {
+        // One listener must not stop the others.
+      }
+    }
+  };
+  const onChange = () => (doc.hidden ? onHidden() : onVisible());
+
+  return {
+    /** Begin watching; the page may just have been opened again after a long absence. */
+    start() {
+      doc.addEventListener('visibilitychange', onChange);
+      win.addEventListener('pagehide', onHidden);
+      win.addEventListener('pageshow', onChange);
+      onChange();
+      return () => {
+        doc.removeEventListener('visibilitychange', onChange);
+        win.removeEventListener('pagehide', onHidden);
+        win.removeEventListener('pageshow', onChange);
+        onHidden();
+      };
+    },
+    getAwayMinutes: () => awayMinutes,
+    clearAway: () => { awayMinutes = 0; },
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
+/**
+ * Whether to show the capsule for an absence that ended at `at`: 'show'; 'wait' while the
+ * page has just loaded and no sessions are known yet; 'skip' for a chat with nothing to recap;
+ * 'drop' after a minute.
+ */
+function recapDecide({ snapshot, sessionId, at, now }) {
+  if (now - at > RECAP_WAIT_MS) return 'drop';
+  if (!snapshot?.sessions?.length) return 'wait';
+  return ovSessionHasSubstantiveConversation(snapshot, sessionId) ? 'show' : 'skip';
 }
 
 // ---- src/ui/overlay-model.js
@@ -4131,22 +4202,33 @@ function SlateStatusOverlay({
           }
         }, [api]);
 
-        // Trigger Recap capsule when returning after >= 3 min away on a substantive session.
+        // Trigger Recap capsule when returning after >= 3 min away on a substantive session. Right after a
+        // page load the sessions are not known yet: the absence waits for the first snapshot. The page may
+        // also open on a new chat: the absence is still there for the chat opened next.
+        const pendingRecap = React.useRef(null);
+        const decideRecap = React.useCallback(() => {
+          const pending = pendingRecap.current;
+          if (!pending || pending.skipped === sessionIdRef.current) return;
+          const decision = recapDecide({ snapshot: feedStateRef.current?.snapshot, sessionId: sessionIdRef.current, at: pending.at, now: Date.now() });
+          if (decision === 'wait') return;
+          if (decision === 'skip') {
+            pending.skipped = sessionIdRef.current;
+            return;
+          }
+          pendingRecap.current = null;
+          if (decision === 'show') loadAndShowRecap({ awayMinutes: pending.minutes, expanded: false });
+        }, [loadAndShowRecap]);
         React.useEffect(() => {
-          if (!recapTracker || typeof recapTracker.subscribe !== 'function') return undefined;
-          const maybeShow = (mins) => {
-            if (mins < 3) return;
-            const snap = feedStateRef.current?.snapshot;
-            if (typeof ovSessionHasSubstantiveConversation === 'function'
-              && !ovSessionHasSubstantiveConversation(snap, sessionIdRef.current)) {
-              return;
-            }
-            loadAndShowRecap({ awayMinutes: mins, expanded: false });
+          if (!recapTracker) return undefined;
+          const onReturn = (minutes) => {
+            pendingRecap.current = { minutes, at: Date.now() };
+            decideRecap();
           };
-          const pendingMins = recapTracker.getAwayMinutes?.() || 0;
-          if (pendingMins >= 3) maybeShow(pendingMins);
-          return recapTracker.subscribe(maybeShow);
-        }, [recapTracker, loadAndShowRecap]);
+          const minutes = recapTracker.getAwayMinutes();
+          if (minutes > 0) onReturn(minutes);
+          return recapTracker.subscribe(onReturn);
+        }, [recapTracker, decideRecap]);
+        React.useEffect(decideRecap, [feedState.snapshot, sessionId, decideRecap]);
 
         // Intercept `/recap` command in the composer input (without sending to the model).
         React.useEffect(() => {

@@ -12,6 +12,7 @@
 // this script starts.
 //
 // Usage: PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs [report.json] [shots-dir]
+// E2E_ONLY=recap: only the checks with that word in their name.
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -31,6 +32,7 @@ const record = (id, ok, detail, evidence = {}) => {
 };
 /** One check: `fn` returns [ok, detail, evidence]; a throw fails that check only. */
 async function check(id, fn) {
+  if (process.env.E2E_ONLY && !id.includes(process.env.E2E_ONLY)) return;
   try {
     record(id, ...(await fn()));
   } catch (error) {
@@ -219,50 +221,81 @@ try {
     return [res.ok && res.value.sessionId === sid && hasFixed && started.ms !== null, `SIGKILL of the server mid-run → interrupted ${afterKill} s after the kill; resume → same session ran again (${started.ms} ms), its request carries the fixed text: ${hasFixed}`, { error: res.error?.code }];
   });
 
-  // ---- AC-34 recap: page hidden past three minutes, then shown
+  // ---- AC-34 recap: away for three minutes or more, counted from this absence
   await check('AC-34 recap', async () => {
     const page = api.page;
+    const capsule = page.locator('[data-slate-recap-capsule]');
     const setHidden = (hidden) =>
       page.evaluate((h) => {
-        Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+        // Shown again = the browser's own values: a real reload must still report the page hidden.
+        delete document.hidden;
+        delete document.visibilityState;
+        if (h) {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        }
         document.dispatchEvent(new Event('visibilitychange'));
       }, hidden);
-    // Move the recorded hide time back instead of waiting (the threshold is wall-clock).
-    const away = async (minutes) => {
-      await setHidden(true);
-      await page.evaluate((m) => {
+    // Move the recorded time back instead of waiting (the threshold is wall-clock).
+    const earlier = (minutes) =>
+      page.evaluate((m) => {
         const s = JSON.parse(localStorage.getItem('dsh-slate:recap-away'));
-        s.hiddenAt -= m * 60_000;
+        s.lastSeen -= m * 60_000;
         localStorage.setItem('dsh-slate:recap-away', JSON.stringify(s));
       }, minutes);
+    const away = async (minutes) => {
+      await setHidden(true);
+      await earlier(minutes);
       await setHidden(false);
     };
-    const capsule = page.locator('[data-slate-recap-capsule]');
-    // Known defect (not fixed here): a reload records a hide time that nothing clears, so the next short
-    // absence counts from the reload. Start clean, and keep what was left over as evidence.
-    const leftover = await page.evaluate(() => {
-      const s = JSON.parse(localStorage.getItem('dsh-slate:recap-away') || 'null');
-      localStorage.removeItem('dsh-slate:recap-away');
-      return s?.hiddenAt || 0;
-    });
+    const none = async () => (await sleep(1500), (await capsule.count()) === 0);
+    const minutes = async () => {
+      if (!(await capsule.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false))) return 0;
+      return Number((await capsule.getAttribute('aria-label'))?.match(/^进度回顾 · 刚才离开 (\d+) 分钟$/)?.[1]);
+    };
+    const close = async () => {
+      await page.locator('[data-slate-recap-close]').click();
+      await capsule.waitFor({ state: 'detached', timeout: 3000 });
+    };
+    const got = {};
+    // Reloaded half an hour ago, then two minutes away, then four.
+    await openHome(api);
+    got.reloadAlone = await none();
+    await earlier(30);
     await away(2);
-    await sleep(1500);
-    const early = await capsule.count();
-    await away(31);
-    const shown = await capsule.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
-    const title = shown ? await capsule.getAttribute('aria-label') : '';
-    if (SHOTS && shown) await page.screenshot({ path: join(SHOTS, 'recap.png') });
-    if (shown) await capsule.click();
-    if (shown) await page.locator('[data-slate-recap-open-panel]').click({ timeout: 5000 });
-    const ledger = await page.locator('[data-slate-overlay]:visible').waitFor({ timeout: 5000 }).then(() => true, () => false);
+    got.twoMinutes = await none();
+    await earlier(30);
+    await away(4);
+    got.fourMinutes = await minutes();
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, 'recap.png') });
+    await capsule.click();
+    await page.locator('[data-slate-recap-open-panel]').click({ timeout: 5000 });
+    got.opensLedger = await page.locator('[data-slate-overlay]:visible').waitFor({ timeout: 5000 }).then(() => true, () => false);
     await api.closeLedger();
+    // The page left, and opened again half an hour later.
+    await page.addInitScript(() => {
+      const m = Number(sessionStorage.getItem('e2e-earlier'));
+      const s = JSON.parse(localStorage.getItem('dsh-slate:recap-away') || 'null');
+      if (!m || !s) return;
+      sessionStorage.removeItem('e2e-earlier');
+      s.lastSeen -= m * 60_000;
+      localStorage.setItem('dsh-slate:recap-away', JSON.stringify(s));
+    });
+    await page.evaluate(() => sessionStorage.setItem('e2e-earlier', '31'));
+    await openHome(api);
+    got.openedAgain = await minutes();
+    await close();
+    // A second window stays on screen: not away.
+    const other = await api.context.newPage();
+    await other.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await other.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('dsh-slate:recap-away'))?.windows || {}).length === 2, null, { timeout: 15_000 });
     await away(31);
-    await capsule.waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('[data-slate-recap-close]').click();
-    const closed = await capsule.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
-    return [early === 0 && title === '进度回顾 · 刚才离开 31 分钟' && ledger && closed, `2 min away: none (${early}); 31 min: "${title}"; opens the ledger ${ledger}; × closes it ${closed}`, { leftoverHideTimeAfterReload: leftover, minutesAgo: leftover ? Math.round((Date.now() - leftover) / 60_000) : null }];
+    got.otherWindowInUse = await none();
+    await other.close();
+    const ok = got.reloadAlone && got.twoMinutes && got.fourMinutes === 4 && got.opensLedger && got.openedAgain === 31 && got.otherWindowInUse;
+    return [ok, `after a reload: nothing ${got.reloadAlone}; 2 min away nothing ${got.twoMinutes}; 4 min away "${got.fourMinutes} 分钟", opens the ledger ${got.opensLedger}; page opened again after 31 min "${got.openedAgain} 分钟", × closes it; 31 min with another window on screen nothing ${got.otherWindowInUse}`, got];
   });
+
   results.browserErrors = api.errors.slice(0, 10);
   await save();
 } catch (error) {

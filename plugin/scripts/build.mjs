@@ -14,6 +14,7 @@ const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const CLIENT_SOURCES = [
   { path: 'src/client.js' },
   { path: 'src/plain-text.js', esm: true },
+  { path: 'src/recap-away.js', esm: true },
   { path: 'src/ui/overlay-model.js', esm: true },
   { path: 'src/ui/overlay.js' },
 ];
