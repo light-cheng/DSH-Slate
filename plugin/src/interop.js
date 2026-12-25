@@ -378,6 +378,8 @@ export async function readStrataArchive(ctx, rawRef, { maxChars = 12_000 } = {})
 /**
  * Explicitly promote a confirmed project rule to DSH-Mem0 global preferences via `mem0Sync` v1.
  * Never succeeds unless `confirmedByUser === true`. Strips secrets and local paths.
+ * 0.3.6: `restored: true` (with event DEDUP) says this call cleared an outdated mark on a memory Slate
+ * itself wrote; only the boolean `true` passes.
  */
 export async function promoteRuleToMem0(ctx, { ruleId, text, sourceProjects, confirmedByUser, at = Date.now() } = {}) {
   if (confirmedByUser !== true) {
@@ -412,6 +414,7 @@ export async function promoteRuleToMem0(ctx, { ruleId, text, sourceProjects, con
       return {
         ok: true,
         event: safeEvent,
+        ...(res.restored === true ? { restored: true } : {}),
         ...(typeof res.id === 'string' && SAFE_SYNC_ID_RE.test(res.id) ? { id: res.id } : {}),
         ...(typeof res.eventId === 'string' && SAFE_SYNC_ID_RE.test(res.eventId) ? { eventId: res.eventId } : {}),
       };

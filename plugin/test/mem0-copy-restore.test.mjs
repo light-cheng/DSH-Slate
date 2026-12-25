@@ -36,6 +36,8 @@ async function addDecision({ store, engine, mem0 }, id = 'dec_pg', text = 'Use P
   if (mem0.sync.recordDecision) await engine.ledgerHooks.onDecisionRecorded(PID, id, text);
 }
 
+const del = (h) => h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: RULE });
+
 /** A supersede of one decision waiting for confirmation, as `slate_propose` queues it. */
 async function queueSupersede({ store }, id, extra = {}) {
   const tx = await store.transactDocEdit(PID, ({ doc, now }) => {
@@ -160,4 +162,100 @@ test('scope: an older Mem0 ignores it and still handles the event', async () => 
     assert.equal(h.events.length, 1);
     assert.equal(h.mem0.copy('global', RULE), 'outdated');
   });
+});
+
+/* ------------------------------------------------------------------ 3. a restored promotion can still be taken back */
+
+for (const [event, canTakeBack] of [['ADD', true], ['DEDUP', false]]) {
+  test(`restored promotion: recorded as ${event}, it stays ${event} after delete → restore`, async () => {
+    await withEngine({}, async (h) => {
+      await seedRule(h, { global: event, project: event });
+      const gone = await del(h);
+      await tick();
+      await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+      assert.equal(h.mem0.calls.promote.length, 1);
+      assert.equal(h.mem0.copy('global', RULE), 'live');
+      assert.equal(await promotedEvent(h.store), event);
+      h.events.length = 0;
+      const back = await h.engine.endpoints.unpromoteLedgerMemory({ projectId: PID, memoryId: RULE });
+      await tick();
+      assert.equal(back.ok, canTakeBack);
+      if (canTakeBack) assert.deepEqual(h.events.map((e) => e.scope), ['global']);
+      else assert.equal(back.reason, 'mem0-dedup-existing');
+      assert.equal(h.mem0.copy('global', RULE), canTakeBack ? 'outdated' : 'live');
+    });
+  });
+
+  test(`restored promotion: an undone replacement keeps ${event}`, async () => {
+    await withEngine({ settings: MODEL }, async (h) => {
+      await seedRule(h, { global: event });
+      const [act] = await replaceByChat(h, '统一用 bun 安装依赖');
+      await tick();
+      const undone = await h.engine.endpoints.undoLedgerActivity({ projectId: PID, activityId: act.id });
+      assert.equal(undone.mem0Restored, true);
+      assert.equal(await promotedEvent(h.store), event);
+    });
+  });
+}
+
+test('restored promotion: a DEDUP record stays DEDUP even when Mem0 answers ADD or restored', async () => {
+  for (const reply of [{ ok: true, event: 'ADD', id: 'mem_new' }, { ok: true, event: 'DEDUP', id: 'mem_1', restored: true }, { ok: true, event: 'QUEUED', eventId: 'evt_1' }]) {
+    await withEngine({}, async (h) => {
+      await seedRule(h, { global: 'DEDUP' });
+      const gone = await del(h);
+      h.mem0.state.promoteReply = async () => reply;
+      await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+      assert.equal(h.mem0.calls.promote.length, 1);
+      assert.equal(await promotedEvent(h.store), 'DEDUP');
+    });
+  }
+});
+
+test('restored promotion: a failed call keeps the old record', async () => {
+  for (const reply of [async () => { throw new Error('boom'); }, async () => ({ ok: false, reason: 'error' })]) {
+    await withEngine({}, async (h) => {
+      await seedRule(h, { global: 'ADD' });
+      const gone = await del(h);
+      h.mem0.state.promoteReply = reply;
+      const back = await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+      assert.equal(back.ok, true);
+      assert.equal(h.mem0.calls.promote.length, 1);
+      assert.equal(await promotedEvent(h.store), 'ADD');
+    });
+  }
+});
+
+test('restored promotion: with Mem0 off the old record is kept', async () => {
+  await withEngine({}, async (h) => {
+    await seedRule(h, { global: 'ADD' });
+    const gone = await del(h);
+    h.mem0.state.available = false;
+    await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+    assert.equal(h.mem0.calls.promote.length, 0);
+    assert.equal(await promotedEvent(h.store), 'ADD');
+  });
+});
+
+test('promoteRule: `restored` passes only as true', async () => {
+  const ask = (restored) => promoteRuleToMem0(
+    { get: (n) => (n === 'mem0Sync' ? { version: 1, available: () => true, promoteRule: async () => ({ ok: true, event: 'DEDUP', id: 'mem_1', restored }) } : undefined) },
+    { ruleId: RULE, text: TEXT, sourceProjects: [PID], confirmedByUser: true },
+  );
+  assert.deepEqual(await ask(true), { ok: true, event: 'DEDUP', id: 'mem_1', restored: true });
+  for (const v of [false, 'true', 1, {}, undefined]) assert.deepEqual(await ask(v), { ok: true, event: 'DEDUP', id: 'mem_1' });
+});
+
+test('promote again after taking it back: ours when Mem0 says restored, otherwise DEDUP as before', async () => {
+  for (const [restored, event] of [[true, 'ADD'], [undefined, 'DEDUP']]) {
+    await withEngine({}, async (h) => {
+      await seedRule(h, { global: 'ADD' });
+      await h.engine.endpoints.unpromoteLedgerMemory({ projectId: PID, memoryId: RULE });
+      await tick();
+      if (!restored) h.mem0.state.promoteReply = async () => ({ ok: true, event: 'DEDUP', id: 'mem_1' });
+      const again = await h.engine.endpoints.promoteLedgerMemory({ projectId: PID, memoryId: RULE, confirmedByUser: true });
+      assert.equal(again.ok, true);
+      assert.equal(again.event, event, 'the overlay offers to take it back only for ADD');
+      assert.equal(await promotedEvent(h.store), event);
+    });
+  }
 });

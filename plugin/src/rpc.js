@@ -1294,13 +1294,12 @@ export function createEngineEndpoints(engine) {
       if (!rule?.text) return false;
       const { allRulePrivateList } = await collectRulePrivacyContext(projectId, stateAfter.meta);
       const cleanText = cleanOverlayText(rule.text, 500, allRulePrivateList);
-      await engine.managedStore.unmarkRulePromotedToMem0?.(projectId, ruleId);
-      const res = await promoteRuleToMem0Handler({
+      const res = await promoteRuleNow({
         projectId,
         ruleId,
         expectedTextDigest: ovTextDigest(cleanText),
         confirmedByUser: true,
-      }).catch(() => null);
+      }, { again: true }).catch(() => null);
       return Boolean(res?.ok);
     },
   };
@@ -1982,7 +1981,14 @@ export function createEngineEndpoints(engine) {
     return readStrataArchive(engine.ctx, parsed.ref, { maxChars: 12_000 });
   }
 
-  async function promoteRuleToMem0Handler(payload) {
+  const promoteRuleToMem0Handler = (payload) => promoteRuleNow(payload);
+
+  /**
+   * `again: true` (a restored rule): ask Mem0 even though the rule is recorded as promoted, so it clears
+   * its outdated mark. The old record is replaced only on success and keeps saying whose memory it is:
+   * ADD (Slate wrote it, the promotion can be taken back) or DEDUP (it was already there, it cannot).
+   */
+  async function promoteRuleNow(payload, { again = false } = {}) {
     if (!engine.managedStore) throw rpcError('slate/unavailable', 'Managed store is not available');
     const body = requirePayloadObject(payload);
     const projectId = requireM1Project(body.projectId);
@@ -1992,7 +1998,7 @@ export function createEngineEndpoints(engine) {
       return { ok: false, reason: 'unconfirmed' };
     }
 
-    const flightKey = `${projectId}:${ruleId}:${expectedTextDigest}`;
+    const flightKey = `${projectId}:${ruleId}:${expectedTextDigest}${again ? ':again' : ''}`;
     return promoteFlight.run(flightKey, async () => {
       const state = await engine.managedStore.readProject(projectId);
       const snap = engine.managedStore.getSnapshot(projectId);
@@ -2021,9 +2027,10 @@ export function createEngineEndpoints(engine) {
       }
 
       const existingPromoted = state.meta?.promotedMem0Rules?.[rule.id];
+      const wasSynced = Boolean(existingPromoted && existingPromoted.promoteStatus !== 'queued');
       if (
-        existingPromoted
-        && existingPromoted.promoteStatus !== 'queued'
+        wasSynced
+        && !again
         && (!existingPromoted.textDigest || existingPromoted.textDigest === expectedTextDigest)
       ) {
         return {
@@ -2038,7 +2045,7 @@ export function createEngineEndpoints(engine) {
         ? recurring.sourceProjects.map((p) => p.projectId)
         : [projectId];
 
-      const res = await promoteRuleToMem0(engine.ctx, {
+      const { restored, ...res } = await promoteRuleToMem0(engine.ctx, {
         ruleId: rule.id,
         text: cleanRecurringText,
         sourceProjects,
@@ -2048,6 +2055,9 @@ export function createEngineEndpoints(engine) {
       if (!res.ok) {
         return res;
       }
+      if (wasSynced && again) res.event = existingPromoted.event || res.event;
+      // Taken back before, now live again: Slate's own memory, not one that was already there.
+      else if (!wasSynced && restored && res.event === 'DEDUP') res.event = 'ADD';
       try {
         if (typeof engine.managedStore.markRulePromotedToMem0 === 'function') {
           await engine.managedStore.markRulePromotedToMem0(projectId, rule.id, res, sourceProjects, expectedTextDigest);
@@ -3037,17 +3047,7 @@ export function createEngineEndpoints(engine) {
         if (!res.ok) return { ok: false, reason: res.reason || 'restore-failed' };
         const stateAfter = await engine.managedStore.readProject(projectId);
         const restoredRule = (stateAfter.rules || []).find((r) => r && r.id === memoryId);
-        if (body.wasPromoted === true && restoredRule?.text) {
-          const { allRulePrivateList } = await collectRulePrivacyContext(projectId, stateAfter.meta);
-          const cleanText = cleanOverlayText(restoredRule.text, 500, allRulePrivateList);
-          await engine.managedStore.unmarkRulePromotedToMem0?.(projectId, memoryId);
-          await promoteRuleToMem0Handler({
-            projectId,
-            ruleId: memoryId,
-            expectedTextDigest: ovTextDigest(cleanText),
-            confirmedByUser: true,
-          }).catch(() => {});
-        }
+        if (body.wasPromoted === true && restoredRule?.text) await autoLedgerDeps.repromote(projectId, memoryId).catch(() => false);
       }
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
