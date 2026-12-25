@@ -456,3 +456,87 @@ test('undo: nothing is marked when the entry could not be removed', async () => 
   assert.deepEqual(res, { ok: false, reason: 'conflict' });
   assert.deepEqual(events, []);
 });
+
+/* ------------------------------------------------------------------ 5. undoing the doc edit that added a decision */
+
+/** A decision proposed and confirmed; `event` is what Mem0 first answered for its copy (null: never copied). */
+async function confirmNewDecision(h, event, { id = 'dec_new', text = 'Use SQLite for the local cache', supersedes = '' } = {}) {
+  if (event === 'DEDUP') h.mem0.addExisting(PID, text);
+  if (event === 'QUEUED') h.mem0.state.recordReply = async () => ({ ok: true, event: 'QUEUED', eventId: 'evt_1' });
+  if (event === null) h.mem0.state.recordReply = async () => ({ ok: false, reason: 'error' });
+  const tx = await h.store.transactDocEdit(PID, ({ doc, now }) => {
+    const old = doc.decision.find((d) => d.id === supersedes);
+    if (old) Object.assign(old, { status: 'superseded', supersededAt: now, updatedAt: now, supersededBy: id });
+    doc.decision.push({ id, text, status: 'active', source: 'agent', createdAt: now, updatedAt: now });
+    const supersededEvent = old ? { projectId: PID, decisionId: old.id, oldSummary: old.text, replacementSummary: text } : null;
+    return { ok: true, mode: 'pending', targetPath: 'decision', doc, editMeta: { op: old ? 'supersede:decision' : 'add:decision', ...(supersededEvent ? { supersededEvent } : {}) } };
+  });
+  assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId: tx.edit.id })).ok, true);
+  assert.ok(await until(() => h.mem0.calls.record.some((c) => c.decisionId === id)));
+  if (event) assert.ok(await until(async () => (await recordedEvent(h.store, id)) === event));
+  await tick();
+  h.mem0.state.recordReply = null;
+  h.events.length = 0;
+  return tx.edit.id;
+}
+const undoDoc = (h, editId) => h.engine.endpoints.undoDocEdit({ projectId: PID, editId });
+
+for (const [event, marked] of [['ADD', true], ['QUEUED', true], ['DEDUP', false], [null, false]]) {
+  test(`undo a new decision: project copy recorded as ${event} → ${marked ? 'marked outdated' : 'nothing sent'}`, async () => {
+    await withEngine({}, async (h) => {
+      await addDecision(h, 'dec_keep', 'Use Redis for the job queue');
+      const editId = await confirmNewDecision(h, event);
+      assert.equal((await undoDoc(h, editId)).ok, true);
+      await tick();
+      assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.oldSummary, 'scope' in e, 'ruleId' in e]), marked ? [['dec_new', 'decision', 'Use SQLite for the local cache', false, false]] : []);
+      if (event === 'ADD') assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
+      if (event === 'DEDUP') assert.equal(h.mem0.copy(PID, 'dec_new'), 'live');
+      assert.equal(h.mem0.copy(PID, 'dec_keep'), 'live');
+    });
+  });
+}
+
+test('undo a supersede with a replacement: the replacement is retired, the old decision comes back', async () => {
+  await withEngine({}, async (h) => {
+    await addDecision(h);
+    const editId = await confirmNewDecision(h, 'ADD', { supersedes: 'dec_pg' });
+    assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
+    assert.equal((await undoDoc(h, editId)).ok, true);
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+    assert.deepEqual(h.events.map((e) => e.decisionId), ['dec_new']);
+    assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
+  });
+});
+
+test('undo a new decision: a refused undo, or Mem0 off, sends nothing', async () => {
+  await withEngine({}, async (h) => {
+    const editId = await confirmNewDecision(h, 'ADD');
+    await addDecision(h, 'dec_later', 'Use Redis for the job queue');
+    const refused = await undoDoc(h, editId);
+    assert.deepEqual([refused.ok, refused.reason], [false, 'conflict']);
+    await tick();
+    assert.deepEqual(h.events, []);
+  });
+  await withEngine({}, async (h) => {
+    const editId = await confirmNewDecision(h, 'ADD');
+    h.mem0.state.available = false;
+    assert.equal((await undoDoc(h, editId)).ok, true);
+    await tick();
+    assert.deepEqual(h.events, []);
+  });
+});
+
+test('undo a rewording: the decision still holds, so nothing is marked', async () => {
+  await withEngine({}, async (h) => {
+    await addDecision(h);
+    const tx = await h.store.transactDocEdit(PID, ({ doc }) => {
+      doc.decision.find((d) => d.id === 'dec_pg').text = 'Use PostgreSQL 17 as the primary store';
+      return { ok: true, mode: 'pending', targetPath: 'decision', doc, editMeta: { op: 'update:decision' } };
+    });
+    assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId: tx.edit.id })).ok, true);
+    assert.equal((await undoDoc(h, tx.edit.id)).ok, true);
+    await tick();
+    assert.deepEqual(h.events, []);
+    assert.equal(h.mem0.copy(PID, 'dec_pg'), 'live');
+  });
+});

@@ -24,7 +24,7 @@ import { isProjectId } from './store.js';
 import { detectVetoText, keptMem0Event, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
-import { decisionsAddedByEdit, decisionsRevivedByUndo } from './docs/undo.js';
+import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRevivedByUndo } from './docs/undo.js';
 import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0 } from './interop.js';
 import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
@@ -1281,6 +1281,15 @@ export function createEngineEndpoints(engine) {
     if (item?.id && item.text && isDecisionRecorded(projectId, item.id)) queueRecordDecision(projectId, item.id, item.text);
   }
 
+  /** 0.3.6: a decision whose write was undone: mark its copy, unless Mem0 already had that memory (DEDUP). */
+  function retireDecisionCopy(projectId, item) {
+    if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return;
+    const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: item.id, oldSummary: item.text, at: now(), kind: 'decision' });
+    if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
+      engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
+    }
+  }
+
   const autoLedgerDeps = {
     isPromoted: (projectId, ruleId) => {
       const rec = engine.managedStore?.getSnapshot(projectId)?.meta?.promotedMem0Rules?.[ruleId];
@@ -2475,7 +2484,10 @@ export function createEngineEndpoints(engine) {
       const projectId = requireM1Project(body.projectId);
       const editId = optionalNonEmptyString(body.editId, 'editId');
       const res = await engine.managedStore.undoLastEdit(projectId, editId ? { editId } : {});
-      if (res.ok) for (const item of decisionsRevivedByUndo(res.undoneEdit)) recopyDecision(projectId, item);
+      if (res.ok) {
+        for (const item of decisionsRemovedByUndo(res.undoneEdit)) retireDecisionCopy(projectId, item);
+        for (const item of decisionsRevivedByUndo(res.undoneEdit)) recopyDecision(projectId, item);
+      }
       const privateNames = await readPrivateNames(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();

@@ -340,6 +340,19 @@ export function decisionsRevivedByUndo(edit) {
 }
 
 /**
+ * 0.3.6: decisions the edit brought in (new, or a replacement) and undoing it took away, with the text
+ * they had. A reworded decision keeps its id and still holds, so it is not one of them.
+ */
+export function decisionsRemovedByUndo(edit) {
+  if (!edit || edit.targetPath !== 'decision') return [];
+  const before = Array.isArray(edit.before) ? edit.before : [];
+  const after = Array.isArray(edit.after) ? edit.after : [];
+  return after.filter((a) => a && typeof a.id === 'string' && a.id && typeof a.text === 'string' && a.text.trim()
+    && a.status !== 'superseded'
+    && !before.some((b) => b && b.id === a.id && b.status !== 'superseded'));
+}
+
+/**
  * 0.3.3: active decisions an edit added or reworded (its `before` / `after` decision segments), so
  * each can be copied to Mem0 via `mem0Sync.recordDecision`. Superseded items are never returned.
  */
