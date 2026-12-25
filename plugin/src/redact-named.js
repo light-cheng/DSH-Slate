@@ -686,7 +686,7 @@ function sentenceEnd(text, at, kind, { strong, breaks, stop }) {
 const SENTENCE_WORD = new RegExp(`${SENTENCE.source.slice(0, SENTENCE.source.indexOf('[ \\t]+'))}[ \\t]+(?=\\S)`, 'iy');
 const NEXT_FIELD = /[,;][ \t]*["'“]?[A-Za-z_\u3400-\u9fff][\w.\u3400-\u9fff-]{0,40}["'”]?[ \t]*(?:[:：＝]|=(?!=))|[ \t]+(?:#|\/\/)[ \t]/;
 
-/** What is left of a value right before the mark of a cut, as Slate, Strata and DSH write it: `…`, `...`, `[...]`, `… [truncated]`, `[output truncated; …]`, `...[output excerpt truncated]`, `… [cut 9 more characters…]`. */
+/** What is left of a value right before the mark of a cut, as Slate, Strata and DSH write it: `…`, `...`, `[...]`, `… [truncated]`, `[output truncated; …]`, `...[output excerpt truncated]`, `… [cut 9 more characters (answer size limit)]`. */
 const BEFORE_CUT = /[\w$!#%^&*+~?@.-]{4,40}?(?=[ \t]?(?:…|\.{3}(?!\.))|\s{0,3}(?:… ?|\.{3})?\[(?:\.{3}\]|(?:output (?:excerpt )?)?truncated|cut [\d,]+ more characters))/y;
 
 /** `password: str = "x"`: the type and the `=` after it. */

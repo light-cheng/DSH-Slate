@@ -602,9 +602,9 @@ test('a value that was cut: 4 characters or more before the mark of the cut go, 
   }
 });
 
-test('`… [cut N more characters…]` below a value is the mark of a cut, a line of its own is not', () => {
+test('`… [cut N more characters …]` below a value is the mark of a cut, a line of its own is not', () => {
   for (const name of ['token: ', 'credentials: ', 'token：', 'DB_PASSWORD是', 'password是', '**密码**是', 'credentials=', 'token:\n']) {
-    for (const mark of ['…', '...', '\n… [cut 1200 more characters…]', '\r\n… [cut 7 more characters…]']) {
+    for (const mark of ['…', '...', '…\n后面的文字', '...\nuser: 你好', '\n… [cut 120 more characters; raise max_chars]', '\n… [cut 7 more characters (answer size limit)]', '\r\n… [cut 31000 more characters (answer size limit)]', '\n… [cut 9 more characters; raise max_chars]\nuser: 你好']) {
       for (const n of [4, 5, 6, 9]) {
         const text = `${name}${'Zq7fakeA9'.slice(0, n)}${mark}`;
         assert.equal(redactSecrets(text), `${name}[REDACTED]${mark}`);
@@ -612,11 +612,11 @@ test('`… [cut N more characters…]` below a value is the mark of a cut, a lin
       }
     }
   }
-  for (const text of ['token: Zq7f\n…', 'token: Zq7f\n… and more', 'token: Zq7f\n...', 'token: Zq7\n… [cut 1200 more characters…]', 'DB_PASSWORD是Zq7…']) {
+  for (const text of ['token: Zq7f\n…', 'token: Zq7f\n… and more', 'token: Zq7f\n...', 'token: Zq7\n… [cut 120 more characters; raise max_chars]', 'token: Zq7\n… [cut 1200 more characters (answer size limit)]', 'token: Zq7…\n后面的文字', 'DB_PASSWORD是Zq7…']) {
     assert.equal(redactSecrets(text), text);
     assert.equal(redactSecrets(inJson(text)), inJson(text));
   }
-  for (const text of ['DB_PASSWORD是Zq7...', ...['password:', '密码:'].flatMap((name) => ['…', '...', '\n… [cut 9 more characters…]'].flatMap((mark) => ['Z', 'Zq', 'Zq7'].map((v) => `${name}${v}${mark}`)))]) {
+  for (const text of ['DB_PASSWORD是Zq7...', ...['password:', '密码:'].flatMap((name) => ['…', '...', '\n… [cut 9 more characters; raise max_chars]', '\n… [cut 44 more characters (answer size limit)]'].flatMap((mark) => ['Z', 'Zq', 'Zq7'].map((v) => `${name}${v}${mark}`)))]) {
     for (const t of [text, inJson(text)]) assert.ok(/\[REDACTED\]/.test(redactSecrets(t)) && !/Z/.test(redactSecrets(t)), `${t} -> ${redactSecrets(t)}`);
   }
 });
