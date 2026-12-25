@@ -87,6 +87,12 @@ export function createFakeMem0({ legacy = false, available = true, updates = tru
 
 export const tick = () => new Promise((r) => setImmediate(r));
 
+/** Wait until every queued copy and retirement is done and its event delivered: what has not happened by then never will. */
+export async function settled({ engine }) {
+  await engine.ledgerHooks.copiesSettled();
+  await tick();
+}
+
 /** Wait for a fire-and-forget copy to land. */
 export async function until(fn, ms = 3000) {
   const t0 = Date.now();

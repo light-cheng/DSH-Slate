@@ -13,7 +13,7 @@ import { mountWriteTools } from '../src/docs/write-tools.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { keptMem0Event } from '../src/docs/managed-store.js';
 import { undoLedgerActivity } from '../src/ledger/auto-ledger.js';
-import { PID, tick, until, withEngine } from './helpers/fake-mem0.mjs';
+import { PID, settled, until, withEngine } from './helpers/fake-mem0.mjs';
 
 const RULE = 'u.rule0001';
 const TEXT = '统一用 pnpm 安装依赖';
@@ -79,7 +79,7 @@ test('scope: deleting a rule marks both copies outdated', async () => {
   await withEngine({}, async (h) => {
     await seedRule(h, { global: 'ADD', project: 'ADD' });
     assert.equal((await h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: RULE })).mem0Superseded, true);
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events.map((e) => [e.kind, e.scope]), [['rule', 'all']]);
     assert.equal(h.mem0.copy('global', RULE), 'outdated');
     assert.equal(h.mem0.copy(PID, RULE), 'outdated');
@@ -90,7 +90,7 @@ test('scope: retiring a rule does not tell ADD from DEDUP', async () => {
   await withEngine({}, async (h) => {
     await seedRule(h, { global: 'DEDUP', project: 'DEDUP' });
     await h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: RULE });
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events.map((e) => e.scope), ['all']);
   });
 });
@@ -99,7 +99,7 @@ test('scope: taking back a promotion marks only the global copy', async () => {
   await withEngine({}, async (h) => {
     await seedRule(h, { global: 'ADD', project: 'ADD' });
     assert.equal((await h.engine.endpoints.unpromoteLedgerMemory({ projectId: PID, memoryId: RULE })).ok, true);
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events.map((e) => [e.kind, e.scope]), [['rule', 'global']]);
     assert.equal(h.mem0.copy('global', RULE), 'outdated');
     assert.equal(h.mem0.copy(PID, RULE), 'live');
@@ -129,7 +129,7 @@ test('scope: a rule replaced while chatting marks both copies outdated', async (
     const [act] = await replaceByChat(h, '统一用 bun 安装依赖');
     assert.equal(act?.kind, 'replace_memory');
     assert.equal(act.mem0Superseded, true);
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.scope]), [[RULE, 'rule', 'all']]);
     assert.equal(h.mem0.copy('global', RULE), 'outdated');
     assert.equal(h.mem0.copy(PID, RULE), 'outdated');
@@ -143,7 +143,7 @@ test('scope: a decision deleted or superseded carries none', async () => {
     await h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: 'dec_a', sourceKind: 'doc', docSection: 'decision' });
     const editId = await queueSupersede(h, 'dec_b', { scope: 'all' });
     assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId })).ok, true);
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, 'scope' in e]), [['dec_a', 'decision', false], ['dec_b', 'decision', false]]);
   });
 });
@@ -173,7 +173,7 @@ test('scope: an older Mem0 ignores it and still handles the event', async () => 
   await withEngine({ legacy: true }, async (h) => {
     await seedRule(h, { global: 'ADD' });
     await h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: RULE });
-    await tick();
+    await settled(h);
     assert.equal(h.events.length, 1);
     assert.equal(h.mem0.copy('global', RULE), 'outdated');
   });
@@ -185,7 +185,7 @@ test('restore: a rule copied to the project is copied again with the same id and
   await withEngine({}, async (h) => {
     await seedRule(h, { project: 'ADD' });
     const gone = await del(h);
-    await tick();
+    await settled(h);
     assert.equal(h.mem0.copy(PID, RULE), 'outdated');
     assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
     assert.ok(await until(() => h.mem0.copy(PID, RULE) === 'live'), 'the project copy is live again');
@@ -202,7 +202,7 @@ test('restore: both copies of a promoted rule come back', async () => {
   await withEngine({}, async (h) => {
     await seedRule(h, { global: 'ADD', project: 'ADD' });
     const gone = await del(h);
-    await tick();
+    await settled(h);
     await h.engine.endpoints.restoreLedgerMemory(gone.undo);
     assert.ok(await until(() => h.mem0.copy(PID, RULE) === 'live'));
     assert.equal(h.mem0.copy('global', RULE), 'live');
@@ -213,7 +213,7 @@ test('restore: a project decision is copied again', async () => {
   await withEngine({}, async (h) => {
     await addDecision(h);
     const gone = await h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: 'dec_pg', sourceKind: 'doc', docSection: 'decision' });
-    await tick();
+    await settled(h);
     assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
     assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
     assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
@@ -225,7 +225,7 @@ test('restore: undoing a replacement brings back both copies of the old rule', a
   await withEngine({ settings: MODEL }, async (h) => {
     await seedRule(h, { global: 'ADD', project: 'ADD' });
     const [act] = await replaceByChat(h, '统一用 bun 安装依赖');
-    await tick();
+    await settled(h);
     assert.ok(await until(() => recordedEvent(h.store, act.targetId)));
     const undone = await h.engine.endpoints.undoLedgerActivity({ projectId: PID, activityId: act.id });
     assert.equal(undone.mem0Restored, true);
@@ -243,7 +243,7 @@ test('restore: undoing a doc edit that superseded a decision copies the decision
     await addDecision(h);
     const editId = await queueSupersede(h, 'dec_pg');
     assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId })).ok, true);
-    await tick();
+    await settled(h);
     assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
     const before = h.mem0.calls.record.length;
     assert.equal((await h.engine.endpoints.undoDocEdit({ projectId: PID, editId })).ok, true);
@@ -257,7 +257,7 @@ test('restore: never copied → not copied; Mem0 off → no call; an older Mem0 
     await seedRule(h);
     const gone = await del(h);
     assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
-    await tick();
+    await settled(h);
     assert.equal(h.mem0.calls.record.length + h.mem0.calls.promote.length, 0);
   });
   await withEngine({}, async (h) => {
@@ -265,7 +265,7 @@ test('restore: never copied → not copied; Mem0 off → no call; an older Mem0 
     const gone = await del(h);
     h.mem0.state.available = false;
     assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
-    await new Promise((r) => setTimeout(r, 30));
+    await settled(h);
     assert.equal(h.mem0.calls.record.length + h.mem0.calls.promote.length, 0);
   });
   await withEngine({ legacy: true }, async (h) => {
@@ -297,7 +297,7 @@ test('restore: the project copy record keeps saying whose memory it is', async (
     await withEngine({}, async (h) => {
       await seedRule(h, { project: event });
       const gone = await del(h);
-      await tick();
+      await settled(h);
       const before = (await metaOf(h.store)).recordedMem0Decisions[RULE].at;
       await h.engine.endpoints.restoreLedgerMemory(gone.undo);
       assert.ok(await until(async () => (await metaOf(h.store)).recordedMem0Decisions[RULE].at > before));
@@ -313,14 +313,14 @@ for (const [event, canTakeBack] of [['ADD', true], ['DEDUP', false]]) {
     await withEngine({}, async (h) => {
       await seedRule(h, { global: event, project: event });
       const gone = await del(h);
-      await tick();
+      await settled(h);
       await h.engine.endpoints.restoreLedgerMemory(gone.undo);
       assert.equal(h.mem0.calls.promote.length, 1);
       assert.equal(h.mem0.copy('global', RULE), 'live');
       assert.equal(await promotedEvent(h.store), event);
       h.events.length = 0;
       const back = await h.engine.endpoints.unpromoteLedgerMemory({ projectId: PID, memoryId: RULE });
-      await tick();
+      await settled(h);
       assert.equal(back.ok, canTakeBack);
       if (canTakeBack) assert.deepEqual(h.events.map((e) => e.scope), ['global']);
       else assert.equal(back.reason, 'mem0-dedup-existing');
@@ -332,7 +332,7 @@ for (const [event, canTakeBack] of [['ADD', true], ['DEDUP', false]]) {
     await withEngine({ settings: MODEL }, async (h) => {
       await seedRule(h, { global: event });
       const [act] = await replaceByChat(h, '统一用 bun 安装依赖');
-      await tick();
+      await settled(h);
       const undone = await h.engine.endpoints.undoLedgerActivity({ projectId: PID, activityId: act.id });
       assert.equal(undone.mem0Restored, true);
       assert.equal(await promotedEvent(h.store), event);
@@ -392,7 +392,7 @@ test('promote again after taking it back: ours when Mem0 says restored, otherwis
     await withEngine({}, async (h) => {
       await seedRule(h, { global: 'ADD' });
       await h.engine.endpoints.unpromoteLedgerMemory({ projectId: PID, memoryId: RULE });
-      await tick();
+      await settled(h);
       if (!restored) h.mem0.state.promoteReply = async () => ({ ok: true, event: 'DEDUP', id: 'mem_1' });
       const again = await h.engine.endpoints.promoteLedgerMemory({ projectId: PID, memoryId: RULE, confirmedByUser: true });
       assert.equal(again.ok, true);
@@ -445,7 +445,7 @@ for (const kind of ['add_memory', 'replace_memory']) {
         await h.store.recordLedgerActivity(PID, { id: 'la_1', kind, targetId: RULE, text: TEXT, ...(kind === 'replace_memory' ? { oldId: 'u.old00001', oldText: '统一用 npm 安装依赖' } : {}) });
         const undone = await h.engine.endpoints.undoLedgerActivity({ projectId: PID, activityId: 'la_1' });
         assert.equal(undone.ok, true, label);
-        await tick();
+        await settled(h);
         assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), scope ? [[RULE, scope]] : [], label);
         if (global === 'DEDUP') assert.equal(h.mem0.copy('global', RULE), 'live', label);
         if (project === 'DEDUP') assert.equal(h.mem0.copy(PID, RULE), 'live', label);
@@ -487,7 +487,7 @@ async function confirmNewDecision(h, event, { id = 'dec_new', text = 'Use SQLite
   assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId: tx.edit.id })).ok, true);
   assert.ok(await until(() => h.mem0.calls.record.some((c) => c.decisionId === id)));
   if (event) assert.ok(await until(async () => (await recordedEvent(h.store, id)) === event));
-  await tick();
+  await settled(h);
   h.mem0.state.recordReply = null;
   h.events.length = 0;
   return tx.edit.id;
@@ -500,8 +500,7 @@ for (const [event, marked] of [['ADD', true], ['QUEUED', true], ['DEDUP', false]
       await addDecision(h, 'dec_keep', 'Use Redis for the job queue');
       const editId = await confirmNewDecision(h, event);
       assert.equal((await undoDoc(h, editId)).ok, true);
-      if (marked) await until(() => h.events.length > 0);
-      await tick();
+      await settled(h);
       assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.oldSummary, e.scope, 'ruleId' in e]), marked ? [['dec_new', 'decision', 'Use SQLite for the local cache', 'project', false]] : []);
       if (event === 'ADD') assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
       if (event === 'DEDUP') assert.equal(h.mem0.copy(PID, 'dec_new'), 'live');
@@ -516,8 +515,8 @@ test('undo a supersede with a replacement: the replacement is retired, the old d
     const editId = await confirmNewDecision(h, 'ADD', { supersedes: 'dec_pg' });
     assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
     assert.equal((await undoDoc(h, editId)).ok, true);
-    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live' && h.events.length > 0));
-    await tick();
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+    await settled(h);
     assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), [['dec_new', 'project']], 'the old decision is in no event');
     assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
   });
@@ -529,14 +528,14 @@ test('undo a new decision: a refused undo, or Mem0 off, sends nothing', async ()
     await addDecision(h, 'dec_later', 'Use Redis for the job queue');
     const refused = await undoDoc(h, editId);
     assert.deepEqual([refused.ok, refused.reason], [false, 'conflict']);
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events, []);
   });
   await withEngine({}, async (h) => {
     const editId = await confirmNewDecision(h, 'ADD');
     h.mem0.state.available = false;
     assert.equal((await undoDoc(h, editId)).ok, true);
-    await tick();
+    await settled(h);
     assert.deepEqual(h.events, []);
   });
 });
@@ -582,7 +581,7 @@ test('reword: the project copy follows, its record stays ADD, and an undo brings
     const calls = h.mem0.calls.record;
     assert.deepEqual(calls.map((c) => [c.decisionId, c.text]), [V1, V2, V3, V2, V1].map((x) => ['dec_pg', x]));
     for (let i = 1; i < calls.length; i += 1) assert.ok(Date.parse(calls[i].at) > Date.parse(calls[i - 1].at));
-    await tick();
+    await settled(h);
     assert.equal(await recordedEvent(h.store, 'dec_pg'), 'ADD');
     assert.deepEqual(h.events, [], 'the decision still holds: nothing is marked');
   });
@@ -609,13 +608,14 @@ test('reword then undo at once: calls stay in order with a later `at`, even whil
       const editId = await reword(h, V2);
       assert.ok(await until(() => order.length === 1));
       assert.equal((await undoDoc(h, editId)).ok, true, 'the undo does not wait for Mem0');
-      await new Promise((r) => setTimeout(r, 30));
-      assert.deepEqual(order, [V2], 'the second call waits for the first');
+      // Another entry's copy goes all the way through meanwhile.
+      await h.engine.ledgerHooks.onDecisionRecorded(PID, 'dec_probe', 'Probe');
+      assert.deepEqual(order, [V2, 'Probe'], 'the second call waits for the first');
       release();
-      assert.ok(await until(() => order.length === 2 && h.mem0.calls.record.at(-1).text === V1));
-      assert.ok(await textIs(h, V1), 'the text from before the rewording stays');
-      assert.deepEqual(order, [V2, V1]);
-      const [a, b] = h.mem0.calls.record.slice(-2);
+      await settled(h);
+      assert.equal(h.mem0.textOf(PID, 'dec_pg'), V1, 'the text from before the rewording stays');
+      assert.deepEqual(order, [V2, 'Probe', V1]);
+      const [a, b] = h.mem0.calls.record.filter((c) => c.decisionId === 'dec_pg').slice(-2);
       assert.ok(Date.parse(b.at) > Date.parse(a.at));
     });
   }
@@ -629,7 +629,7 @@ test('reword: a memory Mem0 already had, or one edited there, is left alone and 
     assert.ok(await until(() => h.mem0.calls.record.length === 2));
     await undoDoc(h, editId);
     assert.ok(await until(() => h.mem0.calls.record.length === 3));
-    await tick();
+    await settled(h);
     assert.equal(h.mem0.textOf(PID, 'dec_pg'), V1);
     assert.equal(await recordedEvent(h.store, 'dec_pg'), 'DEDUP');
   });
@@ -656,7 +656,7 @@ test('undo a rewording: never copied → no call; Mem0 off → no call; a failin
     const editId = await reword(h, V2);
     assert.ok(await until(() => h.mem0.calls.record.length === 2));
     await undoDoc(h, editId);
-    await new Promise((r) => setTimeout(r, 30));
+    await settled(h);
     assert.equal(h.mem0.calls.record.length, 2);
   });
   await withEngine({}, async (h) => {
@@ -668,7 +668,7 @@ test('undo a rewording: never copied → no call; Mem0 off → no call; a failin
     const later = await reword(h, V3);
     assert.equal((await undoDoc(h, later)).ok, true);
     assert.equal((await undoDoc(h, kept)).ok, true);
-    await new Promise((r) => setTimeout(r, 30));
+    await settled(h);
     assert.equal(h.mem0.calls.record.length, before);
   });
   await withEngine({}, async (h) => {
@@ -685,7 +685,7 @@ test('undo a rewording: never copied → no call; Mem0 off → no call; a failin
     const editId = await reword(h, V2);
     assert.equal((await undoDoc(h, editId)).ok, true);
     assert.ok(await until(() => h.mem0.calls.record.length === 3));
-    await tick();
+    await settled(h);
     assert.equal(h.mem0.textOf(PID, 'dec_pg'), V1);
     assert.equal(await recordedEvent(h.store, 'dec_pg'), 'ADD');
   });
@@ -709,7 +709,7 @@ test('reword: a decision file edited by hand and acknowledged is copied again; i
     assert.equal(ack.ok, true, JSON.stringify(ack));
     assert.equal((await h.store.readProject(PID)).doc.decision.find((d) => d.id === 'dec_pg').text, V2);
     assert.ok(await textIs(h, V2));
-    await tick();
+    await settled(h);
     assert.deepEqual(h.mem0.calls.record.slice(before).map((c) => [c.decisionId, c.text]), [['dec_pg', V2]]);
   });
 });
@@ -727,7 +727,7 @@ test('reword: Mem0 cannot reach its embedding service → the edit and its undo 
       assert.ok(await until(() => h.mem0.calls.record.length === 2));
       assert.equal((await undoDoc(h, editId)).ok, true);
       assert.ok(await until(() => h.mem0.calls.record.length === 3));
-      await new Promise((r) => setTimeout(r, 30));
+      await settled(h);
       assert.equal(h.mem0.calls.record.length, 3, 'no retry');
       assert.deepEqual(await saved(), before);
       assert.equal((await h.store.readProject(PID)).doc.decision[0].text, V1);
@@ -750,9 +750,7 @@ test('reword: `updated` corrects a copy recorded as DEDUP by mistake (0.3.3–0.
       assert.equal((await undoDoc(h, reworded)).ok, true);
       assert.equal((await undoDoc(h, added)).ok, true);
       assert.ok(await until(() => h.mem0.calls.record.length === calls + 2));
-      // The event waits until the copy before it is recorded.
-      if (own) await until(() => h.events.length > 0);
-      await new Promise((r) => setTimeout(r, 30));
+      await settled(h);
       assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), own ? [['dec_pg', 'project']] : []);
       assert.equal(h.mem0.copy(PID, 'dec_pg'), own ? 'outdated' : 'live');
     });

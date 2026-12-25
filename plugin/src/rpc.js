@@ -1485,6 +1485,10 @@ export function createEngineEndpoints(engine) {
     engine.ledgerHooks.onFoldSummary = runFoldCorrections;
     engine.ledgerHooks.onAutoDigest = runAutoDigest;
     engine.ledgerHooks.onDecisionRecorded = queueRecordDecision;
+    // For tests: resolves once no copy or retirement is waiting or under way.
+    engine.ledgerHooks.copiesSettled = async () => {
+      while (copyChains.size) await Promise.all(copyChains.values());
+    };
   }
 
   function buildV3Ledger({
