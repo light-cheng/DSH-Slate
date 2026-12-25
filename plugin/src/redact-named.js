@@ -789,7 +789,7 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
         const end = closers.length ? line.indexOf(closers.at(-1)) : -1;
         length = (end < 0 ? line : line.slice(0, end)).trimEnd().length;
         const ends = end > 0 || (closers.length > 0 && near.includes(closers.at(-1)));
-        if (!hasRandom(near.slice(0, length)) && !(strong && breaks > 0 && ends)) return undefined;
+        if (!hasRandom(near.slice(0, length)) && !(kind.lone && /^\d{8,}(?=\D|$)/.test(near)) && !(strong && breaks > 0 && ends)) return undefined;
       }
     }
     if (length <= 0) return undefined;
@@ -798,7 +798,7 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
     // `{"type": "string"}`: a name.
     if (/^\\*["'`]?\s*[:：]/.test(near.slice(length + open.length - 1))) return undefined;
     const random = hasRandom(value) || (looksSecret(value, 8) && !/[/(]/.test(value));
-    if (!random && !((kind.token || kind.lone) && /^\d{8,}$/.test(value))) {
+    if (!random && !((kind.token || kind.lone) && /^\d{8,}(?=\s|$)/.test(value))) {
       if (!marked && !quotes) return undefined;
       if (!strong || strict || isCount(kind, value, true)) return undefined;
       if (closers.length === 0 && listed) return undefined;

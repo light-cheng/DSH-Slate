@@ -651,6 +651,18 @@ test('what goes ends before the next name, and an arrow leads to quotes of sever
   }
 });
 
+test('8 digits after `token` go in quotes inside marks as well', () => {
+  for (const [a, b] of [['**', '**'], ['<b>', '</b>'], ['<code>', '</code>'], ['[', ']'], ['(', ')'], ['<', '>']]) {
+    for (const [q, z] of [['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"'], ["'", "'"], ['“', '']]) {
+      for (const text of [`token:\n${a}${q}12345678${z}${b}`, `token:\n${a}${q}12345678 sunshine${z}${b}`]) {
+        for (const t of [text, inJson(text)]) assert.ok(!redactSecrets(t).includes('12345678'), `${t} -> ${redactSecrets(t)}`);
+      }
+      const usage = `token:\n${a}${q}1234567${z}${b}`;
+      assert.equal(redactSecrets(usage), usage);
+    }
+  }
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
