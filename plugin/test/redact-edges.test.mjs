@@ -562,6 +562,22 @@ test('random strings behind a type, in lists and objects, behind marks', () => {
   assert.equal(redactSecrets('| id | password | note |\n|---|---|---|\n| a1b2C3d4e5 | Zq7fakeA9 | x9Kfake2Lm |'), '| id | password | note |\n|---|---|---|\n| a1b2C3d4e5 | [REDACTED] | x9Kfake2Lm |');
 });
 
+test('a call that is open where the quote around its name ends: nothing after the quote goes', () => {
+  for (const q of ["'", '"', '`']) {
+    for (const key of ['密码', 'password', 'token']) {
+      for (const inner of ['', 'name', 'a.b, c']) {
+        const text = `{${q}${key}:load(${inner}${q}: 1}`;
+        assert.equal(redactSecrets(text), text);
+        assert.equal(redactSecrets(inJson(text)), inJson(text));
+      }
+      const out = redactSecrets(`{${q}${key}:load(Zq7fakeA9${q}: 1}`);
+      assert.ok(!out.includes('Zq7') && out.endsWith(`${q}: 1}`), out);
+    }
+  }
+  assert.equal(redactSecrets("password:load(name,'hunter2'"), 'password:[REDACTED]');
+  assert.equal(redactSecrets("password:load('hunter2"), 'password:[REDACTED]');
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
