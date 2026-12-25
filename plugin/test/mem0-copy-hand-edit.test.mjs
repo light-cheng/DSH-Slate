@@ -90,6 +90,33 @@ for (const [how, change] of Object.entries(superseded)) {
   });
 }
 
+test('not confirmed yet: Slate sees the file deleted or marked superseded, and sends nothing', async () => {
+  for (const how of ['deleted', ...Object.keys(superseded)]) {
+    await withRepo(async (h, f, ack) => {
+      if (how === 'deleted') await rm(f.path);
+      else await f.write(superseded[how](f.src));
+      const before = h.mem0.calls.record.length;
+      const quiet = async (when) => {
+        await h.engine.endpoints.getOverlayState({ projectId: PID });
+        const seen = await h.store.getExternalEdits(PID, join(h.dir, 'repo'));
+        assert.ok(seen.some((e) => e.relPath === f.rel), `${how}, ${when}: Slate sees the change`);
+        await settled(h);
+        await tick();
+        assert.deepEqual(events(h), [], `${how}, ${when}`);
+        assert.equal(h.mem0.calls.record.length, before, `${how}, ${when}`);
+        assert.equal(h.mem0.copy(PID, 'dec_a'), 'live', `${how}, ${when}`);
+      };
+      await quiet('seen');
+      const keep = (await readdir(f.adr)).find((x) => x.includes('dec_keep'));
+      await writeFile(join(f.adr, keep), `${await readFile(join(f.adr, keep), 'utf8')}\nA note.\n`);
+      await h.engine.endpoints.acknowledgeExternalEdits({ projectId: PID, relPaths: [`docs/adr/${keep}`] });
+      await quiet('another file confirmed');
+      await ack();
+      assert.deepEqual(events(h), RETIRED, `${how}, confirmed`);
+    });
+  }
+});
+
 test('deleted by hand while a copy is under way: retired once it lands', async () => {
   await withRepo(async (h, f) => {
     const real = h.mem0.sync.recordDecision;
