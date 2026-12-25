@@ -500,6 +500,7 @@ for (const [event, marked] of [['ADD', true], ['QUEUED', true], ['DEDUP', false]
       await addDecision(h, 'dec_keep', 'Use Redis for the job queue');
       const editId = await confirmNewDecision(h, event);
       assert.equal((await undoDoc(h, editId)).ok, true);
+      if (marked) await until(() => h.events.length > 0);
       await tick();
       assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.oldSummary, e.scope, 'ruleId' in e]), marked ? [['dec_new', 'decision', 'Use SQLite for the local cache', 'project', false]] : []);
       if (event === 'ADD') assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
@@ -515,7 +516,7 @@ test('undo a supersede with a replacement: the replacement is retired, the old d
     const editId = await confirmNewDecision(h, 'ADD', { supersedes: 'dec_pg' });
     assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
     assert.equal((await undoDoc(h, editId)).ok, true);
-    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live' && h.events.length > 0));
     await tick();
     assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), [['dec_new', 'project']], 'the old decision is in no event');
     assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
@@ -749,6 +750,8 @@ test('reword: `updated` corrects a copy recorded as DEDUP by mistake (0.3.3–0.
       assert.equal((await undoDoc(h, reworded)).ok, true);
       assert.equal((await undoDoc(h, added)).ok, true);
       assert.ok(await until(() => h.mem0.calls.record.length === calls + 2));
+      // The event waits until the copy before it is recorded.
+      if (own) await until(() => h.events.length > 0);
       await new Promise((r) => setTimeout(r, 30));
       assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), own ? [['dec_pg', 'project']] : []);
       assert.equal(h.mem0.copy(PID, 'dec_pg'), own ? 'outdated' : 'live');
