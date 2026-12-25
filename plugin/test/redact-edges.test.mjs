@@ -910,7 +910,7 @@ test('marks with quotes in them after `DB_PASSWORD=`: all of what they close, wh
         assert.ok(!shows(redactSecrets(text)) && redactSecrets(text).endsWith(' user=bob'), redactSecrets(text));
         assert.ok(!shows(redactSecrets(JSON.stringify({ t: text }))));
       }
-      for (const text of [`${name}${open}"k":"${R}"${close}`, `${name}${open}"${R}","${R}"${close}`]) for (const t of [text, JSON.stringify({ t: text })]) assert.ok(!shows(redactSecrets(t)), t);
+      for (const text of [`${name}${open}\\"a","${R}\\"${close}`, `${name}${open}"k":"${R}"${close}`, `${name}${open}"${R}","${R}"${close}`]) for (const t of [text, JSON.stringify({ t: text })]) assert.ok(!shows(redactSecrets(t)), t);
     }
     if (name !== 'SIGNING_KEY=') assert.ok(!shows(redactSecrets(`${name}1. ${R}`)));
   }

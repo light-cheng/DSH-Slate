@@ -1762,6 +1762,12 @@ function openValue(text, at) {
 }
 const IN_VALUE = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*[:=：＝][ \\t]*(['\x60])(?:(?!\\1)[^\\r\\n])*$`, 'i');
 
+/** The `\"` that opens the value of a name before `at` on its line and is not closed there, marks before it or not. */
+function escapedValue(text, at) {
+  return IN_ESCAPED.exec(text.slice(Math.max(0, at - NAME_LOOK), at))?.[1];
+}
+const IN_ESCAPED = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY}|_KEY)(?:\\\\*["'\x60*]){0,2}[ \\t]*[:=：＝][ \\t]*(?:[*_~]{1,3}|[([{<（【][ \\t]*|<[a-z][a-z1-6]*>)?(\\\\+["'])(?:(?!\\1)[^\\r\\n])*$`, 'i');
+
 /**
  * The strings of `text` that are to be read on their own: `{ from, to, value }` without the quotes.
  * Every one with an escape in it; without one only those that speak of secrets, the rules see the
@@ -1779,7 +1785,9 @@ function stringsOf(text) {
   const alone = !HAS_TEXT.test(text.slice(front.length, front.length + NAME_LOOK)) && !/["}\],]/.test(text.slice(front.length + 1, front.length + NAME_LOOK));
   // `password: 'a\n", token: b'`: the quote is part of the value, the other one closes before the next `"`.
   const around = front.includes('\\') && openValue(text, front.length);
-  const inValue = around && matchAt(/[^"\r\n]{1,1000}/y, text, front.length + 1).includes(around);
+  const outside = front.includes('\\') && escapedValue(text, front.length);
+  const inValue = (around && matchAt(/[^"\r\n]{1,1000}/y, text, front.length + 1).includes(around))
+    || (outside && matchAt(/[^\r\n]{1,1000}/y, text, front.length + 1).includes(outside));
   if (front.includes('\\') && !inValue && !WRITTEN_PATH.test(front) && !(alone && !/\\u[\da-f]{4}/i.test(front))) {
     const value = decodeString(front);
     if (value !== undefined) {
@@ -1820,6 +1828,9 @@ function stringsOf(text) {
       // `password: 'a; token="b'\n`: the quote is part of the value in the other quotes.
       const around = openValue(text, i);
       if (around && source.includes(around)) continue;
+      // `DB_PASSWORD=(\"a","b\")`: part of the value in the escaped quotes.
+      const outside = escapedValue(text, i);
+      if (outside && source.includes(outside)) continue;
       source = source.slice(0, wellWritten(source));
       // `"… password:` with the value on the next line: the name stays with it.
       const tail = end < text.length ? source.slice(-QUOTE_LOOK) : '';
