@@ -767,6 +767,9 @@ function randomIn(text, at, seen) {
   return found;
 }
 
+/** After a word in the brackets of `password=>(…)`: it is called, a field, or the arguments of a function. */
+const IN_CODE = /[ \t]*(?:[(:]|=(?!=)|[)\]}][ \t]*(?:=>|\(|\??\.[\w$]+\()|,[^()\r\n]{0,200}\)[ \t]*=>)/y;
+
 /** What can open marks around a value. */
 const MARKED = /[<([{（【《*_~"'\\|#>\-+•\d]/;
 const TAG = /<([a-z][a-z1-6]*)(?:[ \t][^<>\r\n]{0,200})?>[ \t]*/iy;
@@ -1404,6 +1407,18 @@ function redactOnce(text) {
       for (const [from, to] of listed) cut(from, to);
       continue;
     }
+    // `password=>(x)`, no space around the arrow: the first word in the bracket. Calls and functions stay, and plain
+    // words after `token`, `authToken` and Chinese names.
+    if (!loose && separator === '=>' && (strong || kind.token || kind.lone)) {
+      const bracket = matchAt(/[([{][ \t]*[“‘「『]?/y, text, start);
+      const word = bracket && matchAt(/[^\s()[\]{}"'`“”‘’「」『』,;:=]{1,200}/y, text, start + bracket.length);
+      const from = start + bracket.length;
+      if (HAS_TEXT.test(word) && !text.startsWith(MARK, from - 1) && !matchAt(IN_CODE, text, from + word.length) && !/^(?:async|await|const|function|if|let|new|return|this|throw|typeof|var|void)$/.test(word)
+        && ((strong && !kind.chinese && !kind.code) || hasRandom(word) || /^\d{8,}$/.test(word))) {
+        cut(from, from + word.length);
+        continue;
+      }
+    }
     if (arrow && (strong || kind.token || kind.lone)) {
       const word = matchAt(/[^\s"'`,;()[\]{}“”‘’「」『』]{8,200}/y, text, start);
       if ((hasRandom(word) || ((strong || kind.lone) && /^\d{8,}$/.test(word))) && !/^(?:[(.[]|[ \t]*=>)/.test(text.slice(start + word.length, start + word.length + 9)) && !word.startsWith(MARK)) {
@@ -1474,7 +1489,7 @@ function redactOnce(text) {
       // Below a blank line a text of several lines may be prose: after an English key when it starts with
       // a function word (`"See the guide …"`) and all of its words are plain, after `token` and `credentials` unless a
       // word looks like a secret. Never in curly quotes.
-      const far = breaks > 1 && !kind.chinese && !curly && (strong ? startsSentence(text, from) && isPlainProse(text, from, CLOSERS[mark], depth) : !hasSecretWord(text, from, CLOSERS[mark], depth)) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6) && !(mark === "'" && !strong && matchAt(/"?(?:[^\s'"]{1,40} ){0,3}[A-Za-z]+'[A-Za-z]/y, text, from) && !startsSentence(text, from));
+      const far = breaks > 1 && !kind.chinese && !curly && (strong ? startsSentence(text, from) && isPlainProse(text, from, CLOSERS[mark], depth) : !hasSecretWord(text, from, CLOSERS[mark], depth)) && !isMixed(matchAt(/\S{1,200}/y, text, from), 6) && !(mark === "'" && !strong && matchAt(/"?(?:[^\s'"]{1,40} ){0,8}[A-Za-z]+'[A-Za-z]/y, text, from) && !startsSentence(text, from));
       const end = closingQuote(text, from, CLOSERS[mark], depth, depth === 0 && opens && !far);
       // `密码: ""x`, `密码: "{"x":9}"`: a quote right after the first one, or after marks only.
       if (end >= from && depth === 0 && (kind.password || curly) && !strict && !arrow && !inside && !(quote && kind.chinese && end > from) && (end === from || kind.chinese) && !HAS_TEXT.test(text.slice(from, Math.min(end, from + 9))) && end - from < 9
@@ -1649,8 +1664,8 @@ function redactOnce(text) {
         continue;
       }
       if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
-      // `口令 =`, `密码是` with nothing after it: only a word alone on its line.
-      if (kind.chinese && !colon && !joined && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
+      // `口令 =`, `密码是` with nothing after it: only a word alone on its line. In JSON the first word.
+      if (stringDepth === 0 && kind.chinese && !colon && !joined && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
       if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && ((joined && !value.includes(MARK)) || !kind.token || HAN.test(value))) || (!kind.token && /^\d{6,}$/.test(value)) || (kind.lone && /^\d{8,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
     } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !(kind.lone && /^\d{8,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
     const last = widen(start, end, kind, tight);

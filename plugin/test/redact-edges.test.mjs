@@ -883,3 +883,21 @@ test('`credentials => x`, 8 digits in a block, a quote never closed in JSON', ()
   }
   assert.equal(redactSecrets('api_key: Zq7fakeB9,"user1234abcd":"bob"'), 'api_key: [REDACTED],"user1234abcd":"bob"');
 });
+
+test('what the last version hid is hidden: the first word after `密码是` in JSON, brackets after `=>`', () => {
+  const json = (text) => JSON.stringify({ t: text });
+  for (const gap of ['\n', '\n\n']) for (const rest of [' sunshine', '; next']) {
+    const text = `密码是${gap}芝麻开门${rest}`;
+    assert.equal(redactSecrets(json(text)), json(`密码是${gap}[REDACTED]${rest}`));
+    assert.equal(redactSecrets(json(json(text))), json(json(`密码是${gap}[REDACTED]${rest}`)));
+  }
+  assert.ok(!redactSecrets(json('密码是\n芝麻开门，然后')).includes('芝麻'));
+  for (const note of ['请在设置里改', '必填']) assert.equal(redactSecrets(json(`密码是\n${note}`)), json(`密码是\n${note}`));
+  for (const name of ['password', 'secret', 'api_key']) {
+    for (const word of ['sunshine', 'Zq7fakeA9']) for (const [open, close] of ['()', '[]', '{}']) assert.equal(redactSecrets(`${name}=>${open}${word}${close}, ok`), `${name}=>${open}[REDACTED]${close}, ok`);
+    assert.equal(redactSecrets(`${name}=>{Zq7fakeA9 getPass(user, id)}`), `${name}=>{[REDACTED] getPass(user, id)}`);
+    for (const code of ['hash(password)', '{return hash(password)}', '(await load())', '(load(name))', '(name)=>load(name)', '(a, b) => load(a)', '{ user: 1 }', '(name).trim()']) assert.equal(redactSecrets(`${name}=>${code}`), `${name}=>${code}`);
+  }
+  for (const code of ['token=>{user}', 'authToken=>(name)', '密码=>(name)']) assert.equal(redactSecrets(code), code);
+  assert.ok(!redactSecrets('token:\n\n\'"# note # note isn\'t\nsunshine"\'').includes('isn'));
+});
