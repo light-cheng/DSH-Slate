@@ -6,26 +6,7 @@
 export const name = 'dsh-slate-e2e-helper';
 export const inject = [];
 
-// With the fake model (E2E_ONLY_PORT) this process may reach that port and nothing else, so no
-// plugin can probe a real local service. Refused connections are listed in E2E_GUARD_LOG.
-if (process.env.E2E_ONLY_PORT) {
-  const [{ default: net }, { appendFileSync }] = await Promise.all([import('node:net'), import('node:fs')]);
-  const note = (line) => {
-    try {
-      appendFileSync(process.env.E2E_GUARD_LOG, `${line}\n`);
-    } catch {}
-  };
-  const connect = net.Socket.prototype.connect;
-  net.Socket.prototype.connect = function guarded(...args) {
-    const first = Array.isArray(args[0]) ? args[0] : args;
-    const to = first[0] && typeof first[0] === 'object' ? first[0] : { port: first[0], host: first[1] };
-    if (to.path || String(to.port) === process.env.E2E_ONLY_PORT) return connect.apply(this, args);
-    note(`refused ${to.host || 'localhost'}:${to.port}`);
-    process.nextTick(() => this.destroy(Object.assign(new Error('refused by the e2e guard'), { code: 'ECONNREFUSED' })));
-    return this;
-  };
-  note('guard on');
-}
+import './guard.js';
 
 const folds = [];
 // T10: host event-loop delay, sampled every 10 ms for the whole life of the process.
