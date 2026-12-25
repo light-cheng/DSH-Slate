@@ -196,6 +196,44 @@ test('a copy that lands after the 10-second wait is put right: retired, or given
   }
 });
 
+test('stored at once but answered after the wait, with a delete and a restore in between: live again', async () => {
+  for (const method of ['recordDecision', 'promoteRule']) {
+    await withEngine({}, async (h) => {
+      h.engine.ledgerHooks.copyWaitMs = 20;
+      const real = h.mem0.sync[method];
+      let answer;
+      const held = new Promise((r) => { answer = r; });
+      let calls = 0;
+      h.mem0.sync[method] = async (p) => {
+        const res = await real(p);
+        if ((calls += 1) === 1) await held;
+        return res;
+      };
+      const global = method === 'promoteRule';
+      const target = global ? { projectId: PID, memoryId: RULE } : DOC;
+      const area = global ? 'global' : PID;
+      let saving = null;
+      if (global) {
+        await addRule(h);
+        await record(h, RULE, TEXT);
+        saving = h.engine.endpoints.promoteLedgerMemory({ ...target, confirmedByUser: true });
+      } else await addDecision(h);
+      assert.ok(await until(() => calls === 1));
+      await settled(h);
+      const gone = await h.engine.endpoints.deleteLedgerMemory(target);
+      await settled(h);
+      assert.equal(h.mem0.copy(area, target.memoryId), 'outdated');
+      await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+      await settled(h);
+      answer();
+      await saving;
+      assert.ok(await until(() => h.mem0.copy(area, target.memoryId) === 'live'), method);
+      await settled(h);
+      assert.equal(calls, 2);
+    });
+  }
+});
+
 test('a late copy of a memory Mem0 already had is not retired when the decision is undone', async () => {
   await withEngine({}, async (h) => {
     h.mem0.addExisting(PID, V1);

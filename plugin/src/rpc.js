@@ -1264,6 +1264,7 @@ export function createEngineEndpoints(engine) {
   const lanes = new Map();
   const writesUnderWay = new Map();
   const retiredMeanwhile = new Map();
+  const lastRetiredAt = new Map();
   let retirements = 0;
   const laneKey = (projectId, id, area) => `${projectId}:${id}:${area}`;
   const laneBusy = (projectId, id, area) => lanes.has(laneKey(projectId, id, area));
@@ -1321,8 +1322,9 @@ export function createEngineEndpoints(engine) {
     return inLanes(projectId, id, [area], async () => fn(), (res) => {
       if (!res?.ok) return;
       const retire = retiredMeanwhile.get(key);
-      if (retire) inLanes(projectId, id, [area], () => retire(true));
-      else landedLate?.();
+      inLanes(projectId, id, [area], () => {
+        if (!retire?.(true).sent) landedLate?.();
+      });
     }).finally(done);
   }
 
@@ -1340,7 +1342,9 @@ export function createEngineEndpoints(engine) {
         fields = decide(waited);
       } catch { /* the store is gone: nothing to say about its entries */ }
       if (!fields) return { sent: false };
-      const sent = emitDecisionSuperseded(engine.ctx, { ...fields, projectId, decisionId: id, at: copyAt(waited ? 0 : at) }) === true;
+      const eventAt = copyAt(waited ? 0 : at);
+      const sent = emitDecisionSuperseded(engine.ctx, { ...fields, projectId, decisionId: id, at: eventAt }) === true;
+      if (sent) for (const area of areas) lastRetiredAt.set(laneKey(projectId, id, area), eventAt);
       const counting = sent && counts;
       if (sent) counts = false; // sent once more for a copy that landed late: still one retirement
       const counted = counting && typeof engine.managedStore?.recordTrioStat === 'function'
@@ -1354,6 +1358,8 @@ export function createEngineEndpoints(engine) {
     }
     return inLanes(projectId, id, areas, run);
   }
+  /** Whether an event marked this copy after the write of time `at` was sent. */
+  const retiredSince = (projectId, id, area, at) => lastRetiredAt.get(laneKey(projectId, id, area)) > at;
   const heldEntry = (projectId, id) => engine.managedStore?.heldEntry?.(projectId, id) || null;
 
   /** Copies that were dropped because the entry no longer held when their turn came. */
@@ -1380,7 +1386,8 @@ export function createEngineEndpoints(engine) {
       unsentCopies.delete(key);
       sent.text = entry.text;
       const text = names ? cleanOverlayText(entry.text, 500, names.privateNames) : sanitizeExportText(entry.text, 500);
-      const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text, at: copyAt(), kind: 'decision' });
+      sent.at = copyAt();
+      const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text, at: sent.at, kind: 'decision' });
       if (res?.ok && typeof engine.managedStore?.markDecisionRecordedToMem0 === 'function') {
         await engine.managedStore.markDecisionRecordedToMem0(projectId, decisionId, res).catch(() => {});
       }
@@ -1398,7 +1405,7 @@ export function createEngineEndpoints(engine) {
       return recordDecisionNow(projectId, decisionId, sent);
     }, () => {
       const entry = heldEntry(projectId, decisionId);
-      if (entry?.text && entry.text !== sent.text) queueRecordDecision(projectId, decisionId);
+      if (entry?.text && (entry.text !== sent.text || retiredSince(projectId, decisionId, 'project', sent.at))) queueRecordDecision(projectId, decisionId);
     }).catch(() => null);
   }
 
@@ -2182,6 +2189,7 @@ export function createEngineEndpoints(engine) {
     }
 
     const flightKey = `${projectId}:${ruleId}:${expectedTextDigest}${again ? ':again' : ''}:${retirements}`;
+    let sentAt = 0;
     return promoteFlight.run(flightKey, () => writeCopy(projectId, ruleId, 'global', async () => {
       const state = await engine.managedStore.readProject(projectId);
       const snap = engine.managedStore.getSnapshot(projectId);
@@ -2234,7 +2242,7 @@ export function createEngineEndpoints(engine) {
         text: cleanRecurringText,
         sourceProjects,
         confirmedByUser: true,
-        at: copyAt(),
+        at: (sentAt = copyAt()),
       });
       if (!res.ok) {
         return res;
@@ -2262,6 +2270,8 @@ export function createEngineEndpoints(engine) {
         ruleId: rule.id,
         promoteStatus: res.event === 'QUEUED' ? 'queued' : 'synced',
       };
+    }, () => {
+      if (heldEntry(projectId, ruleId) && retiredSince(projectId, ruleId, 'global', sentAt)) autoLedgerDeps.repromote(projectId, ruleId).catch(() => {});
     }));
   }
 
