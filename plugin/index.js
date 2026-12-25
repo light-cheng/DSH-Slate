@@ -1025,7 +1025,7 @@ export function createSlateEngine(ctx, options = {}) {
         onHandoff: (brief, pack) => {
           if (disposed) return;
           if (pack) relayPacks.markDelivered(brief.sessionId, pack);
-          crossSyncPlanner.noteHandoff(brief.sessionId);
+          crossSyncPlanner.noteHandoff(brief.sessionId, pack?.at || undefined);
           latestHandoff = {
             id: brief.id,
             projectId: brief.projectId,

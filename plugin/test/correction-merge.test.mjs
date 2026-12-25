@@ -99,3 +99,41 @@ test('one memory is injected once: no project-rule reminder after the handoff al
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('rule reminder: only the whole text counts as delivered, and a reworded rule is sent again', () => {
+  const start = 'For the orders list endpoint always return at most fifty rows per page and ';
+  const rule = { id: 'r1', text: `${start}sort them by creation time`, active: true };
+  const store = { getSnapshot: () => ({ projectId: PID, rules: [rule] }), isManaged: () => true };
+  const planner = createRuleNoticePlanner({ managedStore: store, index: new Map([['s1', { id: 's1', projectId: PID }]]) });
+  const say = (role, text) => ({ role, content: [{ type: 'text', text }] });
+  const notice = (text) => ({ ...say('user', text), source: { kind: 'plugin', form: 'notice' } });
+  const ask = (...notices) => planner('s1', { id: 's1' }, [say('user', 'hello'), ...notices, say('assistant', 'ok'), say('user', 'Now the orders endpoint')], { maxChars: 800 });
+  const old = `${start}sort them by id`;
+  const sent = ask(notice(`Handoff:\n- [Rule] ${old} (rules)`), notice(`Latest:\n- Changed to: something else (was: ${rule.text})`));
+  assert.ok(sent?.content[0].text.includes(rule.text), 'an older wording does not count');
+  assert.equal(ask(sent), null, 'once');
+  rule.text = `${start}sort them by customer`;
+  assert.ok(ask(sent)?.content[0].text.includes('by customer'), 'reworded: once more');
+  for (const [i, line] of [`- [Rule] ${start}page (rules)`, `- New agreement: ${start}page`, `- Changed to: ${start}page (was: x)`, `Project rule note: ${start}page`].entries()) {
+    rule.id = `d${i}`;
+    rule.text = `${start}\`page\``;
+    assert.equal(ask(notice(`Header\n${line}`)), null, line);
+  }
+  rule.id = 'short';
+  rule.text = 'Use npm for the orders build';
+  assert.ok(ask(notice('- New agreement: Do not Use npm for the orders build')), 'part of an opposite rule is not that rule');
+});
+
+test('manual fold: a rule that is only in the repo docs is not recorded a second time', async () => {
+  const { dir, store } = await seedStore();
+  try {
+    const repoRules = [{ id: 'repo1', text: 'Always use pnpm to install dependencies', active: true, source: 'repo-file' }];
+    const docsStore = { ...store, getSnapshot: (pid) => ({ ...store.getSnapshot(pid), docsDetected: true, rules: repoRules }) };
+    const run = (text) => extractProjectRulesFromText({ ctx: mockCtx({ rules: [{ text }] }, { n: 0 }), projectId: PID, text: `Always use pnpm here. ${text}`, managedStore: docsStore });
+    assert.deepEqual((await run('Always use pnpm to install dependencies')).added, []);
+    assert.deepEqual(activeMemories(store), []);
+    assert.deepEqual((await run('Always run the linter before a push')).added, ['Always run the linter before a push']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

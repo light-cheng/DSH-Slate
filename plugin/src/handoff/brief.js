@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import { sanitizeExportText } from '../slate-context.js';
 import { readRelay } from '../interop.js';
+import { stripInlineMarkdown } from '../plain-text.js';
 import { UNASSIGNED_ID } from '../identity.js';
 import { classifyCheckKind } from '../observer.js';
 import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../notice.js';
@@ -900,8 +901,14 @@ function noticeTextKey(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-/** Text of every Slate / plugin notice already in the conversation (handoff, relay, cross-sync, …). */
-function deliveredNoticeText(messages = []) {
+// How notices write one entry: `- [label] text (source)` in a handoff or relay, `- label：text（原：…）` in
+// a cross-chat sync, `label：text` in a rule reminder.
+const HANDOFF_ENTRY_RE = /^- \[[^\]]*\] (.*) \([\w.-]+\)$/;
+const LABELLED_ENTRY_RE = /^(?:- )?(?:新约定|改为|项目规则提示|New agreement|Changed to|Project rule note)(?:：|: ?)(.*)$/i;
+const REPLACED_TAIL_RE = /(?:（原：.*）| \(was: .*\))$/;
+
+/** The entries of every Slate / plugin notice already in the conversation (handoff, relay, cross-sync, …). */
+function deliveredNoticeEntries(messages = []) {
   const parts = [];
   for (const m of messages) {
     if (!m || !(m.source && typeof m.source === 'object' && m.source.form === 'notice')) continue;
@@ -911,14 +918,20 @@ function deliveredNoticeText(messages = []) {
       for (const p of c) if (p && p.type === 'text' && typeof p.text === 'string') parts.push(p.text);
     }
   }
-  return noticeTextKey(parts.join('\n'));
+  const out = new Set();
+  for (const raw of parts.join('\n').split('\n')) {
+    const line = raw.trim();
+    const labelled = LABELLED_ENTRY_RE.exec(line);
+    const entry = HANDOFF_ENTRY_RE.exec(line)?.[1] ?? (labelled ? labelled[1].replace(REPLACED_TAIL_RE, '') : line.replace(/^- /, ''));
+    if (entry) out.add(noticeTextKey(stripInlineMarkdown(entry)));
+  }
+  return out;
 }
 
-/** True when a notice in this conversation already carried the memory's text. */
-function memoryAlreadyDelivered(rule, deliveredText) {
-  if (!deliveredText) return false;
-  const key = noticeTextKey(sanitizeExportText(rule.text, 140)).slice(0, 60);
-  return key.length >= 4 && deliveredText.includes(key);
+/** True when a notice in this conversation already carried the memory's whole text, not only how it begins. */
+function memoryAlreadyDelivered(rule, delivered) {
+  const text = sanitizeExportText(rule.text);
+  return delivered.has(noticeTextKey(stripInlineMarkdown(text)));
 }
 
 function lastRealUserText(messages = []) {
@@ -953,8 +966,9 @@ function realUserTurnCount(messages = []) {
  */
 export function createRuleNoticePlanner(deps) {
   const { managedStore, identity, index, now = Date.now, onRuleNotice } = deps || {};
-  /** @type {Set<string>} `${sessionId}::${ruleId}` */
+  /** @type {Set<string>} `${sessionId}::${ruleId}::<text>`: a reworded rule is sent again */
   const sentBySessionRule = new Set();
+  const sentKey = (sid, rule) => `${sid}::${rule.id}::${createHash('sha256').update(noticeTextKey(rule.text)).digest('hex').slice(0, 12)}`;
 
   return function planRuleNotice(sid, session, messages, stepOpts = {}) {
     if (!sid) return null;
@@ -994,7 +1008,7 @@ export function createRuleNoticePlanner(deps) {
     if (activeRules.length === 0) return null;
     // A memory the first-turn handoff, a relay pack or a cross-chat sync already carried in this
     // conversation is not sent again.
-    const deliveredText = deliveredNoticeText(list);
+    const delivered = deliveredNoticeEntries(list);
 
     const userText = lastRealUserText(list);
     if (!userText) return null;
@@ -1002,9 +1016,9 @@ export function createRuleNoticePlanner(deps) {
 
     let matchedRule = null;
     for (const r of activeRules) {
-      if (sentBySessionRule.has(`${sid}::${r.id}`)) continue;
-      if (memoryAlreadyDelivered(r, deliveredText)) {
-        sentBySessionRule.add(`${sid}::${r.id}`);
+      if (sentBySessionRule.has(sentKey(sid, r))) continue;
+      if (memoryAlreadyDelivered(r, delivered)) {
+        sentBySessionRule.add(sentKey(sid, r));
         continue;
       }
       if (managedStore.isNoticeSuppressed?.(resolvedPid, {
@@ -1027,7 +1041,7 @@ export function createRuleNoticePlanner(deps) {
     }
     if (!matchedRule) return null;
 
-    sentBySessionRule.add(`${sid}::${matchedRule.id}`);
+    sentBySessionRule.add(sentKey(sid, matchedRule));
     while (sentBySessionRule.size > ATTEMPTED_SESSION_CAP * 2) {
       sentBySessionRule.delete(sentBySessionRule.keys().next().value);
     }

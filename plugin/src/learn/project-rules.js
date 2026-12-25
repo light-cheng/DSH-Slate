@@ -203,7 +203,10 @@ export async function extractProjectRulesFromText({
   let memories = Array.isArray(existingRules) ? existingRules : [];
   if (managedStore?.readProject) {
     try {
-      memories = (await managedStore.readProject(pid)).rules || memories;
+      const own = (await managedStore.readProject(pid)).rules;
+      const snap = managedStore.getSnapshot?.(pid);
+      // A project with docs in the repo: the snapshot also holds the rules written there.
+      memories = (snap?.docsDetected && Array.isArray(snap.rules) ? snap.rules : own) || memories;
     } catch {
       // Keep the caller's list.
     }
