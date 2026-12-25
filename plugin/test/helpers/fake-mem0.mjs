@@ -16,10 +16,11 @@ export const SUPERSEDED = 'slate/decision-superseded';
  */
 export function createFakeMem0({ legacy = false, available = true, updates = true } = {}) {
   const rows = [];
+  let made = 0;
   const calls = { promote: [], record: [] };
   const state = { available, promoteReply: null, recordReply: null };
   const add = (row) => {
-    const full = { id: `mem_${rows.length + 1}`, expiredAt: null, bySlate: true, slateText: row.text, slateAt: '', ...row };
+    const full = { id: `mem_${(made += 1)}`, expiredAt: null, bySlate: true, slateText: row.text, slateAt: '', ...row };
     rows.push(full);
     return full;
   };

@@ -148,24 +148,26 @@ test('scope: a decision deleted or superseded carries none', async () => {
   });
 });
 
-test('scope: every sender in src/ of a rule event names one; of the decision events only an undone new decision does', async () => {
+test('scope: every rule event built in src/ names one; of the decision events only an undone new decision does', async () => {
   const root = fileURLToPath(new URL('../src', import.meta.url));
   const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.js'));
-  let senders = 0;
+  let rules = 0;
   const scopedDecisions = [];
   for (const file of files) {
     const src = await readFile(join(root, file), 'utf8');
-    for (const m of src.matchAll(/(?<!function )emitDecisionSuperseded\(/g)) {
-      const call = src.slice(m.index, src.indexOf(');', m.index));
-      if (!/['"]rule['"]/.test(call)) {
-        if (/\bscope\b/.test(call)) scopedDecisions.push(call.match(/scope: ([^,\s}]+)/)?.[1]);
-        continue;
+    for (const line of src.split('\n').filter((l) => /oldSummary/.test(l) && /kind: '/.test(l))) {
+      for (const [fields] of line.matchAll(/kind: '(?:rule|decision)'[^}]*/g)) {
+        const scope = /\bscope(?:: ([^,\s}]+))?/.exec(fields);
+        if (fields.startsWith("kind: 'decision'")) {
+          if (scope) scopedDecisions.push(scope[1]);
+          continue;
+        }
+        rules += 1;
+        assert.ok(scope, `${file}: a rule event without scope: ${line.trim()}`);
       }
-      senders += 1;
-      assert.match(call, /\bscope\b/, `${file}: a rule event without scope: ${call}`);
     }
   }
-  assert.ok(senders >= 3, `found ${senders} senders`);
+  assert.ok(rules >= 3, `found ${rules} rule events`);
   assert.deepEqual(scopedDecisions, ["'project'"]);
 });
 
@@ -340,7 +342,7 @@ for (const [event, canTakeBack] of [['ADD', true], ['DEDUP', false]]) {
   });
 }
 
-test('restored promotion: a DEDUP record stays DEDUP even when Mem0 answers ADD or restored', async () => {
+test('restored promotion: a DEDUP record stays DEDUP when Mem0 answers restored or queued, and is ours after an ADD', async () => {
   for (const reply of [{ ok: true, event: 'ADD', id: 'mem_new' }, { ok: true, event: 'DEDUP', id: 'mem_1', restored: true }, { ok: true, event: 'QUEUED', eventId: 'evt_1' }]) {
     await withEngine({}, async (h) => {
       await seedRule(h, { global: 'DEDUP' });
@@ -348,7 +350,7 @@ test('restored promotion: a DEDUP record stays DEDUP even when Mem0 answers ADD 
       h.mem0.state.promoteReply = async () => reply;
       await h.engine.endpoints.restoreLedgerMemory(gone.undo);
       assert.equal(h.mem0.calls.promote.length, 1);
-      assert.equal(await promotedEvent(h.store), 'DEDUP');
+      assert.equal(await promotedEvent(h.store), reply.event === 'ADD' ? 'ADD' : 'DEDUP');
     });
   }
 });
@@ -404,7 +406,7 @@ test('promote again after taking it back: ours when Mem0 says restored, otherwis
 
 test('whose memory a copy is: DEDUP stays, ADD stays unless Mem0 names a different memory', () => {
   const kept = (prev, res) => keptMem0Event(prev, { id: 'm1', ...res });
-  for (const event of ['ADD', 'DEDUP', 'QUEUED']) assert.equal(kept({ event: 'DEDUP', id: 'm1' }, { event, id: 'm2', restored: true }), 'DEDUP');
+  for (const event of ['DEDUP', 'QUEUED']) assert.equal(kept({ event: 'DEDUP', id: 'm1' }, { event, id: 'm2', restored: true }), 'DEDUP');
   assert.equal(kept({ event: 'ADD', id: 'm1' }, { event: 'DEDUP' }), 'ADD');
   assert.equal(kept({ event: 'ADD' }, { event: 'DEDUP' }), 'ADD');
   assert.equal(kept({ event: 'ADD', id: 'm1' }, { event: 'QUEUED', id: undefined }), 'ADD');
@@ -609,6 +611,7 @@ test('reword then undo at once: calls stay in order with a later `at`, even whil
       assert.ok(await until(() => order.length === 1));
       assert.equal((await undoDoc(h, editId)).ok, true, 'the undo does not wait for Mem0');
       // Another entry's copy goes all the way through meanwhile.
+      await h.store.addRule(PID, { id: 'dec_probe', text: 'Probe', active: true });
       await h.engine.ledgerHooks.onDecisionRecorded(PID, 'dec_probe', 'Probe');
       assert.deepEqual(order, [V2, 'Probe'], 'the second call waits for the first');
       release();
@@ -806,6 +809,7 @@ test('retired by slate_propose, then undone or restored on a clock that stands s
         identity: { resolveCwd: async () => ({ projectId: PID }) },
         index: h.engine.index,
         getSettings: () => ({ ...DEFAULT_SETTINGS }),
+        retireDecision: h.engine.ledgerHooks.onDecisionSuperseded,
         now: () => at,
       });
       h.engine.index.ensure('sess-1').projectId = PID;

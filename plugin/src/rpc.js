@@ -671,7 +671,7 @@ export function createEngineEndpoints(engine) {
     if (!rec || typeof rec !== 'object') return null;
     return {
       event: typeof rec.event === 'string' ? rec.event : 'ADD',
-      promoteStatus: rec.promoteStatus === 'queued' || rec.event === 'QUEUED' ? 'queued' : 'synced',
+      promoteStatus: rec.promoteStatus === 'queued' || rec.event === 'QUEUED' ? 'queued' : (rec.retry ? 'retry' : 'synced'),
       ...(typeof rec.textDigest === 'string' && rec.textDigest ? { textDigest: rec.textDigest } : {}),
       ...(typeof rec.mem0Id === 'string' && rec.mem0Id ? { mem0Id: rec.mem0Id } : {}),
       ...(typeof rec.eventId === 'string' && rec.eventId ? { eventId: rec.eventId } : {}),
@@ -1243,62 +1243,144 @@ export function createEngineEndpoints(engine) {
 
   /**
    * 0.3.6: time sent to Mem0 with a copy or a superseded event: always later than the one before. Mem0
-   * takes an equal `at` for a repeat, and clears a mark only for a later one.
+   * takes an equal `at` for a repeat, and clears a mark only for a later one. `wanted` (the time of an
+   * edit) is kept when it is later.
    */
   let lastCopyAt = 0;
-  function copyAt() {
-    lastCopyAt = Math.max(now(), lastCopyAt + 1);
+  function copyAt(wanted = 0) {
+    lastCopyAt = Number.isFinite(wanted) && wanted > lastCopyAt ? wanted : Math.max(now(), lastCopyAt + 1);
     return lastCopyAt;
-  }
-  /** Superseded events of docs edits carry the time of the edit: the next copy must be later than those. */
-  function noteEditEvents(edits, decisionId) {
-    for (const e of Array.isArray(edits) ? edits : []) {
-      if (e?.supersededEvent?.decisionId !== decisionId) continue;
-      for (const t of [e.at, e.approvedAt, e.supersededEvent.at]) if (Number.isFinite(t)) lastCopyAt = Math.max(lastCopyAt, t);
-    }
   }
 
   /**
-   * 0.3.6: run `fn` once the earlier Mem0 calls for the same entry have settled (at once when there are
-   * none), so a rewording undone right away still ends with the old text. A call that hangs holds up the
-   * next one for 10 seconds at most.
+   * 0.3.6: the Mem0 calls about one entry run in the order they were asked for, in a lane per copy: the
+   * global one (promoteRule) and the project one (recordDecision). A retirement takes the lanes of the
+   * copies it marks, and decides when its turn comes. Nothing a user does waits for a lane.
+   *
+   * A call that hangs holds its lane for 10 seconds; when it lands later after all, `landedLate` puts
+   * things right.
    */
-  const copyChains = new Map();
-  function afterEarlierCopies(projectId, id, fn) {
-    const key = `${projectId}:${id}`;
-    const prev = copyChains.get(key);
-    const run = (prev ? prev.then(fn) : (async () => fn())()).catch(() => null);
-    let timer;
-    const settled = Promise.race([run, new Promise((resolve) => {
-      timer = setTimeout(resolve, 10_000);
+  const COPY_WAIT_MS = 10_000;
+  const lanes = new Map();
+  const writesUnderWay = new Map();
+  const retiredMeanwhile = new Map();
+  let retirements = 0;
+  const laneKey = (projectId, id, area) => `${projectId}:${id}:${area}`;
+  const laneBusy = (projectId, id, area) => lanes.has(laneKey(projectId, id, area));
+
+  /** Runs `fn(waited)` in the lanes of `areas`: at once when they are free. Returns what `fn` returns, or a promise. */
+  function inLanes(projectId, id, areas, fn, onLate = null) {
+    const keys = areas.map((area) => laneKey(projectId, id, area));
+    const before = keys.map((key) => lanes.get(key)).filter(Boolean);
+    let release;
+    const free = new Promise((resolve) => { release = resolve; });
+    const occupy = async (work) => {
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        release();
+      }, engine.ledgerHooks?.copyWaitMs || COPY_WAIT_MS);
       timer.unref?.();
-    })]).then(() => {
-      clearTimeout(timer);
-      if (copyChains.get(key) === settled) copyChains.delete(key);
+      try {
+        const res = await work;
+        if (late) onLate?.(res);
+        return res;
+      } finally {
+        clearTimeout(timer);
+        release();
+      }
+    };
+    let run;
+    if (before.length > 0) {
+      run = Promise.all(before).then(() => occupy((async () => fn(true))()));
+    } else {
+      const res = fn(false);
+      if (typeof res?.then !== 'function') return res;
+      run = occupy(res);
+    }
+    for (const key of keys) lanes.set(key, free);
+    free.then(() => {
+      for (const key of keys) if (lanes.get(key) === free) lanes.delete(key);
     });
-    copyChains.set(key, settled);
     return run;
   }
 
+  /** One write of the entry's `area` copy. */
+  function writeCopy(projectId, id, area, fn, landedLate) {
+    const key = laneKey(projectId, id, area);
+    retiredMeanwhile.delete(key);
+    writesUnderWay.set(key, (writesUnderWay.get(key) || 0) + 1);
+    const done = () => {
+      const left = writesUnderWay.get(key) - 1;
+      if (left > 0) writesUnderWay.set(key, left);
+      else {
+        writesUnderWay.delete(key);
+        retiredMeanwhile.delete(key);
+      }
+    };
+    return inLanes(projectId, id, [area], async () => fn(), (res) => {
+      if (!res?.ok) return;
+      const retire = retiredMeanwhile.get(key);
+      if (retire) inLanes(projectId, id, [area], () => retire(true));
+      else landedLate?.();
+    }).finally(done);
+  }
+
   /**
-   * 0.3.3: copy one newly recorded decision to Mem0 (`mem0Sync.recordDecision`) and remember the
+   * Marks copies of an entry outdated. `decide(waited)` gives the event's fields, or null for nothing to
+   * mark; `waited` means other calls ran since it was asked for, so the entry may hold again.
+   * Returns `{ sent, counted }` when it ran at once, a promise of that when it is queued.
+   */
+  function retireCopies(projectId, id, areas, decide, { at = 0, count = true } = {}) {
+    retirements += 1;
+    let counts = count;
+    const run = (waited) => {
+      let fields = null;
+      try {
+        fields = decide(waited);
+      } catch { /* the store is gone: nothing to say about its entries */ }
+      if (!fields) return { sent: false };
+      const sent = emitDecisionSuperseded(engine.ctx, { ...fields, projectId, decisionId: id, at: copyAt(waited ? 0 : at) }) === true;
+      const counting = sent && counts;
+      if (sent) counts = false; // sent once more for a copy that landed late: still one retirement
+      const counted = counting && typeof engine.managedStore?.recordTrioStat === 'function'
+        ? engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {})
+        : null;
+      return { sent, counted };
+    };
+    for (const area of areas) {
+      const key = laneKey(projectId, id, area);
+      if (writesUnderWay.has(key)) retiredMeanwhile.set(key, run);
+    }
+    return inLanes(projectId, id, areas, run);
+  }
+  const heldEntry = (projectId, id) => engine.managedStore?.heldEntry?.(projectId, id) || null;
+
+  /** Copies that were dropped because the entry no longer held when their turn came. */
+  const unsentCopies = new Set();
+
+  /**
+   * 0.3.3: copy a newly recorded decision to Mem0 (`mem0Sync.recordDecision`) and remember the
    * returned id in the snapshot meta. Only while Mem0 is linked and offers recordDecision; never
    * throws, never backfills, and callers never await it before answering.
+   * 0.3.6: sends the text the entry has now, and nothing once it no longer holds.
    */
-  async function recordDecisionNow(projectId, decisionId, text) {
+  async function recordDecisionNow(projectId, decisionId, sent = {}) {
     try {
+      if (!projectId || !decisionId) return null;
       if (!engine.ctx || !mem0AvailableNow() || !mem0CanRecordDecision(engine.ctx)) return null;
-      if (!projectId || !decisionId || !text) return null;
-      let clean = String(text);
-      try {
-        const state = await engine.managedStore.readProject(projectId);
-        noteEditEvents(state?.edits, decisionId);
-        const { privateNames } = await collectRulePrivacyContext(projectId, state?.meta);
-        clean = cleanOverlayText(text, 500, privateNames);
-      } catch {
-        clean = sanitizeExportText(text, 500);
+      const state = await engine.managedStore.readProject(projectId);
+      const names = await collectRulePrivacyContext(projectId, state?.meta).catch(() => null);
+      const entry = heldEntry(projectId, decisionId);
+      const key = laneKey(projectId, decisionId, 'project');
+      if (!entry?.text) {
+        unsentCopies.add(key);
+        return null;
       }
-      const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text: clean, at: copyAt(), kind: 'decision' });
+      unsentCopies.delete(key);
+      sent.text = entry.text;
+      const text = names ? cleanOverlayText(entry.text, 500, names.privateNames) : sanitizeExportText(entry.text, 500);
+      const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text, at: copyAt(), kind: 'decision' });
       if (res?.ok && typeof engine.managedStore?.markDecisionRecordedToMem0 === 'function') {
         await engine.managedStore.markDecisionRecordedToMem0(projectId, decisionId, res).catch(() => {});
       }
@@ -1308,9 +1390,16 @@ export function createEngineEndpoints(engine) {
     }
   }
 
-  /** Fire-and-forget wrapper so a decision write never waits on Mem0. Returns the promise for tests. */
-  function queueRecordDecision(projectId, decisionId, text) {
-    return afterEarlierCopies(projectId, decisionId, () => recordDecisionNow(projectId, decisionId, text));
+  /** Fire-and-forget: a decision write never waits on Mem0. Returns the promise for tests. */
+  function queueRecordDecision(projectId, decisionId, { onlyIfCopied = false } = {}) {
+    const sent = {};
+    return writeCopy(projectId, decisionId, 'project', () => {
+      if (onlyIfCopied && !isDecisionRecorded(projectId, decisionId) && !unsentCopies.has(laneKey(projectId, decisionId, 'project'))) return null;
+      return recordDecisionNow(projectId, decisionId, sent);
+    }, () => {
+      const entry = heldEntry(projectId, decisionId);
+      if (entry?.text && entry.text !== sent.text) queueRecordDecision(projectId, decisionId);
+    }).catch(() => null);
   }
 
   /**
@@ -1319,39 +1408,56 @@ export function createEngineEndpoints(engine) {
    * awaited, never fails the caller.
    */
   function recopyDecision(projectId, item) {
-    if (!item?.id || !item.text) return;
-    afterEarlierCopies(projectId, item.id, () => (isDecisionRecorded(projectId, item.id) ? recordDecisionNow(projectId, item.id, item.text) : null));
+    if (item?.id && item.text) queueRecordDecision(projectId, item.id, { onlyIfCopied: true });
   }
 
   /** 0.3.6: a decision whose write was undone: mark its copy, unless Mem0 already had that memory (DEDUP). */
   function retireDecisionCopy(projectId, item) {
-    afterEarlierCopies(projectId, item.id, () => {
-      if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return;
-      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: item.id, oldSummary: item.text, at: copyAt(), kind: 'decision', scope: 'project' });
-      if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
-        engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
-      }
+    retireCopies(projectId, item.id, ['project'], (waited) => {
+      if (waited && heldEntry(projectId, item.id)) return null;
+      if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return null;
+      return { oldSummary: item.text, kind: 'decision', scope: 'project' };
     });
   }
 
+  /** 0.3.6: a decision an edit superseded. `event` is the edit's superseded event, `at` its time. */
+  function retireSupersededDecision(projectId, event, at) {
+    return retireCopies(projectId, event.decisionId, ['project'], (waited) => (
+      waited && heldEntry(projectId, event.decisionId) ? null : { ...event, kind: 'decision' }
+    ), { at });
+  }
+
+  /** 0.3.6: a promotion that landed while its rule was being taken out is retired with it; a restore saves it again. */
+  function promotionRetired(projectId, ruleId) {
+    const store = engine.managedStore;
+    if (!autoLedgerDeps.isPromoted(projectId, ruleId)) return;
+    (store.hasRule(projectId, ruleId) ? store.markPromotionForRetry(projectId, ruleId) : store.unmarkRulePromotedToMem0(projectId, ruleId)).catch(() => {});
+  }
+
   const autoLedgerDeps = {
+    needsRepromote: (projectId, ruleId) => engine.managedStore?.getSnapshot(projectId)?.meta?.promotedMem0Rules?.[ruleId]?.retry === true,
     isPromoted: (projectId, ruleId) => {
       const rec = engine.managedStore?.getSnapshot(projectId)?.meta?.promotedMem0Rules?.[ruleId];
       return Boolean(rec && rec.promoteStatus !== 'queued' && rec.event !== 'QUEUED');
     },
     isRecorded: (projectId, ruleId) => isDecisionRecorded(projectId, ruleId),
+    copyPending: (projectId, ruleId) => ['global', 'project'].some((area) => writesUnderWay.has(laneKey(projectId, ruleId, area)))
+      || unsentCopies.has(laneKey(projectId, ruleId, 'project')),
     wasInMem0: (projectId, ruleId, area) => {
       const meta = engine.managedStore?.getSnapshot(projectId)?.meta;
       return (area === 'global' ? meta?.promotedMem0Rules : meta?.recordedMem0Decisions)?.[ruleId]?.event === 'DEDUP';
     },
-    recordDecision: (projectId, ruleId, text) => queueRecordDecision(projectId, ruleId, text),
-    emitSuperseded: (projectId, ruleId, oldText, scope = 'all') => {
-      if (!mem0AvailableNow() || !oldText) return false;
-      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: ruleId, oldSummary: oldText, at: copyAt(), kind: 'rule', scope });
-      if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
-        engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
-      }
-      return Boolean(ok);
+    recordDecision: (projectId, ruleId) => queueRecordDecision(projectId, ruleId),
+    emitSuperseded: (projectId, ruleId, oldText, scopeNow) => {
+      if (!oldText) return false;
+      const res = retireCopies(projectId, ruleId, ['global', 'project'], (waited) => {
+        const entry = heldEntry(projectId, ruleId);
+        if (!mem0AvailableNow() || (waited && entry)) return null;
+        const scope = scopeNow();
+        if (waited) promotionRetired(projectId, ruleId);
+        return scope ? { oldSummary: oldText, kind: 'rule', scope } : null;
+      });
+      return typeof res?.then === 'function' ? mem0AvailableNow() : res.sent;
     },
     repromote: async (projectId, ruleId) => {
       const stateAfter = await engine.managedStore.readProject(projectId);
@@ -1359,13 +1465,19 @@ export function createEngineEndpoints(engine) {
       if (!rule?.text) return false;
       const { allRulePrivateList } = await collectRulePrivacyContext(projectId, stateAfter.meta);
       const cleanText = cleanOverlayText(rule.text, 500, allRulePrivateList);
-      const res = await promoteRuleNow({
+      const queued = laneBusy(projectId, ruleId, 'global');
+      const run = promoteRuleNow({
         projectId,
         ruleId,
         expectedTextDigest: ovTextDigest(cleanText),
         confirmedByUser: true,
-      }, { again: true }).catch(() => null);
-      return Boolean(res?.ok);
+      }, { again: true }).catch(() => null).then(async (res) => {
+        // Its global copy may still be marked outdated: shown as not saved, and saving it asks Mem0 again.
+        if (!res?.ok) await engine.managedStore.markPromotionForRetry?.(projectId, ruleId).catch(() => {});
+        return Boolean(res?.ok);
+      });
+      // Behind another call the restore does not wait, and says nothing about Mem0.
+      return queued ? false : run;
     },
   };
 
@@ -1484,10 +1596,12 @@ export function createEngineEndpoints(engine) {
     engine.ledgerHooks.onUserText = runAutoLedger;
     engine.ledgerHooks.onFoldSummary = runFoldCorrections;
     engine.ledgerHooks.onAutoDigest = runAutoDigest;
-    engine.ledgerHooks.onDecisionRecorded = queueRecordDecision;
-    // For tests: resolves once no copy or retirement is waiting or under way.
+    engine.ledgerHooks.onDecisionRecorded = (projectId, decisionId) => queueRecordDecision(projectId, decisionId);
+    engine.ledgerHooks.onDecisionSuperseded = retireSupersededDecision;
+    // For tests: the deps of the ledger, and a promise that no call holds a lane any more.
+    engine.ledgerHooks.ledgerDeps = autoLedgerDeps;
     engine.ledgerHooks.copiesSettled = async () => {
-      while (copyChains.size) await Promise.all(copyChains.values());
+      while (lanes.size) await Promise.all(lanes.values());
     };
   }
 
@@ -1572,7 +1686,7 @@ export function createEngineEndpoints(engine) {
         id: safeOverlayId(r.id, 80) || `mem_${memories.length}`,
         text,
         veto: typeof r.veto === 'boolean' ? r.veto : detectVetoText(text),
-        global: Boolean(promotedMap?.[r.id] && promotedMap[r.id].promoteStatus !== 'queued'),
+        global: Boolean(promotedMap?.[r.id] && !['queued', 'retry'].includes(promotedMap[r.id].promoteStatus)),
         strataRef: linkedFold?.foldId || (refFoldId || null),
         archiveRef: linkedFold?.archiveRef || null,
         sourceKind: 'rule',
@@ -2067,8 +2181,8 @@ export function createEngineEndpoints(engine) {
       return { ok: false, reason: 'unconfirmed' };
     }
 
-    const flightKey = `${projectId}:${ruleId}:${expectedTextDigest}${again ? ':again' : ''}`;
-    return promoteFlight.run(flightKey, async () => {
+    const flightKey = `${projectId}:${ruleId}:${expectedTextDigest}${again ? ':again' : ''}:${retirements}`;
+    return promoteFlight.run(flightKey, () => writeCopy(projectId, ruleId, 'global', async () => {
       const state = await engine.managedStore.readProject(projectId);
       const snap = engine.managedStore.getSnapshot(projectId);
       const effectiveRules = snap?.docsDetected && Array.isArray(snap?.rules) ? snap.rules : (state.rules || []);
@@ -2097,9 +2211,10 @@ export function createEngineEndpoints(engine) {
 
       const existingPromoted = state.meta?.promotedMem0Rules?.[rule.id];
       const wasSynced = Boolean(existingPromoted && existingPromoted.promoteStatus !== 'queued');
+      const redo = again || existingPromoted?.retry === true;
       if (
         wasSynced
-        && !again
+        && !redo
         && (!existingPromoted.textDigest || existingPromoted.textDigest === expectedTextDigest)
       ) {
         return {
@@ -2124,7 +2239,7 @@ export function createEngineEndpoints(engine) {
       if (!res.ok) {
         return res;
       }
-      if (wasSynced && again) res.event = keptMem0Event({ event: existingPromoted.event, id: existingPromoted.mem0Id }, { ...res, restored });
+      if (wasSynced && redo) res.event = keptMem0Event({ event: existingPromoted.event, id: existingPromoted.mem0Id }, { ...res, restored });
       // Taken back before, now live again: Slate's own memory, not one that was already there.
       else if (!wasSynced && restored && res.event === 'DEDUP') res.event = 'ADD';
       try {
@@ -2147,7 +2262,7 @@ export function createEngineEndpoints(engine) {
         ruleId: rule.id,
         promoteStatus: res.event === 'QUEUED' ? 'queued' : 'synced',
       };
-    });
+    }));
   }
 
   return {
@@ -2559,7 +2674,7 @@ export function createEngineEndpoints(engine) {
       const res = await engine.managedStore.approvePendingEdit(projectId, editId);
       const privateNames = await readPrivateNames(projectId);
       if (res.ok) {
-        for (const item of decisionsAddedByEdit(res.edit)) queueRecordDecision(projectId, item.id, item.text);
+        for (const item of decisionsAddedByEdit(res.edit)) queueRecordDecision(projectId, item.id);
       }
       if (res.ok && res.edit?.op === 'supersede:decision') {
         const eventAt = res.edit.supersededEvent?.at || res.edit.approvedAt || now();
@@ -2567,10 +2682,7 @@ export function createEngineEndpoints(engine) {
           ? { ...res.edit.supersededEvent, projectId, at: eventAt, kind: 'decision' }
           : null;
         if (evPayload) {
-          const emitted = emitDecisionSuperseded(engine.ctx, evPayload, eventAt);
-          if (emitted === true && typeof engine.managedStore.recordTrioStat === 'function') {
-            await engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1);
-          }
+          await retireSupersededDecision(projectId, evPayload, eventAt).counted;
         }
       }
       engine.hub?.markDirty?.();
@@ -3077,17 +3189,17 @@ export function createEngineEndpoints(engine) {
       let mem0Superseded = false;
       const isDocDecision = sourceKind === 'doc' && docSection === 'decision';
       const shouldNotifyMem0 = wasPromoted || isDocDecision || isDecisionRecorded(projectId, memoryId);
-      if (mem0Available && oldSummary && shouldNotifyMem0) {
-        mem0Superseded = emitDecisionSuperseded(engine.ctx, {
-          projectId,
-          decisionId: memoryId,
-          oldSummary,
-          at: copyAt(),
-          ...(isDocDecision ? { kind: 'decision' } : { kind: 'rule', scope: 'all' }),
+      if (mem0Available && oldSummary && (shouldNotifyMem0 || autoLedgerDeps.copyPending(projectId, memoryId))) {
+        const res = retireCopies(projectId, memoryId, ['global', 'project'], (waited) => {
+          if (waited && heldEntry(projectId, memoryId)) return null;
+          // Asked again: a copy that was under way has been recorded by now.
+          if (!shouldNotifyMem0 && !autoLedgerDeps.isPromoted(projectId, memoryId) && !isDecisionRecorded(projectId, memoryId)) return null;
+          if (waited) promotionRetired(projectId, memoryId);
+          return { oldSummary, ...(isDocDecision ? { kind: 'decision' } : { kind: 'rule', scope: 'all' }) };
         });
-        if (mem0Superseded && typeof engine.managedStore.recordTrioStat === 'function') {
-          await engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
-        }
+        // Queued behind a copy, the answer does not wait for it.
+        mem0Superseded = typeof res?.then === 'function' ? shouldNotifyMem0 : res.sent;
+        await res.counted;
       }
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
@@ -3122,7 +3234,7 @@ export function createEngineEndpoints(engine) {
         if (!res.ok) return { ok: false, reason: res.reason || 'restore-failed' };
         const stateAfter = await engine.managedStore.readProject(projectId);
         const restoredRule = (stateAfter.rules || []).find((r) => r && r.id === memoryId);
-        if (body.wasPromoted === true && restoredRule?.text) await autoLedgerDeps.repromote(projectId, memoryId).catch(() => false);
+        if (restoredRule?.text && (body.wasPromoted === true || autoLedgerDeps.needsRepromote(projectId, memoryId))) await autoLedgerDeps.repromote(projectId, memoryId).catch(() => false);
         recopyDecision(projectId, restoredRule);
       }
       engine.hub?.markDirty?.();
@@ -3197,16 +3309,15 @@ export function createEngineEndpoints(engine) {
         || (contracts.mem0Context?.state && contracts.mem0Context.state !== 'off')
       );
       let mem0Superseded = false;
-      if (promoRecord?.event === 'ADD' && mem0Available && ruleObj?.text) {
-        mem0Superseded = emitDecisionSuperseded(engine.ctx, {
-          projectId,
-          decisionId: memoryId,
-          oldSummary: ruleObj.text,
-          at: copyAt(),
-          kind: 'rule',
-          // Only the promotion is taken back: the rule still holds in this project.
-          scope: 'global',
-        });
+      if (mem0Available && ruleObj?.text && (promoRecord?.event === 'ADD' || laneBusy(projectId, memoryId, 'global'))) {
+        // Only the promotion is taken back: the rule still holds in this project.
+        const res = retireCopies(projectId, memoryId, ['global'], (waited) => {
+          const event = engine.managedStore.getSnapshot(projectId)?.meta?.promotedMem0Rules?.[memoryId]?.event || promoRecord?.event;
+          if (event !== 'ADD') return null;
+          if (waited) engine.managedStore.unmarkRulePromotedToMem0?.(projectId, memoryId).catch(() => {});
+          return { oldSummary: ruleObj.text, kind: 'rule', scope: 'global' };
+        }, { count: false });
+        mem0Superseded = typeof res?.then === 'function' ? promoRecord?.event === 'ADD' : res.sent;
       }
       if (typeof engine.managedStore.unmarkRulePromotedToMem0 === 'function') {
         await engine.managedStore.unmarkRulePromotedToMem0(projectId, memoryId);
@@ -3307,7 +3418,7 @@ export function createEngineEndpoints(engine) {
       );
       const mem0On = mem0AvailableNow();
       const promoted = state.meta?.promotedMem0Rules || {};
-      const isPromoted = (rid) => Boolean(promoted[rid] && promoted[rid].promoteStatus !== 'queued' && promoted[rid].event !== 'QUEUED');
+      const isPromoted = (rid) => Boolean(promoted[rid] && promoted[rid].promoteStatus !== 'queued' && promoted[rid].event !== 'QUEUED' && !promoted[rid].retry);
       const titleOf = (sid) => (sid ? resolveFoldSessionTitle(sid, privateNames) : '');
       const effectiveRules = snap?.docsDetected && Array.isArray(snap?.rules) ? snap.rules : (state.rules || []);
       const ruleById = new Map();

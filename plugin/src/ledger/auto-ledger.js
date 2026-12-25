@@ -335,21 +335,31 @@ function fireRecordDecision(deps, projectId, id, text) {
 /**
  * Undoing an automatic entry says it should never have been noted, not that it stopped being true. So
  * only the copies Slate wrote are marked: a DEDUP copy is a memory Mem0 already had, and stays.
+ * `before`: the promotion ('ADD' | 'DEDUP' | '') before the rule was deleted, which drops its record.
  * Returns the event's scope, or '' for nothing to mark.
  */
-function ownCopiesScope(deps, projectId, rule) {
-  const saved = { global: deps.isPromoted?.(projectId, rule.id), project: deps.isRecorded?.(projectId, rule.id) };
+function ownCopiesScope(deps, projectId, rule, before) {
+  const saved = {
+    global: promotionOf(deps, projectId, rule) || before,
+    project: deps.isRecorded?.(projectId, rule.id) ? (deps.wasInMem0?.(projectId, rule.id, 'project') ? 'DEDUP' : 'ADD') : '',
+  };
   const copies = Object.keys(saved).filter((area) => saved[area]);
-  const own = copies.filter((area) => !deps.wasInMem0?.(projectId, rule.id, area));
+  const own = copies.filter((area) => saved[area] !== 'DEDUP');
   if (own.length === 0) return '';
   return own.length === copies.length ? 'all' : own[0];
 }
 
-/** Take an automatic entry out, then its copies: read before the delete, which drops the promotion record. */
+function promotionOf(deps, projectId, rule) {
+  if (!deps.isPromoted?.(projectId, rule.id)) return '';
+  return deps.wasInMem0?.(projectId, rule.id, 'global') ? 'DEDUP' : 'ADD';
+}
+
+/** Take an automatic entry out, then its copies. One still under way is judged once it has landed. */
 async function removeNotedRule({ managedStore, projectId, rule, deps }) {
-  const scope = ownCopiesScope(deps, projectId, rule);
+  const before = promotionOf(deps, projectId, rule);
   const res = await managedStore.deleteRule(projectId, rule.id);
-  if (res.ok && scope) deps.emitSuperseded?.(projectId, rule.id, rule.text, scope);
+  const scopeNow = () => ownCopiesScope(deps, projectId, rule, before);
+  if (res.ok && (scopeNow() || deps.copyPending?.(projectId, rule.id))) deps.emitSuperseded?.(projectId, rule.id, rule.text, scopeNow);
   return res;
 }
 
@@ -361,8 +371,10 @@ function newActivityId() {
  * Apply validated ops. `deps`:
  * - managedStore
  * - isPromoted(projectId, ruleId) => boolean            rule saved to Mem0 (not queued)
- * - emitSuperseded(projectId, ruleId, oldText, scope) => boolean  only called when promoted or recorded;
- *                                                       scope is which Mem0 copies to mark
+ * - emitSuperseded(projectId, ruleId, oldText, scopeNow) => boolean  only called when promoted, recorded
+ *                                                       or copyPending; scopeNow() says which Mem0 copies
+ *                                                       to mark ('' for none), asked when its turn comes
+ * - copyPending(projectId, ruleId) => boolean          0.3.6: a copy is under way or was dropped unsent
  * - isRecorded(projectId, ruleId) => boolean           0.3.3: entry copied to Mem0 via recordDecision
  * - wasInMem0(projectId, ruleId, 'global' | 'project') => boolean  0.3.6: that copy is a memory Mem0
  *                                                       already had (DEDUP); read when an entry is undone
@@ -421,7 +433,11 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
         await managedStore.patchRuleLinks(projectId, old.id, { replacedBy: id });
         const oldWasPromoted = Boolean(deps.isPromoted?.(projectId, old.id));
         const oldInMem0 = oldWasPromoted || Boolean(deps.isRecorded?.(projectId, old.id));
-        const mem0Superseded = oldInMem0 && !op.fallback ? Boolean(deps.emitSuperseded?.(projectId, old.id, old.text, 'all')) : false;
+        let mem0Superseded = false;
+        if (!op.fallback && (oldInMem0 || deps.copyPending?.(projectId, old.id))) {
+          const scopeNow = () => (oldInMem0 || deps.isPromoted?.(projectId, old.id) || deps.isRecorded?.(projectId, old.id) ? 'all' : '');
+          mem0Superseded = Boolean(deps.emitSuperseded?.(projectId, old.id, old.text, scopeNow)) && oldInMem0;
+        }
         const rec = await managedStore.recordLedgerActivity(projectId, {
           id: newActivityId(),
           kind: 'replace_memory',
@@ -479,11 +495,11 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
       const on = await managedStore.toggleRule(projectId, act.oldId, true);
       if (on.ok) {
         await managedStore.patchRuleLinks(projectId, act.oldId, { replacedBy: null });
-        if (act.oldWasPromoted && act.mem0Superseded && typeof deps.repromote === 'function') {
+        if (((act.oldWasPromoted && act.mem0Superseded) || deps.needsRepromote?.(projectId, act.oldId)) && typeof deps.repromote === 'function') {
           mem0Restored = Boolean(await deps.repromote(projectId, act.oldId).catch(() => false));
         }
         const old = (state.rules || []).find((r) => r && r.id === act.oldId);
-        if (old?.text && deps.isRecorded?.(projectId, old.id)) fireRecordDecision(deps, projectId, old.id, old.text);
+        if (old?.text && (deps.isRecorded?.(projectId, old.id) || deps.copyPending?.(projectId, old.id))) fireRecordDecision(deps, projectId, old.id, old.text);
       }
     }
   } else if (act.kind === 'add_todo') {
