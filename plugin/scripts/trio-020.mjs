@@ -8,15 +8,19 @@
 // local embedder stand-in. Test user id `dsh-slate-trio-test-user`; no real memory is read,
 // written or deleted.
 //
+// 0.3.2 removed the sidebar page: T1 checks the glow on Slate's icon (not a row's percentage), T5
+// the ledger. Slate has three tools of its own since 0.3.x: T9 compares the requests without them.
+// E2E_FAKE_MODEL=1: scripted replies, see live-harness.mjs.
+//
 // Usage: node scripts/trio-020.mjs   (TRIO_ONLY=t1,t8 runs a subset; KEEP_RUNTIME=1 keeps the run)
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { join, resolve } from 'node:path';
 import {
   HELPER_DIR, MODEL, PLUGIN_ROOT, REPO_ROOT, createRun, git, hashRealProfiles, launchBrowser, makeProfile, makeRepo, openPage, packDir, packSlate,
-  freePort, profilePatch, removeRun, sleep, startModelProxy, startWeb, stopProc,
+  allowPort, freePort, profilePatch, removeRun, sleep, startModelProxy, startWeb, stopProc,
 } from './live-harness.mjs';
 
 const ONLY = new Set((process.env.TRIO_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
@@ -139,22 +143,18 @@ async function waitTurnEnd(api, sessionId, { timeoutMs = 240_000 } = {}) {
   return null;
 }
 
-/** Open a session the way a user does from Slate: its row in "All" → Open (AC-14 path). */
+/** Open a session the way a user does: its row in the left tree. */
 async function openSession(api, sessionId) {
-  await api.slate('refresh', { clientId: `trio-open-${Date.now()}` }).catch(() => {});
-  const root = await api.openSlateTab();
-  await root.locator('.sl-seg-btn[data-view="all"]').click();
-  const wrap = root.locator(`.sl-row-wrap[data-session-id="${sessionId}"]`);
-  await wrap.waitFor({ timeout: 15_000 });
-  if ((await wrap.locator('.sl-row').getAttribute('aria-expanded')) !== 'true') await wrap.locator('.sl-row').click();
-  await wrap.locator('[data-action="open"]').click();
-  await api.page.waitForTimeout(1200);
+  const title = async () => (await api.session(sessionId))?.title;
+  for (let i = 0; i < 20 && !(await title()); i++) await sleep(500);
+  await api.openSessionInTree(await title());
+  await api.page.locator(`.slate-dock-wrap[data-session-id="${sessionId}"]:visible`).first().waitFor({ timeout: 15_000 });
 }
 
 const before = hashRealProfiles();
 const run = await createRun('trio-020');
 process.env.TRIO_MEM0_KEY = MOCK_KEY;
-const meta = { model: MODEL, host: 'DSH 0.2.2-rc.5', startedAt: new Date().toISOString(), profileHashesBefore: before };
+const meta = { model: MODEL, startedAt: new Date().toISOString(), profileHashesBefore: before };
 const procs = [];
 const closers = [];
 let browser = null;
@@ -163,17 +163,19 @@ try {
   closers.push(proxy);
   const embed = await startFakeEmbedder();
   closers.push(embed);
+  allowPort(embed.port);
   const mock = await startMockMem0(run);
   procs.push(mock.child);
+  allowPort(mock.port);
   const slateTgz = packSlate(run.dir);
   const strataTgz = packDir(STRATA_DIR, run.dir);
   const mem0Tgz = packDir(MEM0_DIR, run.dir);
   meta.packages = { slate: slateTgz.split('/').pop(), strata: strataTgz.split('/').pop(), mem0: mem0Tgz.split('/').pop() };
   meta.siblingHeads = { strata: git(STRATA_DIR, 'rev-parse', '--short', 'HEAD'), mem0: git(MEM0_DIR, 'rev-parse', '--short', 'HEAD') };
   const helper = `link:${HELPER_DIR}`;
-  const patchFor = (mem0, slate = { refreshSeconds: 10 }) => profilePatch({ proxyPort: proxy.port, contextWindow: WINDOW, maxTokens: 4096, slate, extra: strataCompaction + mem0 });
+  const patchFor = (mem0) => profilePatch({ proxyPort: proxy.port, contextWindow: WINDOW, maxTokens: 4096, extra: strataCompaction + mem0 });
   await makeProfile(run, { name: 'trio-all', base: 'web', packages: [slateTgz, SCHEMASTERY, strataTgz, mem0Tgz, helper], patch: patchFor(mem0Server(mock.port)) });
-  await makeProfile(run, { name: 'trio-two', base: 'web', packages: [strataTgz, mem0Tgz, SCHEMASTERY, helper], patch: patchFor(mem0Server(mock.port), null) });
+  await makeProfile(run, { name: 'trio-two', base: 'web', packages: [strataTgz, mem0Tgz, SCHEMASTERY, helper], patch: patchFor(mem0Server(mock.port)) });
   step('profiles ready');
   // OSS store for the chip checks lives under the temporary HOME.
   await mkdir(join(run.home, '.dsh', 'mem0'), { recursive: true });
@@ -215,93 +217,46 @@ try {
     await P.prompt(observer, PONG);
     await waitTurnEnd(P, observer);
     pushed = await P.newSession(ws.workspaceId);
-    const measureAt = async (s) => {
-      // Strata's own figure: its dock card on the pushed session's page.
-      await openSession(P, pushed);
-      await P.page.mouse.move(5, 5);
-      await P.page.locator('.strata-dock').first().hover().catch(() => {});
-      await P.page.waitForTimeout(600);
-      const strataCard = await P.page.locator('.strata-dock-card').first().innerText().catch(() => '');
-      const strataLabel = await P.page.locator('.strata-dock').first().getAttribute('aria-label').catch(() => '');
-      const pct = String(`${strataCard}\n${strataLabel}`).match(/(?:context|上下文)[^\d\n]{0,12}(\d+(?:\.\d+)?)\s*%/i) || String(`${strataCard}\n${strataLabel}`).match(/(\d+(?:\.\d+)?)\s*%/);
-      await P.page.mouse.move(5, 5);
-      await P.page.waitForTimeout(400);
-      const ownRow = await P.page.locator(`.slate-root:visible .sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`).count();
-      // Slate on another session's page; pointer kept off the list (hover freezes it, §4.5).
-      await openSession(P, observer);
-      await P.page.mouse.move(5, 5);
-      await P.page.waitForTimeout(800);
-      const root = await P.openSlateTab();
-      const ratioEl = root.locator(`.sl-row-wrap[data-session-id="${pushed}"] .sl-ratio`);
-      return { slatePct: Math.round(s.ratio * 100), shownText: await ratioEl.innerText().catch(() => null), tone: await ratioEl.getAttribute('data-tone').catch(() => null), strataPct: pct ? Number(pct[1]) : null, strataCard: strataCard.slice(0, 200), shownOnOtherSession: await ratioEl.count(), shownOnOwnRow: ownRow };
-    };
-    // A second window stays on the observer session with All open and the pointer away
-    // from the list; it records every tone / text / title the pushed session's level shows.
-    const O = await openPage(browser, server, { locale: 'zh' });
-    await openSession(O, observer);
-    const oRoot = await O.openSlateTab();
-    await oRoot.locator('.sl-seg-btn[data-view="all"]').click();
-    await O.page.mouse.move(5, 5);
-    await O.page.evaluate((id) => {
-      window.__levels = [];
-      setInterval(() => {
-        const el = [...document.querySelectorAll('.slate-root')].find((r) => r.offsetParent !== null)?.querySelector(`.sl-row-wrap[data-session-id="${id}"] .sl-ratio`);
-        const cur = el ? `${el.getAttribute('data-tone')}|${el.textContent}|${el.getAttribute('title')}` : '';
-        const last = window.__levels.at(-1);
-        if (!last || last.key !== cur) window.__levels.push({ key: cur, at: Date.now() });
-      }, 100);
-    }, pushed);
-    for (let i = 0; i < 14 && !ev.error; i++) {
+    const icon = () => P.page.locator('.slate-dock:visible').first();
+    const glow = async () => ({ high: (await icon().getAttribute('data-context-high')) === 'true', title: await icon().getAttribute('title') });
+    /** DSH's own figure on the same page (Strata's card has shown no percentage since 0.5). */
+    const hostPct = async () => Number(((await P.page.getByRole('button', { name: /% of context used/ }).first().getAttribute('aria-label').catch(() => '')) || '').match(/(\d+(?:\.\d+)?)% of/)?.[1] ?? NaN);
+    for (let i = 0; i < 14 && !ev.high; i++) {
       await P.prompt(pushed, `Read this reference note and reply with the single word: noted.\n\n${filler(i)}`);
       await waitTurnEnd(P, pushed);
       await sleep(1200);
+      if (i === 0) await openSession(P, pushed);
       const s = await P.session(pushed);
-      ev.turns.push({ turn: i + 1, state: s?.state, ratio: s?.ratio ?? null });
-      if (s?.ratio >= 0.65 && s.ratio < 0.75 && !ev.warning) ev.warning = await measureAt(s);
-      else if (s?.ratio >= 0.75) ev.error = await measureAt(s);
+      const turn = { turn: i + 1, state: s?.state, ratio: s?.ratio ?? null, ...(await glow()) };
+      ev.turns.push(turn);
+      if (turn.ratio !== null) ev.high = { ...turn, hostPct: await hostPct() };
     }
-    const within = (e) => e && e.strataPct !== null && e.shownText && Math.abs(parseInt(e.shownText, 10) - e.strataPct) <= 1;
-    const levels = (await O.page.evaluate(() => window.__levels)).filter((l) => l.key).map((l) => { const [tone, text, title] = l.key.split('|'); return { tone, text, title, at: l.at }; });
-    await O.context.close();
-    ev.observerLevels = levels;
-    const errorSeen = levels.find((l) => l.tone === 'error') || null;
-    const warningSeen = levels.find((l) => l.tone === 'warning') || null;
-    ev.errorSeenInUi = errorSeen;
-    const titleOk = levels.every((l) => /^上下文已用 \d{2,3}%（.+读取）$/.test(l.title));
-    const sameMoment = [ev.warning, ev.error].filter(Boolean);
-    const ok = Boolean(errorSeen) && Boolean(warningSeen) && titleOk && sameMoment.length > 0 && sameMoment.every(within) && sameMoment.every((e) => e.shownOnOtherSession === 1 && e.shownOnOwnRow === 0);
-    record('T1', ok ? 'PASS' : 'FAIL', `observer window saw ${levels.map((l) => `${l.text} ${l.tone}`).join(' → ') || 'nothing'}; error colour at turn end ${errorSeen ? 'yes' : 'no'}; same-moment readings ${sameMoment.map((e) => `Slate ${e.shownText} vs Strata ${e.strataPct}%`).join(', ')}; tooltip “上下文已用 n%（…读取）” ${titleOk}; own row shows none`, ev);
+    await openSession(P, observer);
+    ev.onOtherChat = await glow();
+    const below = ev.turns.filter((t) => t.ratio === null);
+    const near = ev.high && Math.abs(ev.high.ratio * 100 - ev.high.hostPct) <= 1.5;
+    const ok = below.length > 0 && below.every((t) => !t.high) && ev.high?.high && Boolean(ev.high.title) && near && !ev.onOtherChat.high;
+    record('T1', ok ? 'PASS' : 'FAIL', `${below.length} turns below the line: no glow ${below.every((t) => !t.high)}; then Slate ${ev.high ? Math.round(ev.high.ratio * 100) : '?'}% vs DSH ${ev.high?.hostPct}%: glow ${ev.high?.high} "${ev.high?.title}"; on the other chat's page ${ev.onOtherChat.high}`, ev);
   });
 
   await phase('T5', async () => {
-    const root = await P.openSlateTab();
-    await root.locator('.sl-seg-btn[data-view="current"]').click();
+    await openSession(P, (await P.snapshot()).sessions[0].id);
+    const root = await P.openLedger();
     await P.page.waitForTimeout(800);
     const snap = await P.snapshot();
     const text = await root.innerText();
-    const rows = root.locator('.sl-row-wrap');
-    let menuItems = [];
-    if ((await rows.count()) > 0) {
-      const menuBtn = rows.first().locator('.sl-menu-btn, [aria-haspopup="menu"]').first();
-      if (await menuBtn.isVisible().catch(() => false)) {
-        await menuBtn.click();
-        menuItems = await root.locator('[role="menuitem"]').allInnerTexts();
-        await P.page.keyboard.press('Escape');
-      }
-    }
     const placeholders = await root.evaluate((el) => [...el.querySelectorAll('*')].filter((n) => n.children.length === 0 && /^(—|0%|未安装|Not installed)$/.test((n.textContent || '').trim())).length);
     const ev = {
       capabilities: snap.capabilities,
-      backgroundBlock: await root.locator('[data-section="background"], .sl-bg-body').count(),
-      saveToMemory: menuItems.filter((m) => /存入记忆|Save to memory/i.test(m)),
-      menuItems,
+      saveToMemory: /存入记忆|Save to memory/i.test(text),
       placeholders,
       consoleErrors: P.errors.length,
       consoleErrorsSample: P.errors.slice(0, 5),
       mentionsBackground: /项目背景|Project background/.test(text),
     };
-    const ok = ev.capabilities.mem0Context === false && ev.backgroundBlock === 0 && ev.saveToMemory.length === 0 && ev.placeholders === 0 && ev.consoleErrors === 0 && !ev.mentionsBackground;
-    record('T5', ok ? 'PASS' : 'FAIL', `mem0Context ${ev.capabilities.mem0Context}, background ${ev.backgroundBlock}, save-to-memory items ${ev.saveToMemory.length}, placeholders ${placeholders}, console errors ${ev.consoleErrors}`, ev);
+    const ok = ev.capabilities.mem0Context === false && !ev.saveToMemory && ev.placeholders === 0 && ev.consoleErrors === 0 && !ev.mentionsBackground;
+    record('T5', ok ? 'PASS' : 'FAIL', `mem0Context ${ev.capabilities.mem0Context}, background ${ev.mentionsBackground}, save-to-memory ${ev.saveToMemory}, placeholders ${placeholders}, console errors ${ev.consoleErrors}`, ev);
+    await P.closeLedger();
   });
 
   await phase('T8', async () => {
@@ -313,7 +268,6 @@ try {
     for (let i = 0; i < 8; i++) {
       await P.page.setViewportSize({ width, height: 900 });
       await P.page.waitForTimeout(500);
-      await P.openSlateTab();
       last = await P.page.evaluate(() => {
         const pick = (sel) => {
           const el = document.querySelector(sel);
@@ -351,7 +305,7 @@ try {
       await P.page.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'trio-docks-560-zh.png') });
     }
     const ok = present && oneRow && ordered && shortOk && Math.abs(ev.composer - 560) <= 12;
-    record('T8', ok ? 'PASS' : 'FAIL', `composer ${Math.round(ev.composer || 0)} px, order Mem0 → Strata → Slate ${ordered}, one row ${oneRow}, Slate "${ev.slateText}" ${Math.round(ev.slateTextWidth || 0)} px ≤ 12 汉字 ${Math.round(ev.cji12 || ev.cjk12 || 0)} px`, ev);
+    record('T8', ok ? 'PASS' : 'FAIL', `composer ${Math.round(ev.composer || 0)} px, order Mem0 → Strata → Slate ${ordered}, one row ${oneRow}, Slate "${ev.slateText}" ${Math.round(ev.slateTextWidth || 0)} px ≤ 12 汉字 ${Math.round(ev.cjk12 || 0)} px`, ev);
     await P.page.setViewportSize({ width: 1500, height: 950 });
   });
 
@@ -362,11 +316,9 @@ try {
     const list = await S.invoke('session', 'list', { _request: {} });
     const anySession = list.items.filter((i) => !i.blank).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (anySession) await openSession(S, anySession.sessionId);
-    await S.openSlateTab().catch(() => {});
-    await S.page.locator('.slate-dock').first().hover();
-    await S.page.locator('.slate-dock-card').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    await S.openLedger();
     await S.page.waitForTimeout(500);
-    await S.page.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'dock-card-en-light.png') });
+    await S.page.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'ledger-en-light.png') });
     await S.context.close();
     const Z = await openPage(browser, server, { locale: 'zh', width: 1440, height: 1100 });
     await Z.page.getByRole('button', { name: 'Plugins' }).first().click();
@@ -377,7 +329,7 @@ try {
     await Z.page.waitForTimeout(1500);
     await sp.screenshot({ path: join(process.env.TRIO_SHOTS_DIR, 'settings-zh-light.png') });
     await Z.context.close();
-    meta.shots = ['dock-card-en-light.png', 'settings-zh-light.png'];
+    meta.shots = ['ledger-en-light.png', 'settings-zh-light.png'];
   }
 
   // ============================================================ T2: restart with Strata defaults; next turn end folds
@@ -400,30 +352,23 @@ try {
     const det = await P.slate('getSessionDetail', { sessionId: pushed });
     ev.detailFolds = det.value?.folds || [];
     ev.fold = fold ? { tier: fold.tier, topic: fold.topic, summaryChars: fold.summary.length } : null;
-    // grep Slate's storage and the snapshot for the summary text.
+    // The snapshot and the session detail never carry the summary. Since 0.3.2 the ledger's Strata drawer
+    // shows it, so Slate keeps a cleaned copy of its own, cut to length (managed-store.js).
     const needles = fold ? fold.summary.split(/\n|\.\s/).map((s) => s.trim()).filter((s) => s.length >= 24).slice(0, 5) : [];
-    const slateRoot = join(run.dshHome, 'storages', 'dsh-slate');
-    const hits = [];
-    const walk = (dir) => {
-      if (!existsSync(dir)) return;
-      for (const name of readdirSync(dir)) {
-        const p = join(dir, name);
-        const st = statSync(p);
-        if (st.isDirectory()) walk(p);
-        else if (st.size < 8 * 1024 * 1024) {
-          const body = readFileSync(p, 'utf8');
-          for (const n of needles) if (body.includes(n)) hits.push(name);
-        }
-      }
-    };
-    walk(slateRoot);
+    const docs = join(run.dshHome, 'storages', 'dsh-slate', 'v3', 'docs');
+    const stored = (existsSync(docs) ? readdirSync(docs) : []).map((d) => join(docs, d, 'folds.json')).filter((f) => existsSync(f)).flatMap((f) => JSON.parse(readFileSync(f, 'utf8')).items);
+    ev.stored = { folds: stored.length, longestSummary: Math.max(0, ...stored.map((f) => f.summary.length)), mostBullets: Math.max(0, ...stored.map((f) => f.bullets.length)), longestBullet: Math.max(0, ...stored.flatMap((f) => f.bullets.map((b) => b.length))) };
+    await openSession(P, pushed);
+    const ledger = await P.openLedger();
+    await ledger.locator('[data-slate-recap-strata]').first().click({ timeout: 8000 });
+    await P.page.locator('[data-slate-fold-meta]').waitFor({ timeout: 8000 });
+    ev.drawerBullets = (await P.page.locator('.sl-v3-strata-bullets li').allInnerTexts()).map((x) => x.slice(0, 60));
     const snapText = JSON.stringify(await P.snapshot()) + JSON.stringify(det.value || {});
-    ev.summaryInSlateStorage = hits.length;
     ev.summaryInSnapshotOrDetail = needles.some((n) => snapText.includes(n));
     ev.needles = needles.length;
-    const topicShown = fold && ev.detailFolds.some((f) => (f.topic || f) && String(f.topic || f).length > 0);
-    const ok = Boolean(fold) && topicShown && needles.length > 0 && ev.summaryInSlateStorage === 0 && !ev.summaryInSnapshotOrDetail;
-    record('T2', ok ? 'PASS' : 'FAIL', fold ? `fold tier ${fold.tier} "${fold.topic}" → detail folds ${ev.detailFolds.length}; summary found in Slate storage ${ev.summaryInSlateStorage}, in snapshot/detail ${ev.summaryInSnapshotOrDetail}` : 'no strata/fold-landed within 4 turns', ev);
+    const clipped = stored.length > 0 && ev.stored.longestSummary <= 600 && ev.stored.mostBullets <= 8 && ev.stored.longestBullet <= 240;
+    const ok = Boolean(fold) && ev.detailFolds.length > 0 && needles.length > 0 && !ev.summaryInSnapshotOrDetail && clipped && ev.drawerBullets.length > 0;
+    record('T2', ok ? 'PASS' : 'FAIL', fold ? `fold tier ${fold.tier} "${fold.topic}" → detail folds ${ev.detailFolds.length}, summary in snapshot/detail ${ev.summaryInSnapshotOrDetail}; the ledger's drawer shows ${ev.drawerBullets.length} lines; kept copy: summary ≤ ${ev.stored.longestSummary}, ${ev.stored.mostBullets} bullets ≤ ${ev.stored.longestBullet} characters` : 'no strata/fold-landed within 4 turns', ev);
   });
 
   // ============================================================ T9 / T10: with and without Slate
@@ -453,7 +398,7 @@ try {
     await stopProc(server.child);
     const port = await freePort();
     const runScript = async (profile, suffix) => {
-      const patch = profile === 'trio-all' ? patchFor(freshMem0(suffix)) : patchFor(freshMem0(suffix), null);
+      const patch = patchFor(freshMem0(suffix));
       await writeFile(join(run.dshHome, 'profiles', profile, 'cordis.patch.yml'), patch);
       const srv = await startWeb(run, { profile, port });
       procs.push(srv.child);
@@ -477,16 +422,18 @@ try {
     // before the conversations can diverge on the model's own replies).
     //  - host time stamps, e.g. `2026-11-29T10:12:27+08:00[Asia/Taipei]` → `<host-time>`
     //  - the host's own web address port, e.g. `http://127.0.0.1:54930` → `http://127.0.0.1:<port>`
+    const SLATE_TOOLS = ['slate_init', 'slate_propose', 'slate_record'];
     const HOST_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})(?:\[[^\]\\"]+\])?/g;
     const HOST_PORT = /(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])):\d+/g;
     const mask = (body) => {
       let hits = 0;
-      const text = JSON.stringify(body)
+      const text = JSON.stringify({ ...body, tools: (body.tools || []).filter((t) => !SLATE_TOOLS.includes(t?.function?.name)) })
         .replace(HOST_TIME, () => ((hits += 1), '<host-time>'))
         .replace(HOST_PORT, (_m, origin) => ((hits += 1), `${origin}:<port>`));
       return { text, hits };
     };
     const COMPARED = 2;
+    const slateTools = (ra[0]?.tools || []).filter((t) => !(rb[0]?.tools || []).includes(t));
     const perRequest = [];
     for (let i = 0; i < Math.min(COMPARED, ra.length, rb.length); i++) {
       const ma = mask(ra[i].body);
@@ -494,9 +441,9 @@ try {
       const same = ma.text === mb.text;
       perRequest.push({ i, same, maskedBytes: [Buffer.byteLength(mb.text), Buffer.byteLength(ma.text)], masks: [mb.hits, ma.hits], rawSame: ra[i].bodySha === rb[i].bodySha, diff: same ? [] : jsonDiff(JSON.parse(mb.text), JSON.parse(ma.text)) });
     }
-    const ok = ra.length >= COMPARED && rb.length >= COMPARED && perRequest.length === COMPARED && perRequest.every((x) => x.same);
+    const ok = ra.length >= COMPARED && rb.length >= COMPARED && perRequest.length === COMPARED && perRequest.every((x) => x.same) && slateTools.join() === SLATE_TOOLS.join();
     const ev = { requests: [rb.length, ra.length], compared: COMPARED, masked: ['host time stamps (ISO date-time, optional [zone])', 'port of the host web URL (127.0.0.1 / localhost)'], port: 'same fixed port for both runs', perRequest };
-    record('T9', ok ? 'PASS' : 'FAIL', `first ${COMPARED} agent requests, host time stamps and web URL port masked: ${perRequest.map((x) => `#${x.i + 1} ${x.same ? 'identical' : 'differs'} (${x.maskedBytes[0]} B, ${x.masks[0]} masks)`).join(', ')}${ok ? '' : ` — ${perRequest.find((x) => !x.same)?.diff?.[0] || 'too few requests'}`}`, ev);
+    record('T9', ok ? 'PASS' : 'FAIL', `Slate adds only ${slateTools.join(', ')}; without them the first ${COMPARED} agent requests, host time stamps and web URL port masked: ${perRequest.map((x) => `#${x.i + 1} ${x.same ? 'identical' : 'differs'} (${x.maskedBytes[0]} B, ${x.masks[0]} masks)`).join(', ')}${ok ? '' : ` — ${perRequest.find((x) => !x.same)?.diff?.[0] || 'too few requests'}`}`, ev);
     server = await startAll();
     P = await openPage(browser, server, { locale: 'zh' });
   }
@@ -536,7 +483,7 @@ try {
     await P.context.close();
     await stopProc(server.child);
     await writeFile(join(run.dshHome, 'profiles', 'trio-all', 'cordis.patch.yml'), patchFor(freshMem0('t10')));
-    await writeFile(join(run.dshHome, 'profiles', 'trio-two', 'cordis.patch.yml'), patchFor(freshMem0('t10'), null));
+    await writeFile(join(run.dshHome, 'profiles', 'trio-two', 'cordis.patch.yml'), patchFor(freshMem0('t10')));
     // Alternate three times and pool the samples: one pair of runs moved by ±8 ms between
     // attempts, more than the 5 ms being judged.
     const pool = (runs) => ({ hostLag: runs.flatMap((r) => r.hostLag), loops: runs.map((r) => r.loop), runs: runs.map((r) => ({ median: r.hostLagMedian, loop: r.loop })) });
@@ -573,7 +520,8 @@ try {
     P = await openPage(browser, server, { locale: 'zh' });
     await P.dismiss();
     const chipOf = async (sid) => {
-      await P.page.reload({ waitUntil: 'networkidle' });
+      await P.page.reload({ waitUntil: 'domcontentloaded' });
+      await P.dismiss();
       await openSession(P, sid);
       const chip = P.page.locator('.mem0-scope').first();
       await chip.waitFor({ timeout: 15_000 }).catch(() => {});
