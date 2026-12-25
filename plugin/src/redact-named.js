@@ -170,7 +170,9 @@ function standIn(text, at) {
 const CODEC = /(?:^|(?<=[._$])|(?<=[a-z])(?=[A-Z]))(?:[Ss]ha|[Mm]d|[Bb]ase|[Bb]|[Uu]tf|[Vv]|[Oo]auth|OAuth|[Hh]s|[Rr]s|[Ee]s|[Ee]d|[Aa]es|[Ii]nt|[Uu]int|[Ss])\d+(?=$|[A-Z_.$]|url|encode|decode|sum|hex)/g;
 
 /** `token: 1200`, `"1,200"`. In quotes or after `access_token` a number of 8 digits may be the token. */
-const isCount = (kind, value, quoted) => kind.token && COUNT.test(value.replace(/^-/, '')) && value.replace(/\D/g, '').length <= (quoted || kind.wide ? 7 : 12);
+const GROUPED = /^\d{1,3}(?:,\d{3})+$/;
+const isCount = (kind, value, quoted) => (kind.token || (kind.lone && !quoted)) && COUNT.test(value.replace(/^-/, ''))
+  && ((kind.lone && GROUPED.test(value)) || value.replace(/\D/g, '').length <= (quoted || kind.wide || kind.lone ? 7 : 12));
 
 /** One part of a path that reads like the name of a directory, also with a space in it. */
 const DIRECTORY = /^[\p{L}\p{N}\p{Co}_.@~-]+(?: [\p{L}\p{N}\p{Co}_.@~-]+)*$/u;
@@ -607,11 +609,11 @@ function valueInFence(text, at, strong) {
   if (close > from && close < last) {
     const rest = text.slice(close + open.length, last);
     if (!/^[ \t]*(?:[\r\n]|$)/.test(rest)) return -1;
-    return looksSecret(text.slice(from, close), 8) || (strong && !(closed && rest.trim())) ? start : -1;
+    return looksSecret(text.slice(from, close), 8) || /^\d{8,}$/.test(text.slice(from, close)) || (strong && !(closed && rest.trim())) ? start : -1;
   }
   const line = /^[^\r\n]*/.exec(text.slice(start, last))[0].trim();
   if (/\s/.test(line) && !(open && close < 0)) return -1;
-  return looksSecret(line, 8) || (strong && !(closed && lines > 1)) ? start : -1;
+  return looksSecret(line, 8) || /^\d{8,}$/.test(line) || (strong && !(closed && lines > 1)) ? start : -1;
 }
 
 const RANDOM_LONG = /(?=[A-Za-z]*\d)[A-Za-z\d]{20}/;
@@ -638,10 +640,74 @@ function hasSecretWord(text, from, close, depth) {
   return end > from && (end - from > BLOCK_LOOK || text.slice(from, end).split(/\s+/).some((word) => isMixed(word, 6) || /^\d{8,}$/.test(word)));
 }
 
-/** Whether the quoted text at `from` has words of letters only: no digit and no mark in or before one. */
+/** Letters only: no digit and no mark in or before it. */
+const isPlainWord = (word) => /^[("'“‘]*[A-Za-z]+(?:['’-][A-Za-z]+)*[.,;:!?)"'”’\\]*$/.test(word);
+
+/** Whether the quoted text at `from` has plain words only. */
 function isPlainProse(text, from, close, depth) {
   const end = closingQuote(text, from, close, depth, true);
-  return end < 0 || (end - from <= BLOCK_LOOK && text.slice(from, end).trim().split(/\s+/).every((word) => /^[("'“‘]*[A-Za-z]+(?:['’-][A-Za-z]+)*[.,;:!?)"'”’\\]*$/.test(word)));
+  return end < 0 || (end - from <= BLOCK_LOOK && text.slice(from, end).trim().split(/\s+/).every(isPlainWord));
+}
+
+/** What a note on the line of the name may have besides plain words: `8-64 characters`, `docs/setup.md`, `db_password`, code. */
+const NOTE_PART = /`[^`]*`|(?:https?:\/\/|\.{0,2}\/)\S*|(?<![\w$@#%^&*!])(?:\d{1,3}(?:[ \t]*(?:[-–~]|to|or)[ \t]*\d{1,3})?\+?[ \t-]*(?:characters?|chars?|digits?|letters?|symbols?|numbers?|bits?|bytes?|words?|days?|hours?|minutes?|seconds?|times?|steps?|uppercase|lowercase)|\d{1,2}(?:st|nd|rd|th)|[A-Za-z_][A-Za-z_]*(?:[._/-][A-Za-z_]+)+(?:\(\))?)(?![\w$@#%^&*!])/gi;
+
+/**
+ * `password: the Zq7fakeA9`: a value that starts with a word of a sentence goes up to the end of its clause when
+ * one of its words is not plain, the fields after it stay. Index of its end, `at` when it is a note.
+ */
+function sentenceEnd(text, at, kind, { strong, breaks, stop }) {
+  const open = text[at] === '<' && PLACEHOLDER.test(text.slice(at, at + NAME_LOOK)) ? 1 : 0;
+  if (!open && !matchAt(SENTENCE_WORD, text, at)) return at;
+  let line = matchAt(/(?:[^\r\n"]|"(?!\s*(?:[,}\]:]|$)))*/y, text.slice(at, Math.max(at, Math.min(stop, at + BLOCK_LOOK))), 0);
+  if (open) line = line.slice(0, (line.indexOf('>') + 1) || line.length);
+  const field = NEXT_FIELD.exec(line);
+  if (field) line = line.slice(0, field.index);
+  const read = line.replace(NOTE_PART, (part) => (hasRandom(part) ? part : ' '.repeat(part.length)));
+  let last = -1;
+  for (const word of read.matchAll(/[^\s，。；：、！？（）【】《》<>|]+/g)) {
+    const plain = word[0].replace(/[\u3400-\u9fff]+/g, '');
+    if (!/[A-Za-z\d]/.test(plain) || isPlainWord(plain)) continue;
+    if (/^[(]*[A-Za-z\d/-]+[.,;:!?)]*$/.test(plain) && plain.split(/[^A-Za-z\d]+/).every((part) => !/^\d+$/.test(part) && !isMixed(part, 6))) continue; // `mp3/wav`
+    if (!strong || breaks > 0 ? hasRandom(plain) || (kind.lone && /^\d{8,}$/.test(plain)) : true) last = word.index + word[0].length;
+  }
+  if (last < 0) return at;
+  if (open) return at + line.length;
+  const end = last - /[.,;:!?)}\]]*$/.exec(line.slice(0, last))[0].length;
+  return at + end + (end < last ? 0 : matchAt(/(?:[ \t]+[A-Za-z]+(?![\w:=]))*/y, line, end).length);
+}
+const SENTENCE_WORD = new RegExp(`${SENTENCE.source.slice(0, SENTENCE.source.indexOf('[ \\t]+'))}[ \\t]+(?=\\S)`, 'iy');
+const NEXT_FIELD = /[,;][ \t]*["'“]?[A-Za-z_\u3400-\u9fff][\w.\u3400-\u9fff-]{0,40}["'”]?[ \t]*(?:[:：＝]|=(?!=))|[ \t]+(?:#|\/\/)[ \t]/;
+
+/** `password: str = "x"`: the type and the `=` after it. */
+const TYPE_NAME = String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|object|text|none|null|undefined|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option|final|annotated)(?:<[^\r\n<>]{1,80}>|\[[^\r\n]{1,80}?\]))(?:\[\])?\??`;
+const TYPED = new RegExp(String.raw`${TYPE_NAME}(?:[ \t]*\|[ \t]*${TYPE_NAME})*[ \t]*=(?![=>])[ \t]*`, 'iy');
+
+/** The texts in quotes that look like random strings in the list or the object at `at`: `[from, to]` for each. */
+function randomIn(text, at) {
+  const near = text.slice(at, at + BLOCK_LOOK);
+  const found = [];
+  let depth = 0;
+  let list = false;
+  for (let i = 0; i < near.length; i += 1) {
+    const ch = near[i];
+    if (ch === '[' || ch === '{') {
+      depth += 1;
+      list = ch === '[';
+    } else if (ch === ']' || ch === '}') {
+      depth -= 1;
+      if (depth === 0) break;
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      const slashes = /\\*$/.exec(near.slice(Math.max(0, i - 8), i))[0].length;
+      const end = closingQuote(near, i + 1, ch, slashes, false);
+      if (end < 0) break;
+      const value = near.slice(i + 1, end);
+      const next = end + slashes + 1;
+      if (!/^\s*:/.test(near.slice(next, next + 20)) && !value.includes(MARK) && (hasRandom(value) || (list && looksSecret(value, 8) && !/[/(]/.test(value)))) found.push([at + i + 1, at + end]);
+      i = next - 1;
+    } else if (ch === ';' || (depth === 0 && !/\s/.test(ch))) break;
+  }
+  return found;
 }
 
 /** What can open marks around a value. */
@@ -702,6 +768,9 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
       if (length > 0 && close.length === 2 && ((length > 200 && /\n[ \t]*\r?\n/.test(near.slice(0, length))) || LETTER_OR_DIGIT.test(near[length + 2] ?? ''))) length = -1;
     } else {
       length = closingQuote(near, 0, CLOSERS[open.at(-1)], open.length - 1, true);
+      // Over a blank line: up to the quote right before the mark around it.
+      if (length < 0 && closers.length && closers.at(-1) !== '</') length = near.indexOf(CLOSERS[open.at(-1)] + closers.at(-1));
+      else if (length < 0 && closers.length) length = near.indexOf(`${CLOSERS[open.at(-1)]}</`);
       // Never closed: up to the mark around it, or the end of the line.
       if (length < 0 && marked) {
         const line = /^[^\r\n]*/.exec(near)[0];
@@ -717,7 +786,7 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
     // `{"type": "string"}`: a name.
     if (/^\\*["'`]?\s*[:：]/.test(near.slice(length + open.length - 1))) return undefined;
     const random = hasRandom(value) || (looksSecret(value, 8) && !/[/(]/.test(value));
-    if (!random && !(kind.token && /^\d{8,}$/.test(value))) {
+    if (!random && !((kind.token || kind.lone) && /^\d{8,}$/.test(value))) {
       if (!marked && !quotes) return undefined;
       if (!strong || strict || isCount(kind, value, true)) return undefined;
       if (closers.length === 0 && listed) return undefined;
@@ -743,7 +812,7 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
   if (closers.length && close <= 0) return undefined;
   const inner = (close < 0 ? /^[^\s|，。；、]*/.exec(line)[0] : line.slice(0, close)).trimEnd();
   if (!HAS_TEXT.test(inner) || inner.startsWith(MARK) || /[:：]$/.test(inner) || stays(inner, 0, kind)) return undefined;
-  if (!hasRandom(inner)) {
+  if (!hasRandom(inner) && !(kind.lone && /^\d{8,}$/.test(inner))) {
     if (!strong || strict || breaks === 0 || listed || GROUP_WORD.test(inner) || /^\d{1,3}$/.test(inner)) return undefined;
     if (CHINESE_ONLY.test(inner) && isNoteText(inner, '忘记')) return undefined;
     const words = closers[0] === '</' && !/[:：.?!。？！]$/.test(inner) && !startsSentence(inner, 0) && !matchAt(INSTRUCTION, text, from) && !matchAt(LENGTH, inner, 0) && !UI_TEXT.test(inner);
@@ -992,6 +1061,8 @@ function kindOf(name, key) {
     permission: /^(?:id[_-])?token$/i.test(name),
     // In code and in prose about code.
     loose: /^(?:token|令牌)$/i.test(name),
+    // A number of 8 digits after these is no usage: that is `tokens`, `max_tokens`.
+    lone: /^(?:token|令牌|credentials)$/i.test(name),
     // `token`, `credentials`, `api key` alone are words of prose too: `token: 用完了`.
     weak: /^(?:token|credentials)$/i.test(name) || / /.test(key),
   };
@@ -1038,7 +1109,35 @@ export function redactNamedValues(text) {
   return redactInStrings(text, namedValues);
 }
 
-function namedValues(text) {
+const TABLE_LINE = /^[ \t>]*\|?[ \t]*:?-{2,}[-:| \t]*\r?$/;
+/** In a table the column below a name: `| password |`, then what looks like a random string in the rows. */
+function redactTables(text) {
+  if (!text.includes('|') || !text.includes('--')) return text;
+  const lines = text.split('\n');
+  const cellsOf = (line) => {
+    const front = /^[ \t>]*\|?/.exec(line)[0];
+    return [front, line.slice(front.length).split('|')];
+  };
+  for (let i = 1; i < lines.length - 1; i += 1) {
+    if (!lines[i - 1].includes('|') || !TABLE_LINE.test(lines[i])) continue;
+    const names = cellsOf(lines[i - 1])[1].map((cell) => cell.length < NAME_LOOK && NAME_CELL.test(cell));
+    if (!names.includes(true)) continue;
+    for (let row = i + 1; row < lines.length && lines[row].includes('|'); row += 1) {
+      const [front, cells] = cellsOf(lines[row]);
+      lines[row] = front + cells.map((cell, n) => {
+        const value = names[n] ? cell.trim().replace(/^(["'`*]{0,3})(.*?)\1$/, '$2') : '';
+        const secret = value && value.length < VALUE_LOOK && !/\s/.test(value) && !value.includes(MARK) && (hasRandom(value) || (looksSecret(value, 8) && !/[/(]/.test(value)));
+        return secret ? cell.replace(value, () => MARK) : cell;
+      }).join('|');
+      i = row;
+    }
+  }
+  return lines.join('\n');
+}
+const NAME_CELL = new RegExp(`^[ \\t"'\x60*]*(?:[\\w-]*(?:${LATIN_KEY})|[\\w \\u3400-\\u9fff-]{0,20}(?:${CHINESE_KEY}))[ \\t"'\x60*]*$`, 'i');
+
+function namedValues(source) {
+  const text = redactTables(source);
   // A value that is gone can change which quotes of its line belong together.
   let before = text;
   let after = redactOnce(text);
@@ -1154,7 +1253,14 @@ function redactOnce(text) {
     }
     const quote = matchAt(KEY_QUOTE, text, at);
     if (quote && hasOpeningQuote(text, m.index, begin, quote, kind.chinese)) at += quote.length;
-    else at += matchAt(EMPHASIS_BEFORE, text, at).length;
+    else {
+      at += matchAt(EMPHASIS_BEFORE, text, at).length;
+      // `**密码**是 x`: only before what looks like a random string.
+      const marks = matchAt(/(?:\*{1,3}|~~|__)(?=[ \t]*(?:[是为]|is[ \t\r\n]))/y, text, at);
+      const rest = marks ? text.slice(at + marks.length, at + marks.length + VALUE_LOOK).replace(/^[ \t]*(?:[是为]|is)\s*/, '') : '';
+      const word = (/^(["'`]).*?\1|^[“‘「『][^”’」』]*/s.exec(rest) ?? /^[^!-~]*[!-~]{1,200}/.exec(rest))?.[0] ?? '';
+      if (hasRandom(word)) at += marks.length;
+    }
 
     let separator = matchAt(SEPARATOR, text, at);
     let tight = separator === '=' || separator === '＝';
@@ -1175,18 +1281,18 @@ function redactOnce(text) {
     if (!separator) {
       loose = 0;
       if (kind.chinese && !quote) {
-        separator = matchAt(/\s*[是为](?:[ \t]*(?=[!-~“‘「『])|[ \t]*\r?\n\s*(?=\S))/y, text, at);
+        separator = matchAt(/\s*[是为](?:[ \t]*(?=[（【《]?[!-~“‘「『])|[ \t]*\r?\n\s*(?=\S))/y, text, at);
         if (!separator) {
           separator = matchAt(/[ \t]+(?=[A-Za-z0-9])/y, text, at);
           loose = 8;
         }
       } else if (/--[\w-]*$/.test(text.slice(Math.max(begin, m.index - NAME_LOOK), m.index))) {
         // Below it only a list or a quote, all else on the next line went before.
-        separator = (quote ? '' : matchAt(/[ \t]*\r?\n\s*(?=(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)/y, text, at)) || matchAt(/[ \t]+(?!-)/y, text, at);
+        separator = (quote ? '' : matchAt(/[ \t]*\r?\n\s*(?=(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)/y, text, at)) || matchAt(/[ \t]*[是为]\s*(?=[!-~“‘「『])/y, text, at) || matchAt(/[ \t]+(?!-)/y, text, at);
         tight = !quote && !separator.includes('\n');
-        loose = quote ? 8 : 0; // "`--api-key` sets the key"
+        loose = quote || /[是为]/.test(separator) ? 8 : 0; // "`--api-key` sets the key"
       } else {
-        separator = matchAt(/[ \t]+is[ \t]+|[ \t]*[是为](?:[ \t]*\r?\n)?\s*(?=[!-~“‘「『])/iy, text, at);
+        separator = matchAt(/[ \t]+is[ \t]+|[ \t]*[是为](?:[ \t]*\r?\n)?\s*(?=[（【《]?[!-~“‘「『])/iy, text, at);
         loose = kind.password || /[是为]/.test(separator) ? 6 : 8;
       }
       if (!separator) {
@@ -1202,7 +1308,7 @@ function redactOnce(text) {
     }
     // `token is "of"`: a value in quotes has to look like one too.
     const strict = loose > 0 && !((kind.chinese || kind.password) && /^\s*[是为]\s*$/.test(separator));
-    const colon = /[:：]/.test(separator) && !separator.includes('=');
+    let colon = /[:：]/.test(separator) && !separator.includes('=');
     const arrow = separator.includes('=>');
     let start = at + separator.length;
     start += matchAt(ESCAPED_SPACE, text, start).length;
@@ -1216,6 +1322,34 @@ function redactOnce(text) {
       breaks += marks.split('\n').length - 1;
       start += marks.length;
     }
+    // `password: str = "x"`
+    const typed = colon && !loose && breaks === 0 ? matchAt(TYPED, text, start) : '';
+    if (typed) {
+      start += typed.length;
+      separator = ' = ';
+      colon = false;
+      if (!matchAt(QUOTE, text, start) && !/[[{]/.test(text[start] ?? '') && !hasRandom(matchAt(/[^\s,;]{1,200}/y, text, start))) continue;
+    }
+    if (breaks === 0 && matchAt(/(?:\[\s*\]|\{\s*\})(?=[\s,;)}\]"'\\]|$)/y, text, start)) continue; // `password = []`
+    const listed = /[[{]/.test(text[start] ?? '') && (strong || kind.token) && !(quote.endsWith('"') && colon && text[start] === '[') ? randomIn(text, start) : [];
+    if (listed.length && !(kind.chinese && !quote && /["'`]/.test(text.slice(start, listed[0][0] - 1)))) {
+      for (const [from, to] of listed) cut(from, to);
+      continue;
+    }
+    if (arrow && (strong || kind.token)) {
+      const word = matchAt(/[^\s"'`,;()[\]{}]{8,200}/y, text, start);
+      if (hasRandom(word) && !/^(?:[(.[]|[ \t]*=>)/.test(text.slice(start + word.length, start + word.length + 9)) && !word.startsWith(MARK)) {
+        cut(start, start + word.length);
+        continue;
+      }
+    }
+    if (!tight && !loose && !arrow) {
+      const end = sentenceEnd(text, start, kind, { strong, breaks, stop: nextNamed(start + 1) });
+      if (end > start) {
+        cut(start, end);
+        continue;
+      }
+    }
     const bullet = breaks > 0 ? matchAt(BULLET, text, start) : '';
     start += bullet.length;
     // JSON writes a line break as two characters, which used to count as part of the value.
@@ -1226,8 +1360,9 @@ function redactOnce(text) {
       cut(boxed.from, boxed.to);
       continue;
     }
+    if (breaks === 0 && /[是为]/.test(separator) && /[（【《]/.test(text[start] ?? '')) continue; // `密码是（必填）`
     const fenced = valueInFence(text, start, (strong && !strict) || equals);
-    if (fenced !== undefined && strong) openBlock(start);
+    if (fenced !== undefined && (strong || kind.lone)) openBlock(start);
     // `""x""` in a block
     const inBlock = fenced === undefined ? 0 : start + matchAt(FENCE, text, start).length + matchAt(/\s{0,80}/y, text, start + matchAt(FENCE, text, start).length).length;
     const doubled = inBlock && matchAt(/(\\?["'`])\1(?!\1)/y, text, inBlock) ? valueInMarks(text, inBlock, kind, { strong, strict, breaks: 1, separator }) : undefined;
@@ -1430,9 +1565,15 @@ function redactOnce(text) {
       if (isKey && /^[\w.\u3400-\u9fff*-]+$/.test(name) && (name.includes('_') || !isMixed(name, 8))) continue;
       // `口令 =`, `密码是` with nothing after it: only a word alone on its line.
       if (kind.chinese && !colon && !joined && !isMixed(value, 6) && HAN.test(value) && (!/^[\s,.;:!?)}\]"'`|，。；：、！？）】」]*$/.test(rest))) continue;
-      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && ((joined && !value.includes(MARK)) || !kind.token || HAN.test(value))) || (!kind.token && /^\d{6,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
-    } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
+      if (!isMixed(value, 6) && (!(kind.wide || kind.password || (/^[=＝]\s*$/.test(separator) && ((joined && !value.includes(MARK)) || !kind.token || HAN.test(value))) || (!kind.token && /^\d{6,}$/.test(value)) || (kind.lone && /^\d{8,}$/.test(value))) || !/[\p{L}\p{N}]/u.test(value) || HTML_TAG.test(value) || /^\d{1,3}[.)、]$/.test(value) || matchAt(INSTRUCTION, text, start))) continue;
+    } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !(kind.lone && /^\d{8,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
     const last = widen(start, end, kind, tight);
+    // `password:sunshine Zq7fakeA9`
+    const second = strong ? matchAt(/[ \t]+[^\s"'`,;|，。；：:=＝(){}[\]<>]{8,200}(?=$|[\s"'`,;|，。；)}\]])/y, text, last) : '';
+    if (second && hasRandom(second) && !/^\s*(?:[-/]|\[)/.test(second)) {
+      cut(start, last + second.length);
+      continue;
+    }
     cut(start, joined && kind.chinese && HAN.test(value) ? last + matchAt(/(?:[ \t]+[^\s,;:，。；：]+)*/y, text, last).length : last);
   }
   hideInBlock(text.length);

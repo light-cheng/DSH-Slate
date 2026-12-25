@@ -33,7 +33,8 @@ const AGREED = {
   23: [`password="a\n${'x'.repeat(4100)}"`, 'password="[R]"'],
   24: ['password="aaa\nprose goes on', 'password=[R]\nprose goes on'],
   25: ['token: abcdefgh'],
-  26: ['token: 12345678'],
+  // Was kept; since 2026-12-25 a number of 8 digits after a lone `token` goes.
+  26: ['token: 12345678', 'token: [R]'],
   27: ['user_token = abcdef', 'user_token = [R]'],
   28: ['pwd: hunter2', 'pwd: [R]'],
   29: ['db_password=\nZq8kfake1', 'db_password=\n[R]'],
@@ -47,7 +48,7 @@ const AGREED = {
   37: ['密码 Zq8kfake1', '密码 [R]'],
   38: ['passphrase=x passcode=x', 'passphrase=[R] passcode=[R]'],
   39: ['pass=x'],
-  40: ['{"token": 12345678}'],
+  40: ['{"token": 12345678}', '{"token": "[R]"}'],
   41: ['{"password": 12345678}', '{"password": "[R]"}'],
   // Was kept; since 2026-12-24 a call keeps names only, a string or a number in it may be the password.
   42: ['db_password=getPwd(1)', 'db_password=[R]'],
@@ -161,7 +162,7 @@ const KEPT = {
   'table head': '| password | string |\n| 密码 | 说明 |\n| password | description |',
   element: 'type <password> here, <password></password>',
   'Chinese, then a word': '密码 sha256 加密，密码 见 README',
-  'usage numbers': 'token: 1200 令牌：1200 max_token = 4096 token: 12345678 access_token: 1200 access_token=1234567 token: "850" {"token":"1,200"} "access_token": "1234567"',
+  'usage numbers': 'token: 1200 令牌：1200 max_token = 4096 token: 1234567 access_token: 1200 access_token=1234567 token: "850" {"token":"1,200"} "access_token": "1234567"',
 };
 
 const full = (text) => text.replaceAll('[R]', '[REDACTED]');
