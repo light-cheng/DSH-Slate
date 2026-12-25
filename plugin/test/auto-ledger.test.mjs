@@ -381,6 +381,45 @@ test('auto-ledger prefilter: only acknowledgements, commands, code and empty lin
   }
 });
 
+test('auto-ledger undo: a replaced memory pushed out by the 100-rule limit comes back, also in Mem0, and a failed undo can be retried', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-autoledger-limit-'));
+  const h = makeHarness(dir);
+  try {
+    const pid = await setupProject(h, dir);
+    const store = h.engine.managedStore;
+    const rules = async () => (await store.readProject(pid)).rules;
+    await store.addRule(pid, { id: 'u.old', text: '按 cursor 分页', active: true, veto: true, source: 'auto', foldId: 'f1' });
+    for (let i = (await rules()).length; i < 100; i += 1) await store.addRule(pid, { id: `u.${i}`, text: `约定 ${i}`, active: true, source: 'auto' });
+    assert.equal((await rules())[0].id, 'u.old', 'the oldest of 100');
+    const before = (await rules()).map((r) => r.id).sort();
+    const repromoted = [];
+    const deps = {
+      isPromoted: (_p, id) => id === 'u.old',
+      emitSuperseded: () => true,
+      repromote: async (_p, id) => { repromoted.push(id); return (await rules()).some((r) => r.id === id && r.active); },
+    };
+    const [act] = await applyLedgerOps({ managedStore: store, projectId: pid, ops: [{ op: 'replace_memory', oldId: 'u.old', text: '按 keyset 分页' }], deps });
+    assert.equal((await rules()).some((r) => r.id === 'u.old'), false, 'pushed out by its replacement');
+
+    const failing = { ...store, addRule: async () => { throw Object.assign(new Error('conflict'), { code: 'slate/conflict' }); } };
+    const failed = await undoLedgerActivity({ managedStore: failing, projectId: pid, activityId: act.id, deps });
+    assert.deepEqual(failed, { ok: false, reason: 'slate/conflict' });
+    assert.deepEqual(repromoted, []);
+
+    const undo = await undoLedgerActivity({ managedStore: store, projectId: pid, activityId: act.id, deps });
+    assert.equal(undo.ok, true);
+    assert.equal(undo.mem0Restored, true);
+    assert.deepEqual(repromoted, ['u.old']);
+    const old = (await rules()).find((r) => r.id === 'u.old');
+    assert.deepEqual([old.text, old.active, old.veto, old.foldId, old.replacedBy], ['按 cursor 分页', true, true, 'f1', undefined]);
+    assert.deepEqual((await rules()).map((r) => r.id).sort(), before, 'no other memory was lost');
+    assert.equal((await undoLedgerActivity({ managedStore: store, projectId: pid, activityId: act.id, deps })).reason, 'already-undone');
+  } finally {
+    h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('auto-ledger with a model: dated todos reach the model, chit-chat stays unrecorded, one call per message', async () => {
   const { calls, fetchImpl } = mockModel((text) => {
     if (/补 CSV/.test(text)) return { ops: [{ op: 'add_todo', text: '补 CSV 导出的单测' }], confidence: 0.9 };

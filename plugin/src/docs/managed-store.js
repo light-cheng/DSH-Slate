@@ -97,6 +97,8 @@ function normalizeLedgerActivity(raw) {
     ...(safeShortId(raw.sessionId, 120) ? { sessionId: safeShortId(raw.sessionId, 120) } : {}),
     ...(text ? { text } : {}),
     ...(oldText ? { oldText } : {}),
+    // The whole replaced rule: the list is bounded, and undo needs it after it was pushed out.
+    ...(kind === 'replace_memory' && normalizeRule(raw.oldRule) ? { oldRule: normalizeRule(raw.oldRule) } : {}),
     ...(raw.mem0Superseded === true ? { mem0Superseded: true } : {}),
     ...(raw.oldWasPromoted === true ? { oldWasPromoted: true } : {}),
     ...(raw.undone === true ? { undone: true } : {}),
