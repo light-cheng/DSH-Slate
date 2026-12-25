@@ -1762,6 +1762,10 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
     - 引号不成对、又带两个撇号：`DB_PASSWORD='isn't isn't` 只遮到第一个空格。
     - `**密码**是` 后面跨三行以上的引号或代码块，随机串不在前两行（代码块是第一行）时露。写成 `**密码**：` 会遮。
     - `password => (x)`、`[x]`、`{x}`，箭头两边有空格；`password:{"x getPass(user, id)"}`。箭头两边没有空格时遮括号里的第一个词（`password=>(x)`），函数和调用保留（`password=>hash(password)`、`password=>{return hash(password)}`、`password=>(await load())`）。
+  - 已知限制，另外几种少见的写法：
+    - JSON 里的值用转义引号包着、中间夹真换行，又以函数调用开头：`密码:\"load(name)⏎sunshine\"` 只遮第一行，`sunshine` 露。单独的 `token` 后面同样写法、全是普通单词时不遮：`token:\"sunshine⏎sunshine\"`。里面有像随机串的词时整个遮。
+    - 两种引号交错，后面还有单独的 `token:`：`token=“x。， api_key: 'sunshine，” token: sunshine，'` 里最后的普通单词露；是像随机串的词时遮。
+    - 箭头两边有空格、后面是标签：`password => <b>x</b>`、`password => <code>x</code>`；方括号里引号夹着函数调用：`password:["x getPass(user, id)"]`。`x` 像随机串时也露。
   - `DB_PASSWORD=`、`API_KEY=`、`--password=` 后面是标记加引号（`["a x"]`、``**`x`**``、`<b>"x"</b>`）时，引号里整个遮，换行也一样；括号里没有引号时只遮第一个词。
   - 已知取舍：不带引号的多词口令只遮第一个词（`password: correct horse battery staple` → `password: [REDACTED] horse battery staple`），和 0.3.5 一样。再往后遮会吃掉正文，分不清边界；加引号就整句遮。
   - JSON 里不是字符串的值（0.3.6）：键名带双引号、冒号后面是数字时写成带引号的 `"[REDACTED]"`（`{"password":12345}` → `{"password":"[REDACTED]"}`），遮完仍能解析；列表里的每个数字、每个像密码的字符串（6 个字符以上，同时有字母和数字）也这样遮（`"password":[12345]` → `["[REDACTED]"]`），遇到对象为止，对象里的键名自己算。`true`、`false`、`null`、空列表、空对象不变；token 类的用量数字不变；`password: 12345` 这种不是 JSON 的写法遮成不带引号的。
