@@ -41,6 +41,8 @@ const LATIN_KEY = 'api[ _-]?key|(?:secret|private)[ _-]?(?:access[ _-]?)?key|acc
 const CHINESE_KEY = '密码|口令|密钥|秘钥|令牌|凭证';
 /** `DB_PASS=`: in capitals only, `bypass`, `tests_pass` are other words. */
 const KEY = new RegExp(`${LATIN_KEY}|(?<=[A-Z\\d]_)PASS|${CHINESE_KEY}`, 'gi');
+/** The words after a value in Chinese, up to one that has a name in it. */
+const PLAIN_WORDS = new RegExp(`(?:[ \\t]+(?![^\\s,;:，。；：]{0,40}(?:${LATIN_KEY}|_PASS|${CHINESE_KEY}))[^\\s,;:，。；：]+)*`, 'iy');
 
 const HAN = /[\u3400-\u9fff]/;
 const LETTER_OR_DIGIT = /[A-Za-z0-9]/;
@@ -1354,7 +1356,7 @@ function redactOnce(text) {
       continue;
     }
     if (arrow && (strong || kind.token)) {
-      const word = matchAt(/[^\s"'`,;()[\]{}]{8,200}/y, text, start);
+      const word = matchAt(/[^\s"'`,;()[\]{}“”‘’「」『』]{8,200}/y, text, start);
       if (hasRandom(word) && !/^(?:[(.[]|[ \t]*=>)/.test(text.slice(start + word.length, start + word.length + 9)) && !word.startsWith(MARK)) {
         cut(start, start + word.length);
         continue;
@@ -1591,7 +1593,7 @@ function redactOnce(text) {
       cut(start, last + second.length);
       continue;
     }
-    cut(start, joined && kind.chinese && HAN.test(value) ? last + matchAt(/(?:[ \t]+[^\s,;:，。；：]+)*/y, text, last).length : last);
+    cut(start, joined && kind.chinese && HAN.test(value) ? Math.max(last, beforeNextKey(text, start, last + matchAt(PLAIN_WORDS, text, last).length)) : last);
   }
   hideInBlock(text.length);
   return done ? out + text.slice(done) : text;

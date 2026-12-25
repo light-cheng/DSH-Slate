@@ -636,6 +636,21 @@ test('`MY_KEY=` before marks: not less than before 0.3.6, and what looks random 
   assert.ok(!/dog|Zq7/.test(redactSecrets('password: my dog!9 Zq7fakeA9')));
 });
 
+test('what goes ends before the next name, and an arrow leads to quotes of several lines', () => {
+  for (const tail of [' and --password:\t`Zq7fakeA9`', " | accessToken:\tZq7'mid9x and ", ' then password: hunter2x', ' api_key=x9Kfake2Lm', ' MYSQL_PWD是Zq7fakeA9', ' 新密码为 Zq7fakeA9']) {
+    for (const lead of ['密码=\n芝麻Zq7fake', '密码=\r\n芝麻开门', '口令 =\n天王盖地虎 moonlight']) {
+      const out = redactSecrets(inJson(`${lead}${tail}`));
+      assert.ok(!/Zq7|hunter2|x9K|芝麻|天王/.test(out), out);
+      JSON.parse(out);
+    }
+  }
+  for (const name of ['密码', 'password', 'api_key', 'token']) {
+    for (const sep of [' => ', ' => \n']) {
+      for (const [a, b] of ['“”', '‘’', '「」', '『』']) assert.equal(redactSecrets(`${name}${sep}${a}Zq7fakeA9\n天王盖地虎${b} end`), `${name}${sep}${a}[REDACTED]${b} end`);
+    }
+  }
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
