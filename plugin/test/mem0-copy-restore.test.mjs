@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 import { promoteRuleToMem0 } from '../src/interop.js';
 import { formatDecisionSupersededEvent } from '../src/slate-context.js';
+import { keptMem0Event } from '../src/docs/managed-store.js';
+import { undoLedgerActivity } from '../src/ledger/auto-ledger.js';
 import { PID, tick, until, withEngine } from './helpers/fake-mem0.mjs';
 
 const RULE = 'u.rule0001';
@@ -385,4 +387,72 @@ test('promote again after taking it back: ours when Mem0 says restored, otherwis
       assert.equal(await promotedEvent(h.store), event);
     });
   }
+});
+
+test('whose memory a copy is: DEDUP stays, ADD stays unless Mem0 names a different memory', () => {
+  const kept = (prev, res) => keptMem0Event(prev, { id: 'm1', ...res });
+  for (const event of ['ADD', 'DEDUP', 'QUEUED']) assert.equal(kept({ event: 'DEDUP', id: 'm1' }, { event, id: 'm2', restored: true }), 'DEDUP');
+  assert.equal(kept({ event: 'ADD', id: 'm1' }, { event: 'DEDUP' }), 'ADD');
+  assert.equal(kept({ event: 'ADD' }, { event: 'DEDUP' }), 'ADD');
+  assert.equal(kept({ event: 'ADD', id: 'm1' }, { event: 'QUEUED', id: undefined }), 'ADD');
+  assert.equal(kept({ event: 'ADD', id: 'm1' }, { event: 'DEDUP', id: 'm2' }), 'DEDUP', 'the user had saved the same text themselves');
+  assert.equal(kept({ event: 'ADD', id: 'm1' }, { event: 'DEDUP', id: 'm2', restored: true }), 'ADD');
+  assert.equal(kept(undefined, { event: 'DEDUP' }), 'DEDUP');
+  assert.equal(kept({ event: 'QUEUED' }, { event: 'ADD' }), 'ADD');
+});
+
+/* ------------------------------------------------------------------ 4. undoing an automatic entry */
+
+const UNDO_CASES = [
+  // [promotion record, project copy record, expected scope]
+  ['ADD', 'ADD', 'all'],
+  ['ADD', null, 'all'],
+  [null, 'ADD', 'all'],
+  [null, 'QUEUED', 'all'],
+  ['DEDUP', 'ADD', 'project'],
+  ['DEDUP', 'QUEUED', 'project'],
+  ['ADD', 'DEDUP', 'global'],
+  ['DEDUP', 'DEDUP', null],
+  ['DEDUP', null, null],
+  [null, 'DEDUP', null],
+  [null, null, null],
+  ['QUEUED', null, null],
+  ['QUEUED', 'DEDUP', null],
+];
+for (const kind of ['add_memory', 'replace_memory']) {
+  test(`undo ${kind}: a memory Mem0 already had is never marked outdated`, async () => {
+    for (const [global, project, scope] of UNDO_CASES) {
+      await withEngine({}, async (h) => {
+        const label = `promoted ${global}, project copy ${project}`;
+        await seedRule(h, { global, project });
+        if (kind === 'replace_memory') {
+          await seedRule(h, { id: 'u.old00001', text: '统一用 npm 安装依赖' });
+          await h.store.toggleRule(PID, 'u.old00001', false);
+        }
+        await h.store.recordLedgerActivity(PID, { id: 'la_1', kind, targetId: RULE, text: TEXT, ...(kind === 'replace_memory' ? { oldId: 'u.old00001', oldText: '统一用 npm 安装依赖' } : {}) });
+        const undone = await h.engine.endpoints.undoLedgerActivity({ projectId: PID, activityId: 'la_1' });
+        assert.equal(undone.ok, true, label);
+        await tick();
+        assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), scope ? [[RULE, scope]] : [], label);
+        if (global === 'DEDUP') assert.equal(h.mem0.copy('global', RULE), 'live', label);
+        if (project === 'DEDUP') assert.equal(h.mem0.copy(PID, RULE), 'live', label);
+        assert.equal((await h.store.readProject(PID)).rules.some((r) => r.id === RULE), false, label);
+      });
+    }
+  });
+}
+
+test('undo: nothing is marked when the entry could not be removed', async () => {
+  const events = [];
+  const res = await undoLedgerActivity({
+    managedStore: {
+      readProject: async () => ({ rules: [{ id: RULE, text: TEXT }], meta: { ledgerActivity: [{ id: 'la_1', kind: 'add_memory', targetId: RULE }] } }),
+      deleteRule: async () => ({ ok: false, reason: 'conflict' }),
+    },
+    projectId: PID,
+    activityId: 'la_1',
+    deps: { isPromoted: () => true, emitSuperseded: (...a) => { events.push(a); return true; } },
+  });
+  assert.deepEqual(res, { ok: false, reason: 'conflict' });
+  assert.deepEqual(events, []);
 });

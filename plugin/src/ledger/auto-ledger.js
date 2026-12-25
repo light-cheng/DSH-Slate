@@ -332,8 +332,25 @@ function fireRecordDecision(deps, projectId, id, text) {
   }
 }
 
-function syncedToMem0(deps, projectId, id) {
-  return Boolean(deps.isPromoted?.(projectId, id)) || Boolean(deps.isRecorded?.(projectId, id));
+/**
+ * Undoing an automatic entry says it should never have been noted, not that it stopped being true. So
+ * only the copies Slate wrote are marked: a DEDUP copy is a memory Mem0 already had, and stays.
+ * Returns the event's scope, or '' for nothing to mark.
+ */
+function ownCopiesScope(deps, projectId, rule) {
+  const saved = { global: deps.isPromoted?.(projectId, rule.id), project: deps.isRecorded?.(projectId, rule.id) };
+  const copies = Object.keys(saved).filter((area) => saved[area]);
+  const own = copies.filter((area) => !deps.wasInMem0?.(projectId, rule.id, area));
+  if (own.length === 0) return '';
+  return own.length === copies.length ? 'all' : own[0];
+}
+
+/** Take an automatic entry out, then its copies: read before the delete, which drops the promotion record. */
+async function removeNotedRule({ managedStore, projectId, rule, deps }) {
+  const scope = ownCopiesScope(deps, projectId, rule);
+  const res = await managedStore.deleteRule(projectId, rule.id);
+  if (res.ok && scope) deps.emitSuperseded?.(projectId, rule.id, rule.text, scope);
+  return res;
 }
 
 function newActivityId() {
@@ -345,8 +362,10 @@ function newActivityId() {
  * - managedStore
  * - isPromoted(projectId, ruleId) => boolean            rule saved to Mem0 (not queued)
  * - emitSuperseded(projectId, ruleId, oldText, scope) => boolean  only called when promoted or recorded;
- *                                                       scope is which Mem0 copies to mark ('all' here)
+ *                                                       scope is which Mem0 copies to mark
  * - isRecorded(projectId, ruleId) => boolean           0.3.3: entry copied to Mem0 via recordDecision
+ * - wasInMem0(projectId, ruleId, 'global' | 'project') => boolean  0.3.6: that copy is a memory Mem0
+ *                                                       already had (DEDUP); read when an entry is undone
  * - recordDecision(projectId, ruleId, text) => void    0.3.3: copy a new entry to Mem0; fire-and-forget,
  *                                                       never awaited, so it can never hold up the ledger
  * Returns the recorded activities.
@@ -446,16 +465,14 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
   let mem0Restored = false;
   if (act.kind === 'add_memory') {
     const rule = (state.rules || []).find((r) => r && r.id === act.targetId);
-    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text, 'all');
     if (rule) {
-      const res = await managedStore.deleteRule(projectId, act.targetId);
+      const res = await removeNotedRule({ managedStore, projectId, rule, deps });
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
     }
   } else if (act.kind === 'replace_memory') {
     const rule = (state.rules || []).find((r) => r && r.id === act.targetId);
-    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text, 'all');
     if (rule) {
-      const res = await managedStore.deleteRule(projectId, act.targetId);
+      const res = await removeNotedRule({ managedStore, projectId, rule, deps });
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
     }
     if (act.oldId) {

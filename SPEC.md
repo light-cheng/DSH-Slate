@@ -934,7 +934,7 @@ ctx.emit('slate/milestone-accepted', {
 - Slate 只在 `mem0Context.accepts().milestone === true` 时显示「存入记忆」，避免发出没人接收的事件。
 - 发出事件后，界面显示「已存入」2.5 秒。这只表示事件已发出；写入是否成功由 Mem0 的 Dock 和球体反馈。
 
-#### 3.3.3 决策同步 `mem0Sync.recordDecision` 与 `slate/decision-superseded` 的 `kind` / `ruleId`（0.3.3）
+#### 3.3.3 决策同步 `mem0Sync.recordDecision` 与 `slate/decision-superseded` 的 `kind` / `ruleId`（0.3.3）、`scope`（0.3.6）
 
 **已定（用户 2026-12-18，契约为 Mem0 主控定稿版）**：「联动 Mem0」开着时，新记下的决策同步一份到 Mem0，带上决策 id。
 
@@ -946,6 +946,21 @@ ctx.emit('slate/milestone-accepted', {
 - 返回的 id 存在本地快照 meta 里：`recordedMem0Decisions[decisionId] = { id, event, at }`，最多 500 条，不对外发出。
 - `slate/decision-superseded` v1 新增两个可选字段：`kind: 'decision'|'rule'`，以及 `ruleId`（只在 `kind === 'rule'` 时出现，值等于 `decisionId`，调用方不能另传）。规则场景：边聊边记替换或撤销、删除项目记忆、撤销推送。决策场景：`slate_propose` 作废、确认待定的作废、删除文档里的 decision。决策的 superseded 事件里，decisionId 和当初传给 recordDecision 的是同一个。原有字段不变。
 - 已同步到 Mem0 但没设为全局偏好的边聊边记条目，被替换、撤销或删除时同样会发 superseded 事件（`kind: 'rule'`）。Mem0 先拿 `ruleId` 匹配 `slate_rule_id`，再拿 `decisionId` 匹配 `slate_decision_id`。
+
+**副本的作废与恢复（0.3.6，字段约定由 Slate、Mem0 两边主控商定）**：一条规则在 Mem0 里最多有两份，`promoteRule` 存的全局副本和 `recordDecision` 存的项目副本。
+
+- 事件新增可选字段 `scope`，只在 `kind === 'rule'` 时出现，只有三个值：`'all'` 两份都标过期，`'global'` 只标全局那份，`'project'` 只标本项目里这个 id 的那份。其他值丢掉；`version` 仍是 1；`kind: 'decision'` 的事件不带。没带 `scope` 时 Mem0 找到全局那份就停，项目副本会漏标，所以 **Slate 发出的每个规则事件都必须带 `scope`**。旧版 Mem0 忽略这个字段，照旧处理事件。
+
+  | 场景 | `scope` |
+  |---|---|
+  | 删除（停用）项目记忆、边聊边记替换掉旧规则 | `'all'`，不区分 `ADD` 和 `DEDUP` |
+  | 撤销推送 | `'global'` |
+  | 撤销自动记录（`add_memory`，以及撤销 `replace_memory` 时删掉的新规则） | 见下一条 |
+
+- 撤销自动记录的意思是「本来就不该记」，不是「过时了」。记录为 `DEDUP` 的副本是 Mem0 里原有的记忆，不能标：存在的记录都不是 `DEDUP` 时发 `'all'`；只有提升记录是 `DEDUP` 时发 `'project'`；只有项目副本记录是 `DEDUP` 时发 `'global'`；全是 `DEDUP` 或都没有时不发。规则真的删掉之后才发。
+- 恢复后重新生效的规则和决策，用同一个 id 和原文再调一次 `recordDecision`，`at` 为当前时间（Mem0 只在 `at` 晚于标记时间时清除过期标记）。包括：恢复删除的规则或文档 decision、撤销替换、撤销一次作废过 decision 的文档写入。只补以前抄过的；异步发出，失败不影响恢复。
+- 恢复提升过的规则时再调一次 `promoteRule`，成功之前不动旧的提升记录。两种副本的旧记录都优先于新的返回：`DEDUP` 一直是 `DEDUP`（不能撤销推送）；`ADD` 仍是 `ADD`，除非 Mem0 返回 `DEDUP` 且指向另一条记忆（id 不同）。
+- `promoteRule` 的返回新增可选字段 `restored: true`（`event` 仍是 `DEDUP`）：这次清掉了过期标记，而且那条记忆是 Slate 写进去的。没有旧的提升记录时，Slate 据此记为 `ADD`。只认布尔值 `true`。
 
 ### 3.4 静默降级矩阵
 

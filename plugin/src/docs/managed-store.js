@@ -429,6 +429,18 @@ function normalizePromotedMem0Rules(raw) {
   return out;
 }
 
+/**
+ * 0.3.6: the event to keep when Mem0 is asked again for a copy it already holds (`prev`, `{ event, id }`).
+ * DEDUP is a memory that was there before Slate, and stays DEDUP whatever comes back. ADD is one Slate
+ * wrote, and stays ADD unless the answer names a different memory.
+ */
+export function keptMem0Event(prev, res) {
+  if (prev?.event === 'DEDUP') return 'DEDUP';
+  if (prev?.event !== 'ADD') return res.event;
+  const other = Boolean(prev.id && res.id && prev.id !== res.id);
+  return res.event === 'DEDUP' && other && res.restored !== true ? 'DEDUP' : 'ADD';
+}
+
 /** 0.3.3: decisions copied to Mem0 via `mem0Sync.recordDecision`, keyed by decision id (kept local, never exported). */
 const RECORDED_MEM0_DECISIONS_LIMIT = 500;
 function normalizeRecordedMem0Decisions(raw) {
@@ -2459,8 +2471,7 @@ export function createManagedDocStore(options = {}) {
 
   /**
    * 0.3.3: remember the Mem0 copy of a decision (`recordedMem0Decisions[decisionId] = { id, event, at }`).
-   * Copied again (a restore), the first answer stands: ADD is a memory Slate wrote, DEDUP one that was
-   * already there, whatever Mem0 answers the second time.
+   * Copied again (a restore), the record keeps saying whose memory it is (`keptMem0Event`).
    */
   async function markDecisionRecordedToMem0(projectId, decisionId, mem0Res = {}) {
     const did = typeof decisionId === 'string' ? decisionId.trim() : '';
@@ -2474,7 +2485,7 @@ export function createManagedDocStore(options = {}) {
       const nextMap = normalizeRecordedMem0Decisions({
         ...rest,
         [did]: {
-          event: prev?.event === 'ADD' || prev?.event === 'DEDUP' ? prev.event : ev,
+          event: keptMem0Event(prev, mem0Res),
           ...(typeof mem0Res.id === 'string' && mem0Res.id ? { id: mem0Res.id } : {}),
           ...(typeof mem0Res.eventId === 'string' && mem0Res.eventId ? { eventId: mem0Res.eventId } : {}),
           at: t,

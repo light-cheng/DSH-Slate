@@ -21,7 +21,7 @@ import { runnerSigOf } from './observer.js';
 import { PROJECT_MODES } from './project-mode.js';
 import { sessionWorkingDirectory } from './vendor/project-scope.js';
 import { isProjectId } from './store.js';
-import { detectVetoText, sanitizeExternalEdits } from './docs/managed-store.js';
+import { detectVetoText, keptMem0Event, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
 import { decisionsAddedByEdit, decisionsRevivedByUndo } from './docs/undo.js';
@@ -1287,6 +1287,10 @@ export function createEngineEndpoints(engine) {
       return Boolean(rec && rec.promoteStatus !== 'queued' && rec.event !== 'QUEUED');
     },
     isRecorded: (projectId, ruleId) => isDecisionRecorded(projectId, ruleId),
+    wasInMem0: (projectId, ruleId, area) => {
+      const meta = engine.managedStore?.getSnapshot(projectId)?.meta;
+      return (area === 'global' ? meta?.promotedMem0Rules : meta?.recordedMem0Decisions)?.[ruleId]?.event === 'DEDUP';
+    },
     recordDecision: (projectId, ruleId, text) => queueRecordDecision(projectId, ruleId, text),
     emitSuperseded: (projectId, ruleId, oldText, scope = 'all') => {
       if (!mem0AvailableNow() || !oldText) return false;
@@ -2063,7 +2067,7 @@ export function createEngineEndpoints(engine) {
       if (!res.ok) {
         return res;
       }
-      if (wasSynced && again) res.event = existingPromoted.event || res.event;
+      if (wasSynced && again) res.event = keptMem0Event({ event: existingPromoted.event, id: existingPromoted.mem0Id }, { ...res, restored });
       // Taken back before, now live again: Slate's own memory, not one that was already there.
       else if (!wasSynced && restored && res.event === 'DEDUP') res.event = 'ADD';
       try {
