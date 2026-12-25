@@ -85,8 +85,11 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
   const [switchError, setSwitchError] = React.useState(false);
   const [scannedEnv, setScannedEnv] = React.useState(null);
   const [rescanning, setRescanning] = React.useState(false);
-  const [testing, setTesting] = React.useState(false);
-  const [testMsg, setTestMsg] = React.useState({ tone: '', text: '' });
+  // One connection test: `draft` is what it tested, so its state only shows beside those values.
+  const [testRun, setTestRun] = React.useState({ id: 0, draft: '', pending: false, tone: '', text: '' });
+  const draftKey = JSON.stringify(SETTINGS_DECISION_KEYS.map((key) => (ddraft[key] || '').trim()));
+  const shownRun = testRun.draft === draftKey ? testRun : null;
+  const testing = Boolean(shownRun?.pending);
 
   React.useEffect(() => {
     if (!switchBusy) setEnabled(autoLedger?.enabled !== false);
@@ -126,8 +129,10 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
 
   const test = async () => {
     if (testing) return;
-    setTesting(true);
-    setTestMsg({ tone: '', text: t('settings.decision.testing') });
+    const id = testRun.id + 1;
+    setTestRun({ id, draft: draftKey, pending: true, tone: '', text: t('settings.decision.testing') });
+    // A newer test replaces this one: its answer is dropped.
+    const finish = (tone, text) => setTestRun((run) => (run.id === id ? { ...run, pending: false, tone, text } : run));
     try {
       const res = await callRpc('testDecisionModel', {
         baseUrl: ddraft.learnDecisionBaseUrl || '',
@@ -135,19 +140,17 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
         apiKey: ddraft.learnDecisionApiKey || '',
       });
       if (res?.ok) {
-        setTestMsg({ tone: 'ok', text: t('settings.decision.testOk', { ms: Math.max(0, Math.round(Number(res.latencyMs) || 0)) }) });
+        finish('ok', t('settings.decision.testOk', { ms: Math.max(0, Math.round(Number(res.latencyMs) || 0)) }));
       } else {
         const message = res?.errorCode === 'INSECURE_URL'
           ? t('settings.decision.err.insecure')
           : res?.errorCode === 'INVALID_CONFIG'
             ? t('settings.decision.err.missing')
             : (res?.error || t('settings.decision.err.failed'));
-        setTestMsg({ tone: 'error', text: t('settings.decision.testFail', { message }) });
+        finish('error', t('settings.decision.testFail', { message }));
       }
     } catch (err) {
-      setTestMsg({ tone: 'error', text: t('settings.decision.testFail', { message: err?.message || t('settings.decision.err.failed') }) });
-    } finally {
-      setTesting(false);
+      finish('error', t('settings.decision.testFail', { message: err?.message || t('settings.decision.err.failed') }));
     }
   };
 
@@ -167,10 +170,7 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
         spellCheck: false,
         disabled: !writable,
         'data-slate-decision-input': key,
-        onChange: (e) => {
-          setD({ ...ddraft, [key]: e.target.value });
-          setTestMsg({ tone: '', text: '' });
-        },
+        onChange: (e) => setD({ ...ddraft, [key]: e.target.value }),
       })
     );
 
@@ -226,8 +226,8 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
           },
           testing ? t('settings.decision.testing') : t('settings.decision.test')
         ),
-        testMsg.text
-          ? h('span', { className: testMsg.tone === 'error' ? 'slate-error' : testMsg.tone === 'ok' ? 'slate-ok' : 'slate-hint', role: testMsg.tone === 'error' ? 'alert' : 'status', 'data-slate-decision-test-msg': 'true' }, testMsg.text)
+        shownRun?.text
+          ? h('span', { className: shownRun.tone === 'error' ? 'slate-error' : shownRun.tone === 'ok' ? 'slate-ok' : 'slate-hint', role: shownRun.tone === 'error' ? 'alert' : 'status', 'data-slate-decision-test-msg': 'true' }, shownRun.text)
           : null
       )
     )

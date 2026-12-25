@@ -21,7 +21,7 @@ const h = (type, props, ...children) => ({ type, props: props || {}, children: c
 const tick = () => new Promise((done) => setImmediate(done));
 
 /** Mount the page over a fake `configForms` form; `mutate` answers each save. */
-function mount({ locale = 'en', value = {}, writable = true, mutate = async () => true } = {}) {
+function mount({ locale = 'en', value = {}, writable = true, mutate = async () => true, callRpc = async () => ({}) } = {}) {
   const hooks = [];
   let at = 0;
   let changed = false;
@@ -73,7 +73,7 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
     'React', 'h', 'SLATE_I18N', 'useDockLocale', 'useDockReducedMotion',
     `${PAGE_SOURCE}\nreturn { SlateSettingsPage, SlateSaveBar };`
   )(React, h, { createTranslator }, () => locale, () => true);
-  const props = { ctx: { configForms: { get: () => form } }, feed, callRpc: async () => ({}), api: {}, openSession: () => {} };
+  const props = { ctx: { configForms: { get: () => form } }, feed, callRpc, api: {}, openSession: () => {} };
   const render = () => {
     let tree;
     for (let i = 0; i < 20; i += 1) {
@@ -106,6 +106,17 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
     bar,
     inBar,
     text,
+    /** The 边聊边记 card, rendered with its own state (its hooks follow the page's). */
+    ledger() {
+      const node = part('SlateLedgerCard');
+      const tree = node.type(node.props);
+      const byAttr = (attr, value = 'true') => find(tree, (n) => n.props?.[attr] === value);
+      return {
+        input: (key, value) => byAttr('data-slate-decision-input', key).props.onChange({ target: { value } }),
+        testButton: () => byAttr('data-slate-decision-test'),
+        message: () => text(byAttr('data-slate-decision-test-msg')),
+      };
+    },
     actions: () => find(render(), (n) => n.props?.className === 'slate-actions'),
     reset: () => find(render(), (n) => n.props?.['data-slate-reset'] === 'true'),
     page: () => render(),
@@ -354,5 +365,36 @@ test('first-turn handoff switch: read-only page disables it, Restore defaults un
   await tick();
   assert.ok(p.calls[0].ops.some((op) => op.op === 'unset' && op.path[0] === 'handoffEnabled'));
   assert.equal(p.handoff().props.checked, true);
+  p.unmount();
+});
+
+test('test connection: an answer is only shown beside the values it tested', async () => {
+  const pending = [];
+  const callRpc = (name, payload) => (name === 'testDecisionModel' ? new Promise((done, fail) => pending.push({ payload, done, fail })) : Promise.resolve({}));
+  const p = mount({ callRpc, value: { learnDecisionBaseUrl: 'https://a.example.com/v1', learnDecisionModel: 'decision-1' } });
+  p.ledger();
+  p.ledger().testButton().props.onClick();
+  assert.equal(p.ledger().message(), 'Testing…');
+  p.ledger().input('learnDecisionBaseUrl', 'https://b.example.com/v1');
+  assert.equal(p.ledger().message(), '', 'the running test is about the old address');
+  assert.equal(p.ledger().testButton().props.disabled, false, 'the new address can be tested right away');
+  pending[0].done({ ok: true, latencyMs: 5 });
+  await tick();
+  assert.equal(p.ledger().message(), '', 'no success beside an untested address');
+
+  // Two tests at once: the older answer never replaces the newer one.
+  p.ledger().testButton().props.onClick();
+  p.ledger().input('learnDecisionBaseUrl', 'https://c.example.com/v1');
+  p.ledger().testButton().props.onClick();
+  pending[2].done({ ok: true, latencyMs: 7 });
+  await tick();
+  pending[1].fail(new Error('old address failed'));
+  await tick();
+  assert.equal(pending[2].payload.baseUrl, 'https://c.example.com/v1');
+  assert.match(p.ledger().message(), /7/);
+  assert.doesNotMatch(p.ledger().message(), /old address/);
+  // Discard goes back to the saved address, which that answer was not about.
+  p.inBar('data-slate-discard').props.onClick();
+  assert.equal(p.ledger().message(), '');
   p.unmount();
 });

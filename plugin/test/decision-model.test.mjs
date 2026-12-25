@@ -13,6 +13,7 @@ import {
   snapshotSettings,
 } from '../src/settings.js';
 import {
+  createDecisionModelService,
   detectDecisionModels,
   extractLogprobDistribution,
   inspectDefaultModelReasoning,
@@ -324,3 +325,34 @@ describe('Phase 2: OpenAI-compatible decision endpoint & logprobs calibration', 
   });
 });
 
+
+describe('决策模型 test connection: which key is sent', () => {
+  const saved = { learnDecisionBaseUrl: 'https://old.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'saved-key-example' };
+  const run = async (payload) => {
+    const sent = [];
+    const service = createDecisionModelService({
+      getSettings: () => saved,
+      env: {},
+      fetchImpl: async (url, init) => {
+        sent.push({ url: String(url), auth: new Headers(init?.headers).get('authorization') });
+        return new Response(JSON.stringify({ choices: [{ message: { content: '{"choice":"doc","confidence":0.9}' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    const res = await service.testDecisionModel(payload);
+    return { res, sent };
+  };
+
+  it('a cleared key is no key: the saved one is not sent, to a new address or the old one', async () => {
+    for (const baseUrl of ['https://new.example.com/v1', saved.learnDecisionBaseUrl]) {
+      const { res, sent } = await run({ baseUrl, model: 'm', apiKey: '' });
+      assert.equal(res.ok, true);
+      assert.ok(sent.length > 0);
+      assert.ok(sent.every((r) => r.url.startsWith(baseUrl) && r.auth === null), JSON.stringify(sent));
+    }
+  });
+
+  it('a key left out of the request falls back to the saved one only for the saved address', async () => {
+    assert.ok((await run({ baseUrl: 'https://new.example.com/v1', model: 'm' })).sent.every((r) => r.auth === null));
+    assert.ok((await run({})).sent.every((r) => r.auth === 'Bearer saved-key-example'));
+  });
+});

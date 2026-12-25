@@ -1383,11 +1383,15 @@ export function createDecisionModelService({ ctx = null, services = null, getSet
     },
     async testDecisionModel(config = {}) {
       const s = settingsNow();
-      const pick = (key, fallback) => (typeof config[key] === 'string' && config[key].trim() ? config[key].trim() : fallback);
+      // An empty string is a cleared field and stays empty; only a field left out reads the saved value.
+      const pick = (key, saved) => (typeof config[key] === 'string' ? config[key].trim() : saved);
+      const baseUrl = pick('baseUrl', s.learnDecisionBaseUrl);
+      // The saved key belongs to the saved address: it never goes to another one by itself.
+      const savedKey = sanitizeDecisionBaseUrl(baseUrl) === sanitizeDecisionBaseUrl(s.learnDecisionBaseUrl) ? s.learnDecisionApiKey : '';
       return testDecisionEndpoint({
-        baseUrl: pick('baseUrl', s.learnDecisionBaseUrl),
+        baseUrl,
         model: pick('model', s.learnDecisionModel),
-        apiKey: pick('apiKey', s.learnDecisionApiKey),
+        apiKey: pick('apiKey', savedKey),
       }, { env, fetchImpl });
     },
   };

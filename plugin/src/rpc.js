@@ -2661,11 +2661,8 @@ export function createEngineEndpoints(engine) {
 
     async testDecisionModel(payload) {
       if (!engine.decisionModel) throw rpcError('slate/unavailable', 'Decision model is not available');
-      return engine.decisionModel.testDecisionModel({
-        baseUrl: typeof payload.baseUrl === 'string' ? payload.baseUrl.trim() : '',
-        model: typeof payload.model === 'string' ? payload.model.trim() : '',
-        apiKey: typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '',
-      });
+      const { baseUrl, model, apiKey } = payload || {};
+      return engine.decisionModel.testDecisionModel({ baseUrl, model, apiKey });
     },
 
     // ---- 0.3.0 M1 status-bar overlay & managed doc endpoints (PR-M1-B) ----
