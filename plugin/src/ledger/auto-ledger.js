@@ -344,7 +344,8 @@ function newActivityId() {
  * Apply validated ops. `deps`:
  * - managedStore
  * - isPromoted(projectId, ruleId) => boolean            rule saved to Mem0 (not queued)
- * - emitSuperseded(projectId, ruleId, oldText) => boolean  only called when promoted or recorded
+ * - emitSuperseded(projectId, ruleId, oldText, scope) => boolean  only called when promoted or recorded;
+ *                                                       scope is which Mem0 copies to mark ('all' here)
  * - isRecorded(projectId, ruleId) => boolean           0.3.3: entry copied to Mem0 via recordDecision
  * - recordDecision(projectId, ruleId, text) => void    0.3.3: copy a new entry to Mem0; fire-and-forget,
  *                                                       never awaited, so it can never hold up the ledger
@@ -401,7 +402,7 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
         await managedStore.patchRuleLinks(projectId, old.id, { replacedBy: id });
         const oldWasPromoted = Boolean(deps.isPromoted?.(projectId, old.id));
         const oldInMem0 = oldWasPromoted || Boolean(deps.isRecorded?.(projectId, old.id));
-        const mem0Superseded = oldInMem0 && !op.fallback ? Boolean(deps.emitSuperseded?.(projectId, old.id, old.text)) : false;
+        const mem0Superseded = oldInMem0 && !op.fallback ? Boolean(deps.emitSuperseded?.(projectId, old.id, old.text, 'all')) : false;
         const rec = await managedStore.recordLedgerActivity(projectId, {
           id: newActivityId(),
           kind: 'replace_memory',
@@ -445,14 +446,14 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
   let mem0Restored = false;
   if (act.kind === 'add_memory') {
     const rule = (state.rules || []).find((r) => r && r.id === act.targetId);
-    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text);
+    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text, 'all');
     if (rule) {
       const res = await managedStore.deleteRule(projectId, act.targetId);
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
     }
   } else if (act.kind === 'replace_memory') {
     const rule = (state.rules || []).find((r) => r && r.id === act.targetId);
-    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text);
+    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text, 'all');
     if (rule) {
       const res = await managedStore.deleteRule(projectId, act.targetId);
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };

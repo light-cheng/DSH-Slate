@@ -1280,9 +1280,9 @@ export function createEngineEndpoints(engine) {
     },
     isRecorded: (projectId, ruleId) => isDecisionRecorded(projectId, ruleId),
     recordDecision: (projectId, ruleId, text) => queueRecordDecision(projectId, ruleId, text),
-    emitSuperseded: (projectId, ruleId, oldText) => {
+    emitSuperseded: (projectId, ruleId, oldText, scope = 'all') => {
       if (!mem0AvailableNow() || !oldText) return false;
-      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: ruleId, oldSummary: oldText, at: now(), kind: 'rule' });
+      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: ruleId, oldSummary: oldText, at: now(), kind: 'rule', scope });
       if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
         engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
       }
@@ -2999,7 +2999,7 @@ export function createEngineEndpoints(engine) {
           decisionId: memoryId,
           oldSummary,
           at: now(),
-          kind: isDocDecision ? 'decision' : 'rule',
+          ...(isDocDecision ? { kind: 'decision' } : { kind: 'rule', scope: 'all' }),
         });
         if (mem0Superseded && typeof engine.managedStore.recordTrioStat === 'function') {
           await engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
@@ -3128,6 +3128,8 @@ export function createEngineEndpoints(engine) {
           oldSummary: ruleObj.text,
           at: now(),
           kind: 'rule',
+          // Only the promotion is taken back: the rule still holds in this project.
+          scope: 'global',
         });
       }
       if (typeof engine.managedStore.unmarkRulePromotedToMem0 === 'function') {
