@@ -24,7 +24,7 @@ import { isProjectId } from './store.js';
 import { detectVetoText, keptMem0Event, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
-import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRevivedByUndo } from './docs/undo.js';
+import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRestoredByUndo, decisionsReworded } from './docs/undo.js';
 import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0 } from './interop.js';
 import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
@@ -1241,6 +1241,35 @@ export function createEngineEndpoints(engine) {
     }
   }
 
+  /** 0.3.6: time sent with a project copy: always later than the one before, as Mem0 goes by it. */
+  let lastCopyAt = 0;
+  function copyAt() {
+    lastCopyAt = Math.max(now(), lastCopyAt + 1);
+    return lastCopyAt;
+  }
+
+  /**
+   * 0.3.6: run `fn` once the earlier Mem0 calls for the same entry have settled (at once when there are
+   * none), so a rewording undone right away still ends with the old text. A call that hangs holds up the
+   * next one for 10 seconds at most.
+   */
+  const copyChains = new Map();
+  function afterEarlierCopies(projectId, id, fn) {
+    const key = `${projectId}:${id}`;
+    const prev = copyChains.get(key);
+    const run = (prev ? prev.then(fn) : (async () => fn())()).catch(() => null);
+    let timer;
+    const settled = Promise.race([run, new Promise((resolve) => {
+      timer = setTimeout(resolve, 10_000);
+      timer.unref?.();
+    })]).then(() => {
+      clearTimeout(timer);
+      if (copyChains.get(key) === settled) copyChains.delete(key);
+    });
+    copyChains.set(key, settled);
+    return run;
+  }
+
   /**
    * 0.3.3: copy one newly recorded decision to Mem0 (`mem0Sync.recordDecision`) and remember the
    * returned id in the snapshot meta. Only while Mem0 is linked and offers recordDecision; never
@@ -1258,7 +1287,7 @@ export function createEngineEndpoints(engine) {
       } catch {
         clean = sanitizeExportText(text, 500);
       }
-      const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text: clean, at: now(), kind: 'decision' });
+      const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text: clean, at: copyAt(), kind: 'decision' });
       if (res?.ok && typeof engine.managedStore?.markDecisionRecordedToMem0 === 'function') {
         await engine.managedStore.markDecisionRecordedToMem0(projectId, decisionId, res).catch(() => {});
       }
@@ -1270,24 +1299,28 @@ export function createEngineEndpoints(engine) {
 
   /** Fire-and-forget wrapper so a decision write never waits on Mem0. Returns the promise for tests. */
   function queueRecordDecision(projectId, decisionId, text) {
-    return recordDecisionNow(projectId, decisionId, text).catch(() => null);
+    return afterEarlierCopies(projectId, decisionId, () => recordDecisionNow(projectId, decisionId, text));
   }
 
   /**
-   * 0.3.6: an entry that holds again (restored, or its retirement undone) is copied once more, so Mem0
-   * clears the outdated mark. Only what was copied before; never awaited, never fails the restore.
+   * 0.3.6: an entry that holds again (restored, or its retirement undone) or reads differently is copied
+   * once more, so Mem0 clears the outdated mark or takes the text. Only what was copied before; never
+   * awaited, never fails the caller.
    */
   function recopyDecision(projectId, item) {
-    if (item?.id && item.text && isDecisionRecorded(projectId, item.id)) queueRecordDecision(projectId, item.id, item.text);
+    if (!item?.id || !item.text) return;
+    afterEarlierCopies(projectId, item.id, () => (isDecisionRecorded(projectId, item.id) ? recordDecisionNow(projectId, item.id, item.text) : null));
   }
 
   /** 0.3.6: a decision whose write was undone: mark its copy, unless Mem0 already had that memory (DEDUP). */
   function retireDecisionCopy(projectId, item) {
-    if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return;
-    const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: item.id, oldSummary: item.text, at: now(), kind: 'decision', scope: 'project' });
-    if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
-      engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
-    }
+    afterEarlierCopies(projectId, item.id, () => {
+      if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return;
+      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: item.id, oldSummary: item.text, at: copyAt(), kind: 'decision', scope: 'project' });
+      if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
+        engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
+      }
+    });
   }
 
   const autoLedgerDeps = {
@@ -1303,7 +1336,7 @@ export function createEngineEndpoints(engine) {
     recordDecision: (projectId, ruleId, text) => queueRecordDecision(projectId, ruleId, text),
     emitSuperseded: (projectId, ruleId, oldText, scope = 'all') => {
       if (!mem0AvailableNow() || !oldText) return false;
-      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: ruleId, oldSummary: oldText, at: now(), kind: 'rule', scope });
+      const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: ruleId, oldSummary: oldText, at: copyAt(), kind: 'rule', scope });
       if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
         engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
       }
@@ -2486,7 +2519,7 @@ export function createEngineEndpoints(engine) {
       const res = await engine.managedStore.undoLastEdit(projectId, editId ? { editId } : {});
       if (res.ok) {
         for (const item of decisionsRemovedByUndo(res.undoneEdit)) retireDecisionCopy(projectId, item);
-        for (const item of decisionsRevivedByUndo(res.undoneEdit)) recopyDecision(projectId, item);
+        for (const item of decisionsRestoredByUndo(res.undoneEdit)) recopyDecision(projectId, item);
       }
       const privateNames = await readPrivateNames(projectId);
       engine.hub?.markDirty?.();
@@ -2920,6 +2953,7 @@ export function createEngineEndpoints(engine) {
       if (!res.ok) {
         return { ok: false, reason: res.reason || 'ack-failed' };
       }
+      for (const item of decisionsReworded(state?.doc?.decision, res.doc?.decision)) recopyDecision(projectId, item);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {

@@ -11,14 +11,15 @@ export const SUPERSEDED = 'slate/decision-superseded';
 
 /**
  * `legacy: true` is a Mem0 from before `scope`: no recordDecision, `scope` ignored (the global copy is
- * marked and the search stops there), an outdated mark never cleared.
+ * marked and the search stops there), an outdated mark never cleared. `updates: false` is one that answers
+ * DEDUP for a known id and keeps the old text (0.6.5).
  */
-export function createFakeMem0({ legacy = false, available = true } = {}) {
+export function createFakeMem0({ legacy = false, available = true, updates = true } = {}) {
   const rows = [];
   const calls = { promote: [], record: [] };
   const state = { available, promoteReply: null, recordReply: null };
   const add = (row) => {
-    const full = { id: `mem_${rows.length + 1}`, expiredAt: null, bySlate: true, ...row };
+    const full = { id: `mem_${rows.length + 1}`, expiredAt: null, bySlate: true, slateText: row.text, slateAt: '', ...row };
     rows.push(full);
     return full;
   };
@@ -43,11 +44,15 @@ export function createFakeMem0({ legacy = false, available = true } = {}) {
       async recordDecision(p) {
         calls.record.push(p);
         if (state.recordReply) return state.recordReply(p);
-        const row = rows.find((r) => r.area === p.projectId && (r.slateId === p.decisionId || r.text === p.text));
-        if (!row) return { ok: true, event: 'ADD', id: add({ area: p.projectId, slateId: p.decisionId, text: p.text }).id };
+        const here = rows.filter((r) => r.area === p.projectId);
+        const row = here.find((r) => r.slateId === p.decisionId) || here.find((r) => r.text === p.text);
+        if (!row) return { ok: true, event: 'ADD', id: add({ area: p.projectId, slateId: p.decisionId, text: p.text, slateAt: p.at }).id };
         row.slateId = p.decisionId;
         revive(row, p.at);
-        return { ok: true, event: 'DEDUP', id: row.id };
+        // Only what Slate wrote and nobody edited since, and only for a later request.
+        const updated = updates && row.text !== p.text && row.bySlate && row.text === row.slateText && Date.parse(p.at) > (Date.parse(row.slateAt) || 0);
+        if (updated) Object.assign(row, { text: p.text, slateText: p.text, slateAt: p.at });
+        return { ok: true, event: 'DEDUP', id: row.id, ...(updated ? { updated: true } : {}) };
       },
     }),
   };
@@ -71,6 +76,7 @@ export function createFakeMem0({ legacy = false, available = true } = {}) {
     /** A memory Mem0 already had before Slate copied the same text. */
     addExisting: (area, text) => add({ area, text, bySlate: false, slateId: null }),
     /** 'live' | 'outdated' | 'none' for one copy. */
+    textOf: (area, slateId) => rows.find((r) => r.area === area && r.slateId === slateId)?.text,
     copy(area, slateId) {
       const row = rows.find((r) => r.area === area && r.slateId === slateId);
       if (!row) return 'none';
@@ -112,13 +118,14 @@ export async function withEngine(opts, fn) {
     dshHome: dir,
     getSettings: () => ({ ...DEFAULT_SETTINGS, ...(opts.settings || {}) }),
     // Every reading is later than the one before, as `at` must be for Mem0 to clear a mark.
-    now: () => { t += 1; return t; },
+    // `frozen`: a clock that does not move between two calls.
+    now: () => { if (!opts.frozen) t += 1; return t; },
     setTimer: () => null,
   });
   try {
     await engine.managedStore.preloadAll();
     await engine.managedStore.ensureProject(PID, { name: 'Demo' });
-    return await fn({ engine, store: engine.managedStore, mem0, events });
+    return await fn({ engine, store: engine.managedStore, mem0, events, dir });
   } finally {
     engine.dispose?.();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

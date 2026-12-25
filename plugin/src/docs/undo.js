@@ -327,16 +327,23 @@ export function refreshApprovedEdit(edit, finalDoc, approvedAt, extra = {}) {
 }
 
 /**
- * 0.3.6: decisions the edit had superseded and undoing it made active again, with their text from before
- * the edit, so a copy in Mem0 can be brought back.
+ * 0.3.6: decisions whose earlier state undoing the edit brought back: the ones it had superseded (active
+ * again) or reworded, with their text from before the edit, so a copy in Mem0 can follow.
  */
-export function decisionsRevivedByUndo(edit) {
+export function decisionsRestoredByUndo(edit) {
   if (!edit || edit.targetPath !== 'decision') return [];
   const before = Array.isArray(edit.before) ? edit.before : [];
   const after = Array.isArray(edit.after) ? edit.after : [];
   return before.filter((b) => b && typeof b.id === 'string' && b.id && typeof b.text === 'string' && b.text.trim()
     && b.status !== 'superseded'
-    && after.some((a) => a && a.id === b.id && a.status === 'superseded'));
+    && after.some((a) => a && a.id === b.id && (a.status === 'superseded' || a.text !== b.text)));
+}
+
+/** 0.3.6: active decisions that keep their id but read differently in `after`, with the new text. */
+export function decisionsReworded(before, after) {
+  const old = new Map((Array.isArray(before) ? before : []).filter((b) => b?.id).map((b) => [b.id, b.text]));
+  return (Array.isArray(after) ? after : []).filter((a) => a && typeof a.text === 'string' && a.text.trim()
+    && a.status !== 'superseded' && old.has(a.id) && old.get(a.id) !== a.text);
 }
 
 /**

@@ -2,11 +2,11 @@
 // restore or an undo brings back (SPEC §3.3.3). The fake Mem0 follows the agreed contract.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { promoteRuleToMem0 } from '../src/interop.js';
+import { promoteRuleToMem0, recordDecisionToMem0 } from '../src/interop.js';
 import { formatDecisionSupersededEvent } from '../src/slate-context.js';
 import { keptMem0Event } from '../src/docs/managed-store.js';
 import { undoLedgerActivity } from '../src/ledger/auto-ledger.js';
@@ -537,17 +537,176 @@ test('undo a new decision: a refused undo, or Mem0 off, sends nothing', async ()
   });
 });
 
-test('undo a rewording: the decision still holds, so nothing is marked', async () => {
+/* ------------------------------------------------------------------ 6. rewording a decision */
+
+const V1 = 'Use PostgreSQL as the primary store';
+const V2 = 'Use PostgreSQL 17 as the primary store';
+const V3 = 'Use PostgreSQL 18 as the primary store';
+async function reword(h, text, id = 'dec_pg') {
+  const tx = await h.store.transactDocEdit(PID, ({ doc }) => {
+    doc.decision.find((d) => d.id === id).text = text;
+    return { ok: true, mode: 'pending', targetPath: 'decision', doc, editMeta: { op: 'update:decision' } };
+  });
+  assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId: tx.edit.id })).ok, true);
+  return tx.edit.id;
+}
+const textIs = (h, text) => until(() => h.mem0.textOf(PID, 'dec_pg') === text);
+
+test('reword: the project copy follows, its record stays ADD, and an undo brings the old text back', async () => {
   await withEngine({}, async (h) => {
     await addDecision(h);
-    const tx = await h.store.transactDocEdit(PID, ({ doc }) => {
-      doc.decision.find((d) => d.id === 'dec_pg').text = 'Use PostgreSQL 17 as the primary store';
-      return { ok: true, mode: 'pending', targetPath: 'decision', doc, editMeta: { op: 'update:decision' } };
-    });
-    assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId: tx.edit.id })).ok, true);
-    assert.equal((await undoDoc(h, tx.edit.id)).ok, true);
+    const first = await reword(h, V2);
+    assert.ok(await textIs(h, V2));
+    const second = await reword(h, V3);
+    assert.ok(await textIs(h, V3));
+    assert.equal((await undoDoc(h, second)).ok, true);
+    assert.ok(await textIs(h, V2));
+    assert.equal((await undoDoc(h, first)).ok, true);
+    assert.ok(await textIs(h, V1));
+    const calls = h.mem0.calls.record;
+    assert.deepEqual(calls.map((c) => [c.decisionId, c.text]), [V1, V2, V3, V2, V1].map((x) => ['dec_pg', x]));
+    for (let i = 1; i < calls.length; i += 1) assert.ok(Date.parse(calls[i].at) > Date.parse(calls[i - 1].at));
     await tick();
-    assert.deepEqual(h.events, []);
-    assert.equal(h.mem0.copy(PID, 'dec_pg'), 'live');
+    assert.equal(await recordedEvent(h.store, 'dec_pg'), 'ADD');
+    assert.deepEqual(h.events, [], 'the decision still holds: nothing is marked');
   });
+});
+
+test('reword then undo at once: calls stay in order with a later `at`, even while Mem0 is slow and the clock stands still', async () => {
+  for (const copiedBefore of [true, false]) {
+    await withEngine({ frozen: true }, async (h) => {
+      if (copiedBefore) await addDecision(h);
+      else {
+        h.mem0.state.recordReply = async () => ({ ok: false, reason: 'error' });
+        await addDecision(h);
+        h.mem0.state.recordReply = null;
+      }
+      const real = h.mem0.sync.recordDecision;
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      const order = [];
+      h.mem0.sync.recordDecision = async (p) => {
+        order.push(p.text);
+        if (p.text === V2) await gate;
+        return real(p);
+      };
+      const editId = await reword(h, V2);
+      assert.ok(await until(() => order.length === 1));
+      assert.equal((await undoDoc(h, editId)).ok, true, 'the undo does not wait for Mem0');
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(order, [V2], 'the second call waits for the first');
+      release();
+      assert.ok(await until(() => order.length === 2 && h.mem0.calls.record.at(-1).text === V1));
+      assert.ok(await textIs(h, V1), 'the text from before the rewording stays');
+      assert.deepEqual(order, [V2, V1]);
+      const [a, b] = h.mem0.calls.record.slice(-2);
+      assert.ok(Date.parse(b.at) > Date.parse(a.at));
+    });
+  }
+});
+
+test('reword: a memory Mem0 already had, or one edited there, is left alone and its record stays', async () => {
+  await withEngine({}, async (h) => {
+    h.mem0.addExisting(PID, V1);
+    await addDecision(h);
+    const editId = await reword(h, V2);
+    assert.ok(await until(() => h.mem0.calls.record.length === 2));
+    await undoDoc(h, editId);
+    assert.ok(await until(() => h.mem0.calls.record.length === 3));
+    await tick();
+    assert.equal(h.mem0.textOf(PID, 'dec_pg'), V1);
+    assert.equal(await recordedEvent(h.store, 'dec_pg'), 'DEDUP');
+  });
+});
+
+test('reword a new decision, undo both edits: its copy is still retired, by id', async () => {
+  await withEngine({}, async (h) => {
+    const added = await confirmNewDecision(h, 'ADD', { id: 'dec_pg', text: V1 });
+    const reworded = await reword(h, V2);
+    assert.ok(await textIs(h, V2));
+    assert.equal((await undoDoc(h, reworded)).ok, true);
+    assert.equal((await undoDoc(h, added)).ok, true);
+    assert.ok(await until(() => h.events.length === 1));
+    assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.scope, e.oldSummary]), [['dec_pg', 'decision', 'project', V1]]);
+    assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
+    assert.equal(h.mem0.textOf(PID, 'dec_pg'), V1);
+  });
+});
+
+test('undo a rewording: never copied → no call; Mem0 off → no call; a failing or older Mem0 → no error, record unchanged', async () => {
+  await withEngine({}, async (h) => {
+    h.mem0.state.recordReply = async () => ({ ok: false, reason: 'error' });
+    await addDecision(h);
+    const editId = await reword(h, V2);
+    assert.ok(await until(() => h.mem0.calls.record.length === 2));
+    await undoDoc(h, editId);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(h.mem0.calls.record.length, 2);
+  });
+  await withEngine({}, async (h) => {
+    await addDecision(h);
+    const kept = await reword(h, V2);
+    assert.ok(await textIs(h, V2));
+    h.mem0.state.available = false;
+    const before = h.mem0.calls.record.length;
+    const later = await reword(h, V3);
+    assert.equal((await undoDoc(h, later)).ok, true);
+    assert.equal((await undoDoc(h, kept)).ok, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(h.mem0.calls.record.length, before);
+  });
+  await withEngine({}, async (h) => {
+    await addDecision(h);
+    h.mem0.state.recordReply = async () => { throw new Error('boom'); };
+    const editId = await reword(h, V2);
+    assert.equal((await undoDoc(h, editId)).ok, true);
+    assert.ok(await until(() => h.mem0.calls.record.length === 3));
+    assert.equal((await h.store.readProject(PID)).doc.decision[0].text, V1);
+    assert.equal(await recordedEvent(h.store, 'dec_pg'), 'ADD');
+  });
+  await withEngine({ updates: false }, async (h) => {
+    await addDecision(h);
+    const editId = await reword(h, V2);
+    assert.equal((await undoDoc(h, editId)).ok, true);
+    assert.ok(await until(() => h.mem0.calls.record.length === 3));
+    await tick();
+    assert.equal(h.mem0.textOf(PID, 'dec_pg'), V1);
+    assert.equal(await recordedEvent(h.store, 'dec_pg'), 'ADD');
+  });
+});
+
+test('reword: a decision file edited by hand and acknowledged is copied again; its siblings are not', async () => {
+  await withEngine({}, async (h) => {
+    await addDecision(h, 'dec_keep', 'Use Redis for the job queue');
+    await addDecision(h);
+    const repo = join(h.dir, 'repo');
+    await mkdir(repo, { recursive: true });
+    const { initToken } = await h.store.inspectRepoInit(PID, repo, { locale: 'en', issueToken: true });
+    const init = await h.store.commitRepoInit(PID, { repoRoot: repo, initToken });
+    assert.equal(init.ok, true, JSON.stringify(init));
+    const adr = join(repo, 'docs', 'adr');
+    const file = (await readdir(adr)).find((f) => f.includes('dec_pg'));
+    const src = await readFile(join(adr, file), 'utf8');
+    await writeFile(join(adr, file), src.replaceAll(V1, V2));
+    const before = h.mem0.calls.record.length;
+    const ack = await h.engine.endpoints.acknowledgeExternalEdits({ projectId: PID });
+    assert.equal(ack.ok, true, JSON.stringify(ack));
+    assert.equal((await h.store.readProject(PID)).doc.decision.find((d) => d.id === 'dec_pg').text, V2);
+    assert.ok(await textIs(h, V2));
+    await tick();
+    assert.deepEqual(h.mem0.calls.record.slice(before).map((c) => [c.decisionId, c.text]), [['dec_pg', V2]]);
+  });
+});
+
+test('recordDecision: `updated` passes only as true, and makes a queued copy ours', async () => {
+  const ask = (updated) => recordDecisionToMem0(
+    { get: (n) => (n === 'mem0Sync' ? { version: 1, available: () => true, promoteRule() {}, recordDecision: async () => ({ ok: true, event: 'DEDUP', id: 'mem_1', updated }) } : undefined) },
+    { decisionId: 'dec_pg', projectId: PID, text: V2, kind: 'decision' },
+  );
+  assert.deepEqual(await ask(true), { ok: true, event: 'DEDUP', id: 'mem_1', updated: true });
+  for (const v of [false, 'true', 1, {}, undefined]) assert.deepEqual(await ask(v), { ok: true, event: 'DEDUP', id: 'mem_1' });
+  const res = { event: 'DEDUP', id: 'm1', updated: true };
+  assert.equal(keptMem0Event({ event: 'ADD', id: 'm1' }, res), 'ADD');
+  assert.equal(keptMem0Event({ event: 'DEDUP', id: 'm1' }, res), 'DEDUP');
+  assert.equal(keptMem0Event({ event: 'QUEUED' }, res), 'ADD', 'only what Slate wrote is updated');
 });

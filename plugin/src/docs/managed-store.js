@@ -436,6 +436,7 @@ function normalizePromotedMem0Rules(raw) {
  */
 export function keptMem0Event(prev, res) {
   if (prev?.event === 'DEDUP') return 'DEDUP';
+  if (res.updated === true) return 'ADD'; // Mem0 only updates what Slate wrote
   if (prev?.event !== 'ADD') return res.event;
   const other = Boolean(prev.id && res.id && prev.id !== res.id);
   return res.event === 'DEDUP' && other && res.restored !== true ? 'DEDUP' : 'ADD';
