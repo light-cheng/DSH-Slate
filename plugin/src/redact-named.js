@@ -686,6 +686,9 @@ function sentenceEnd(text, at, kind, { strong, breaks, stop }) {
 const SENTENCE_WORD = new RegExp(`${SENTENCE.source.slice(0, SENTENCE.source.indexOf('[ \\t]+'))}[ \\t]+(?=\\S)`, 'iy');
 const NEXT_FIELD = /[,;][ \t]*["'“]?[A-Za-z_\u3400-\u9fff][\w.\u3400-\u9fff-]{0,40}["'”]?[ \t]*(?:[:：＝]|=(?!=))|[ \t]+(?:#|\/\/)[ \t]/;
 
+/** What is left of a value right before the mark of a cut, as Slate, Strata and DSH write it: `…`, `...`, `[...]`, `… [truncated]`, `[output truncated; …]`, `...[output excerpt truncated]`. */
+const BEFORE_CUT = /[\w$!#%^&*+~?@.-]{4,40}?(?=[ \t]?(?:…|\.{3}(?!\.))|\s{0,3}(?:… ?|\.{3})?\[(?:\.{3}\]|(?:output (?:excerpt )?)?truncated))/y;
+
 /** `password: str = "x"`: the type and the `=` after it. */
 const TYPE_NAME = String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|object|text|none|null|undefined|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option|final|annotated)(?:<[^\r\n<>]{1,80}>|\[[^\r\n]{1,80}?\]))(?:\[\])?\??`;
 const TYPED = new RegExp(String.raw`${TYPE_NAME}(?:[ \t]*\|[ \t]*${TYPE_NAME})*[ \t]*=(?![=>])[ \t]*`, 'iy');
@@ -1328,6 +1331,13 @@ function redactOnce(text) {
       const marks = matchAt(QUOTED_LINE, text, start);
       breaks += marks.split('\n').length - 1;
       start += marks.length;
+    }
+    // `token: Zq7f…`: the mark of a cut does not count, 4 characters of a random string are enough.
+    const front = matchAt(BULLET, text, start) || matchAt(QUOTE, text, start);
+    const short = matchAt(BEFORE_CUT, text, start + front.length);
+    if (looksSecret(short, 4)) {
+      cut(start + front.length, start + front.length + short.length);
+      continue;
     }
     // `password: str = "x"`
     const typed = colon && !loose && breaks === 0 ? matchAt(TYPED, text, start) : '';
