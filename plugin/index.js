@@ -105,7 +105,13 @@ export function createSlateEngine(ctx, options = {}) {
     mem0ProjectOf: (target) => mem0ProjectOf(ctx, target),
   });
   const storageRoot = resolveStorageRoot(options.dshHome);
-  const userMessageCache = options.userMessageCache || createUserMessageCache({ root: storageRoot, coldlog, now });
+  const userMessageCache = options.userMessageCache || createUserMessageCache({
+    root: storageRoot,
+    coldlog,
+    now,
+    // Off the board and not merely archived, or its log is gone from disk.
+    isDeleted: async (sid) => (!index.has(sid) && !isArchivedSession(ctx, sid)) || (await reconciler.locator.deletedLogs([sid])).has(sid),
+  });
   const managedStore = options.managedStore || createManagedDocStore({ root: storageRoot, now });
   let disposed = false;
   let preloaded = Boolean(options.managedStore);
@@ -1155,8 +1161,9 @@ export function createSlateEngine(ctx, options = {}) {
       if (archiveWatch) clearInterval(archiveWatch);
       facts.flush().catch(() => {});
       relayPacks.dispose().catch(() => {});
-      userMessageCache.flush().catch(() => {});
       hub.dispose();
+      // The host waits for this one before the plugin is gone.
+      return userMessageCache.close().catch(() => {});
     },
   };
 }
