@@ -188,7 +188,7 @@ const QUOTE_ENDS = { '“': '”', '‘': '’', '「': '」', '『': '』' };
 
 /** `DB_PASSWORD=**"a x"**`, `--password=["a x"]`: all of what the quotes and the marks close together. */
 function redactMarkedQuotes(text) {
-  const head = /(?:(?<![A-Za-z0-9_])(?:[A-Za-z0-9_]*_(?:TOKEN|SECRET|PASSWORD)|(?:[A-Za-z0-9_]*_)?(?:API|ACCESS|PRIVATE|SECRET)_KEY)[ \t]*=[ \t]*|(?<![A-Za-z0-9_])[A-Z0-9_]*_KEY=|--(?:password|passwd|token|api[-_]?key|secret|auth[-_]?token)(?:=|[ \t]+))(\*{1,3}|_{1,2}|~~|[([{<（【][ \t]*|<([a-z][a-z1-6]*)(?:[ \t][^<>\r\n]{0,200})?>)(["'`]{1,3}|[“‘「『]|\\+["'])(?!\[REDACTED\]|["'`])/gi;
+  const head = /(?:(?<![A-Za-z0-9_])(?:[A-Za-z0-9_]*_(?:TOKEN|SECRET|PASSWORD)|(?:[A-Za-z0-9_]*_)?(?:API|ACCESS|PRIVATE|SECRET)_KEY)\s*=\s*|(?<![A-Za-z0-9_])[A-Z0-9_]*_KEY=(?:\r?\n\s*)?|--(?:password|passwd|token|api[-_]?key|secret|auth[-_]?token)(?:=\s*|\s+))(\*{1,3}|_{1,2}|~~|[([{<（【][ \t]*|<([a-z][a-z1-6]*)(?:[ \t][^<>\r\n]{0,200})?>)(["'`]{1,3}|[“‘「『]|\\+["'])(?!\[REDACTED\]|["'`])/gi;
   let out = '';
   let done = 0;
   for (let m = head.exec(text); m; m = head.exec(text)) {
@@ -199,15 +199,19 @@ function redactMarkedQuotes(text) {
     const near = text.slice(from, from + 4096);
     const line = /[\r\n]/.exec(near)?.index ?? near.length;
     let at = -1;
+    let other = false;
     for (let i = near.indexOf(quote); i >= 0; i = near.indexOf(quote, i + 1)) {
       if (i > line && at >= 0) break;
       const rest = near.slice(i + quote.length, i + quote.length + close.length + 9).trimStart();
       if (rest.startsWith(close) && !/^[\w$@#%^+!-]/.test(rest.slice(close.length))) { at = i; break; }
+      // `isn't`
+      if (quote === "'" && /[A-Za-z]'[A-Za-z]/.test(near.slice(Math.max(0, i - 1), i + 2))) continue;
+      other = true;
       if (i > line) break;
       if (!rest || /^[\s;]/.test(near.slice(i + quote.length))) at = i;
     }
     // Never closed: to the end of the line, or the next name.
-    if (at < 0 && !near.includes(quote)) at = firstKeyIn(near, 0, line);
+    if (at < 0 && !other) at = firstKeyIn(near, 0, line);
     if (at <= 0) continue;
     out += `${text.slice(done, from)}[REDACTED]`;
     done = from + at;

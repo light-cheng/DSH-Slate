@@ -903,7 +903,7 @@ test('what the last version hid is hidden: the first word after `密码是` in J
 });
 
 test('marks with quotes in them after `DB_PASSWORD=`: all of what they close, whatever is between', () => {
-  for (const name of ['DB_PASSWORD=', '--password=', 'NPM_TOKEN=', 'API_KEY=', 'SIGNING_KEY=', 'DB_PASSWORD = ']) {
+  for (const name of ['DB_PASSWORD=', '--password=', 'NPM_TOKEN=', 'API_KEY=', 'SIGNING_KEY=', 'DB_PASSWORD = ', 'DB_PASSWORD=\n', 'API_KEY=\n', 'SIGNING_KEY=\n']) {
     for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}'], ['<', '>'], ['（', '）'], ['【', '】'], ['**', '**'], ['<b>', '</b>']]) {
       for (const [q, e] of [['"', '"'], ["'", "'"], ['`', '`'], ['“', '”'], ['\\"', '\\"']]) for (const value of [R, `a ${R}`, `${R} a`]) {
         const text = `${name}${open}${q}${value}${e}${close} user=bob`;
@@ -912,7 +912,10 @@ test('marks with quotes in them after `DB_PASSWORD=`: all of what they close, wh
       }
       for (const text of [`${name}${open}\\"a","${R}\\"${close}`, `${name}${open}"k":"${R}"${close}`, `${name}${open}"${R}","${R}"${close}`]) for (const t of [text, JSON.stringify({ t: text })]) assert.ok(!shows(redactSecrets(t)), t);
     }
-    if (name !== 'SIGNING_KEY=') assert.ok(!shows(redactSecrets(`${name}1. ${R}`)));
+    if (!name.startsWith('SIGNING_KEY=')) assert.ok(!shows(redactSecrets(`${name}1. ${R}`)));
   }
+  for (const text of [`DB_PASSWORD=['${R}\nisn't']`, `DB_PASSWORD=('a\nisn't ${R}')`, `DB_PASSWORD=['${R} isn't]`, `DB_PASSWORD=['a ${R}`]) assert.ok(!shows(redactSecrets(text)), text);
+  assert.ok(!shows(redactSecrets(JSON.stringify({ t: `--password=\n<a":1,"b":"${R}>` }))));
+  assert.equal(redactSecrets('password:\n<a>'), 'password:\n<a>');
   assert.equal(redactSecrets('PRIMARY_KEY = ["id", "name"]'), 'PRIMARY_KEY = [REDACTED] "name"]');
 });

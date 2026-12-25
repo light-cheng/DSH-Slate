@@ -1154,7 +1154,7 @@ const KEY_QUOTE = /(?:\\{7}|\\{3}|\\)?["'`]|[”’」』]/y;
 const AFTER_NAME = /[\s:=：＝是为已改换设重更→(（>|\\"'`”’」』*~_]/;
 const EMPHASIS_BEFORE = /(?:\*{1,3}|~~|__)(?=\s*(?::=|=>|[:：=＝]))/y;
 const EMPHASIS_AFTER = /(?:\*{1,3}|~~|__)[ \t]+/y;
-const HTML_TAG = /^<(?:\/[a-z]|(?:a|abbr|article|aside|b|body|br|button|center|code|dd|details|div|dl|dt|em|fieldset|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|label|legend|li|link|main|meta|nav|ol|optgroup|option|p|pre|s|script|section|select|small|span|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|title|tr|u|ul|video)(?![\w-]))/i;
+const HTML_TAG = /^<(?:\/[a-z]|(?:a|abbr|article|aside|b|body|br|button|center|code|dd|details|div|dl|dt|em|fieldset|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|label|legend|li|link|main|meta|nav|ol|optgroup|option|p|pre|s|script|section|select|small|span|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|title|tr|u|ul|video)(?=[\s>/\\]|$))/i;
 /**
  * `\n` as two characters before a space or what is redacted already: a line break in a string whose
  * quotes are not here. Right before other text it may start the value: `\nZq7fake`.
