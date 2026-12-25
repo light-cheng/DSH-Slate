@@ -521,20 +521,21 @@ test('8 digits after a lone `token` or `credentials` go, counts stay', () => {
     for (const [a, b] of [['[', ']'], ['**', '**'], ['<b>', '</b>'], ['```\n', '\n```']]) assert.ok(!redactSecrets(`${name}:\n${a}12345678${b}`).includes('12345678'), name + a);
     assert.deepEqual(JSON.parse(redactSecrets(`{"${name}": 12345678}`)), { [name]: '[REDACTED]' });
   }
-  for (const text of ['token: 1234567', 'token:\n1234567', '{"token":1234567}', 'token: 1,200', 'token: 12,345,678', 'token:\n12,345,678', 'tokens: 12345678', 'max_tokens: 12345678', '{"max_tokens": 16000000}', 'total_tokens=12345678', '{"tokens":12345678}', 'token: 用完了']) {
+  assert.equal(redactSecrets('credentials=1234567'), 'credentials=[REDACTED]');
+  for (const text of ['credentials: 1234567', 'token: 1234567', 'token:\n1234567', '{"token":1234567}', 'token: 1,200', 'token: 12,345,678', 'token:\n12,345,678', 'tokens: 12345678', 'max_tokens: 12345678', '{"max_tokens": 16000000}', 'total_tokens=12345678', '{"tokens":12345678}', 'token: 用完了']) {
     assert.equal(redactSecrets(text), text);
     assert.equal(redactSecrets(inJson(text)), inJson(text));
   }
 });
 
 test('a value that starts with a word of a sentence: all of it goes when one of its words is not plain', () => {
-  for (const [value, tail] of [['the Zq7fakeA9', ''], ['the Zq7fakeA9', ', user: bob'], ['the sunshine Zq7fakeA9 horse', '\nafter'], ['the 12345678', ''], ['the sun$hine', ''], ['the p@ss word', '; user=bob'], ['<the Zq7fakeA9>', ''], ['the Zq7fakeA9', '。后面']]) {
+  for (const [value, tail] of [['the Zq7fakeA9', ''], ['the Zq7fakeA9', ', user: bob'], ['the sunshine Zq7fakeA9 horse', '\nafter'], ['the 12345678', ''], ['the sun$hine', ''], ['the key (Zq7fakeA9)', ''], ['the p@ss word', '; user=bob'], ['<the Zq7fakeA9>', ''], ['the Zq7fakeA9', '。后面']]) {
     for (const head of ['password:', 'password: ', '密码：', '"password": ']) {
       assert.equal(redactSecrets(`${head}${value}${tail}`), `${head}[REDACTED]${tail}`);
       assert.equal(JSON.parse(redactSecrets(inJson(`${head}${value}${tail}`))).text, `${head}[REDACTED]${tail}`);
     }
   }
-  for (const text of ['password:the sunshine', 'password:<the>', 'password: the one from the docs', 'password: must be at least 8 characters', 'password: use the `reset` command', 'password: is the first-time login', 'API_KEY: every speech goes out as an mp3/wav sample', 'password: must have 8-64 characters, one digit', '密码：at least 12 characters']) {
+  for (const text of ['password:the sunshine', 'password:<the>', 'password: the one from the docs', 'password: must be at least 8 characters', 'password: use the `reset` command', 'password: is the first-time login', 'password: is stored in SHA-256 form', 'API_KEY: every speech goes out as an mp3/wav sample', 'password: must have 8-64 characters, one digit', '密码：at least 12 characters']) {
     assert.equal(redactSecrets(text), text);
     assert.equal(redactSecrets(inJson(text)), inJson(text));
   }

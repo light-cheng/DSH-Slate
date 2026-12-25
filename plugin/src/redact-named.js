@@ -172,7 +172,7 @@ const CODEC = /(?:^|(?<=[._$])|(?<=[a-z])(?=[A-Z]))(?:[Ss]ha|[Mm]d|[Bb]ase|[Bb]|
 /** `token: 1200`, `"1,200"`. In quotes or after `access_token` a number of 8 digits may be the token. */
 const GROUPED = /^\d{1,3}(?:,\d{3})+$/;
 const isCount = (kind, value, quoted) => (kind.token || (kind.lone && !quoted)) && COUNT.test(value.replace(/^-/, ''))
-  && ((kind.lone && GROUPED.test(value)) || value.replace(/\D/g, '').length <= (quoted || kind.wide || kind.lone ? 7 : 12));
+  && ((kind.lone && !quoted && GROUPED.test(value)) || value.replace(/\D/g, '').length <= (quoted || kind.wide || kind.lone ? 7 : 12));
 
 /** One part of a path that reads like the name of a directory, also with a space in it. */
 const DIRECTORY = /^[\p{L}\p{N}\p{Co}_.@~-]+(?: [\p{L}\p{N}\p{Co}_.@~-]+)*$/u;
@@ -673,12 +673,14 @@ function sentenceEnd(text, at, kind, { strong, breaks, stop }) {
   for (const word of read.matchAll(/[^\s，。；：、！？（）【】《》<>|]+/g)) {
     const plain = word[0].replace(/[\u3400-\u9fff]+/g, '');
     if (!/[A-Za-z\d]/.test(plain) || isPlainWord(plain)) continue;
+    if (/^[(]*[A-Za-z]+-\d{1,4}[.,;:!?)]*$/.test(plain)) continue; // `SHA-256`
     if (/^[(]*[A-Za-z\d/-]+[.,;:!?)]*$/.test(plain) && plain.split(/[^A-Za-z\d]+/).every((part) => !/^\d+$/.test(part) && !isMixed(part, 6))) continue; // `mp3/wav`
     if (!strong || breaks > 0 ? hasRandom(plain) || (kind.lone && /^\d{8,}$/.test(plain)) : true) last = word.index + word[0].length;
   }
   if (last < 0) return at;
   if (open) return at + line.length;
   const end = last - /[.,;:!?)}\]]*$/.exec(line.slice(0, last))[0].length;
+  if (line[end] === ')' && line.slice(0, end).split('(').length > line.slice(0, end).split(')').length) return at + end + 1;
   return at + end + (end < last ? 0 : matchAt(/(?:[ \t]+[A-Za-z]+(?![\w:=]))*/y, line, end).length);
 }
 const SENTENCE_WORD = new RegExp(`${SENTENCE.source.slice(0, SENTENCE.source.indexOf('[ \\t]+'))}[ \\t]+(?=\\S)`, 'iy');
@@ -1548,7 +1550,7 @@ function redactOnce(text) {
     if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
     // `"token": 芝麻：x9`: more than Chinese.
     const goesOn = quote !== '' && !quote.endsWith('`') && CHINESE_END.test(after) && /[A-Za-z\d]/.test(text[end + 1] ?? '');
-    if ((!goesOn && isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), fenced > 0 ? `${separator}\n` : separator, quote)) || isCount(kind, value, quote !== '') || isDirectory(kind, text.slice(start, Math.min(end, start + QUOTE_LOOK + 1)).replace(/[)\]}>.:]+$/, ''), false) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
+    if ((!goesOn && isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), fenced > 0 ? `${separator}\n` : separator, quote)) || isCount(kind, value, quote !== '' || (tight && !kind.token)) || isDirectory(kind, text.slice(start, Math.min(end, start + QUOTE_LOOK + 1)).replace(/[)\]}>.:]+$/, ''), false) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
     // `idToken: IdToken`, `userToken: token`
     if (colon && (!kind.wide || kind.code) && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
