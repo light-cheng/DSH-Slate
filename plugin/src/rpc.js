@@ -1250,9 +1250,12 @@ export function createEngineEndpoints(engine) {
     lastCopyAt = Math.max(now(), lastCopyAt + 1);
     return lastCopyAt;
   }
-  /** An event sent with the time of its edit: the next copy must be later than that. */
-  function noteEventAt(...times) {
-    for (const t of times) if (Number.isFinite(t)) lastCopyAt = Math.max(lastCopyAt, t);
+  /** Superseded events of docs edits carry the time of the edit: the next copy must be later than those. */
+  function noteEditEvents(edits, decisionId) {
+    for (const e of Array.isArray(edits) ? edits : []) {
+      if (e?.supersededEvent?.decisionId !== decisionId) continue;
+      for (const t of [e.at, e.approvedAt, e.supersededEvent.at]) if (Number.isFinite(t)) lastCopyAt = Math.max(lastCopyAt, t);
+    }
   }
 
   /**
@@ -1289,6 +1292,7 @@ export function createEngineEndpoints(engine) {
       let clean = String(text);
       try {
         const state = await engine.managedStore.readProject(projectId);
+        noteEditEvents(state?.edits, decisionId);
         const { privateNames } = await collectRulePrivacyContext(projectId, state?.meta);
         clean = cleanOverlayText(text, 500, privateNames);
       } catch {
@@ -2525,8 +2529,6 @@ export function createEngineEndpoints(engine) {
       const editId = optionalNonEmptyString(body.editId, 'editId');
       const res = await engine.managedStore.undoLastEdit(projectId, editId ? { editId } : {});
       if (res.ok) {
-        const undone = res.undoneEdit;
-        if (undone?.supersededEvent) noteEventAt(undone.at, undone.approvedAt, undone.supersededEvent.at);
         for (const item of decisionsRemovedByUndo(res.undoneEdit)) retireDecisionCopy(projectId, item);
         for (const item of decisionsRestoredByUndo(res.undoneEdit)) recopyDecision(projectId, item);
       }

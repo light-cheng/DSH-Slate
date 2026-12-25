@@ -960,11 +960,11 @@ ctx.emit('slate/milestone-accepted', {
 - 撤销自动记录的意思是「本来就不该记」，不是「过时了」。记录为 `DEDUP` 的副本是 Mem0 里原有的记忆，不能标：存在的记录都不是 `DEDUP` 时发 `'all'`；只有提升记录是 `DEDUP` 时发 `'project'`；只有项目副本记录是 `DEDUP` 时发 `'global'`；全是 `DEDUP` 或都没有时不发。规则真的删掉之后才发。
 - 撤销一次写入过新 decision 的文档写入（新增，或作废时带进来的替换），撤销成功后发 `kind: 'decision'`、`scope: 'project'` 的事件：Mem0 只按 id 找，那条记忆已被删掉时也不会改按摘要去标一条文字相近的。只在有项目副本记录且不是 `DEDUP` 时发。被作废的原 decision 不发事件，只按下面的恢复规则再抄一次。
 - 改写 decision（id 不变、文字变了）时，用同一个 id 和新文字再调一次 `recordDecision`，`at` 为当前时间；撤销改写成功后，用改写前的文字再调一次。两种情况都不发作废事件。改写的入口有三个：`slate_propose` 直接写入、确认待定改动、确认用户在仓库里手改的 ADR（这一个和撤销只补以前抄过的）。
-- Mem0 只更新 Slate 写进去、而且文字仍是 Slate 上次写的那条，返回 `event: 'DEDUP'` 加可选字段 `updated: true`；用户自己的记忆和用户改过的记忆不动，返回普通的 `DEDUP`。改写的同时清掉了过期标记时，还会带 `restored: true`。两个字段各自独立，Slate 都只认布尔值 `true`。任一为真时，记录是 `ADD` 的仍是 `ADD`，是 `DEDUP` 的仍是 `DEDUP`，`QUEUED` 或没有记录的记为 `ADD`。旧版 Mem0（含 `2c05f07`）不更新文字，也不返回 `updated`：不报错，记录不变。
+- Mem0 只更新 Slate 写进去、而且文字仍是 Slate 上次写的那条，返回 `event: 'DEDUP'` 加可选字段 `updated: true`；用户自己的记忆和用户改过的记忆不动，返回普通的 `DEDUP`。改写的同时清掉了过期标记时，还会带 `restored: true`。两个字段各自独立，Slate 都只认布尔值 `true`。项目副本的记录：`updated` 为真时一律记为 `ADD`（Mem0 只更新 Slate 写的那条；0.3.3–0.3.5 改写过一次的 decision 会被误记成 `DEDUP`，借此纠正，以后撤销新增时才会标记）；只有 `restored` 为真时，`ADD` 和 `DEDUP` 都不变，`QUEUED` 或没有记录的记为 `ADD`；两个都没有时，`DEDUP` 仍是 `DEDUP`。提升记录没有 `updated`，规则不变。旧版 Mem0（含 `2c05f07`）不更新文字，也不返回 `updated`：不报错，记录不变。
 - 同一条目的 `recordDecision` 按先后排队，前一次有结果（或满 10 秒）才发下一次。每次的 `at` 都严格晚于上一次，也严格晚于之前作废事件的 `at`，同一毫秒就加 1 毫秒：Mem0 把相同的 `at` 当成重发，不更新也不清标记。所以改写后马上撤销，最后留下的是改写前的文字。
 - 调用失败（例如 Mem0 的嵌入服务连不上，返回 `{ ok: false, reason: 'error' }`）时不重试，副本记录不变，改写和撤销照常成功。
 - 恢复后重新生效的规则和决策，用同一个 id 和原文再调一次 `recordDecision`，`at` 为当前时间（Mem0 只在 `at` 晚于标记时间时清除过期标记）。包括：恢复删除的规则或文档 decision、撤销替换、撤销一次作废过 decision 的文档写入。只补以前抄过的；异步发出，失败不影响恢复。
-- 恢复提升过的规则时再调一次 `promoteRule`，成功之前不动旧的提升记录。两种副本的旧记录都优先于新的返回：`DEDUP` 一直是 `DEDUP`（不能撤销推送）；`ADD` 仍是 `ADD`，除非 Mem0 返回 `DEDUP` 且指向另一条记忆（id 不同）。
+- 恢复提升过的规则时再调一次 `promoteRule`，成功之前不动旧的提升记录。两种副本的旧记录都优先于新的返回（项目副本带 `updated: true` 时除外，见上）：`DEDUP` 一直是 `DEDUP`（不能撤销推送）；`ADD` 仍是 `ADD`，除非 Mem0 返回 `DEDUP` 且指向另一条记忆（id 不同）。
 - `promoteRule` 的返回新增可选字段 `restored: true`（`event` 仍是 `DEDUP`）：这次清掉了过期标记，而且那条记忆是 Slate 写进去的。没有旧的提升记录时，Slate 据此记为 `ADD`。只认布尔值 `true`。
 
 ### 3.4 静默降级矩阵

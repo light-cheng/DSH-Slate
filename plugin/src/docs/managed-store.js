@@ -431,12 +431,14 @@ function normalizePromotedMem0Rules(raw) {
 
 /**
  * 0.3.6: the event to keep when Mem0 is asked again for a copy it already holds (`prev`, `{ event, id }`).
- * DEDUP is a memory that was there before Slate, and stays DEDUP whatever comes back. ADD is one Slate
- * wrote, and stays ADD unless the answer names a different memory.
+ * `updated` (project copies only) proves Slate wrote it: ADD, also over a DEDUP that 0.3.3–0.3.5 recorded
+ * by mistake after a rewording. Otherwise DEDUP is a memory that was there before Slate, and stays DEDUP;
+ * ADD is one Slate wrote, and stays ADD unless the answer names a different memory.
  */
 export function keptMem0Event(prev, res) {
+  if (res.updated === true) return 'ADD';
   if (prev?.event === 'DEDUP') return 'DEDUP';
-  if (res.updated === true || res.restored === true) return 'ADD'; // both only on what Slate wrote
+  if (res.restored === true) return 'ADD';
   if (prev?.event !== 'ADD') return res.event;
   const other = Boolean(prev.id && res.id && prev.id !== res.id);
   return res.event === 'DEDUP' && other ? 'DEDUP' : 'ADD';

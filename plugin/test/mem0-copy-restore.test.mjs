@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 import { promoteRuleToMem0, recordDecisionToMem0 } from '../src/interop.js';
 import { formatDecisionSupersededEvent } from '../src/slate-context.js';
+import { createUserMessageCache } from '../src/docs/user-messages.js';
+import { mountWriteTools } from '../src/docs/write-tools.js';
+import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { keptMem0Event } from '../src/docs/managed-store.js';
 import { undoLedgerActivity } from '../src/ledger/auto-ledger.js';
 import { PID, tick, until, withEngine } from './helpers/fake-mem0.mjs';
@@ -542,6 +545,18 @@ test('undo a new decision: a refused undo, or Mem0 off, sends nothing', async ()
 const V1 = 'Use PostgreSQL as the primary store';
 const V2 = 'Use PostgreSQL 17 as the primary store';
 const V3 = 'Use PostgreSQL 18 as the primary store';
+/** Rewrites one saved record the way an older Slate left it, then reloads. */
+async function setRecordedEvent(h, id, event) {
+  const root = join(h.dir, 'storages', 'dsh-slate');
+  const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('meta.json'));
+  for (const f of files) {
+    const meta = JSON.parse(await readFile(join(root, f), 'utf8'));
+    if (!meta.recordedMem0Decisions?.[id]) continue;
+    meta.recordedMem0Decisions[id].event = event;
+    await writeFile(join(root, f), JSON.stringify(meta));
+  }
+  await h.store.preloadAll();
+}
 async function reword(h, text, id = 'dec_pg') {
   const tx = await h.store.transactDocEdit(PID, ({ doc }) => {
     doc.decision.find((d) => d.id === id).text = text;
@@ -719,6 +734,28 @@ test('reword: Mem0 cannot reach its embedding service → the edit and its undo 
   }
 });
 
+test('reword: `updated` corrects a copy recorded as DEDUP by mistake (0.3.3–0.3.5), so undoing the decision marks it', async () => {
+  for (const own of [true, false]) {
+    await withEngine({}, async (h) => {
+      const added = await confirmNewDecision(h, own ? 'ADD' : 'DEDUP', { id: 'dec_pg', text: V1 });
+      if (own) {
+        await setRecordedEvent(h, 'dec_pg', 'DEDUP');
+      }
+      assert.equal(await recordedEvent(h.store, 'dec_pg'), 'DEDUP');
+      const calls = h.mem0.calls.record.length;
+      const reworded = await reword(h, V2);
+      assert.ok(await until(() => h.mem0.calls.record.length === calls + 1));
+      assert.ok(await until(async () => (await recordedEvent(h.store, 'dec_pg')) === (own ? 'ADD' : 'DEDUP')));
+      assert.equal((await undoDoc(h, reworded)).ok, true);
+      assert.equal((await undoDoc(h, added)).ok, true);
+      assert.ok(await until(() => h.mem0.calls.record.length === calls + 2));
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), own ? [['dec_pg', 'project']] : []);
+      assert.equal(h.mem0.copy(PID, 'dec_pg'), own ? 'outdated' : 'live');
+    });
+  }
+});
+
 test('retire then restore on a clock that stands still: `at` is later than the event, so the mark goes', async () => {
   const later = (h) => Date.parse(h.mem0.calls.record.at(-1).at) > Date.parse(h.events.at(-1).at);
   // A docs decision deleted and restored.
@@ -751,7 +788,46 @@ test('retire then restore on a clock that stands still: `at` is later than the e
   });
 });
 
-test('recordDecision: `updated` and `restored` pass only as true, each on its own, and never change ADD / DEDUP', async () => {
+test('retired by slate_propose, then undone or restored on a clock that stands still: the copy is later than the event', async () => {
+  for (const back of ['undo', 'restore']) {
+    await withEngine({ frozen: true }, async (h) => {
+      const tools = [];
+      const toolCtx = {
+        tools: { register: (def) => { tools.push(def); return () => {}; } },
+        emit: (name, e) => { h.events.push(e); h.mem0.onSuperseded(e); },
+      };
+      const at = 1_800_000_000_000;
+      const userMessageCache = createUserMessageCache({ root: join(h.dir, 'storages', 'dsh-slate'), now: () => at });
+      await userMessageCache.record('sess-1', { id: 'um-1', seq: 1, time: at, text: 'Drop the PostgreSQL decision' });
+      mountWriteTools(toolCtx, {
+        managedStore: h.store,
+        userMessageCache,
+        identity: { resolveCwd: async () => ({ projectId: PID }) },
+        index: h.engine.index,
+        getSettings: () => ({ ...DEFAULT_SETTINGS }),
+        now: () => at,
+      });
+      h.engine.index.ensure('sess-1').projectId = PID;
+      await addDecision(h);
+      h.advance(1000);
+      const res = JSON.parse(await tools.find((t) => t.name === 'slate_propose').execute(
+        { section: 'decision', action: 'supersede', id: 'dec_pg', text: 'No longer used', quote: 'Drop the PostgreSQL decision', userMessageId: 'um-1' },
+        { agent: { session: { id: 'sess-1', cwd: h.dir } } },
+      ));
+      assert.equal(res.status, 'applied', JSON.stringify(res));
+      assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'outdated'));
+      const done = back === 'undo'
+        ? await undoDoc(h, res.editId)
+        : await h.engine.endpoints.restoreLedgerMemory({ projectId: PID, memoryId: 'dec_pg', sourceKind: 'doc', docSection: 'decision' });
+      assert.equal(done.ok, true);
+      assert.ok(await until(() => h.mem0.calls.record.length === 2));
+      assert.ok(Date.parse(h.mem0.calls.record[1].at) > Date.parse(h.events[0].at));
+      assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+    });
+  }
+});
+
+test('recordDecision: `updated` and `restored` pass only as true, each on its own; `updated` proves the memory is ours', async () => {
   const ask = (extra) => recordDecisionToMem0(
     { get: (n) => (n === 'mem0Sync' ? { version: 1, available: () => true, promoteRule() {}, recordDecision: async () => ({ ok: true, event: 'DEDUP', id: 'mem_1', ...extra }) } : undefined) },
     { decisionId: 'dec_pg', projectId: PID, text: V2, kind: 'decision' },
@@ -765,9 +841,10 @@ test('recordDecision: `updated` and `restored` pass only as true, each on its ow
   }
   for (const flags of [{ updated: true }, { restored: true }, { updated: true, restored: true }]) {
     const res = { event: 'DEDUP', id: 'm1', ...flags };
+    const already = flags.updated ? 'ADD' : 'DEDUP';
     assert.equal(keptMem0Event({ event: 'ADD', id: 'm1' }, res), 'ADD');
     assert.equal(keptMem0Event({ event: 'ADD', id: 'm0' }, res), 'ADD');
-    assert.equal(keptMem0Event({ event: 'DEDUP', id: 'm1' }, res), 'DEDUP');
+    assert.equal(keptMem0Event({ event: 'DEDUP', id: 'm1' }, res), already, 'an updated memory is Slate’s; a cleared mark alone changes nothing');
     assert.equal(keptMem0Event({ event: 'QUEUED' }, res), 'ADD', 'only what Slate wrote is updated or restored');
   }
 });
