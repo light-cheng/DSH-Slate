@@ -1692,10 +1692,11 @@ function encodeString(source, before, after) {
   }).join(MARK);
 }
 
-/** The `'` or the backtick that opens a value before `at` on its line and is not closed there. */
+/** The `'` or the backtick that opens the value of a name before `at` on its line and is not closed there. */
 function openValue(text, at) {
-  return /[:=：＝][ \t]*(['`])(?:(?!\1)[^\r\n])*$/.exec(text.slice(Math.max(0, at - NAME_LOOK), at))?.[1];
+  return IN_VALUE.exec(text.slice(Math.max(0, at - NAME_LOOK), at))?.[1];
 }
+const IN_VALUE = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*[:=：＝][ \\t]*(['\x60])(?:(?!\\1)[^\\r\\n])*$`, 'i');
 
 /**
  * The strings of `text` that are to be read on their own: `{ from, to, value }` without the quotes.

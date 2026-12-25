@@ -821,6 +821,8 @@ test('what goes up to the end of a line stops before the next name', () => {
 
 test('a quote in a value before a written \\n opens no string of JSON', () => {
   assert.equal(redactSecrets(raw`authToken: 'sunshine; ; token="sunshine'\n`), raw`authToken: '[REDACTED]'\n`);
+  // In the quotes of anything else it does.
+  assert.equal(redactSecrets('const reason = `cut near password="demo example val\\\\`\nnext()'), 'const reason = `cut near password=[REDACTED]\nnext()');
   assert.equal(redactSecrets(raw`secret: 'Zq7fakeA9(; DB_PASSWORD = Zq7fakeA9\n", secret：芝麻开门' the wiki`), "secret: '[REDACTED]' the wiki");
   assert.ok(!redactSecrets('token="sunshine\\n; access_token=`芝麻开门\\n\\n 密码: |\n  芝麻开门\n').includes('芝麻'));
 });
