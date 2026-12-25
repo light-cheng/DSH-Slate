@@ -535,3 +535,10 @@ test('subagents (AC-06): live events make no record, never reach the reminder en
     engine.dispose();
   });
 });
+
+test('session language: Korean is not Chinese; compatibility ideographs are', async () => {
+  const { detectLang } = await import('../src/remind/engine.js');
+  assert.equal(detectLang('안녕하세요'), 'en');
+  assert.equal(detectLang('修一下'), 'zh');
+  assert.equal(detectLang('\uF900'), 'zh');
+});

@@ -49,3 +49,25 @@ test('plain text: copy summary, progress line, relay note and fold text carry no
   const fold = cleanFoldFields({ topic: 'automatic digest (2 messages)', summary: '- [user s00001] 把 `listOrders` 改成 cursor 分页 - [assistant s00002] 已改成 **cursor 分页**，测试通过。' });
   assert.doesNotMatch(JSON.stringify(fold), /[`*]/);
 });
+
+test('plain text: what is inside code is literal', () => {
+  assert.equal(stripInlineMarkdown('Always add `__init__.py`'), 'Always add __init__.py');
+  assert.equal(stripInlineMarkdown('**改 `src/**/*.test.js` 和 `lib/**`**，别动 `*_old_*`'), '改 src/**/*.test.js 和 lib/**，别动 *_old_*');
+  assert.equal(stripInlineMarkdown('用 ``a`b`` 和 `[x](y)`'), '用 a`b 和 [x](y)');
+  assert.equal(stripInlineMarkdown('```py\nfrom __init__ import *args\n```'), 'from __init__ import *args');
+  // Without backticks too: a file name and a glob are not emphasis.
+  for (const kept of ['Always add __init__.py', 'src/**/*.js and lib/**/*.ts']) assert.equal(stripInlineMarkdown(kept), kept);
+  assert.equal(stripInlineMarkdown('__重点__ and **bold**.'), '重点 and bold.');
+  assert.equal(stripInlineMarkdown('an unpaired ` tick'), 'an unpaired tick');
+});
+
+test('plain text: a stored copy keeps where a link points, without credentials', () => {
+  const copy = (text) => stripInlineMarkdown(text, { links: true });
+  assert.equal(copy('Use [the API](https://example.org/v1)'), 'Use the API (https://example.org/v1)');
+  assert.notEqual(copy('Use [the API](https://example.org/v1)'), copy('Use [the API](https://example.org/v2)'));
+  assert.equal(copy('[`my_api_v1`](https://example.org/_a_/__b__ "t")'), 'my_api_v1 (https://example.org/_a_/__b__)');
+  assert.equal(copy('[https://example.org](https://example.org)'), 'https://example.org');
+  assert.equal(copy('[a](https://user:pw@example.org/x?page=2)'), 'a (https://example.org/x?page=2)');
+  assert.equal(copy('[a](https://example.org/x?page=2&X-Amz-Signature=abc#top)'), 'a (https://example.org/x)');
+  assert.equal(stripInlineMarkdown('Use [the API](https://example.org/v1)'), 'Use the API', 'shown text keeps the label only');
+});

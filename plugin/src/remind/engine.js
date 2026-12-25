@@ -21,9 +21,9 @@ import { parseShellOutputStatus } from '../evidence.js';
 import { stateAckHolds } from '../state-machine.js';
 import { addTouch, classifyPath, cleanRel, dropCallTouches, fileToolPathOf, guessBashWrites, toProjectRelative } from '../files.js';
 
-/** Language of a user message: zh when it contains a CJK character, else en. */
+/** Language of a user message: zh when it contains a CJK character, else en (escapes: U+F900 and U+8C48 look alike). */
 export function detectLang(text) {
-  return /[㐀-鿿豈-﫿]/.test(String(text || '')) ? 'zh' : 'en';
+  return /[\u3400-\u9FFF\uF900-\uFAFF]/.test(String(text || '')) ? 'zh' : 'en';
 }
 
 function textOfContent(content) {

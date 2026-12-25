@@ -4,26 +4,45 @@
  * a backtick, a `**` pair or a link. Pure; shared by the server and the Client bundle.
  */
 
-export function stripInlineMarkdown(text) {
+/** A link's address for a copy that leaves Slate: no user info, and no query or fragment that carries a credential. */
+function linkAddress(url) {
+  const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, '$1');
+  return /[?#&][^=]*(?:token|key|sig|secret|auth|credential|passw|code|session)[^=]*=/i.test(bare) ? bare.replace(/[?#].*$/, '') : bare;
+}
+
+/**
+ * `links: true` keeps where a link points, as `label (address)`: for a copy that is stored somewhere
+ * else, where the address is part of what was decided. Everything shown keeps only the label.
+ */
+export function stripInlineMarkdown(text, { links = false } = {}) {
   let s = String(text ?? '');
   if (!/[`*_~#>\[\]]|^\s*(?:[-+]|\d+[.)])\s/m.test(s)) return s;
+  // What is inside code is literal (`__init__.py`, `src/**`): set aside, put back at the end.
+  const code = [];
+  const keep = (inner) => `\uE000${code.push(inner) - 1}\uE001`;
   s = s
     // Fenced code: keep the words inside, drop the fences and the language tag.
-    .replace(/```[^\n`]*\n?([\s\S]*?)(?:```|$)/g, ' $1 ')
+    .replace(/```[^\n`]*\n?([\s\S]*?)(?:```|$)/g, (_, inner) => ` ${keep(inner)} `)
+    .replace(/(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?[^`])\1(?!`)/g, (_, _ticks, inner) => keep(inner))
     // Images and links: keep the label.
     .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
-    .replace(/\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"\n]*")?\)/g, '$1')
+    .replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g, (_, label, url) => {
+      const address = links ? linkAddress(url) : '';
+      return address && address !== label ? `${label} (${keep(address)})` : label;
+    })
     // Line starts: headings, quotes, list markers, task boxes.
     .replace(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)/gm, '')
     .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(?=\S)/gm, '')
     // Emphasis pairs.
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(?<!\/)\*\*(?![\s/])([\s\S]*?[^\s/])\*\*(?!\/)/g, '$1')
+    .replace(/(?<![\w/.])__(?=\S)([\s\S]*?\S)__(?!\w|\.\w|\/)/g, '$1')
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
-    .replace(/(^|[^\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1$2')
+    .replace(/(^|[^\w*/])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1$2')
     .replace(/(^|[^\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\w])/g, '$1$2')
     // What is left of code spans and unpaired markers.
     .replace(/`+/g, '')
-    .replace(/\*{2,}|~{2,}/g, '');
+    .replace(/(?<!\/)\*{2,}(?!\/)|~{2,}/g, '')
+    .replace(/\uE000(\d+)\uE001/g, (whole, i) => code[i] ?? whole);
   return s.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
