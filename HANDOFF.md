@@ -34,10 +34,10 @@ npm pack --dry-run
 | `scripts/e2e-remind.mjs` | AC-01（无触发 / 关闭档）、AC-24、AC-29（send / board / spawn / 积极档唤醒 / 重启补发） |
 | `scripts/e2e-remind-cases.mjs` | AC-25 真实会话（stale、gap、loop 与反例、conflict、regress、recon）、AC-26 升级、AC-27 分档 |
 | `scripts/e2e-remind-hot.mjs` | 设置热生效后提醒行为跟着变（M10） |
-| `scripts/e2e-inbox.mjs` | AC-33 就地审批与回答、AC-34 续跑与回来摘要 |
+| `scripts/e2e-inbox.mjs` | AC-33 别的对话在等你时的图标、提示条跳转和 DSH 卡片作答，AC-34 续跑接口与「进度回顾」提示（约 5 分钟；支持 `E2E_FAKE_MODEL=1`） |
 | `scripts/e2e-inject-first.mjs` | AC-36：测试未通过时当轮提醒模型（0.2.2），在仓库根目录运行 |
 | `scripts/e2e-failing-intent.mjs` | TESTING.md 里 0.2.2 命令识别修复的第三层实测（需要带 `zlib.zstdDecompressSync` 的 Node） |
-| `scripts/trio-020.mjs` | T1–T5、T8–T10（需要旁边的 `../DSH-Strata`、`../DSH-Mem0` 检出） |
+| `scripts/trio-020.mjs` | T1–T5、T8–T10（需要旁边的 `../DSH-Strata`、`../DSH-Mem0` 检出，或用 `STRATA_DIR`、`MEM0_DIR` 指定；支持 `E2E_FAKE_MODEL=1`） |
 | `scripts/trio-remind.mjs` | T11–T13（T13 用 `scripts/e2e-strata-v2-mock/` 模拟 Strata v2 `lines()`） |
 
 README 截图：`node scripts/ui-stress-test.mjs --readme-shots=<dir>`，`README_SHOTS_DIR=<dir> node scripts/dock-ui-test.mjs`，再 `python3 scripts/compose-readme-shots.py <dir>`（需要 Pillow），把 `<dir>/[0-9][0-9]-*.png` 拷到 `assets/screenshots/`。数据全部来自夹具。中英文各一套，文件名带 `-zh-` / `-en-`，每个 README 只用自己语言的图（`npm run verify` 检查）。
@@ -125,7 +125,7 @@ Slate 是纯宿主侧监控：不调用模型、不注册工具、不改提示�
 1. 发版浮动保存栏（PR #42），等用户下令。
 2. M6（Mem0 `mem0Context` 与「项目背景」「存入记忆」）等 Mem0 主控确认 SPEC §3.6。（2026-12-05 时的状态，本次没有复核）
 3. Strata v2 `lines()` 合入后：用真实 v2 重跑 `trio-remind.mjs` 的 T13，并按 Strata 对 S1 的答复确定交接线（`src/interop.js` 的 `relayLineOf` / `RELAY_LEAD`）。（2026-12-05 时的状态，本次没有复核）
-4. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。
+4. 宿主升级后开放就地审批与回答（SPEC §4.2.4，用户 2026-11-30 确认）：先在新版本的隔离环境里用 `PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs` 重跑 AC-33，全部通过后再把版本号加进 `src/inbox.js` 的 `INBOX_VERIFIED_HOSTS`；这个改动单独开一个 PR，PR 里附 e2e-inbox 报告。没加进列表的版本一律只显示「打开会话」。（2026-12-26：就地审批的界面在 0.3.2 已随右侧栏页面删除，`src/inbox.js` 现在没有界面在用；`e2e-inbox.mjs` 只验跳转后在 DSH 自己的卡片上操作，不能再当作放开版本号的依据。）
 
 ## 历史版本
 
