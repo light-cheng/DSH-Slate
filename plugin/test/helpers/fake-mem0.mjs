@@ -120,6 +120,9 @@ export async function withEngine(opts, fn) {
     inject: () => ({ dispose() {} }),
     effect: (f) => f(),
   };
+  // Slate's own timers never keep the process alive. With only those left, Node 22 cancels a test that
+  // waits for a held call, so the test holds the event loop open itself.
+  const alive = setInterval(() => {}, 1000);
   let t = 1_800_000_000_000;
   const engine = createSlateEngine(ctx, {
     dshHome: dir,
@@ -134,6 +137,7 @@ export async function withEngine(opts, fn) {
     await engine.managedStore.ensureProject(PID, { name: 'Demo' });
     return await fn({ engine, store: engine.managedStore, mem0, events, dir, advance: (ms) => { t += ms; } });
   } finally {
+    clearInterval(alive);
     engine.dispose?.();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
