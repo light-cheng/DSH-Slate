@@ -156,6 +156,33 @@ test('AC-41: onTurnDiff keeps a pre-check bash artifact before the check and ski
   }
 });
 
+test('AC-41: an edit after the check still counts once 200 later touches pushed it out of the list', async () => {
+  const h = await sessionHost();
+  try {
+    for (const lateEdit of [true, false]) {
+      const s = h.session(`session-evicted-${lateEdit}`);
+      s.turnStart();
+      await s.step();
+      await s.bash('python3 -m py_compile app/main.py', 0);
+      const verifyAt = s.rec.rm.lastVerifyAt;
+      assert.ok(verifyAt > 0);
+      h.advance(2000);
+      if (lateEdit) await s.bash("sed -i '' 's/a/b/' app/main.py", 0);
+      const guessed = s.rec.rm.files.some((f) => f.code && f.via === 'bash-guess' && f.at > verifyAt);
+      assert.equal(guessed, lateEdit);
+      h.advance(1000);
+      for (let i = 0; i < 201; i += 1) await s.edit(`docs/page-${i}.md`);
+      assert.equal(s.rec.rm.files.some((f) => f.via === 'bash-guess'), false, 'pushed out');
+      await s.bash('ls', 0);
+      h.facts.onTurnDiff(s.rec, [{ path: 'app/main.py', status: 'modified' }]);
+      assert.equal(s.rec.rm.lastCodeEditAt > verifyAt, lateEdit, lateEdit ? 'changed after the check' : 'a doc edit alone changes nothing');
+      s.turnEnd();
+    }
+  } finally {
+    await h.close();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // AC-45 (0.3.2): getRules exposes version & rulesVersion; revoke/restore/revert work on user rules.
 // The quick-rule and wrong-reminder RPCs went with the old rule learning; rules already on disk

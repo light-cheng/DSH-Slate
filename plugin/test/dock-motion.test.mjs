@@ -204,3 +204,14 @@ test('dock source: no ThinkingOrb, no stacked discs, no yellow; idle has no fram
   assert.equal(calls, 2, 'one start + one continuation');
   assert.match(dock, /if \(reduced\) \{\s*stop\(\);\s*return;/, 'reduced motion: no event animation');
 });
+
+test('high context: the glow leaves the state colour alone and stops with reduced motion', async () => {
+  const css = (await readFile(join(ROOT, 'src', 'dock.css'), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/data-context-high="true"\][^{]*\{([^}]*)\}/g)];
+  assert.equal(rules.length, 1);
+  assert.doesNotMatch(rules[0][1], /(^|[\s;])(color|filter)\s*:/, 'red stays red');
+  const media = css.lastIndexOf('@media', rules[0].index);
+  const opened = css.slice(media, rules[0].index);
+  assert.match(opened, /^@media \(prefers-reduced-motion: no-preference\)/);
+  assert.equal(opened.split('}').length, 1, 'inside that block');
+});

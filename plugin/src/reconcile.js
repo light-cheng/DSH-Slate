@@ -680,7 +680,11 @@ export function createReconciler(deps) {
     if (unplaced.length > 0) {
       const noGateway = !deps.listSessions && typeof get('typertGateway')?.invoke !== 'function';
       const listBlind = listFailed || noGateway || Boolean(await locator.rootAway?.());
-      for (const rec of unplaced) if (!listBlind || !rec.projectId) index.delete(rec.id);
+      for (const rec of unplaced) {
+        if (!listBlind || !rec.projectId) index.delete(rec.id);
+        // Kept, but closed: it asks for nothing and runs nothing any more.
+        else finalizeCold(rec, { live: false, now: t, runningElsewhere: rec.runningElsewhere });
+      }
     }
 
     const recs = [...index.values()].filter((r) => !r.hidden);

@@ -302,6 +302,27 @@ test('closed: DSH shutting down (services going away one by one) deletes nothing
   }
 });
 
+test('closed while session/list fails: the kept session no longer waits for an answer or runs', async () => {
+  const asks = {
+    approval: () => ev.asked('a1', 'c9', 'bash', Date.now()),
+    'open turn': () => ev.turnStart(2, Date.now() - 10 * 60 * 1000),
+  };
+  for (const [kind, event] of Object.entries(asks)) {
+    await withBoard(async ({ host, engine, ids, attention }) => {
+      ungroup(host);
+      await engine.reconciler.run();
+      engine.tracker.handleEvent(host.liveMap.get('gone'), event());
+      assert.equal(engine.index.get('gone').state, kind === 'approval' ? 'approval' : 'running', kind);
+      host.ctx.get('typertGateway').invoke = async () => { throw new Error('listing failed'); };
+      await close(host, engine, 'gone');
+      assert.ok(ids().includes('gone'), kind);
+      const rec = engine.index.get('gone');
+      assert.deepEqual([rec.live, rec.state, rec.approval, rec.turnOpen], [false, 'interrupted', null, false], kind);
+      assert.equal(attention(), 1, 'one interrupted session');
+    }, { live: ['gone'] });
+  }
+});
+
 test('closed: a new session whose log was never written keeps its relay pack', async () => {
   await withBoard(async ({ repo, host, engine }) => {
     ungroup(host);

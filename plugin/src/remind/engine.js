@@ -232,7 +232,10 @@ export function createSessionFacts(deps) {
     const kind = classifyPath(rel, isIgnored(rec), ruleClassify);
     if (!kind) return null;
     const rm = factsOf(rec);
-    const touch = addTouch(rm.files, { path: rel, at, via, turn: rm.turn, callId, code: kind === 'code' });
+    const touch = addTouch(rm.files, { path: rel, at, via, turn: rm.turn, callId, code: kind === 'code' }, undefined, (old) => {
+      // The list is bounded; when code was last changed is not forgotten with it.
+      if (old.code && old.via !== 'turn-diff') rm.evictedEditAt = Math.max(rm.evictedEditAt || 0, old.at);
+    });
     if (via !== 'bash-guess' && kind === 'code') rm.lastCodeEditAt = Math.max(rm.lastCodeEditAt, at);
     return touch;
   }
@@ -407,7 +410,8 @@ export function createSessionFacts(deps) {
       rm.lastVerifyAt > 0 &&
       rm.lastVerifyAt >= rm.turnStartAt &&
       !hasToolEditAfterVerify &&
-      !hasGuessEditAfterVerify
+      !hasGuessEditAfterVerify &&
+      !((rm.evictedEditAt || 0) > rm.lastVerifyAt)
     ) {
       at = Math.min(at, rm.lastVerifyAt);
     }

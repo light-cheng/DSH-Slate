@@ -368,6 +368,7 @@ function SlateStatusOverlay({
       overlayState,
     });
     if (justOpened && nextPid && nextPid !== selectedProjectId) {
+      if (selectedProjectId) resetView();
       setSelectedProjectId(nextPid);
     }
     fetchState(nextPid || undefined);
@@ -523,7 +524,7 @@ function SlateStatusOverlay({
       ? Date.now() - (Number(latest.at) || 0) < 10 * 60_000
       : seq > prevSeq;
     if (!isNew) return;
-    setUndoBar((cur) => (cur && cur.type !== 'auto' && cur.type !== 'info' ? cur : {
+    setUndoBar((cur) => (cur && cur.type !== 'auto' && (cur.type !== 'info' || cur.after) ? cur : {
       type: 'auto',
       activityId: latest.id,
       // Text is rendered at paint time (see undoBarText) so a language switch updates it.
@@ -598,12 +599,18 @@ function SlateStatusOverlay({
     || (memories.length > 0 && !ledger?.hasActiveSession ? t('ledger.recap.emptyWithRules') : t('ledger.recap.emptyNow'));
   const recapNext = ledger?.progressRecap?.next || t('ledger.recap.emptyNext');
 
-  /** @param {(tt: Function, trio: boolean) => string} render translated at paint time */
-  const showInfo = (render) => {
+  const undoText = typeof undoBar?.render === 'function' ? undoBar.render(t, Boolean(overlayState?.v3Ledger?.trioActive)) : '';
+
+  /**
+   * A line that goes by itself. `keepUndo`: it is not about the operation on the bar, which can
+   * still be undone and comes back after it.
+   * @param {(tt: Function, trio: boolean) => string} render translated at paint time
+   */
+  const showInfo = (render, { keepUndo = false } = {}) => {
     if (infoTimerRef.current) clearTimeout(infoTimerRef.current);
-    setUndoBar({ type: 'info', render });
+    setUndoBar((cur) => ({ type: 'info', render, after: keepUndo ? (cur?.type === 'info' ? cur.after : cur) || null : null }));
     infoTimerRef.current = setTimeout(() => {
-      setUndoBar((cur) => (cur && cur.type === 'info' ? null : cur));
+      setUndoBar((cur) => (cur && cur.type === 'info' ? cur.after : cur));
     }, 3000);
   };
 
@@ -649,7 +656,7 @@ function SlateStatusOverlay({
             v3Ledger: { ...cur.state.v3Ledger, autoLedger: { ...(cur.state.v3Ledger.autoLedger || {}), enabled: res.enabled } },
           },
         } : cur));
-        showInfo((tt) => tt(res.enabled ? 'ledger.auto.switchOn' : 'ledger.auto.switchOff'));
+        showInfo((tt) => tt(res.enabled ? 'ledger.auto.switchOn' : 'ledger.auto.switchOff'), { keepUndo: true });
       } else {
         setLoadErrorKey('overlay.actionFailed');
       }
@@ -738,7 +745,7 @@ function SlateStatusOverlay({
           });
         } else {
           // Already in global memory: still say so, nothing to take back.
-          showInfo((tt) => tt('ledger.undo.promotedDedup'));
+          showInfo((tt) => tt('ledger.undo.promotedDedup'), { keepUndo: true });
         }
       } else {
         setLoadErrorKey(ovActionFailureSpec(res)?.key || 'overlay.actionFailed');
@@ -1780,7 +1787,7 @@ function SlateStatusOverlay({
           ? h(
               'div',
               { key: 'undo', className: 'sl-v3-undo-strip', 'data-slate-undo-bar': 'true' },
-              h('span', null, typeof undoBar.render === 'function' ? undoBar.render(t, Boolean(overlayState?.v3Ledger?.trioActive)) : ''),
+              h('span', { className: 'sl-v3-undo-text', title: undoText }, undoText),
               undoBar.type !== 'info'
                 ? h(
                     'button',
