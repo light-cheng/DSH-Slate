@@ -581,7 +581,21 @@ const BLOCK_LOOK = 4000;
 /** `DB_PASSWORD=` with nothing after it on the line: its value is below. */
 const NAME_ALONE = new RegExp(String.raw`[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:[:：＝=是为]|is)[ \t]*(?=[\r\n]|$)`, 'iy');
 /** A name at the end of a line, with its value on the lines below: `x api_key:`, also with the fence or the `|` after it. */
-const NAME_LAST = new RegExp(String.raw`(?:^|[\s,;"'\x60*(|>])(["'\x60*]{0,3}[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:=>|[:：＝=是为]|is)[ \t]*(?:(?:\x60{3,20}|~{3,20})[\w+-]{0,20}|[|>][+-]?)?[ \t]*)$`, 'i');
+const NAME_LAST = new RegExp(String.raw`(?:^|[\s,;"'\x60*(|>，。；：、（【“‘「])(["'\x60*]{0,3}[\w.\u3400-\u9fff-]{0,40}?(?:${LATIN_KEY}|${CHINESE_KEY})["'\x60*]{0,2}[ \t]*(?:=>|[:：＝=是为]|is)[ \t]*(?:(?:\x60{3,20}|~{3,20})[\w+-]{0,20}|[|>][+-]?)?[ \t]*)$`, 'i');
+
+/**
+ * `password: load(x , api_key:` and a value below: what goes up to the end of its line ends before a name
+ * that has its value on the next one. Else `to`.
+ */
+function beforeLastName(text, from, to) {
+  if (!matchAt(/[ \t]*(?:\r?\n\s*\S|(?:\\+r)?\\+n)/y, text, to)) return to;
+  const near = text.slice(Math.max(from, to - NAME_LOOK), to);
+  const name = NAME_LAST.exec(near.slice(near.lastIndexOf('\n') + 1))?.[1];
+  if (!name) return to;
+  const at = to - near.length + near.lastIndexOf(name);
+  const value = text.slice(from, at).trimEnd();
+  return HAS_TEXT.test(value.slice(0, VALUE_LOOK)) ? from + value.length : to;
+}
 
 /**
  * The value in the block of code that opens at `at`: its index, -1 when the block has none, undefined
@@ -695,15 +709,22 @@ const BEFORE_CUT = /[\w$!#%^&*+~?@.-]{4,40}?(?=[ \t]?(?:…|\.{3}(?!\.))|\s{0,3}
 const TYPE_NAME = String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|object|text|none|null|undefined|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option|final|annotated)(?:<[^\r\n<>]{1,80}>|\[[^\r\n]{1,80}?\]))(?:\[\])?\??`;
 const TYPED = new RegExp(String.raw`${TYPE_NAME}(?:[ \t]*\|[ \t]*${TYPE_NAME})*[ \t]*=(?![=>])[ \t]*`, 'iy');
 
-/** The texts in quotes that look like random strings in the list or the object at `at`: `[from, to]` for each. */
-function randomIn(text, at) {
-  const near = text.slice(at, at + BLOCK_LOOK);
+/**
+ * The texts in quotes that look like random strings in the list or the object at `at`: `[from, to]` for each.
+ * `seen` is the last look that found none, with the brackets it went through: from one of those in its first
+ * half there is nothing either. So names in names (`{"token":{"token":{`) do not read the same text again.
+ */
+function randomIn(text, at, seen) {
+  if (at <= seen.last && seen.brackets.has(at)) return [];
+  const near = text.slice(at, at + 2 * BLOCK_LOOK);
+  const brackets = new Set();
   const found = [];
   let depth = 0;
   let list = false;
   for (let i = 0; i < near.length; i += 1) {
     const ch = near[i];
     if (ch === '[' || ch === '{') {
+      brackets.add(at + i);
       depth += 1;
       list = ch === '[';
     } else if (ch === ']' || ch === '}') {
@@ -719,6 +740,7 @@ function randomIn(text, at) {
       i = next - 1;
     } else if (ch === ';' || (depth === 0 && !/\s/.test(ch))) break;
   }
+  if (!found.length) Object.assign(seen, { last: at + BLOCK_LOOK, brackets });
   return found;
 }
 
@@ -1165,7 +1187,9 @@ function redactOnce(text) {
   let done = 0;
   const inQuotes = quoteTracker(text);
   const stops = {};
-  const cut = (from, to) => {
+  const seenLists = { last: -1, brackets: new Set() };
+  const cut = (from, last) => {
+    const to = beforeLastName(text, from, last);
     out += text.slice(done, from) + MARK;
     done = to;
     KEY.lastIndex = Math.max(to, KEY.lastIndex);
@@ -1350,7 +1374,7 @@ function redactOnce(text) {
       if (!matchAt(QUOTE, text, start) && !/[[{]/.test(text[start] ?? '') && !hasRandom(matchAt(/[^\s,;]{1,200}/y, text, start))) continue;
     }
     if (breaks === 0 && matchAt(/(?:\[\s*\]|\{\s*\})(?=[\s,;)}\]"'\\]|$)/y, text, start)) continue; // `password = []`
-    const listed = /[[{]/.test(text[start] ?? '') && (strong || kind.token) && !(quote.endsWith('"') && colon && text[start] === '[') ? randomIn(text, start) : [];
+    const listed = /[[{]/.test(text[start] ?? '') && (strong || kind.token) && !(quote.endsWith('"') && colon && text[start] === '[') ? randomIn(text, start, seenLists) : [];
     if (listed.length && !(kind.chinese && !quote && /["'`]/.test(text.slice(start, listed[0][0] - 1)))) {
       for (const [from, to] of listed) cut(from, to);
       continue;
@@ -1611,8 +1635,8 @@ const WRITTEN_PATH = /(?<![A-Za-z\\])[A-Za-z]:\\[A-Za-z]|(?<!\\)(?:\\\\)*\\token
 /** A name at the end of a line whose value is still to come, or is in a quote that is still open. */
 const OPEN_AT_END = new RegExp(`(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?:(?::=|=>|={1,3}|[:：＝是为]|is\\b)[ \\t]*([|>][-+\\d]*[ \\t]*|\\\\*(["'\x60])(?:(?!\\2)[^\\r\\n])*|[“‘「『][^”’」』\\r\\n]*)?)?$`, 'i');
 
-/** The last name of a line when nothing follows its separator: `"a password is \"x\" secret:`, or `--password`, which needs none. */
-const LAST_AT_END = new RegExp(`(?:(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?::=|=>|={1,3}|[:：＝是为]|is\\b)|(?<=--[\\w-]{0,40})(?:${LATIN_KEY}))[ \\t]*$`, 'i');
+/** The last name of a line when nothing follows its separator: `"a password is \"x\" secret:`, or `--password`, which needs none. Also with the `|` or the fence after it. */
+const LAST_AT_END = new RegExp(`(?:(?:${LATIN_KEY}|${CHINESE_KEY})(?:\\\\*["'\x60*]){0,2}[ \\t]*(?::=|=>|={1,3}|[:：＝是为]|is\\b)(?:[ \\t]*(?:[|>][-+\\d]*|\x60{3,20}[\\w+-]{0,20}|~{3,20}[\\w+-]{0,20}))?|(?<=--[\\w-]{0,40})(?:${LATIN_KEY}))[ \\t]*$`, 'i');
 
 /** How much of the source of a string is well written: a cut can go through an escape. */
 function wellWritten(source) {
@@ -1720,6 +1744,9 @@ function stringsOf(text) {
       continue;
     }
     if (!closed) {
+      // `password: 'a; token="b'\n`: the quote is part of the value in the other quotes.
+      const around = /[:=：＝][ \t]*(['`])(?:(?!\1)[^\r\n])*$/.exec(text.slice(Math.max(0, i - NAME_LOOK), i))?.[1];
+      if (around && source.includes(around)) continue;
       source = source.slice(0, wellWritten(source));
       // `"… password:` with the value on the next line: the name stays with it.
       const tail = end < text.length ? source.slice(-QUOTE_LOOK) : '';

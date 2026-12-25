@@ -794,3 +794,50 @@ test('strings with escapes and nothing secret, and paths, keep every byte', () =
   assert.ok(!shows(redactSecrets(raw`D:\tsk-${R}`)));
   assert.ok(!shows(redactSecrets(raw`{"a":"see C:\new\token=x\nsk-${R}"}`)));
 });
+
+test('what goes up to the end of a line stops before the next name', () => {
+  const shown = [];
+  const heads = [
+    'password: sunshine( and , ', '密码=sunshine( and , ', 'secret:\nsunshine( and , ', 'password=load(a, ', '密码:sunshine(，', // a call never closed
+    'password:the x9Hfake2Lm and ', 'password: <the x9Hfake2Lm ', // a sentence
+    "password:'sunshine and star, ", "password:'sunshine and star ", '密码:“sunshine star ', // a quote never closed
+    'password:\n```\nx9Hfake2Lm and ', // a line of a block
+    'password:sunshine x9Hfake2Lm ', '密码=\n芝麻 开门 吧 ', // the words after the first one
+    'password => x9Hfake2Lm ', 'password: **x9Hfake2Lm ', 'password:\n- x9Hfake2Lm ', 'password:\n> x9Hfake2Lm ', 'password: x9Hf… ', 'password: str = x9Hfake2Lm, ', "authToken: 'sunshine; ",
+  ];
+  const names = ['api_key:', 'DB_PASSWORD:', '密码:', '密码是', '令牌:', 'secret =', '**api_key**:', 'api_key: |', 'api_key:  ', 'api_key: ```'];
+  for (const head of heads) for (const name of names) for (const value of ['Kd83hfakeQ2', '"Kd83hfakeQ2"']) {
+    const text = `${head}${name}\n${name.endsWith('|') ? '  ' : ''}${value}${name.endsWith('`') ? '\n```' : ''}`;
+    for (const written of [text, `${text}\nend`, JSON.stringify({ t: text }), JSON.stringify({ t: JSON.stringify({ t: text }) }), `x="a\\n${text}`]) {
+      const out = redactSecrets(written);
+      if (out.includes('Kd83')) shown.push(`${written} -> ${out}`);
+      // A block of YAML goes on the line of its name, then a string that was cut is one line longer: `load(a, api_key: [REDACTED]`.
+      if (!(written.startsWith('x=') && head.includes('load(') && name.endsWith('|'))) assert.equal(redactSecrets(out), out);
+    }
+  }
+  assert.deepEqual(shown.slice(0, 10), [], `${shown.length} texts`);
+  assert.equal(redactSecrets('password: sunshine( and , api_key:\nKd83hfakeQ2'), 'password: [REDACTED] api_key:\n[REDACTED]');
+});
+
+test('a quote in a value before a written \\n opens no string of JSON', () => {
+  assert.equal(redactSecrets(raw`authToken: 'sunshine; ; token="sunshine'\n`), raw`authToken: '[REDACTED]'\n`);
+  assert.ok(!redactSecrets('token="sunshine\\n; access_token=`芝麻开门\\n\\n 密码: |\n  芝麻开门\n').includes('芝麻'));
+});
+
+test('names in names: as fast as one after the other, and nothing missed', () => {
+  const time = (text) => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i += 1) {
+      const t = performance.now();
+      redactSecrets(text);
+      best = Math.min(best, performance.now() - t);
+    }
+    return best;
+  };
+  const flat = time('{"token":1,'.repeat(20000));
+  for (const unit of ['{"token":{', '{"password":[', '{"a":{"password":{']) for (const front of ['', 'password="']) {
+    const took = time(front + unit.repeat(Math.ceil(200000 / unit.length)));
+    assert.ok(took < 10 * flat + 150, `${front}${unit}: ${took.toFixed(0)} ms, ${flat.toFixed(0)} ms for a flat one`);
+  }
+  for (const deep of [1, 10, 300, 390, 500, 1000]) assert.ok(!redactSecrets(`${'{"token":{'.repeat(deep)}"a":"Zq7fakeA9bKd83hf"${'}}'.repeat(deep)}`).includes('Zq7fake'), `${deep} deep`);
+});
