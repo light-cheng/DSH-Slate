@@ -1692,6 +1692,11 @@ function encodeString(source, before, after) {
   }).join(MARK);
 }
 
+/** The `'` or the backtick that opens a value before `at` on its line and is not closed there. */
+function openValue(text, at) {
+  return /[:=：＝][ \t]*(['`])(?:(?!\1)[^\r\n])*$/.exec(text.slice(Math.max(0, at - NAME_LOOK), at))?.[1];
+}
+
 /**
  * The strings of `text` that are to be read on their own: `{ from, to, value }` without the quotes.
  * Every one with an escape in it; without one only those that speak of secrets, the rules see the
@@ -1707,7 +1712,10 @@ function stringsOf(text) {
   // With nothing after the quote it may as well be a text that ends in one: `password=a\nb, x"`. Then only
   // letters written as `\u5bc6` speak for JSON.
   const alone = !HAS_TEXT.test(text.slice(front.length, front.length + NAME_LOOK)) && !/["}\],]/.test(text.slice(front.length + 1, front.length + NAME_LOOK));
-  if (front.includes('\\') && !WRITTEN_PATH.test(front) && !(alone && !/\\u[\da-f]{4}/i.test(front))) {
+  // `password: 'a\n", token: b'`: the quote is part of the value, the other one closes before the next `"`.
+  const around = front.includes('\\') && openValue(text, front.length);
+  const inValue = around && matchAt(/[^"\r\n]{1,1000}/y, text, front.length + 1).includes(around);
+  if (front.includes('\\') && !inValue && !WRITTEN_PATH.test(front) && !(alone && !/\\u[\da-f]{4}/i.test(front))) {
     const value = decodeString(front);
     if (value !== undefined) {
       found.push({ from: 0, to: front.length, value });
@@ -1745,7 +1753,7 @@ function stringsOf(text) {
     }
     if (!closed) {
       // `password: 'a; token="b'\n`: the quote is part of the value in the other quotes.
-      const around = /[:=：＝][ \t]*(['`])(?:(?!\1)[^\r\n])*$/.exec(text.slice(Math.max(0, i - NAME_LOOK), i))?.[1];
+      const around = openValue(text, i);
       if (around && source.includes(around)) continue;
       source = source.slice(0, wellWritten(source));
       // `"… password:` with the value on the next line: the name stays with it.
