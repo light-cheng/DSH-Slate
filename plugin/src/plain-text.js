@@ -4,10 +4,14 @@
  * a backtick, a `**` pair or a link. Pure; shared by the server and the Client bundle.
  */
 
+const CREDENTIAL_NAME_RE = /token|key|sig|secret|auth|credential|passw|code|session/i;
+
 /** A link's address for a copy that leaves Slate: no user info, and no query or fragment that carries a credential. */
 function linkAddress(url) {
   const bare = url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, '$1');
-  return /[?#&][^=]*(?:token|key|sig|secret|auth|credential|passw|code|session)[^=]*=/i.test(bare) ? bare.replace(/[?#].*$/, '') : bare;
+  // One pass over each parameter name (what is before a `=`): linear however long the query is.
+  const names = bare.split('=').slice(0, -1).map((part) => part.slice((part.search(/[?#&]/) + 1) || part.length));
+  return names.some((name) => CREDENTIAL_NAME_RE.test(name)) ? bare.replace(/[?#].*$/, '') : bare;
 }
 
 /**

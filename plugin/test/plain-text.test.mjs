@@ -71,3 +71,18 @@ test('plain text: a stored copy keeps where a link points, without credentials',
   assert.equal(copy('[a](https://example.org/x?page=2&X-Amz-Signature=abc#top)'), 'a (https://example.org/x)');
   assert.equal(stripInlineMarkdown('Use [the API](https://example.org/v1)'), 'Use the API', 'shown text keeps the label only');
 });
+
+test('plain text: a very long link query takes linear time', () => {
+  const copy = (query) => stripInlineMarkdown(`[a](https://x.y/${query})`, { links: true });
+  const long = `?${'&a'.repeat(100_000)}`;
+  copy('?a=1');
+  const started = performance.now();
+  assert.equal(copy(long), `a (https://x.y/${long})`);
+  assert.equal(copy(`${long}&token=abc`), 'a (https://x.y/)');
+  assert.equal(copy(`?${'a=1&'.repeat(50_000)}api_key=x`), 'a (https://x.y/)');
+  const ms = performance.now() - started;
+  // Quadratic: several seconds at this length.
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+  assert.equal(copy('?token&x=1'), 'a (https://x.y/)');
+  assert.equal(copy('monkey=1?page=2'), 'a (https://x.y/monkey=1?page=2)');
+});
