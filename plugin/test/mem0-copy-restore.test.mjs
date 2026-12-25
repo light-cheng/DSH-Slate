@@ -53,17 +53,22 @@ async function queueSupersede({ store }, id, extra = {}) {
 
 /* ------------------------------------------------------------------ 1. scope */
 
-test('scope: only the three known values, only on rules, version stays 1', () => {
+test('scope: three values on a rule, only `project` on a decision, version stays 1', () => {
   const base = { projectId: PID, decisionId: RULE, oldSummary: 'Use npm', at: 1000 };
   for (const scope of ['global', 'project', 'all']) {
     const ev = formatDecisionSupersededEvent({ ...base, kind: 'rule', scope });
     assert.equal(ev.scope, scope);
     assert.equal(ev.version, 1);
-    assert.equal('scope' in formatDecisionSupersededEvent({ ...base, kind: 'decision', scope }), false, 'not on a decision');
+    const dec = formatDecisionSupersededEvent({ ...base, kind: 'decision', scope });
+    assert.equal(dec.scope, scope === 'project' ? 'project' : undefined, `decision with ${scope}`);
+    assert.equal('scope' in dec, scope === 'project');
+    assert.equal(dec.version, 1);
     assert.equal('scope' in formatDecisionSupersededEvent({ ...base, scope }), false, 'not without a kind');
   }
-  for (const scope of ['ALL', 'everything', '', null, true, ['all'], undefined]) {
-    assert.equal('scope' in formatDecisionSupersededEvent({ ...base, kind: 'rule', scope }), false, `dropped: ${String(scope)}`);
+  for (const kind of ['rule', 'decision']) {
+    for (const scope of ['ALL', 'everything', '', null, true, ['all'], ['project'], undefined]) {
+      assert.equal('scope' in formatDecisionSupersededEvent({ ...base, kind, scope }), false, `dropped: ${String(scope)}`);
+    }
   }
 });
 
@@ -128,7 +133,7 @@ test('scope: a rule replaced while chatting marks both copies outdated', async (
   });
 });
 
-test('scope: decision events never carry it (delete, confirmed supersede)', async () => {
+test('scope: a decision deleted or superseded carries none', async () => {
   await withEngine({}, async (h) => {
     await addDecision(h, 'dec_a', 'Use PostgreSQL as the primary store');
     await addDecision(h, 'dec_b', 'Use Redis for the job queue');
@@ -140,20 +145,25 @@ test('scope: decision events never carry it (delete, confirmed supersede)', asyn
   });
 });
 
-test('scope: every place in src/ that sends a rule event names one', async () => {
+test('scope: every sender in src/ of a rule event names one; of the decision events only an undone new decision does', async () => {
   const root = fileURLToPath(new URL('../src', import.meta.url));
   const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.js'));
   let senders = 0;
+  const scopedDecisions = [];
   for (const file of files) {
     const src = await readFile(join(root, file), 'utf8');
     for (const m of src.matchAll(/(?<!function )emitDecisionSuperseded\(/g)) {
       const call = src.slice(m.index, src.indexOf(');', m.index));
-      if (!/['"]rule['"]/.test(call)) continue;
+      if (!/['"]rule['"]/.test(call)) {
+        if (/\bscope\b/.test(call)) scopedDecisions.push(call.match(/scope: ([^,\s}]+)/)?.[1]);
+        continue;
+      }
       senders += 1;
       assert.match(call, /\bscope\b/, `${file}: a rule event without scope: ${call}`);
     }
   }
   assert.ok(senders >= 3, `found ${senders} senders`);
+  assert.deepEqual(scopedDecisions, ["'project'"]);
 });
 
 test('scope: an older Mem0 ignores it and still handles the event', async () => {
@@ -488,7 +498,7 @@ for (const [event, marked] of [['ADD', true], ['QUEUED', true], ['DEDUP', false]
       const editId = await confirmNewDecision(h, event);
       assert.equal((await undoDoc(h, editId)).ok, true);
       await tick();
-      assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.oldSummary, 'scope' in e, 'ruleId' in e]), marked ? [['dec_new', 'decision', 'Use SQLite for the local cache', false, false]] : []);
+      assert.deepEqual(h.events.map((e) => [e.decisionId, e.kind, e.oldSummary, e.scope, 'ruleId' in e]), marked ? [['dec_new', 'decision', 'Use SQLite for the local cache', 'project', false]] : []);
       if (event === 'ADD') assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
       if (event === 'DEDUP') assert.equal(h.mem0.copy(PID, 'dec_new'), 'live');
       assert.equal(h.mem0.copy(PID, 'dec_keep'), 'live');
@@ -503,7 +513,8 @@ test('undo a supersede with a replacement: the replacement is retired, the old d
     assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
     assert.equal((await undoDoc(h, editId)).ok, true);
     assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
-    assert.deepEqual(h.events.map((e) => e.decisionId), ['dec_new']);
+    await tick();
+    assert.deepEqual(h.events.map((e) => [e.decisionId, e.scope]), [['dec_new', 'project']], 'the old decision is in no event');
     assert.equal(h.mem0.copy(PID, 'dec_new'), 'outdated');
   });
 });

@@ -272,6 +272,13 @@ test('0.3.3 Mem0 without recordDecision: mem0Sync still links, Slate records not
     assert.equal(formatted.scope, scope);
     assert.equal(normalizeSupersededEvent(formatted)?.decisionId, 'u.abc123', `Mem0 accepts scope ${scope}`);
   }
+  // An undone new decision says 'project'. A Mem0 that knows no scope on a decision ignores only that field.
+  const { scope: _scope, ...undone } = formatDecisionSupersededEvent({ projectId: 'p1111222233334444', decisionId: 'dec_1', oldSummary: 'Use npm', at: 1734300000000, kind: 'decision', scope: 'project' });
+  assert.equal(_scope, 'project');
+  const { scope: seen, ...rest } = normalizeSupersededEvent({ ...undone, scope: 'project' }) || {};
+  assert.deepEqual(rest, normalizeSupersededEvent(undone), 'the rest of the event is taken as without it');
+  assert.equal(rest.decisionId, 'dec_1');
+  assert.ok(seen === undefined || seen === 'project');
 });
 
 test('0.3.3 Mem0 with recordDecision: Slate calls it with the contract payload and keeps only whitelisted results', { skip }, async () => {

@@ -949,7 +949,7 @@ ctx.emit('slate/milestone-accepted', {
 
 **副本的作废与恢复（0.3.6，字段约定由 Slate、Mem0 两边主控商定）**：一条规则在 Mem0 里最多有两份，`promoteRule` 存的全局副本和 `recordDecision` 存的项目副本。
 
-- 事件新增可选字段 `scope`，只在 `kind === 'rule'` 时出现，只有三个值：`'all'` 两份都标过期，`'global'` 只标全局那份，`'project'` 只标本项目里这个 id 的那份。其他值丢掉；`version` 仍是 1；`kind: 'decision'` 的事件不带。没带 `scope` 时 Mem0 找到全局那份就停，项目副本会漏标，所以 **Slate 发出的每个规则事件都必须带 `scope`**。旧版 Mem0 忽略这个字段，照旧处理事件。
+- 事件新增可选字段 `scope`。`kind: 'rule'` 有三个值：`'all'` 两份都标过期，`'global'` 只标全局那份，`'project'` 只标本项目里这个 id 的那份。`kind: 'decision'` 只接受 `'project'`，而且只有「撤销新增的 decision」带，替换、删除、确认作废都不带。其他值丢掉；`version` 仍是 1。没带 `scope` 时 Mem0 找到全局那份就停，项目副本会漏标，所以 **Slate 发出的每个规则事件都必须带 `scope`**。旧版 Mem0 忽略这个字段，照旧处理事件。
 
   | 场景 | `scope` |
   |---|---|
@@ -958,7 +958,7 @@ ctx.emit('slate/milestone-accepted', {
   | 撤销自动记录（`add_memory`，以及撤销 `replace_memory` 时删掉的新规则） | 见下一条 |
 
 - 撤销自动记录的意思是「本来就不该记」，不是「过时了」。记录为 `DEDUP` 的副本是 Mem0 里原有的记忆，不能标：存在的记录都不是 `DEDUP` 时发 `'all'`；只有提升记录是 `DEDUP` 时发 `'project'`；只有项目副本记录是 `DEDUP` 时发 `'global'`；全是 `DEDUP` 或都没有时不发。规则真的删掉之后才发。
-- 撤销一次写入过新 decision 的文档写入（新增，或作废时带进来的替换），撤销成功后发 `kind: 'decision'` 的事件，不带 `scope`。只在有项目副本记录且不是 `DEDUP` 时发。被作废的原 decision 按下一条恢复。
+- 撤销一次写入过新 decision 的文档写入（新增，或作废时带进来的替换），撤销成功后发 `kind: 'decision'`、`scope: 'project'` 的事件：Mem0 只按 id 找，那条记忆已被删掉时也不会改按摘要去标一条文字相近的。只在有项目副本记录且不是 `DEDUP` 时发。被作废的原 decision 不发事件，只按下面的恢复规则再抄一次。
 - 改写 decision（id 不变、文字变了）时，Mem0（0.6.5 之后的 `main`，`2c05f07`）按 id 返回 `DEDUP`，不更新文字，副本仍是改写前的文字。撤销改写时 Slate 不发事件，也不重抄。
 - 恢复后重新生效的规则和决策，用同一个 id 和原文再调一次 `recordDecision`，`at` 为当前时间（Mem0 只在 `at` 晚于标记时间时清除过期标记）。包括：恢复删除的规则或文档 decision、撤销替换、撤销一次作废过 decision 的文档写入。只补以前抄过的；异步发出，失败不影响恢复。
 - 恢复提升过的规则时再调一次 `promoteRule`，成功之前不动旧的提升记录。两种副本的旧记录都优先于新的返回：`DEDUP` 一直是 `DEDUP`（不能撤销推送）；`ADD` 仍是 `ADD`，除非 Mem0 返回 `DEDUP` 且指向另一条记忆（id 不同）。

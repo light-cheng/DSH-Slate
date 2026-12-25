@@ -238,7 +238,7 @@ test('write-tools: static 2 tools, SPEC quote enforcement, test-count guard, sup
     await new Promise((r) => setImmediate(r));
     const supEv = emitted.find((e) => e.name === 'slate/decision-superseded');
     assert.equal(supEv?.payload?.version, 1);
-    assert.equal('scope' in supEv.payload, false, 'scope is for rules only');
+    assert.equal('scope' in supEv.payload, false, 'only an undone new decision has a scope');
     assert.equal(supEv?.payload?.decisionId, decLegacyId);
     assert.equal(supEv?.payload?.oldSummary, 'Old JSON storage choice');
     assert.equal(supEv?.payload?.replacementSummary, 'Use PostgreSQL primary store');

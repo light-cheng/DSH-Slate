@@ -1284,7 +1284,7 @@ export function createEngineEndpoints(engine) {
   /** 0.3.6: a decision whose write was undone: mark its copy, unless Mem0 already had that memory (DEDUP). */
   function retireDecisionCopy(projectId, item) {
     if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return;
-    const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: item.id, oldSummary: item.text, at: now(), kind: 'decision' });
+    const ok = emitDecisionSuperseded(engine.ctx, { projectId, decisionId: item.id, oldSummary: item.text, at: now(), kind: 'decision', scope: 'project' });
     if (ok && typeof engine.managedStore?.recordTrioStat === 'function') {
       engine.managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1).catch(() => {});
     }

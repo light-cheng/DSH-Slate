@@ -108,9 +108,11 @@ export function formatDecisionSupersededEvent(payload = {}, nowMs = Date.now()) 
   // `ruleId` only for rules and always equal to `decisionId` (Mem0 matches `slate_rule_id` first).
   if (payload.kind === 'decision' || payload.kind === 'rule') out.kind = payload.kind;
   if (out.kind === 'rule' && SAFE_EVENT_ID_RE.test(decisionId)) out.ruleId = decisionId;
-  // 0.3.6 optional `scope`, rules only: which Mem0 copies to mark. Without it Mem0 stops at the global
-  // copy, so every sender of a rule event must name one.
+  // 0.3.6 optional `scope`: which Mem0 copies of a rule to mark. Without it Mem0 stops at the global
+  // copy, so every sender of a rule event must name one. A decision takes only 'project' (its write was
+  // undone): Mem0 then goes by the id alone and never by a similar text.
   if (out.kind === 'rule' && SUPERSEDED_SCOPES.has(payload.scope)) out.scope = payload.scope;
+  if (out.kind === 'decision' && payload.scope === 'project') out.scope = 'project';
   return out;
 }
 
