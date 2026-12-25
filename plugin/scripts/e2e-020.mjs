@@ -505,26 +505,13 @@ try {
     await root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] [data-action="open"]`).click();
     await P.page.waitForTimeout(1500);
     ev.rowOpen = { mounted: await P.mountedSessionId(), tabVisible: await root.isVisible(), notice: await root.locator('.sl-row-notice').allInnerTexts() };
-    // 2. Slate-owned failing belongs to Recently done in both views (§2.7.1).
-    const owned = await P.session(failingSession);
-    ev.owned = { state: owned?.state, failingOwned: owned?.failingOwned };
-    assert.deepEqual(ev.owned, { state: 'failing', failingOwned: true });
+    // 2. A failing session is under Needs you at once; no reminder engine owns it any more (0.3).
+    const failing = await P.session(failingSession);
+    ev.failing = { state: failing?.state };
+    assert.deepEqual(ev.failing, { state: 'failing' });
     await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const recent = root.locator(`.sl-view[data-view="all"] .sl-sec[data-section="done"] ${sessionRow(failingSession)}`);
-    await expandSessionRow(recent);
-    assert.equal(await attentionRow(root, failingSession).count(), 0, 'Slate-owned failure appeared in All / Needs you');
-    await recent.locator('.sl-glyph[data-s="failing"]').waitFor({ timeout: 8000 });
-    ev.owned.line2 = await recent.locator('.sl-line2').innerText();
-    assert.match(ev.owned.line2, /exit [1-9]\d* · .*\bnpm test\b/);
-    assert.equal(await recent.locator('[data-action="fix"], [data-action="fix-here"]').count(), 0);
-    await recent.locator('.sl-detail [data-action="open"]').click();
-    ev.ownedOpen = await waitMounted(P, failingSession);
-    await root.locator('.sl-seg-btn[data-view="current"]').click();
-    const projectDone = root.locator('.sl-view[data-view="current"] .sl-sec[data-section="done"]');
-    const projectDoneToggle = projectDone.locator('.sl-done-line');
-    if (await projectDoneToggle.getAttribute('aria-expanded') !== 'true') await projectDoneToggle.click();
-    await projectDone.locator(sessionRow(failingSession)).waitFor({ timeout: 8000 });
-    assert.equal(await projectChip(root, failingSession).count(), 0, 'Slate-owned failure appeared in This project / Needs you');
+    await attentionRow(root, failingSession).waitFor({ timeout: 8000 });
+    assert.equal(await root.locator(`.sl-view[data-view="all"] .sl-sec[data-section="done"] ${sessionRow(failingSession)}`).count(), 0, 'a failing session is not recently done');
 
     // 3. Open the failing session from All / Needs you via its menu (§4.4).
     await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
@@ -557,11 +544,10 @@ try {
     await P.invoke('workspace', 'unarchiveSession', { request: { sessionId: pongSession } }).catch(() => {});
     const ok =
       ev.rowOpen.mounted === pongSession && ev.rowOpen.tabVisible &&
-      ev.ownedOpen.mounted === failingSession && ev.ownedOpen.tabVisible &&
       ev.attentionOpen.mounted === failingSession && ev.attentionOpen.tabVisible &&
       ev.dockOpen.mounted === failingSession && ev.dockOpen.tabVisible &&
       /archived|归档/i.test(ev.archived.notice) && ev.archived.mounted === failingSession;
-    record('AC-14', ok ? 'PASS' : 'FAIL', `row → ${ev.rowOpen.mounted === pongSession}, Slate-owned / recently done → ${ev.ownedOpen.mounted === failingSession}, attention → ${ev.attentionOpen.mounted === failingSession}, dock → ${ev.dockOpen.mounted === failingSession}, archived notice "${ev.archived.notice}"`, ev);
+    record('AC-14', ok ? 'PASS' : 'FAIL', `row → ${ev.rowOpen.mounted === pongSession}, attention → ${ev.attentionOpen.mounted === failingSession}, dock → ${ev.dockOpen.mounted === failingSession}, archived notice "${ev.archived.notice}"`, ev);
   });
 
   // ================================================================ AC-08 false-positive guards
