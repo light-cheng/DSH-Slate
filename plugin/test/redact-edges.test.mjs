@@ -602,6 +602,40 @@ test('a value that was cut: 4 characters or more before the mark of the cut go, 
   }
 });
 
+test('`… [cut N more characters…]` below a value is the mark of a cut, a line of its own is not', () => {
+  for (const name of ['token: ', 'credentials: ', 'token：', 'DB_PASSWORD是', 'password是', 'token:\n']) {
+    for (const mark of ['…', '...', '\n… [cut 1200 more characters…]', '\r\n… [cut 7 more characters…]']) {
+      for (const n of [4, 5, 6, 9]) {
+        const text = `${name}${'Zq7fakeA9'.slice(0, n)}${mark}`;
+        assert.equal(redactSecrets(text), `${name}[REDACTED]${mark}`);
+        assert.equal(JSON.parse(redactSecrets(inJson(text))).text, `${name}[REDACTED]${mark}`);
+      }
+    }
+  }
+  for (const text of ['token: Zq7f\n…', 'token: Zq7f\n… and more', 'token: Zq7f\n...', 'token: Zq7\n… [cut 1200 more characters…]', 'DB_PASSWORD是Zq7…']) {
+    assert.equal(redactSecrets(text), text);
+    assert.equal(redactSecrets(inJson(text)), inJson(text));
+  }
+  for (const text of ['DB_PASSWORD是Zq7...', ...['password:', '密码:'].flatMap((name) => ['…', '...', '\n… [cut 9 more characters…]'].flatMap((mark) => ['Z', 'Zq', 'Zq7'].map((v) => `${name}${v}${mark}`)))]) {
+    for (const t of [text, inJson(text)]) assert.ok(/\[REDACTED\]/.test(redactSecrets(t)) && !/Z/.test(redactSecrets(t)), `${t} -> ${redactSecrets(t)}`);
+  }
+});
+
+test('`MY_KEY=` before marks: not less than before 0.3.6, and what looks random goes', () => {
+  for (const name of ['MY_KEY', 'SIGNING_KEY', 'APP_KEY', 'API_KEY', 'DB_PASSWORD', 'APP_SECRET', 'CI_TOKEN']) {
+    assert.equal(redactSecrets(`${name}=""sunshine""`), `${name}=[REDACTED]`);
+    for (const [a, b] of [['| ', ''], ['# ', ''], ['<pre>\n', '\n</pre>'], ['```\n', '\n```'], ['````sh\n', '\n````'], ['~~~\n', '\n~~~'], ['""', '""']]) {
+      const text = `${name}=${a}Zq7fakeA9${b}`;
+      for (const t of [text, inJson(text)]) {
+        assert.ok(!redactSecrets(t).includes('Zq7'), `${t} -> ${redactSecrets(t)}`);
+        assert.equal(redactSecrets(redactSecrets(t)), redactSecrets(t));
+      }
+    }
+  }
+  for (const text of ['password: the version is v0.3.6', 'password: the PR is #79 today', 'password: see section 5.6 for it']) assert.equal(redactSecrets(text), text);
+  assert.ok(!/dog|Zq7/.test(redactSecrets('password: my dog!9 Zq7fakeA9')));
+});
+
 // ---- URLs that were cut in the password ----
 
 test('a URL cut at any place in the password: only 1 to 5 digits, a port so far, stay', () => {
