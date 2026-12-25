@@ -1213,6 +1213,7 @@ export function readRepoDocsSync(repoRoot, overridePaths = null) {
 
   const doc = { version: 1, spec: [], context: [], decision: [], progress: [] };
   let rules = [];
+  let rulesText = null;
   const fileHashes = {};
   const decisionByRel = {};
   const presentSections = { spec: false, context: false, decision: false, progress: false, rules: false };
@@ -1280,6 +1281,7 @@ export function readRepoDocsSync(repoRoot, overridePaths = null) {
   if (!rulesFile.error && rulesFile.exists) {
     presentSections.rules = true;
     rules = parseRulesFromMarkdown(rulesFile.text);
+    rulesText = rulesFile.text;
   }
 
   return {
@@ -1287,6 +1289,7 @@ export function readRepoDocsSync(repoRoot, overridePaths = null) {
     paths,
     doc,
     rules,
+    rulesText,
     fileHashes,
     decisionByRel,
     presentSections,

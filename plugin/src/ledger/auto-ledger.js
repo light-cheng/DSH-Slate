@@ -121,6 +121,33 @@ export function bigramCoverage(target, source) {
   return hit / a.size;
 }
 
+/**
+ * 0.3.6: what confirming a hand edit of RULES.md did to rules (`before` / `after` it). `retired`: switched
+ * off or taken out, with the text they had; `back`: rules that hold now and did not before. A missing rule
+ * counts as taken out only when that is certain: `file` is 'gone', or its text states neither the rule nor
+ * its id (as a damaged marker or an open code fence would), and no rule new to Slate reads much like it (a
+ * rewording that lost the id).
+ */
+export function rulesChangedByHand({ before, after, file }) {
+  const list = (rules) => (Array.isArray(rules) ? rules : []).filter((r) => r?.id && typeof r.text === 'string' && r.text.trim());
+  const old = list(before);
+  const now = list(after);
+  const flat = (s) => String(s).replace(/\s+/g, ' ');
+  const text = file === 'gone' ? '' : flat(file.text).trim();
+  const fresh = now.filter((r) => r.active !== false && !old.some((o) => o.id === r.id));
+  const alike = (a, b) => flat(a) === flat(b) || Math.max(bigramCoverage(a, b), bigramCoverage(b, a)) >= 0.5;
+  const retired = old.filter((r) => {
+    if (r.active === false) return false;
+    const same = now.find((n) => n.id === r.id);
+    if (same) return same.active === false;
+    if (file === 'gone') return true;
+    if (!text || text.includes(`id=${r.id}`) || text.includes(flat(r.text).trim())) return false;
+    return !fresh.some((n) => alike(n.text, r.text));
+  });
+  const back = now.filter((r) => r.active !== false && !old.some((o) => o.id === r.id && o.active !== false));
+  return { retired, back };
+}
+
 function firstClause(text, re) {
   const parts = String(text).split(/(?<=[。！!；;\n])|(?<=[.!;]\s)/);
   const hit = parts.find((p) => re.test(p)) || parts[0] || '';

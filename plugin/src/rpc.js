@@ -30,7 +30,7 @@ import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
-import { prefilterLedgerText, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity } from './ledger/auto-ledger.js';
+import { prefilterLedgerText, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity, rulesChangedByHand } from './ledger/auto-ledger.js';
 import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
@@ -1433,6 +1433,18 @@ export function createEngineEndpoints(engine) {
       if (waited && heldEntry(projectId, item.id)) return null;
       if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id)) return null;
       return { oldSummary: item.text, kind: 'decision' };
+    });
+  }
+
+  /** 0.3.6: a rule the user deleted or switched off in RULES.md, once confirmed: as when deleted in the ledger. */
+  function retireConfirmedRule(projectId, rule) {
+    retireCopies(projectId, rule.id, ['global', 'project'], (waited) => {
+      if (waited && heldEntry(projectId, rule.id)) return null;
+      const promoted = autoLedgerDeps.isPromoted(projectId, rule.id);
+      if (!mem0AvailableNow() || !(promoted || isDecisionRecorded(projectId, rule.id))) return null;
+      // The record stays for when the rule comes back, by hand or noted again: it has to be saved again then.
+      if (promoted) engine.managedStore.markPromotionForRetry(projectId, rule.id).catch(() => {});
+      return { oldSummary: rule.text, kind: 'rule', scope: 'all' };
     });
   }
 
@@ -3101,6 +3113,14 @@ export function createEngineEndpoints(engine) {
       }
       for (const item of res.decisionsRetired || []) retireConfirmedDecision(projectId, item);
       for (const item of res.decisionsToCopy || []) recopyDecision(projectId, item);
+      if (res.rulesChange) {
+        const { retired, back } = rulesChangedByHand(res.rulesChange);
+        for (const rule of retired) retireConfirmedRule(projectId, rule);
+        for (const rule of back) {
+          if (autoLedgerDeps.isPromoted(projectId, rule.id)) autoLedgerDeps.repromote(projectId, rule.id).catch(() => {});
+          recopyDecision(projectId, rule);
+        }
+      }
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {

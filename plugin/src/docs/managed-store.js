@@ -3385,6 +3385,10 @@ export function createManagedDocStore(options = {}) {
         rules: nextRules,
         decisionsRetired,
         decisionsToCopy,
+        // 0.3.6: the rules before and after, and the text of RULES.md ('gone' when it was deleted).
+        rulesChange: ackedRels.has(cfg.paths.rules) && (goneRels.has(cfg.paths.rules) || typeof liveParsed?.rulesText === 'string')
+          ? { before: state.rules, after: nextRules, file: goneRels.has(cfg.paths.rules) ? 'gone' : { text: liveParsed.rulesText } }
+          : null,
       };
     });
   }
