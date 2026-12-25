@@ -295,6 +295,11 @@ function callAt(text, at, kind, spaced) {
     closed = close >= 0;
     let stop = close;
     if (!closed) for (stop = end; stop < limit && text[stop] !== '\n' && text[stop] !== '\r'; stop += 1);
+    if (!closed) {
+      // `{'密码:load(': 1}`: the call ends with the name it is in.
+      const key = /^[^"'`]*(?=\\*["'`]\s*:)/.exec(text.slice(end + 1, stop));
+      if (key) stop = end + 1 + key[0].replace(/\\+$/, '').length;
+    }
     const inner = text.slice(end + 1, stop);
     if (!prefixed && end === at + callee.length) {
       if (!closed && /\s$/.test(callee)) return undefined;
