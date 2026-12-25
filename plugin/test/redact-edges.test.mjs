@@ -737,7 +737,7 @@ test('many cut URLs: linear', () => {
 const R = 'Zq7fakeA9b'.repeat(4);
 /** For each rule in turn: a text it changes, no word about secrets around it. */
 const SAMPLES = [
-  `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=""${R}""`, `A_KEY=| ${R}`, `A_KEY=${R}`,
+  `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=\\"a b\n${R}\\"`, `A_KEY=""${R}""`, `A_KEY=| ${R}`, `A_KEY=${R}`,
   `-----BEGIN PRIVATE KEY-----\n${R}\n-----END PRIVATE KEY-----`, `Authorization: Bearer ${R}`, `Bearer ${R}`, 'postgres://u:Zq7fakeA9b@h/db', `password=${R}`,
   `sk-${R}`, `ghp_${R}`, `sk_live_${R}`, `glpat-${R}`, `hf_${R}`, 'AKIAZQ7FAKEA9BCDEFGH', `tvly-${R}`, `AIza${R.slice(0, 35)}`, `eyJhbGciOiJI.eyJzdWIiOiIx.${R}`,
   'redis://:Zq7fakeA9b@h', 'https://Zq7fakeA9b@h/x', 'postgres://u:Zq7fakeA9b', `https://h/x?token=${R}`,
@@ -843,4 +843,43 @@ test('names in names: as fast as one after the other, and nothing missed', () =>
     assert.ok(took < 10 * flat + 150, `${front}${unit}: ${took.toFixed(0)} ms, ${flat.toFixed(0)} ms for a flat one`);
   }
   for (const deep of [1, 10, 300, 390, 500, 1000]) assert.ok(!redactSecrets(`${'{"token":{'.repeat(deep)}"a":"Zq7fakeA9bKd83hf"${'}}'.repeat(deep)}`).includes('Zq7fake'), `${deep} deep`);
+});
+
+test('marks and quotes right after `DB_PASSWORD=` and `--password=`', () => {
+  const shown = [];
+  const X = 'Zq7fakeA9b';
+  const values = ['**`x`**', '<code>`x`</code>', '**"x"**', '("a x")', '(“a x”)', '(`x`)', '- x', '> x', '~~~\nx\n~~~', '<pre>\nx\n</pre>', '```\nx\n```',
+    raw`\"a x\"`, raw`\"a x`, raw`\'a x\'`, `${raw`\"a x`}\ny Kd83hfake\\"`, `${raw`\"a`}\nx\ny\\"`];
+  for (const name of ['DB_PASSWORD=', 'password=', 'API_KEY=', '--password=']) for (const value of values) for (const after of ['', '\nnext line', '\napi_key: Zq7fakeA9b']) {
+    const text = `${name}${value.replace('x', X)}${after}`;
+    for (const written of [text, JSON.stringify({ t: text }), JSON.stringify({ t: JSON.stringify({ t: text }) })]) {
+      const out = redactSecrets(written);
+      if (/Zq7fake|Kd83/.test(out) || (after === '\nnext line' && !out.includes('next line'))) shown.push(`${written} -> ${out}`);
+      assert.equal(redactSecrets(out), out);
+      if (written.startsWith('{')) JSON.parse(out);
+    }
+  }
+  assert.deepEqual(shown.slice(0, 10), [], `${shown.length} texts`);
+  assert.equal(redactSecrets('DB_PASSWORD=**`sunshine`**'), 'DB_PASSWORD=[REDACTED]'); // as `api_key=**`sunshine`**`
+  assert.equal(redactSecrets('MY_KEY=**`Zq7fakeA9b`**'), 'MY_KEY=**`[REDACTED]`**');
+  for (const [name, command] of [['KEY', 'npm start'], ['SIGNING_KEY', 'npm run build'], ['A_KEY', 'B=1 node x.js']]) assert.ok(redactSecrets(`${name}="" ${command}`).endsWith(` ${command}`));
+});
+
+test('`credentials => x`, 8 digits in a block, a quote never closed in JSON', () => {
+  for (const name of ['token', 'credentials', 'password']) {
+    assert.equal(redactSecrets(`${name} => Zq7fakeA9b`), `${name} => [REDACTED]`);
+    assert.equal(redactSecrets(`${name} => 12345678, ok`), `${name} => [REDACTED], ok`);
+    for (const text of [`${name} => load(name)`, `${name} => sunshine`, `${name} => { user }`, `${name} => name.value`]) assert.equal(redactSecrets(text), text);
+  }
+  assert.equal(redactSecrets('token => 1234567'), 'token => 1234567');
+  for (const name of ['token:', 'credentials: ']) for (const [open, close] of [['<pre>', '</pre>'], ['~~~', '~~~'], ['```', '```']]) for (const quote of ['“', '"', "'", '`', '']) {
+    const text = `${name}${open}\n${quote}12345678\n${close}`;
+    for (const written of [text, JSON.stringify({ t: text })]) assert.ok(!redactSecrets(written).includes('12345678'), written);
+  }
+  for (const quote of ["'", '"', '“']) for (const join of [', ', ' ', ' | ']) for (const colon of [':', ': ', '：', '=']) {
+    const out = redactSecrets(JSON.stringify({ t: `password是${quote}a Zq7fakeA9${join}api_key${colon}Zq7fakeB9,"Zq7fakeC9 | auth_token: 'Zq7fakeD9\n\n`, u: 'b' }));
+    assert.ok(!out.includes('Zq7fake'), out);
+    assert.equal(JSON.parse(out).u, 'b');
+  }
+  assert.equal(redactSecrets('api_key: Zq7fakeB9,"user1234abcd":"bob"'), 'api_key: [REDACTED],"user1234abcd":"bob"');
 });

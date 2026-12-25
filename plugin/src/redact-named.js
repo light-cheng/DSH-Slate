@@ -499,6 +499,29 @@ export function beforeNextKey(text, start, end) {
 
 // ---- quoted values ----
 
+/**
+ * Where a value ends that `open` (`\\"`) opened before `from`: at the same quote on its line, or on one of the next
+ * 64 when nothing goes on after it there. Never closed: at the end of the line, a quote with less in front of it or
+ * the next name.
+ */
+export function escapedQuoteEnd(text, from, open) {
+  const near = text.slice(from, from + BLOCK_LOOK);
+  let line = near.search(/[\r\n]/);
+  if (line < 0) line = near.length;
+  let lines = 0;
+  for (let at = near.indexOf(open), last = 0; at >= 0; at = near.indexOf(open, at + open.length)) {
+    if (near[at - 1] === '\\') continue;
+    if (at < line) return from + at;
+    for (; last < at; last += 1) if (near[last] === '\n') lines += 1;
+    if (lines > 64 || /[=:：＝(,[{][ \t]*$/.test(near.slice(Math.max(0, at - 8), at)) || !/^(?:$|[\s,;)}\]"'\\])/.test(near.slice(at + open.length, at + open.length + 1))) break;
+    return from + at;
+  }
+  const rest = near.slice(0, line);
+  const bare = new RegExp(`(?<!\\\\)${open.at(-1)}`).exec(rest)?.index ?? line;
+  const end = firstKeyIn(text, from, from + bare);
+  return from + text.slice(from, end).replace(/[\s,;|]+$/, '').length;
+}
+
 /** The quote at `at` with the backslashes before it: JSON in a string has 1, a layer deeper 3, 7. */
 const QUOTE = /(?:\\{7}|\\{3}|\\)?["'`]|[“‘「『]/y;
 
@@ -824,7 +847,9 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
       if (!marked && !quotes) return undefined;
       if (!strong || strict || isCount(kind, value, true)) return undefined;
       if (closers.length === 0 && listed) return undefined;
-      if (breaks === 0 && (closers.length > 0 || (/\n/.test(value) && quotes.trim().length !== 2))) return undefined;
+      // `password=<code>"x"</code>`, not `={"x"}`.
+      const tight = /^[=＝]$/.test(separator) && closers.every((mark) => !/[}\]]/.test(mark));
+      if (breaks === 0 && ((closers.length > 0 && !tight) || (/\n/.test(value) && quotes.trim().length !== 2))) return undefined;
       if (/\n/.test(value) && breaks > 1 && !kind.chinese && startsSentence(text, start)) return undefined;
       if (named && !kind.chinese) return undefined;
     }
@@ -1374,14 +1399,14 @@ function redactOnce(text) {
       if (!matchAt(QUOTE, text, start) && !/[[{]/.test(text[start] ?? '') && !hasRandom(matchAt(/[^\s,;]{1,200}/y, text, start))) continue;
     }
     if (breaks === 0 && matchAt(/(?:\[\s*\]|\{\s*\})(?=[\s,;)}\]"'\\]|$)/y, text, start)) continue; // `password = []`
-    const listed = /[[{]/.test(text[start] ?? '') && (strong || kind.token) && !(quote.endsWith('"') && colon && text[start] === '[') ? randomIn(text, start, seenLists) : [];
+    const listed = /[[{]/.test(text[start] ?? '') && (strong || kind.token || (arrow && kind.lone)) && !(quote.endsWith('"') && colon && text[start] === '[') ? randomIn(text, start, seenLists) : [];
     if (listed.length && !(kind.chinese && !quote && /["'`]/.test(text.slice(start, listed[0][0] - 1)))) {
       for (const [from, to] of listed) cut(from, to);
       continue;
     }
-    if (arrow && (strong || kind.token)) {
+    if (arrow && (strong || kind.token || kind.lone)) {
       const word = matchAt(/[^\s"'`,;()[\]{}“”‘’「」『』]{8,200}/y, text, start);
-      if (hasRandom(word) && !/^(?:[(.[]|[ \t]*=>)/.test(text.slice(start + word.length, start + word.length + 9)) && !word.startsWith(MARK)) {
+      if ((hasRandom(word) || ((strong || kind.lone) && /^\d{8,}$/.test(word))) && !/^(?:[(.[]|[ \t]*=>)/.test(text.slice(start + word.length, start + word.length + 9)) && !word.startsWith(MARK)) {
         cut(start, start + word.length);
         continue;
       }
@@ -1413,6 +1438,12 @@ function redactOnce(text) {
       cut(doubled.from, doubled.to);
       continue;
     }
+    // A quote never closed: 8 digits after `token` go there as well.
+    const digits = inBlock && kind.lone && !strict ? matchAt(/(?:\\?["'`]|[“‘「『])\d{8,}(?=\s|$)/y, text, inBlock) : '';
+    if (digits) {
+      cut(inBlock + digits.search(/\d/), inBlock + digits.length);
+      continue;
+    }
     if (fenced < 0) continue;
     if (fenced > 0) {
       start = fenced;
@@ -1424,6 +1455,14 @@ function redactOnce(text) {
     if (strong && text[start] === '(' && matchAt(/\((["'`])[^"'`\r\n]{1,200}\1\)/y, text, start)) start += 1;
 
     const open = matchAt(QUOTE, text, start);
+    // `password=\\"a x`: closed on a line below, or never.
+    if (open.length === 2 && strong && !strict && !arrow && breaks === 0 && /[=:：＝]/.test(separator) && HAS_TEXT.test(text[start + 2] ?? '') && !inQuotes(start, open) && !matchAt(/[^\r\n]{0,4000}/y, text, start + 2).includes(open)) {
+      const end = escapedQuoteEnd(text, start + 2, open);
+      if (end > start + 2 && !callAt(text, start + 2, kind, false)) {
+        cut(start + 2, end);
+        continue;
+      }
+    }
     if (open) {
       const mark = open.at(-1);
       const depth = open.length - 1;
@@ -1481,7 +1520,11 @@ function redactOnce(text) {
       if (stringDepth > 0 && breaks === 0 && opens && !strict && !arrow && (strong || tight || curly) && !text.startsWith(MARK, from)) {
         const whole = matchAt(/[^\r\n]{0,1000}/y, text, from);
         const field = /[,;][ \t]*\\*["'`]/.exec(whole)?.index ?? whole.length;
-        const line = beforeNextKey(text, from, from + whole.slice(0, field).trimEnd().length);
+        // Up to the next name, or over it to the next quote of the kind.
+        const stop = Math.min(from + field, Math.max(from + 1, nextNamed(from + 1)));
+        const later = curly ? -1 : text.indexOf(mark, from);
+        const paired = later > stop && later < from + whole.length ? beforeNextKey(text, from, nextQuote(text, from, later, mark)) : -1;
+        const line = Math.max(paired, beforeNextKey(text, from, from + text.slice(from, stop).replace(/[\s,;|]+$/, '').length));
         if (/[\r\n]/.test(text[from + whole.length] ?? '') && HAS_TEXT.test(text.slice(from, line)) && /\s/.test(text.slice(from, line)) && !callAt(text, from, kind, false)) {
           cut(start, line);
           continue;
@@ -1615,6 +1658,12 @@ function redactOnce(text) {
     const second = strong ? matchAt(/(?:[ \t]+[!#-&*+\-./\d?-Z\\^_a-z~]{1,40})?[ \t]+[^\s"'`,;|，。；：:=＝(){}[\]<>]{8,200}(?=$|[\s"'`,;|，。；)}\]])/y, text, last) : '';
     if (second && hasRandom(second) && last + second.length <= nextNamed(last) && !/^\s*(?:[-/]|\[)/.test(second)) {
       cut(start, last + second.length);
+      continue;
+    }
+    // `api_key: x9,"Zq7fakeA9 | y`: the quote opens no field.
+    const quoted = strong ? matchAt(/,[ \t]*"[^\s"'`,:：|]{8,200}(?=[\s|]|$)/y, text, last) : '';
+    if (quoted && hasRandom(quoted.replace(/^[^"]*"/, '')) && !quoted.includes(MARK)) {
+      cut(start, last + quoted.length);
       continue;
     }
     cut(start, joined && kind.chinese && HAN.test(value) ? Math.max(last, beforeNextKey(text, start, last + matchAt(PLAIN_WORDS, text, last).length)) : last);
