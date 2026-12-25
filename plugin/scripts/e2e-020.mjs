@@ -5,6 +5,8 @@
 //
 // Usage:  node scripts/e2e-020.mjs
 //   E2E_ONLY=ac01,ac02,ac08,ac14,ac15,ac16   run only some phases (setup / cleanup always run)
+//   E2E_FAKE_MODEL=1     scripted replies (scripts/fake-model.mjs), the gateway is never contacted
+//   E2E_DEBUG_DIR=<dir>  a screenshot of the page when a phase throws
 //   E2E_IDLE_SECONDS=600 length of the AC-01 idle window (default 600 = 10 minutes)
 //   E2E_SHOTS_DIR=dir    where the documentation screenshots go (default: none)
 //   KEEP_RUNTIME=1       keep .test-runtime/<run> for debugging
@@ -26,6 +28,8 @@ import {
 const ONLY = new Set((process.env.E2E_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
 const want = (id) => ONLY.size === 0 || ONLY.has(id);
 const IDLE_SECONDS = Number(process.env.E2E_IDLE_SECONDS || 600);
+/** How often Slate re-reads the session list while a window is visible (`refreshSeconds`, fixed since 0.3.2). */
+const PERIOD_MS = 60_000;
 const SHOTS_DIR = process.env.E2E_SHOTS_DIR || '';
 const REPORT = join(REPO_ROOT, 'test-results', 'v020-e2e-report.json');
 const SCHEMASTERY = '@deepseek-ai/schemastery@^3.18.5';
@@ -41,6 +45,7 @@ async function phase(id, fn) {
   try {
     await fn();
   } catch (error) {
+    if (process.env.E2E_DEBUG_DIR) await P?.page.screenshot({ path: join(process.env.E2E_DEBUG_DIR, `${id}.png`) }).catch(() => {});
     record(id, 'FAIL', `exception: ${String(error?.stack || error).split('\n').slice(0, 4).join(' | ')}`);
   }
 }
@@ -88,19 +93,15 @@ async function waitTurnEnd(api, sessionId, { timeoutMs = 180_000, minMs = 1500 }
   return null;
 }
 
-const sessionRow = (sessionId) => `.sl-row-wrap[data-session-id="${sessionId}"]`;
-const attentionRow = (root, sessionId) => root.locator(`.sl-sec[data-section="attention"] ${sessionRow(sessionId)}`);
-const projectChip = (root, sessionId) => root.locator(`.sl-sec[data-section="need"] .sl-chip[data-session-id="${sessionId}"]`);
-
-async function waitMounted(api, sessionId) {
-  await api.page.locator(`.slate-root[data-slate-session="${sessionId}"]:visible`).first().waitFor({ timeout: 15_000 });
-  return { mounted: await api.mountedSessionId(), tabVisible: true };
+async function waitCurrent(api, sessionId) {
+  await api.page.locator(`.slate-dock-wrap[data-session-id="${sessionId}"]:visible`).first().waitFor({ timeout: 15_000 });
+  return api.currentSessionId();
 }
 
-async function expandSessionRow(row) {
-  const toggle = row.locator('.sl-row');
-  await toggle.waitFor({ timeout: 8000 });
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+/** Open a chat from the session tree; Slate's icon sits in its composer. */
+async function openChat(api, sessionId, { titleFrom = api } = {}) {
+  await api.openSessionInTree((await titleFrom.session(sessionId))?.title || '');
+  return waitCurrent(api, sessionId);
 }
 
 async function firstUserPrompt(dshHome, sessionId) {
@@ -222,21 +223,6 @@ async function inspectFailThenPass(dshHome, sessionId, state, slateEvidence, evi
   };
 }
 
-async function clickFixAndReadRpc(api, button, endpoint, sessionId) {
-  const [response] = await Promise.all([
-    api.page.waitForResponse((res) => {
-      const req = res.request();
-      if (!req.url().includes('api/dsh-slate/rpc') || req.method() !== 'POST') return false;
-      const body = req.postDataJSON();
-      return body?.endpoint === endpoint && body.payload?.sessionId === sessionId && body.payload.preview !== true;
-    }, { timeout: 30_000 }),
-    button.click(),
-  ]);
-  const result = await response.json();
-  assert.equal(result.ok, true, `${endpoint}: ${result.error?.code || response.status()}`);
-  return { payload: response.request().postDataJSON().payload, value: result.value };
-}
-
 async function sendInComposer(api, { workspaceName, text, accessMode }) {
   const { page } = api;
   const listIds = async () => new Map(((await api.invoke('session', 'list', { _request: {} }).catch(() => null))?.items || []).map((i) => [i.sessionId, i]));
@@ -290,9 +276,9 @@ try {
 
   // Profiles: web + Slate (refresh 10 s), web without Slate, headless (no Slate needed).
   const helperPkg = `link:${HELPER_DIR}`;
-  await makeProfile(run, { name: 'e2e-web', base: 'web', packages: [tgz, SCHEMASTERY, helperPkg], patch: profilePatch({ proxyPort: proxy.port, slate: { refreshSeconds: 10 } }) });
+  await makeProfile(run, { name: 'e2e-web', base: 'web', packages: [tgz, SCHEMASTERY, helperPkg], patch: profilePatch({ proxyPort: proxy.port }) });
   await makeProfile(run, { name: 'e2e-bare', base: 'web', packages: [helperPkg], patch: profilePatch({ proxyPort: proxy.port }) });
-  await makeProfile(run, { name: 'e2e-headless', base: 'headless', packages: [], patch: profilePatch({ proxyPort: proxy.port }) });
+  await makeProfile(run, { name: 'e2e-headless', base: 'headless', packages: [helperPkg], patch: profilePatch({ proxyPort: proxy.port }) });
   step('profiles ready');
 
   const browser = await launchBrowser();
@@ -335,8 +321,7 @@ try {
   const wsTwo = await P.createWorkspace(repoTwo);
   const wsBig = await P.createWorkspace(repoBig);
   await P.page.reload({ waitUntil: 'networkidle' });
-  await P.openSlateTab();
-  step('main server and Slate tab up');
+  step('main server up');
 
   // ================================================================ AC-01 part 2: with Slate
   let pongSession = '';
@@ -359,9 +344,7 @@ try {
     const onlyWithout = bareReq.tools.filter((t) => !slateReq.tools.includes(t));
     const onlyWith = slateReq.tools.filter((t) => !bareReq.tools.includes(t));
     const toolsExact = onlyWithout.length === 0
-      && onlyWith.length === 2
-      && onlyWith[0] === 'slate_propose'
-      && onlyWith[1] === 'slate_record'
+      && onlyWith.join() === 'slate_init,slate_propose,slate_record'
       && Boolean(bareReq.nonSlateToolsSha)
       && bareReq.nonSlateToolsSha === slateReq.nonSlateToolsSha;
     const same = bareReq.systemSha === slateReq.systemSha && toolsExact && bareReq.preUserSegments === slateReq.preUserSegments;
@@ -370,7 +353,7 @@ try {
       ev.toolDiff = { onlyWithout, onlyWith };
       record('AC-01', 'FAIL', 'system prompt / non-Slate tools / exact static Slate tools / runtime-context segments differ', ev);
     } else {
-      results['AC-01'].detail = 'prompt bytes, non-Slate tools, context segments identical and exact 2 static Slate tools registered; idle window pending';
+      results['AC-01'].detail = 'prompt bytes, non-Slate tools, context segments identical and exact 3 static Slate tools registered; idle window pending';
     }
   });
 
@@ -378,6 +361,8 @@ try {
   await phase('AC-19', async () => {
     const unauth = await fetch(`${main.origin}/api/dsh-slate/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"endpoint":"getSnapshot","payload":{}}' });
     const unauthSse = await fetch(`${main.origin}/api/dsh-slate/events`);
+    // Slate's icon, and with it the one event stream, lives in the composer of an open chat.
+    if (pongSession) await openChat(P, pongSession);
     const esCount = await P.esCount();
     const polls = [];
     const onReq = (r) => {
@@ -424,7 +409,7 @@ try {
     record('AC-02', ok && maxLag <= 1000 ? 'PASS' : 'FAIL', `trail ${trail.map((t) => t.state).join(' → ')}; max SSE lag ${maxLag} ms`, ev);
   });
 
-  // ================================================================ AC-16 part 1: memory output, copy, forged ids
+  // ================================================================ AC-16 part 1: memory output, forged ids
   let outputSession = '';
   let outputEvidenceId = '';
   let outputFixture;
@@ -443,29 +428,11 @@ try {
     const out = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: outputEvidenceId });
     const forged = await P.slate('getEvidenceOutput', { sessionId: outputSession, evidenceId: 'e0000000000000000' });
     const cross = pongSession ? await P.slate('getEvidenceOutput', { sessionId: pongSession, evidenceId: failed.id }) : null;
-    // UI: expand the row, open the output, copy.
-    const root = await P.openSlateTab();
-    await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const row = root.locator(sessionRow(outputSession));
-    await expandSessionRow(row);
-    await row.locator('.sl-detail-block[data-block="checks"]').waitFor({ timeout: 8000 });
-    await row.locator('.sl-ev .sl-text-btn').first().click();
-    await row.locator('.sl-output-box').waitFor({ timeout: 8000 });
-    const shown = await row.locator('.sl-output-box').innerText();
-    const copyBtn = row.locator('[data-action="copy"], .sl-output-copy, button:has-text("Copy")').first();
-    let copied = '';
-    if (await copyBtn.isVisible().catch(() => false)) {
-      await copyBtn.click();
-      copied = await P.page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
-    }
-    await row.locator('.sl-row').click();
     ev.memory = {
       ok: out.ok, bytes: out.value?.bytes, truncated: out.value?.truncated,
       hasTestName: /cart total/.test(out.value?.content || ''),
       secretRedacted: !(out.value?.content || '').includes(SECRET),
     };
-    ev.uiShown = /cart total|not ok|fail/i.test(shown);
-    ev.copied = copied ? copied.length : 0;
     ev.forged = forged.error?.code;
     ev.crossSession = cross?.error?.code;
     // M13 (AC-37): turns 2 and 3 run other commands.
@@ -479,75 +446,41 @@ try {
     const afterLater = await P.slate('getSessionDetail', { sessionId: outputSession });
     ev.laterTurns = { turns: later, evidence: (afterLater.value?.evidence || []).map((e) => e.command) };
     const mem = ev.memory;
-    const ok = mem.ok && mem.hasTestName && mem.secretRedacted && ev.uiShown && ev.copied > 0 &&
+    const ok = mem.ok && mem.hasTestName && mem.secretRedacted &&
       ev.forged === 'slate/evidence-not-found' && ev.crossSession === 'slate/evidence-not-found' &&
       later.every((l) => l.ended);
     return {
       status: ok ? 'PASS' : 'FAIL',
-      detail: `memory ${mem.ok}/${mem.hasTestName}, copy ${ev.copied} chars, forged → ${ev.forged}, cross-session → ${ev.crossSession}`,
+      detail: `memory ${mem.ok}/${mem.hasTestName}, forged → ${ev.forged}, cross-session → ${ev.crossSession}`,
     };
   });
 
   // ================================================================ AC-14 navigation
+  // 0.3.2 removed the sidebar page with its rows, row menu, hover card and archived notice. What
+  // is left: the icon says another chat needs you, and the ledger's strip opens one that finished.
   await phase('AC-14', async () => {
     assert.ok(failingSession && pongSession, 'needs two sessions');
-    const root = await P.openSlateTab();
     const ev = {};
-    // 1. Session row in "All" → open pong session (other workspace).
-    await root.locator('.sl-seg-btn[data-view="all"]').click();
-    let row = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] .sl-row`);
-    if (!(await row.isVisible().catch(() => false))) {
-      await root.locator('.sl-seg-btn[data-view="current"]').click();
-      row = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] .sl-row`);
-    }
-    // pong (done) is in "recently done" of All; expand → Open.
-    await row.click();
-    await root.locator(`.sl-row-wrap[data-session-id="${pongSession}"] [data-action="open"]`).click();
-    await P.page.waitForTimeout(1500);
-    ev.rowOpen = { mounted: await P.mountedSessionId(), tabVisible: await root.isVisible(), notice: await root.locator('.sl-row-notice').allInnerTexts() };
-    // 2. A failing session is under Needs you at once; no reminder engine owns it any more (0.3).
-    const failing = await P.session(failingSession);
-    ev.failing = { state: failing?.state };
-    assert.deepEqual(ev.failing, { state: 'failing' });
-    await root.locator('.sl-seg-btn[data-view="all"]').click();
-    await attentionRow(root, failingSession).waitFor({ timeout: 8000 });
-    assert.equal(await root.locator(`.sl-view[data-view="all"] .sl-sec[data-section="done"] ${sessionRow(failingSession)}`).count(), 0, 'a failing session is not recently done');
-
-    // 3. Open the failing session from All / Needs you via its menu (§4.4).
-    await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
-    await waitMounted(P, pongSession);
-    await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const attnRow = attentionRow(root, failingSession);
-    await attnRow.locator('.sl-up').waitFor({ timeout: 8000 });
-    await attnRow.locator('.sl-more-btn').click();
-    await attnRow.getByRole('menuitem', { name: /^(Open session|打开会话)$/ }).click();
-    ev.attentionOpen = await waitMounted(P, failingSession);
-    // 4. Dock hover card entry → back to the failing session from the pong session.
-    await P.openSessionInTree((await P.session(pongSession))?.title || 'pong');
-    const dockFrom = await waitMounted(P, pongSession);
-    await P.page.locator('.slate-dock').hover();
-    const item = P.page.locator('.slate-dock-card-item[data-state="failing"]').filter({ hasText: (await P.session(failingSession))?.title || '' });
-    await item.waitFor({ timeout: 5000 });
-    await item.click();
-    ev.dockOpen = { before: dockFrom.mounted, ...await waitMounted(P, failingSession) };
-    // 5. Archived: archive the pong session and click its row before it leaves the list.
-    await P.invoke('workspace', 'archiveSession', { request: { sessionId: pongSession } });
-    await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const archRow = root.locator(`.sl-row-wrap[data-session-id="${pongSession}"]`);
-    if (await archRow.isVisible().catch(() => false)) {
-      await archRow.locator('.sl-row').click();
-      const open = archRow.locator('[data-action="open"]');
-      if (await open.isVisible().catch(() => false)) await open.click();
-      await P.page.waitForTimeout(500);
-      ev.archived = { notice: await archRow.locator('.sl-row-notice').innerText().catch(() => ''), mounted: await P.mountedSessionId() };
-    } else ev.archived = { notice: 'row already gone (snapshot dropped it first)', mounted: await P.mountedSessionId() };
-    await P.invoke('workspace', 'unarchiveSession', { request: { sessionId: pongSession } }).catch(() => {});
-    const ok =
-      ev.rowOpen.mounted === pongSession && ev.rowOpen.tabVisible &&
-      ev.attentionOpen.mounted === failingSession && ev.attentionOpen.tabVisible &&
-      ev.dockOpen.mounted === failingSession && ev.dockOpen.tabVisible &&
-      /archived|归档/i.test(ev.archived.notice) && ev.archived.mounted === failingSession;
-    record('AC-14', ok ? 'PASS' : 'FAIL', `row → ${ev.rowOpen.mounted === pongSession}, attention → ${ev.attentionOpen.mounted === failingSession}, dock → ${ev.dockOpen.mounted === failingSession}, archived notice "${ev.archived.notice}"`, ev);
+    // 1. Seen from another project, a failing session needs you at once.
+    assert.equal((await P.session(failingSession))?.state, 'failing');
+    await openChat(P, pongSession);
+    await P.page.locator('.slate-dock-wrap[data-state="failing"]:visible').first().waitFor({ timeout: 8000 });
+    ev.dock = { state: 'failing', text: await P.page.locator('.slate-dock:visible').first().getAttribute('aria-label') };
+    // 2. The ledger opens for the chat on screen and closes with Escape.
+    ev.failingOpen = await openChat(P, failingSession);
+    const ledger = await P.openLedger();
+    ev.sections = await ledger.locator('[data-slate-v3-sec]').count();
+    await P.closeLedger();
+    // 3. Another chat of this project finishes: the strip opens it, and the ledger closes.
+    const finished = await P.newSession(wsApp.workspaceId);
+    await P.prompt(finished, PONG);
+    await waitTurnEnd(P, finished);
+    await P.waitSession(finished, (s) => s?.state === 'done', 15_000);
+    await P.openLedger();
+    await P.page.locator('[data-slate-session-jump-btn]:visible').click({ timeout: 8000 });
+    ev.jump = { to: finished, current: await waitCurrent(P, finished), ledgerClosed: (await P.page.locator('[data-slate-overlay]:visible').count()) === 0 };
+    const ok = ev.failingOpen === failingSession && ev.sections === 3 && ev.jump.current === finished && ev.jump.ledgerClosed;
+    record('AC-14', ok ? 'PASS' : 'FAIL', `icon in another project "${ev.dock.text}"; ledger ${ev.sections} sections; strip → finished chat ${ev.jump.current === finished}, ledger closed ${ev.jump.ledgerClosed}`, ev);
   });
 
   // ================================================================ AC-08 false-positive guards
@@ -637,7 +570,7 @@ try {
     const ev = {};
     const h1 = await headless(run, { profile: 'e2e-headless', cwd: repoTwo, prompt: PONG });
     ev.headlessDone = { sid: h1.sid, code: h1.code };
-    const seen = await P.waitSession(h1.sid, (s) => s?.state === 'done', 25_000, 300);
+    const seen = await P.waitSession(h1.sid, (s) => s?.state === 'done', PERIOD_MS + 25_000, 300);
     ev.headlessDone.state = seen.session?.state;
     ev.headlessDone.msAfterExit = seen.ms === null ? null : Date.now() - h1.exitedAt;
     let child = null;
@@ -647,27 +580,26 @@ try {
     // §2.7.2: a cold log whose tail is turn/start without turn/end reads as interrupted once
     // the last event is older than 2 minutes (a long tool call looks the same as a killed
     // process; session/list reports running:false for both). Wait long enough to see it.
-    const seen2 = await P.waitSession(h2.sid, (s) => s?.state === 'interrupted', 170_000, 500);
+    const seen2 = await P.waitSession(h2.sid, (s) => s?.state === 'interrupted', 2 * 60_000 + PERIOD_MS + 40_000, 500);
     ev.killed.state = seen2.session?.state;
     ev.killed.msAfterKill = seen2.ms === null ? null : Date.now() - h2.exitedAt;
     // AC-03 (revised 2026-11-29): interrupted within 2 minutes + one reconcile period of the
     // session's last event (§2.7.2). The snapshot's stateAt for interrupted is that event.
     // Limit = 120 s (§2.7.2 cold-interrupt threshold, counted from the last event)
-    //       + 10 s (one reconcile period: the first cycle after the threshold may start up to
+    //       + 60 s (one reconcile period, fixed since 0.3.2: the first cycle after the threshold may start up to
     //         a period later)
     //       + 15 s tolerance (that cycle's own run time — session list, log decode — the
     //         250 ms snapshot coalescing, and this script's 500 ms polling).
-    const PERIOD_MS = 10_000;
     const TOLERANCE_MS = 15_000;
     const lastEventAt = seen2.session?.stateAt ? Date.parse(seen2.session.stateAt) : null;
     ev.killed.msAfterLastEvent = lastEventAt && seen2.ms !== null ? Date.now() - lastEventAt : null;
     ev.killed.limitMs = 2 * 60_000 + PERIOD_MS + TOLERANCE_MS;
     const inTime = ev.killed.msAfterLastEvent !== null && ev.killed.msAfterLastEvent <= ev.killed.limitMs;
-    const ok = ev.headlessDone.state === 'done' && ev.headlessDone.msAfterExit <= 12_000 && h2.killed && ev.killed.state === 'interrupted' && inTime;
-    record('AC-03', ok ? 'PASS' : 'FAIL', `headless done seen ${ev.headlessDone.msAfterExit} ms after exit (period 10 s); SIGKILL → ${ev.killed.state} ${ev.killed.msAfterLastEvent} ms after the last event (limit 2 min + 10 s period + 15 s tolerance), ${ev.killed.msAfterKill} ms after the kill`, ev);
+    const ok = ev.headlessDone.state === 'done' && ev.headlessDone.msAfterExit <= PERIOD_MS + 2000 && h2.killed && ev.killed.state === 'interrupted' && inTime;
+    record('AC-03', ok ? 'PASS' : 'FAIL', `headless done seen ${ev.headlessDone.msAfterExit} ms after exit (period 60 s); SIGKILL → ${ev.killed.state} ${ev.killed.msAfterLastEvent} ms after the last event (limit 2 min + 60 s period + 15 s tolerance), ${ev.killed.msAfterKill} ms after the kill`, ev);
   });
 
-  // ================================================================ AC-04 cadence, hidden page, manual mode
+  // ================================================================ AC-04 cadence, hidden page
   await phase('AC-04', async () => {
     const ev = {};
     const req = P.context.request;
@@ -678,14 +610,15 @@ try {
         Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
         document.dispatchEvent(new Event('visibilitychange'));
       }, hidden);
-    // Baseline: visible, 10 s period → reconciles happen.
-    const r0 = new Set();
-    for (let i = 0; i < 12; i++) {
-      r0.add((await snapNode()).reconciledAt);
-      await sleep(2000);
+    // Visible: the next timed reconcile comes within one period.
+    const first = (await snapNode()).reconciledAt;
+    const tV = Date.now();
+    ev.visibleReconcileAfterMs = null;
+    while (ev.visibleReconcileAfterMs === null && Date.now() - tV < PERIOD_MS + 10_000) {
+      if ((await snapNode()).reconciledAt !== first) ev.visibleReconcileAfterMs = Date.now() - tV;
+      await sleep(500);
     }
-    ev.visibleReconcilesIn24s = r0.size - 1;
-    // Hidden 60 s with a live event in the middle.
+    // Hidden right after it, for longer than one period, with a live event in the middle.
     await setHidden(true);
     await sleep(1500);
     const hiddenStart = await snapNode();
@@ -694,13 +627,17 @@ try {
     await P.prompt(sid, PONG);
     let liveUpdated = false;
     const tH = Date.now();
-    while (Date.now() - tH < 60_000) {
+    ev.hiddenReconcilesAtMs = [];
+    while (Date.now() - tH < PERIOD_MS + 10_000) {
       const s = await snapNode();
+      if (!seenRecon.has(s.reconciledAt)) ev.hiddenReconcilesAtMs.push(Date.now() - tH);
       seenRecon.add(s.reconciledAt);
       if (s.sessions.some((x) => x.id === sid)) liveUpdated = true;
       await sleep(1500);
     }
-    ev.hiddenTimedReconciles = seenRecon.size - 1;
+    // The new session changes the session set, and that alone re-reads the list once within seconds
+    // (index.js, checkSessionSet). A timed reconcile would come one period after the last one.
+    ev.hiddenTimedReconciles = ev.hiddenReconcilesAtMs.filter((ms) => ms > 15_000).length;
     ev.hiddenLiveSessionInSnapshot = liveUpdated;
     const beforeShow = (await snapNode()).reconciledAt;
     const tShow = Date.now();
@@ -714,56 +651,23 @@ try {
       await sleep(80);
     }
     ev.reconcileAfterShowMs = afterShowMs;
-    // Manual mode through the settings page.
-    const setRefresh = async (label) => {
-      await P.page.getByRole('button', { name: 'Plugins' }).first().click();
-      await P.page.waitForTimeout(600);
-      await P.page.getByText(/^Slate( Projects)?$/).first().click();
-      const sp = P.page.locator('[data-slate-settings]');
-      await sp.waitFor({ timeout: 15_000 });
-      await sp.getByRole('radio', { name: label }).click();
-      if (await sp.locator('[data-slate-save]').count()) await sp.locator('[data-slate-save]').click();
-      await sp.locator('[data-slate-savebar=ok]').waitFor({ timeout: 5000 }).catch(() => {});
-    };
-    await setRefresh('Manual');
-    const tSaved = Date.now();
-    let applied = null;
-    while (Date.now() - tSaved < 3000) {
-      if ((await snapNode()).settings.refreshSeconds === 0) {
-        applied = Date.now() - tSaved;
-        break;
-      }
-      await sleep(50);
-    }
-    ev.manualAppliedMs = applied;
-    await sleep(2000);
-    const m0 = (await snapNode()).reconciledAt;
-    await sleep(25_000);
-    ev.manualReconcilesIn25s = (await snapNode()).reconciledAt === m0 ? 0 : 1;
-    await setRefresh('10 s');
-    await P.page.goto(main.url, { waitUntil: 'networkidle' });
-    await P.openSlateTab();
-    const ok = ev.visibleReconcilesIn24s >= 1 && ev.hiddenTimedReconciles === 0 && ev.hiddenLiveSessionInSnapshot && afterShowMs !== null && afterShowMs <= 1000 && applied !== null && applied <= 1000 && ev.manualReconcilesIn25s === 0;
-    record('AC-04', ok ? 'PASS' : 'FAIL', `visible ${ev.visibleReconcilesIn24s} reconciles/24 s; hidden 60 s: ${ev.hiddenTimedReconciles} timed reconciles, live session ${liveUpdated ? 'updated' : 'missing'}; shown → reconcile in ${afterShowMs} ms; manual applied in ${applied} ms, ${ev.manualReconcilesIn25s} reconciles/25 s`, ev);
+    const ok = ev.visibleReconcileAfterMs !== null && ev.hiddenTimedReconciles === 0 && ev.hiddenLiveSessionInSnapshot && afterShowMs !== null && afterShowMs <= 1000;
+    record('AC-04', ok ? 'PASS' : 'FAIL', `visible: next reconcile after ${ev.visibleReconcileAfterMs} ms; hidden 70 s: ${ev.hiddenTimedReconciles} timed reconciles (new session: ${ev.hiddenReconcilesAtMs.length - ev.hiddenTimedReconciles}), live session ${liveUpdated ? 'updated' : 'missing'}; shown → reconcile in ${afterShowMs} ms`, ev);
   });
 
-  // ================================================================ AC-15 fix and dispatch
+  // ================================================================ AC-15 fix and dispatch (endpoints: their buttons went with the sidebar page)
   await phase('AC-15', async () => {
     assert.ok(failingSession, 'needs the failing session');
     const ev = {};
-    const root = await P.openSlateTab();
-    await root.locator('.sl-seg-btn[data-view="all"]').click();
-    const row = attentionRow(root, failingSession);
-    await expandSessionRow(row);
-    const detail = row.locator('.sl-detail');
-    await detail.locator('[data-action="fix-here"]').click({ trial: true, timeout: 8000 });
+    const call = async (endpoint, payload) => {
+      const res = await P.slate(endpoint, payload);
+      assert.equal(res.ok, true, `${endpoint}: ${res.error?.code}`);
+      return res.value;
+    };
     const beforeFix = await P.invoke('session', 'list', { _request: {} });
-    // Start with the new session, then fix in place.
-    const fresh = await clickFixAndReadRpc(P, detail.locator('[data-action="fix"]'), 'dispatchFix', failingSession);
-    const fixSid = fresh.value?.sessionId;
-    assert.ok(fixSid && fixSid !== failingSession && !beforeFix.items.some((item) => item.sessionId === fixSid), 'dispatchFix must create a new session');
+    const fixSid = (await call('dispatchFix', { sessionId: failingSession })).sessionId;
+    assert.ok(fixSid && !beforeFix.items.some((item) => item.sessionId === fixSid), 'dispatchFix must create a new session');
     ev.fixSession = fixSid;
-    ev.freshOpen = await waitMounted(P, fixSid);
     const prompt = await firstUserPrompt(run.dshHome, fixSid);
     ev.prompt = {
       hasCommand: /失败命令：`[^`]*\bnpm test\b[^`]*`/.test(prompt),
@@ -775,44 +679,23 @@ try {
     await P.cancel(fixSid).catch(() => {});
     assert.ok(await waitTurnEnd(P, fixSid, { timeoutMs: 30_000 }), 'new repair session did not stop');
 
-    // The project inbox is the other SPEC §4.2.4 location for the same repair actions.
-    await root.locator('.sl-seg-btn[data-view="current"]').click();
-    const chip = projectChip(root, failingSession);
-    await chip.waitFor({ timeout: 8000 });
-    if (await chip.getAttribute('aria-expanded') !== 'true') await chip.click();
-    const inbox = root.locator(`.sl-inbox[data-inbox-for="${failingSession}"]`);
-    await inbox.locator('[data-action="fix"]').click({ trial: true, timeout: 8000 });
-    const here = await clickFixAndReadRpc(P, inbox.locator('[data-action="fix-here"]'), 'dispatchFixInPlace', failingSession);
-    assert.equal(here.value?.sessionId, failingSession, 'dispatchFixInPlace must reuse the original session');
-    ev.fixHere = { ...await waitMounted(P, failingSession) };
+    ev.fixHere = (await call('dispatchFixInPlace', { sessionId: failingSession })).sessionId;
     await P.cancel(failingSession).catch(() => {});
     assert.ok(await waitTurnEnd(P, failingSession, { timeoutMs: 30_000 }), 'original repair session did not stop');
 
-    // Dispatch to a finished session of the same project (idle sessions are not on the P4
-    // board, SPEC §7.2 #11); it must start running.
-    const target = sessionsApp.done || '';
-    ev.dispatchTarget = target ? { sessionId: target, state: (await P.session(target))?.state } : null;
+    // Dispatch to a finished session of the same project; it must start running.
+    const target = await P.session(sessionsApp.done || '');
+    ev.dispatchTarget = target && { sessionId: target.id, state: target.state };
     if (target) {
-      await P.page.waitForTimeout(1500);
-      const idleRow = root.locator(`.sl-row-wrap[data-session-id="${target}"]`);
-      await root.locator('.sl-seg-btn[data-view="current"]').click();
-      if (!(await idleRow.isVisible().catch(() => false))) await P.openSessionInTree((await P.session(failingSession))?.title || '');
-      const doneLine = root.locator('.sl-done-line');
-      if (!(await idleRow.isVisible().catch(() => false)) && (await doneLine.count()) && (await doneLine.getAttribute('aria-expanded')) !== 'true') await doneLine.click();
-      await idleRow.locator('.sl-row').click();
-      await idleRow.locator('[data-action="dispatch"]').click();
-      const box = idleRow.locator('[data-dispatch-box] input').first();
-      await box.fill('Reply with the single word: dispatched');
-      await box.press('Enter');
-      const ran = await P.waitSession(target, (s) => s?.state === 'running', 20_000, 200);
-      ev.dispatchRunning = ran.ms !== null;
-      await waitTurnEnd(P, target);
+      const t0 = Date.now();
+      await call('dispatchSession', { projectId: target.projectId, targetSessionId: target.id, brief: 'Reply with the single word: dispatched' });
+      await waitTurnEnd(P, target.id);
+      ev.dispatchRunning = stateTrail((await P.log()).filter((entry) => entry.at >= t0), target.id).some((s) => s.state === 'running');
     }
-    const ok = ev.freshOpen.mounted === fixSid && ev.freshOpen.tabVisible &&
-      ev.fixHere.mounted === failingSession && ev.fixHere.tabVisible &&
+    const ok = ev.fixHere === failingSession &&
       ev.prompt.hasCommand && ev.prompt.hasSummary && ev.prompt.noProjectProgress && ev.prompt.secretRedacted &&
       ev.dispatchTarget?.state === 'done' && ev.dispatchRunning;
-    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${ev.freshOpen.mounted === fixSid}, original session ${ev.fixHere.mounted === failingSession}; prompt command/summary/redacted/no project_progress ${ev.prompt.hasCommand}/${ev.prompt.hasSummary}/${ev.prompt.secretRedacted}/${ev.prompt.noProjectProgress}; dispatch to a ${ev.dispatchTarget?.state || '?'} session → running ${ev.dispatchRunning}`, ev);
+    record('AC-15', ok ? 'PASS' : 'FAIL', `fix → new session ${Boolean(fixSid)}, original session ${ev.fixHere === failingSession}; prompt command/summary/redacted/no project_progress ${ev.prompt.hasCommand}/${ev.prompt.hasSummary}/${ev.prompt.secretRedacted}/${ev.prompt.noProjectProgress}; dispatch to a ${ev.dispatchTarget?.state || '?'} session → running ${ev.dispatchRunning}`, ev);
   });
 
   // ================================================================ AC-16 part 2: >64 KiB, then finish part 1's cold read
@@ -845,7 +728,6 @@ try {
         await stopProc(main.child);
         main = await startMain();
         P = await openPage(browser, main);
-        await P.openSlateTab();
         await P.slate('refresh', { clientId: 'e2e-cold' });
         await sleep(3000);
         // M13 (AC-37): the turn-1 check is not in the replayed (last-turn) evidence, so this
@@ -893,14 +775,15 @@ try {
     const S = await openPage(browser, main, { url: subUrl });
     let subOk = true;
     try {
-      await S.openSlateTab();
+      await openChat(S, pongSession, { titleFrom: P });
+      await S.openLedger();
     } catch {
       subOk = false;
     }
     await sleep(4000);
     const slateReqs = sub.requests.filter((r) => r.url.includes('dsh-slate'));
     ev.subpath = {
-      tabOpened: subOk,
+      ledgerOpened: subOk,
       slateRequests: slateReqs.length,
       slate404: slateReqs.filter((r) => r.status === 404).length,
       outsidePrefix: sub.requests.filter((r) => !r.url.startsWith('/dsh')).length,
@@ -910,8 +793,8 @@ try {
     };
     await S.context.close();
     ev.desktopProtocol = 'not covered: dsh-app:// needs the Desktop app; the web runs cover http:';
-    const ok = ev.unauthRpc === 401 && ev.unauthSse === 401 && ev.slateEventSources === 1 && ev.extraPollsIn10s === 0 && ev.subpath.tabOpened && ev.subpath.slate404 === 0 && ev.subpath.sseOpened && ev.subpath.rpcOk && ev.subpath.esCount === 1;
-    record('AC-19', ok ? 'PARTIAL' : 'FAIL', `401 rpc/sse ${ev.unauthRpc}/${ev.unauthSse}; 1 window → ${ev.slateEventSources} EventSource; 10 s extra polls ${ev.extraPollsIn10s}; /dsh/: tab ${ev.subpath.tabOpened}, 404 ${ev.subpath.slate404}, SSE ${ev.subpath.sseOpened}, RPC ${ev.subpath.rpcOk}; dsh-app:// not covered (needs the Desktop app; ~/.dsh is off limits)`, ev);
+    const ok = ev.unauthRpc === 401 && ev.unauthSse === 401 && ev.slateEventSources === 1 && ev.extraPollsIn10s === 0 && ev.subpath.ledgerOpened && ev.subpath.slate404 === 0 && ev.subpath.sseOpened && ev.subpath.rpcOk && ev.subpath.esCount === 1;
+    record('AC-19', ok ? 'PARTIAL' : 'FAIL', `401 rpc/sse ${ev.unauthRpc}/${ev.unauthSse}; 1 window → ${ev.slateEventSources} EventSource; 10 s extra polls ${ev.extraPollsIn10s}; /dsh/: ledger ${ev.subpath.ledgerOpened}, 404 ${ev.subpath.slate404}, SSE ${ev.subpath.sseOpened}, RPC ${ev.subpath.rpcOk}; dsh-app:// not covered (needs the Desktop app; ~/.dsh is off limits)`, ev);
   });
 
   // ================================================================ screenshots (real data from this run)
@@ -921,25 +804,12 @@ try {
     for (const [locale, colorScheme] of [['en', 'light'], ['en', 'dark'], ['zh', 'light'], ['zh', 'dark']]) {
       const S = await openPage(browser, main, { locale, colorScheme, width: 1440, height: 900 });
       await S.openSessionInTree((await P.session(failingSession))?.title || '').catch(() => {});
-      const root = await S.openSlateTab();
-      await root.locator('.sl-seg-btn[data-view="current"]').click();
+      await S.openLedger();
       await S.page.waitForTimeout(800);
-      const name1 = `slate-${locale}-${colorScheme}-project.png`;
+      const name1 = `slate-${locale}-${colorScheme}-ledger.png`;
       await S.page.screenshot({ path: join(SHOTS_DIR, name1) });
-      await root.locator('.sl-seg-btn[data-view="all"]').click();
-      const row = root.locator(`.sl-row-wrap[data-session-id="${failingSession}"]`);
-      await row.locator('.sl-row').click().catch(() => {});
-      await S.page.waitForTimeout(1200);
-      const name2 = `slate-${locale}-${colorScheme}-all.png`;
-      await S.page.screenshot({ path: join(SHOTS_DIR, name2) });
-      shots.push(name1, name2);
-      if (colorScheme === 'light') {
-        await S.page.locator('.slate-dock').hover().catch(() => {});
-        await S.page.waitForTimeout(700);
-        const name3 = `slate-${locale}-dock-card.png`;
-        await S.page.screenshot({ path: join(SHOTS_DIR, name3) });
-        shots.push(name3);
-      }
+      shots.push(name1);
+      await S.closeLedger();
       await S.page.getByRole('button', { name: /^(Plugins|插件)$/ }).first().click().catch(() => {});
       await S.page.waitForTimeout(600);
       await S.page.getByText(/^Slate( Projects)?$/).first().click().catch(() => {});
@@ -955,7 +825,8 @@ try {
 
   // ================================================================ AC-01 part 3: idle window, 0 model requests
   if (want('ac01') && results['AC-01']?.status === 'PENDING') {
-    await P.openSlateTab();
+    await openChat(P, pongSession);
+    await P.openLedger();
     await sleep(15_000);
     const tIdle = Date.now();
     step(`AC-01 idle window ${IDLE_SECONDS} s`);
@@ -967,7 +838,7 @@ try {
     const reqs = proxy.since(tIdle).length;
     const ev = results['AC-01'].evidence;
     ev.idle = { seconds: IDLE_SECONDS, modelRequests: reqs, reconcilesSeen: reconciles.size - 1, pageOpen: true };
-    record('AC-01', reqs === 0 && IDLE_SECONDS >= 600 ? 'PASS' : reqs === 0 ? 'FAIL' : 'FAIL', `system prompt / tools / context segments identical; ${IDLE_SECONDS} s idle with the Projects tab open: ${reqs} model requests, ${reconciles.size - 1} reconciles${IDLE_SECONDS < 600 ? ' (window shorter than the 10 min AC)' : ''}`, ev);
+    record('AC-01', reqs === 0 && IDLE_SECONDS >= 600 ? 'PASS' : reqs === 0 ? 'FAIL' : 'FAIL', `system prompt / tools / context segments identical; ${IDLE_SECONDS} s idle with the ledger open: ${reqs} model requests, ${reconciles.size - 1} reconciles${IDLE_SECONDS < 600 ? ' (window shorter than the 10 min AC)' : ''}`, ev);
   }
 
   meta.slateErrorsMainPage = P.errors.filter((e) => /slate/i.test(e));

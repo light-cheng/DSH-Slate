@@ -9,15 +9,19 @@
 // - the model goes through a local recording proxy in front of the Magpie gateway
 //   (127.0.0.1:3425, model workbuddy/deepseek-v4.1-flash unless E2E_MODEL names another); the gateway takes any
 //   bearer, so no credential is read, stored or printed;
+// - E2E_FAKE_MODEL=1 answers from scripts/fake-model.mjs instead: the gateway is never contacted,
+//   and e2e-helper refuses every other outbound connection of the DSH process;
+// - every DSH process started is listed in <run>/pids;
 // - ~/.dsh/profiles/{desktop,web}/package.json are hashed before and after.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { answer } from './fake-model.mjs';
 import { loadPlaywright } from './playwright-entry.mjs';
 
 export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,6 +55,8 @@ export async function createRun(label) {
     DSH_HOME: run.dshHome,
     HOME: run.home,
     MAGPIE_GATEWAY_KEY: 'local-gateway',
+    DSH_MEM0_NO_DEFAULT_MAGPIE: '1',
+    E2E_GUARD_LOG: join(dir, 'connections.log'),
     GIT_CONFIG_NOSYSTEM: '1',
     // The run lives inside this repository's checkout; stop git discovery at the run
     // folder so the temporary HOME is not mistaken for part of the DSH-Slate repo.
@@ -102,7 +108,7 @@ export async function startModelProxy() {
         rec.systemBytes = Buffer.byteLength(system);
         rec.tools = Array.isArray(json.tools) ? json.tools.map((t) => t?.function?.name || t?.name).filter(Boolean).sort() : [];
         rec.toolsSha = sha256(JSON.stringify(json.tools || []));
-        rec.nonSlateToolsSha = sha256(JSON.stringify((Array.isArray(json.tools) ? json.tools : []).filter((t) => !['slate_propose', 'slate_record'].includes(t?.function?.name || t?.name))));
+        rec.nonSlateToolsSha = sha256(JSON.stringify((Array.isArray(json.tools) ? json.tools : []).filter((t) => !['slate_init', 'slate_propose', 'slate_record'].includes(t?.function?.name || t?.name))));
         const users = messages.filter((m) => m.role === 'user');
         rec.userCount = users.length;
         rec.lastUser = textOf(users.at(-1)).slice(0, 4000);
@@ -117,6 +123,11 @@ export async function startModelProxy() {
         rec.injectedFailure = failStatus;
         res.writeHead(failStatus, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { message: `e2e injected ${failStatus}`, type: 'server_error', code: String(failStatus) } }));
+        return;
+      }
+      if (process.env.E2E_FAKE_MODEL === '1') {
+        rec.fake = true;
+        answer(JSON.parse(body.toString('utf8') || '{}'), res).catch((e) => res.destroy(e));
         return;
       }
       const t0 = Date.now();
@@ -157,6 +168,8 @@ export async function startModelProxy() {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  // The helper plugin then refuses every other outbound connection of the DSH process.
+  if (process.env.E2E_FAKE_MODEL === '1') process.env.E2E_ONLY_PORT = String(server.address().port);
   return {
     port: server.address().port,
     records,
@@ -243,6 +256,7 @@ export function startWeb(run, { profile, cwd, args = [], port = 0 }) {
       env: run.env(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    appendFileSync(join(run.dir, 'pids'), `${child.pid} web ${profile}\n`);
     let output = '';
     const timer = setTimeout(() => rejectPromise(new Error(`web start timeout\n${run.scrub(output).slice(-2000)}`)), 90_000);
     const onData = (chunk) => {
@@ -282,6 +296,7 @@ export function stopProc(child, ms = 6000) {
 export function headless(run, { profile, cwd, prompt, policy = 'never', perm = 'workspace-write', killAfter, signal = 'SIGKILL', timeoutMs = 240_000, onSpawn }) {
   return new Promise((resolvePromise) => {
     const child = spawn(DSH_BIN, ['--profile', profile, '--json', '--permission-mode', perm, '--approval-policy', policy, prompt], { cwd, env: run.env(), stdio: ['ignore', 'pipe', 'pipe'] });
+    appendFileSync(join(run.dir, 'pids'), `${child.pid} headless\n`);
     onSpawn?.(child);
     let out = '';
     let err = '';
@@ -327,9 +342,10 @@ export async function makeRepo(dir, { origin = '', tests = {}, files = {} } = {}
 
 export function chromiumExecutable() {
   return [
+    process.env.E2E_CHROMIUM || '',
     join(homedir(), 'Library', 'Caches', 'ms-playwright', 'chromium_headless_shell-1234', 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell'),
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ].find((p) => existsSync(p));
+  ].find((p) => p && existsSync(p));
 }
 
 export async function launchBrowser() {
@@ -461,12 +477,33 @@ export async function openPage(browser, server, { locale = 'en', colorScheme = '
     await root.waitFor({ state: 'visible', timeout: 15_000 });
     return root;
   };
+  /** The project ledger over the status icon: the only page Slate has since 0.3.2. */
+  api.openLedger = async () => {
+    const ledger = page.locator('[data-slate-overlay]:visible').first();
+    if (!(await ledger.isVisible().catch(() => false))) await page.locator('.slate-dock:visible').first().click({ timeout: 15_000 });
+    await ledger.waitFor({ timeout: 15_000 });
+    return ledger;
+  };
+  api.closeLedger = async () => {
+    if (await page.locator('[data-slate-overlay]:visible').count()) await page.keyboard.press('Escape');
+    await page.locator('[data-slate-overlay]:visible').waitFor({ state: 'detached', timeout: 5000 });
+  };
   /** Open a session the way a user does: its entry in the left session tree. */
   api.openSessionInTree = async (title) => {
-    await page.getByRole('treeitem', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first().click();
+    // By its visible text: the row's accessible name starts with a status when the chat is unread.
+    const row = page.getByRole('treeitem').filter({ has: page.getByText(title, { exact: true }) }).last();
+    // A page opened after a restart starts with its workspaces folded.
+    const folded = page.locator('[role="treeitem"][aria-expanded="false"]');
+    for (let i = 0; i < 12 && !(await row.isVisible().catch(() => false)) && (await folded.count()) > 0; i += 1) {
+      await folded.first().click();
+      await page.waitForTimeout(400);
+    }
+    await row.click();
     await page.waitForTimeout(600);
   };
   api.mountedSessionId = () => page.locator('.slate-root:visible').first().getAttribute('data-slate-session', { timeout: 3000 }).catch(() => null);
+  /** The chat on screen, by Slate's icon in its composer. */
+  api.currentSessionId = () => page.locator('.slate-dock-wrap:visible').first().getAttribute('data-session-id', { timeout: 3000 }).catch(() => null);
   return api;
 }
 

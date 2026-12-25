@@ -1892,6 +1892,8 @@ DSH-Mem0     已安装 · 项目背景等 Mem0 更新后自动显示
 #### 6.3.3 隔离 DSH 实机测试（`scripts/e2e-020.mjs`）
 
 - 环境：新建临时 `DSH_HOME` 与 Profile，`127.0.0.1` 随机端口，`--no-open`；模型走 Magpie，固定 `workbuddy/deepseek-v4.1-flash`，结果中写明 model id。
+- 0.3.6：右侧栏页面在 0.3.2 已删除，脚本改验现在的界面。AC-14 验状态栏图标的「需要你处理」状态、浮窗开关、「另一个对话已完成」提示条跳转；AC-15 和 AC-16 的按钮已没有，只验对应的 RPC；AC-03、AC-04 按固定的 60 秒刷新计时（0.3.2 起不能再设成 10 秒），不再验「手动刷新」；AC-01 核对 3 个静态工具（含 `slate_init`）。
+- `E2E_FAKE_MODEL=1` 用固定回复（`scripts/fake-model.mjs`），不连网关；此时 DSH 进程只能连假模型的端口，其余连接被拒绝并记在运行目录的 `connections.log`；每个 DSH 进程的 PID 记在运行目录的 `pids`。
 - 覆盖：AC-01 至 AC-04、AC-06、AC-08、AC-10、AC-14 至 AC-16、AC-19；新方向 AC-24、AC-25（真实会话部分）、AC-26、AC-27、AC-29、AC-33、AC-34。提醒用例的模型行为有随机性，断言只针对 Slate 可控的部分（是否投递、投递时机、条数、前缀、记录），模型是否照做只记录不断言。
 - 结束后清理：停止服务；删除临时 `DSH_HOME`、项目和运行时；校验 `~/.dsh/profiles/{desktop,web}/package.json` 前后 SHA-256 不变。
 

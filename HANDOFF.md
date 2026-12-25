@@ -30,7 +30,7 @@ npm pack --dry-run
 
 | 脚本 | 覆盖 |
 |---|---|
-| `scripts/e2e-020.mjs` | AC-01–04、06、08、10、14–16、19（约 50 分钟，含 10 分钟空闲窗口；`E2E_ONLY=ac02,ac14` 只跑部分） |
+| `scripts/e2e-020.mjs` | AC-01–04、06、08、10、14–16、19（约 50 分钟，含 10 分钟空闲窗口；`E2E_ONLY=ac02,ac14` 只跑部分；`E2E_FAKE_MODEL=1` 用固定回复，不连网关） |
 | `scripts/e2e-remind.mjs` | AC-01（无触发 / 关闭档）、AC-24、AC-29（send / board / spawn / 积极档唤醒 / 重启补发） |
 | `scripts/e2e-remind-cases.mjs` | AC-25 真实会话（stale、gap、loop 与反例、conflict、regress、recon）、AC-26 升级、AC-27 分档 |
 | `scripts/e2e-remind-hot.mjs` | 设置热生效后提醒行为跟着变（M10） |
