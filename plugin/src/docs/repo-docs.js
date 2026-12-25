@@ -591,6 +591,19 @@ function parseMetaPairs(attrText) {
   return out;
 }
 
+/**
+ * 0.3.6: a user retires a decision by editing the `- Status:` line Slate wrote above it. Slate always writes
+ * that line and the item's `status` together, so a line saying superseded over an active item is the user's.
+ */
+function parseAdrItems(mdText) {
+  const items = parseItemsFromMarkdown(mdText, 'decision');
+  const range = findManagedBlockRange(String(mdText || ''));
+  if (!range || items.length !== 1 || items[0].status !== 'active') return items;
+  const block = String(mdText).slice(range.contentStart, range.contentEnd);
+  if (!/^[ \t]*[-*][ \t]+(?:Status|状态)[ \t]*[:：][ \t]*(?:Superseded|已作废|已被替代)[ \t]*\r?$/im.test(block)) return items;
+  return [{ ...items[0], status: 'superseded', supersededAt: items[0].updatedAt }];
+}
+
 function safeParsedId(rawId, fallbackPrefix, idx) {
   const s = typeof rawId === 'string' ? rawId.trim() : '';
   return SAFE_META_ID_RE.test(s) ? s : `${fallbackPrefix}_md_${idx}`;
@@ -1254,7 +1267,7 @@ export function readRepoDocsSync(repoRoot, overridePaths = null) {
         const f = readFileIfSafe(adrRel, 'decision');
         if (f.error || !f.exists) continue;
         presentSections.decision = true;
-        const parsed = parseItemsFromMarkdown(f.text, 'decision');
+        const parsed = parseAdrItems(f.text);
         decisionByRel[f.rel] = parsed;
         for (const item of parsed) doc.decision.push(item);
       }
@@ -1945,7 +1958,7 @@ export async function buildRepoInitPreview({
         const content = await readFile(fCheck.abs, 'utf8');
         existingRawByRel[fCheck.rel] = content;
         if (content.trim()) existingNonEmptyFiles.push(fCheck.rel);
-        for (const it of parseItemsFromMarkdown(content, 'decision')) {
+        for (const it of parseAdrItems(content)) {
           existingParsed.doc.decision.push(it);
           if (it?.id) adrRelById[it.id] = fCheck.rel;
         }

@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, realpath, rmdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { acquireFileLock, createStoreError, ensureStorageDir, readJsonOrNull, removeStoragePath, resolveStorageRoot, writeAtomicJson } from '../store.js';
-import { applyApproveEdit, applyUndoEdit, createEditEntry, DOC_SECTIONS, readDocSegment, refreshApprovedEdit } from './undo.js';
+import { applyApproveEdit, applyUndoEdit, createEditEntry, decisionsHoldingAgain, decisionsRetiredByHand, decisionsReworded, DOC_SECTIONS, readDocSegment, refreshApprovedEdit } from './undo.js';
 import {
   applyRepoDocsInit,
   applyRepoFilePatchesUndo,
@@ -3334,6 +3334,23 @@ export function createManagedDocStore(options = {}) {
         nextDoc = normalizeManagedDoc(nextDoc);
       }
 
+      // 0.3.6: what this did to decisions, so their copies in Mem0 can follow. A file that could not be read is no deletion.
+      const adrPrefix = `${cfg.paths.decision}/`;
+      const unreadable = !liveParsed || liveParsed.readErrors.some((rel) => rel === cfg.paths.decision || rel.startsWith(adrPrefix));
+      const goneRels = new Set(detected.filter((it) => it.kind === 'deleted' && ackedRels.has(it.relPath) && !liveHashes[it.relPath]?.exists).map((it) => it.relPath));
+      const decisionsRetired = decisionsRetiredByHand(state.doc.decision, nextDoc.decision, {
+        onDisk: Object.values(liveParsed?.decisionByRel || {}).flat(),
+        fileOf: (id) => {
+          const rel = state.meta.adrRelById?.[id] || `${adrPrefix}${safeAdrFileName(id)}`;
+          if (unreadable) return 'unsure';
+          return goneRels.has(rel) ? 'gone' : (liveParsed.decisionByRel[rel] || 'unsure');
+        },
+      });
+      const decisionsToCopy = [
+        ...decisionsReworded(state.doc.decision, nextDoc.decision),
+        ...decisionsHoldingAgain(state.doc.decision, nextDoc.decision),
+      ];
+
       const remainingRaw = await detectExternalRepoEdits(cfg.repoRoot, nextFileHashes, cfg.paths);
       const remaining = remainingRaw.map((ext) => ({ ...ext, detectedAt: t }));
       const meta = {
@@ -3366,6 +3383,8 @@ export function createManagedDocStore(options = {}) {
         externalEdits: sanitizeExternalEdits(remaining),
         doc: nextDoc,
         rules: nextRules,
+        decisionsRetired,
+        decisionsToCopy,
       };
     });
   }

@@ -346,6 +346,33 @@ export function decisionsReworded(before, after) {
     && a.status !== 'superseded' && old.has(a.id) && old.get(a.id) !== a.text);
 }
 
+/** 0.3.6: decisions that hold in `after` and did not in `before`: gone or superseded there. */
+export function decisionsHoldingAgain(before, after) {
+  const held = new Set((Array.isArray(before) ? before : []).filter((b) => b?.id && b.status !== 'superseded').map((b) => b.id));
+  return (Array.isArray(after) ? after : []).filter((a) => a && a.id && typeof a.text === 'string' && a.text.trim()
+    && a.status !== 'superseded' && !held.has(a.id));
+}
+
+/**
+ * 0.3.6: decisions a user retired by hand in the repo (`before` / `after` the confirmation), with the text
+ * they had: marked superseded, or taken out. One that is merely missing counts as taken out only when that
+ * is certain: its file is gone, or still reads well (`fileOf(id)` → 'gone' | 'unsure' | its parsed items) with nothing in
+ * it that could be the decision under a lost id; and no file (`onDisk`) still states it.
+ */
+export function decisionsRetiredByHand(before, after, { fileOf, onDisk }) {
+  const old = (Array.isArray(before) ? before : []).filter((b) => b?.id);
+  const known = new Set(old.map((b) => b.id));
+  const now = new Map((Array.isArray(after) ? after : []).filter((a) => a?.id).map((a) => [a.id, a]));
+  return old.filter((b) => {
+    if (b.status === 'superseded' || typeof b.text !== 'string' || !b.text.trim()) return false;
+    if (now.has(b.id)) return now.get(b.id).status === 'superseded';
+    if (onDisk.some((d) => d.status !== 'superseded' && (d.id === b.id || d.text === b.text))) return false;
+    const file = fileOf(b.id);
+    if (file === 'gone') return true;
+    return Array.isArray(file) && file.length > 0 && file.every((d) => known.has(d.id));
+  });
+}
+
 /**
  * 0.3.6: decisions the edit brought in (new, or a replacement) and undoing it took away, with the text
  * they had. A reworded decision keeps its id and still holds, so it is not one of them.

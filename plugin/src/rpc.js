@@ -24,7 +24,7 @@ import { isProjectId } from './store.js';
 import { detectVetoText, keptMem0Event, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
-import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRestoredByUndo, decisionsReworded } from './docs/undo.js';
+import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRestoredByUndo } from './docs/undo.js';
 import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0 } from './interop.js';
 import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
@@ -1424,6 +1424,15 @@ export function createEngineEndpoints(engine) {
       if (waited && heldEntry(projectId, item.id)) return null;
       if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id) || autoLedgerDeps.wasInMem0(projectId, item.id, 'project')) return null;
       return { oldSummary: item.text, kind: 'decision', scope: 'project' };
+    });
+  }
+
+  /** 0.3.6: a decision the user deleted or marked superseded in the repo, once confirmed: as when deleted in the ledger. */
+  function retireConfirmedDecision(projectId, item) {
+    retireCopies(projectId, item.id, ['project'], (waited) => {
+      if (waited && heldEntry(projectId, item.id)) return null;
+      if (!mem0AvailableNow() || !isDecisionRecorded(projectId, item.id)) return null;
+      return { oldSummary: item.text, kind: 'decision' };
     });
   }
 
@@ -3090,7 +3099,8 @@ export function createEngineEndpoints(engine) {
       if (!res.ok) {
         return { ok: false, reason: res.reason || 'ack-failed' };
       }
-      for (const item of decisionsReworded(state?.doc?.decision, res.doc?.decision)) recopyDecision(projectId, item);
+      for (const item of res.decisionsRetired || []) retireConfirmedDecision(projectId, item);
+      for (const item of res.decisionsToCopy || []) recopyDecision(projectId, item);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
       return {
