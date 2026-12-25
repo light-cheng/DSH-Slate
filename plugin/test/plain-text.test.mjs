@@ -86,3 +86,12 @@ test('plain text: a very long link query takes linear time', () => {
   assert.equal(copy('?token&x=1'), 'a (https://x.y/)');
   assert.equal(copy('monkey=1?page=2'), 'a (https://x.y/monkey=1?page=2)');
 });
+
+test('plain text: a long run of `[` without a link takes linear time', () => {
+  const run = '['.repeat(100_000);
+  stripInlineMarkdown('[a](https://x.y)');
+  const started = performance.now();
+  assert.equal(stripInlineMarkdown(run), run);
+  const ms = performance.now() - started;
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+});

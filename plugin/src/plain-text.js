@@ -27,13 +27,15 @@ export function stripInlineMarkdown(text, { links = false } = {}) {
   s = s
     // Fenced code: keep the words inside, drop the fences and the language tag.
     .replace(/```[^\n`]*\n?([\s\S]*?)(?:```|$)/g, (_, inner) => ` ${keep(inner)} `)
-    .replace(/(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?[^`])\1(?!`)/g, (_, _ticks, inner) => keep(inner))
-    // Images and links: keep the label.
+    .replace(/(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?[^`])\1(?!`)/g, (_, _ticks, inner) => keep(inner));
+  // Images and links: keep the label. Without a `](` there is none, and a run of `[` would cost n².
+  if (s.includes('](')) s = s
     .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
     .replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/g, (_, label, url) => {
       const address = links ? linkAddress(url) : '';
       return address && address !== label ? `${label} (${keep(address)})` : label;
-    })
+    });
+  s = s
     // Line starts: headings, quotes, list markers, task boxes.
     .replace(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)/gm, '')
     .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(?=\S)/gm, '')
