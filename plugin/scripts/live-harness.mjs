@@ -498,6 +498,12 @@ export async function openPage(browser, server, { locale = 'en', colorScheme = '
       await folded.first().click();
       await page.waitForTimeout(400);
     }
+    // A workspace lists its five latest chats; the older ones are behind "Show N more sessions".
+    const more = page.getByText(/^(Show \d+ more sessions?|.*\d+ 个会话.*)$/);
+    for (let i = 0; i < 8 && !(await row.isVisible().catch(() => false)) && (await more.count()) > 0; i += 1) {
+      await more.first().click();
+      await page.waitForTimeout(400);
+    }
     await row.click();
     await page.waitForTimeout(600);
   };

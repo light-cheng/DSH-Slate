@@ -844,6 +844,7 @@ try {
   meta.slateErrorsMainPage = P.errors.filter((e) => /slate/i.test(e));
   meta.hostOutputErrors = (main.output().match(/^.*(dsh-slate|Slate).*(error|Error|uncaught).*$/gm) || []).map(run.scrub).slice(0, 20);
 } catch (error) {
+  if (process.env.E2E_DEBUG_DIR) await P?.page.screenshot({ path: join(process.env.E2E_DEBUG_DIR, 'fatal.png') }).catch(() => {});
   meta.fatal = run.scrub(String(error?.stack || error));
   console.error('[e2e-020] fatal', meta.fatal);
 } finally {
