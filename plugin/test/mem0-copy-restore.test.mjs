@@ -164,6 +164,133 @@ test('scope: an older Mem0 ignores it and still handles the event', async () => 
   });
 });
 
+/* ------------------------------------------------------------------ 2. restore brings the project copy back */
+
+test('restore: a rule copied to the project is copied again with the same id and text, later than the mark', async () => {
+  await withEngine({}, async (h) => {
+    await seedRule(h, { project: 'ADD' });
+    const gone = await del(h);
+    await tick();
+    assert.equal(h.mem0.copy(PID, RULE), 'outdated');
+    assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
+    assert.ok(await until(() => h.mem0.copy(PID, RULE) === 'live'), 'the project copy is live again');
+    assert.equal(h.mem0.calls.record.length, 1);
+    const [call] = h.mem0.calls.record;
+    assert.deepEqual([call.decisionId, call.projectId, call.text, call.kind], [RULE, PID, TEXT, 'decision']);
+    assert.equal(call.at, new Date(Date.parse(call.at)).toISOString());
+    assert.ok(Date.parse(call.at) > Date.parse(h.events[0].at));
+    assert.equal(h.mem0.calls.promote.length, 0, 'never promoted: no global call');
+  });
+});
+
+test('restore: both copies of a promoted rule come back', async () => {
+  await withEngine({}, async (h) => {
+    await seedRule(h, { global: 'ADD', project: 'ADD' });
+    const gone = await del(h);
+    await tick();
+    await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+    assert.ok(await until(() => h.mem0.copy(PID, RULE) === 'live'));
+    assert.equal(h.mem0.copy('global', RULE), 'live');
+  });
+});
+
+test('restore: a project decision is copied again', async () => {
+  await withEngine({}, async (h) => {
+    await addDecision(h);
+    const gone = await h.engine.endpoints.deleteLedgerMemory({ projectId: PID, memoryId: 'dec_pg', sourceKind: 'doc', docSection: 'decision' });
+    await tick();
+    assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
+    assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+    assert.equal(h.mem0.calls.record.at(-1).text, 'Use PostgreSQL as the primary store');
+  });
+});
+
+test('restore: undoing a replacement brings back both copies of the old rule', async () => {
+  await withEngine({ settings: MODEL }, async (h) => {
+    await seedRule(h, { global: 'ADD', project: 'ADD' });
+    const [act] = await replaceByChat(h, '统一用 bun 安装依赖');
+    await tick();
+    assert.ok(await until(() => recordedEvent(h.store, act.targetId)));
+    const undone = await h.engine.endpoints.undoLedgerActivity({ projectId: PID, activityId: act.id });
+    assert.equal(undone.mem0Restored, true);
+    assert.ok(await until(() => h.mem0.copy(PID, RULE) === 'live'));
+    assert.equal(h.mem0.copy('global', RULE), 'live');
+    assert.equal(h.mem0.copy(PID, act.targetId), 'outdated', 'the replacement is retired');
+    const again = h.mem0.calls.record.at(-1);
+    assert.deepEqual([again.decisionId, again.text], [RULE, TEXT]);
+  });
+});
+
+test('restore: undoing a doc edit that superseded a decision copies the decision again, and only that one', async () => {
+  await withEngine({}, async (h) => {
+    await addDecision(h, 'dec_keep', 'Use Redis for the job queue');
+    await addDecision(h);
+    const editId = await queueSupersede(h, 'dec_pg');
+    assert.equal((await h.engine.endpoints.approvePendingEdit({ projectId: PID, editId })).ok, true);
+    await tick();
+    assert.equal(h.mem0.copy(PID, 'dec_pg'), 'outdated');
+    const before = h.mem0.calls.record.length;
+    assert.equal((await h.engine.endpoints.undoDocEdit({ projectId: PID, editId })).ok, true);
+    assert.ok(await until(() => h.mem0.copy(PID, 'dec_pg') === 'live'));
+    assert.deepEqual(h.mem0.calls.record.slice(before).map((c) => c.decisionId), ['dec_pg']);
+  });
+});
+
+test('restore: never copied → not copied; Mem0 off → no call; an older Mem0 → no error', async () => {
+  await withEngine({}, async (h) => {
+    await seedRule(h);
+    const gone = await del(h);
+    assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
+    await tick();
+    assert.equal(h.mem0.calls.record.length + h.mem0.calls.promote.length, 0);
+  });
+  await withEngine({}, async (h) => {
+    await seedRule(h, { global: 'ADD', project: 'ADD' });
+    const gone = await del(h);
+    h.mem0.state.available = false;
+    assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(h.mem0.calls.record.length + h.mem0.calls.promote.length, 0);
+  });
+  await withEngine({ legacy: true }, async (h) => {
+    await seedRule(h, { global: 'ADD', project: 'ADD' });
+    const gone = await del(h);
+    const back = await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+    assert.equal(back.ok, true);
+    assert.equal((await h.store.readProject(PID)).rules.find((r) => r.id === RULE).active, true);
+  });
+});
+
+test('restore: a failing or hanging copy never holds the restore up, and only this rule is copied', async () => {
+  for (const reply of [async () => { throw new Error('boom'); }, async () => ({ ok: false, reason: 'error' }), () => new Promise(() => {})]) {
+    await withEngine({}, async (h) => {
+      await seedRule(h, { project: 'ADD' });
+      await seedRule(h, { id: 'u.other001', text: '提交前先跑 verify', project: 'ADD' });
+      const gone = await del(h);
+      h.mem0.state.recordReply = reply;
+      assert.equal((await h.engine.endpoints.restoreLedgerMemory(gone.undo)).ok, true);
+      assert.ok(await until(() => h.mem0.calls.record.length > 0));
+      assert.deepEqual(h.mem0.calls.record.map((c) => c.decisionId), [RULE]);
+      assert.equal(await recordedEvent(h.store), 'ADD', 'the record of the copy is kept');
+    });
+  }
+});
+
+test('restore: the project copy record keeps saying whose memory it is', async () => {
+  for (const event of ['ADD', 'DEDUP']) {
+    await withEngine({}, async (h) => {
+      await seedRule(h, { project: event });
+      const gone = await del(h);
+      await tick();
+      const before = (await metaOf(h.store)).recordedMem0Decisions[RULE].at;
+      await h.engine.endpoints.restoreLedgerMemory(gone.undo);
+      assert.ok(await until(async () => (await metaOf(h.store)).recordedMem0Decisions[RULE].at > before));
+      assert.equal(await recordedEvent(h.store), event);
+    });
+  }
+});
+
 /* ------------------------------------------------------------------ 3. a restored promotion can still be taken back */
 
 for (const [event, canTakeBack] of [['ADD', true], ['DEDUP', false]]) {

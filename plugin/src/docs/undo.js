@@ -327,6 +327,19 @@ export function refreshApprovedEdit(edit, finalDoc, approvedAt, extra = {}) {
 }
 
 /**
+ * 0.3.6: decisions the edit had superseded and undoing it made active again, with their text from before
+ * the edit, so a copy in Mem0 can be brought back.
+ */
+export function decisionsRevivedByUndo(edit) {
+  if (!edit || edit.targetPath !== 'decision') return [];
+  const before = Array.isArray(edit.before) ? edit.before : [];
+  const after = Array.isArray(edit.after) ? edit.after : [];
+  return before.filter((b) => b && typeof b.id === 'string' && b.id && typeof b.text === 'string' && b.text.trim()
+    && b.status !== 'superseded'
+    && after.some((a) => a && a.id === b.id && a.status === 'superseded'));
+}
+
+/**
  * 0.3.3: active decisions an edit added or reworded (its `before` / `after` decision segments), so
  * each can be copied to Mem0 via `mem0Sync.recordDecision`. Superseded items are never returned.
  */

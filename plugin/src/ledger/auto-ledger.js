@@ -436,7 +436,7 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
 
 /**
  * Revert one recorded activity. `deps.repromote(projectId, ruleId)` restores a Mem0 entry,
- * `deps.emitSuperseded` / `deps.isPromoted` as in `applyLedgerOps`.
+ * `deps.recordDecision` its project copy (only when there was one), the others as in `applyLedgerOps`.
  */
 export async function undoLedgerActivity({ managedStore, projectId, activityId, deps = {} }) {
   const state = await managedStore.readProject(projectId);
@@ -465,6 +465,8 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
         if (act.oldWasPromoted && act.mem0Superseded && typeof deps.repromote === 'function') {
           mem0Restored = Boolean(await deps.repromote(projectId, act.oldId).catch(() => false));
         }
+        const old = (state.rules || []).find((r) => r && r.id === act.oldId);
+        if (old?.text && deps.isRecorded?.(projectId, old.id)) fireRecordDecision(deps, projectId, old.id, old.text);
       }
     }
   } else if (act.kind === 'add_todo') {

@@ -24,7 +24,7 @@ import { isProjectId } from './store.js';
 import { detectVetoText, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
-import { decisionsAddedByEdit } from './docs/undo.js';
+import { decisionsAddedByEdit, decisionsRevivedByUndo } from './docs/undo.js';
 import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0 } from './interop.js';
 import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
@@ -1273,6 +1273,14 @@ export function createEngineEndpoints(engine) {
     return recordDecisionNow(projectId, decisionId, text).catch(() => null);
   }
 
+  /**
+   * 0.3.6: an entry that holds again (restored, or its retirement undone) is copied once more, so Mem0
+   * clears the outdated mark. Only what was copied before; never awaited, never fails the restore.
+   */
+  function recopyDecision(projectId, item) {
+    if (item?.id && item.text && isDecisionRecorded(projectId, item.id)) queueRecordDecision(projectId, item.id, item.text);
+  }
+
   const autoLedgerDeps = {
     isPromoted: (projectId, ruleId) => {
       const rec = engine.managedStore?.getSnapshot(projectId)?.meta?.promotedMem0Rules?.[ruleId];
@@ -2463,6 +2471,7 @@ export function createEngineEndpoints(engine) {
       const projectId = requireM1Project(body.projectId);
       const editId = optionalNonEmptyString(body.editId, 'editId');
       const res = await engine.managedStore.undoLastEdit(projectId, editId ? { editId } : {});
+      if (res.ok) for (const item of decisionsRevivedByUndo(res.undoneEdit)) recopyDecision(projectId, item);
       const privateNames = await readPrivateNames(projectId);
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();
@@ -3042,12 +3051,14 @@ export function createEngineEndpoints(engine) {
       if (sourceKind === 'doc' && docSection) {
         const res = await engine.managedStore.setDocItemStatus(projectId, docSection, memoryId, 'active');
         if (!res.ok) return { ok: false, reason: res.reason || 'restore-failed' };
+        if (docSection === 'decision') recopyDecision(projectId, res.item);
       } else {
         const res = await engine.managedStore.toggleRule(projectId, memoryId, true);
         if (!res.ok) return { ok: false, reason: res.reason || 'restore-failed' };
         const stateAfter = await engine.managedStore.readProject(projectId);
         const restoredRule = (stateAfter.rules || []).find((r) => r && r.id === memoryId);
         if (body.wasPromoted === true && restoredRule?.text) await autoLedgerDeps.repromote(projectId, memoryId).catch(() => false);
+        recopyDecision(projectId, restoredRule);
       }
       engine.hub?.markDirty?.();
       engine.hub?.flushNow?.();

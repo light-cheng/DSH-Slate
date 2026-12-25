@@ -2457,7 +2457,11 @@ export function createManagedDocStore(options = {}) {
     });
   }
 
-  /** 0.3.3: remember the Mem0 copy of a decision (`recordedMem0Decisions[decisionId] = { id, event, at }`). */
+  /**
+   * 0.3.3: remember the Mem0 copy of a decision (`recordedMem0Decisions[decisionId] = { id, event, at }`).
+   * Copied again (a restore), the first answer stands: ADD is a memory Slate wrote, DEDUP one that was
+   * already there, whatever Mem0 answers the second time.
+   */
   async function markDecisionRecordedToMem0(projectId, decisionId, mem0Res = {}) {
     const did = typeof decisionId === 'string' ? decisionId.trim() : '';
     const ev = mem0Res?.event;
@@ -2466,11 +2470,11 @@ export function createManagedDocStore(options = {}) {
       const state = await readStateLocked(pid, p);
       const t = now();
       const prevMap = normalizeRecordedMem0Decisions(state.meta.recordedMem0Decisions);
-      const { [did]: _prev, ...rest } = prevMap;
+      const { [did]: prev, ...rest } = prevMap;
       const nextMap = normalizeRecordedMem0Decisions({
         ...rest,
         [did]: {
-          event: ev,
+          event: prev?.event === 'ADD' || prev?.event === 'DEDUP' ? prev.event : ev,
           ...(typeof mem0Res.id === 'string' && mem0Res.id ? { id: mem0Res.id } : {}),
           ...(typeof mem0Res.eventId === 'string' && mem0Res.eventId ? { eventId: mem0Res.eventId } : {}),
           at: t,
