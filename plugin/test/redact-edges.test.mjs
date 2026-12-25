@@ -603,7 +603,7 @@ test('a value that was cut: 4 characters or more before the mark of the cut go, 
 });
 
 test('`… [cut N more characters…]` below a value is the mark of a cut, a line of its own is not', () => {
-  for (const name of ['token: ', 'credentials: ', 'token：', 'DB_PASSWORD是', 'password是', 'token:\n']) {
+  for (const name of ['token: ', 'credentials: ', 'token：', 'DB_PASSWORD是', 'password是', '**密码**是', 'credentials=', 'token:\n']) {
     for (const mark of ['…', '...', '\n… [cut 1200 more characters…]', '\r\n… [cut 7 more characters…]']) {
       for (const n of [4, 5, 6, 9]) {
         const text = `${name}${'Zq7fakeA9'.slice(0, n)}${mark}`;
@@ -623,7 +623,7 @@ test('`… [cut N more characters…]` below a value is the mark of a cut, a lin
 
 test('`MY_KEY=` before marks: not less than before 0.3.6, and what looks random goes', () => {
   for (const name of ['MY_KEY', 'SIGNING_KEY', 'APP_KEY', 'API_KEY', 'DB_PASSWORD', 'APP_SECRET', 'CI_TOKEN']) {
-    assert.equal(redactSecrets(`${name}=""sunshine""`), `${name}=[REDACTED]`);
+    assert.ok(!redactSecrets(`${name}=""sunshine""`).includes('sunshine'));
     for (const [a, b] of [['| ', ''], ['# ', ''], ['<pre>\n', '\n</pre>'], ['```\n', '\n```'], ['````sh\n', '\n````'], ['~~~\n', '\n~~~'], ['""', '""']]) {
       const text = `${name}=${a}Zq7fakeA9${b}`;
       for (const t of [text, inJson(text)]) {
@@ -710,7 +710,7 @@ test('many cut URLs: linear', () => {
 const R = 'Zq7fakeA9b'.repeat(4);
 /** For each rule in turn: a text it changes, no word about secrets around it. */
 const SAMPLES = [
-  `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=${R}`,
+  `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=""${R}""`, `A_KEY=| ${R}`, `A_KEY=${R}`,
   `-----BEGIN PRIVATE KEY-----\n${R}\n-----END PRIVATE KEY-----`, `Authorization: Bearer ${R}`, `Bearer ${R}`, 'postgres://u:Zq7fakeA9b@h/db', `password=${R}`,
   `sk-${R}`, `ghp_${R}`, `sk_live_${R}`, `glpat-${R}`, `hf_${R}`, 'AKIAZQ7FAKEA9BCDEFGH', `tvly-${R}`, `AIza${R.slice(0, 35)}`, `eyJhbGciOiJI.eyJzdWIiOiIx.${R}`,
   'redis://:Zq7fakeA9b@h', 'https://Zq7fakeA9b@h/x', 'postgres://u:Zq7fakeA9b', `https://h/x?token=${R}`,

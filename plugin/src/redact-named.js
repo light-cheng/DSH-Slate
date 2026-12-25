@@ -655,7 +655,7 @@ function isPlainProse(text, from, close, depth) {
 }
 
 /** What a note on the line of the name may have besides plain words: `8-64 characters`, `docs/setup.md`, `db_password`, code. */
-const NOTE_PART = /`[^`]*`|(?:https?:\/\/|\.{0,2}\/)\S*|(?<![\w$@#%^&*!])(?:\d{1,3}(?:[ \t]*(?:[-–~]|to|or)[ \t]*\d{1,3})?\+?[ \t-]*(?:characters?|chars?|digits?|letters?|symbols?|numbers?|bits?|bytes?|words?|days?|hours?|minutes?|seconds?|times?|steps?|uppercase|lowercase)|\d{1,2}(?:st|nd|rd|th)|[A-Za-z_][A-Za-z_]*(?:[._/-][A-Za-z_]+)+(?:\(\))?)(?![\w$@#%^&*!])/gi;
+const NOTE_PART = /`[^`]*`|(?<![\w$@#%^&*!.])(?:v?\d{1,3}(?:\.\d{1,3}){1,3}|#\d{1,6}|(?:version|section|chapter|page|step|line|issue|pr|item|part)[ \t]+\d{1,4})(?![\w$@#%^&*!]|\.\d)|(?:https?:\/\/|\.{0,2}\/)\S*|(?<![\w$@#%^&*!])(?:\d{1,3}(?:[ \t]*(?:[-–~]|to|or)[ \t]*\d{1,3})?\+?[ \t-]*(?:characters?|chars?|digits?|letters?|symbols?|numbers?|bits?|bytes?|words?|days?|hours?|minutes?|seconds?|times?|steps?|uppercase|lowercase)|\d{1,2}(?:st|nd|rd|th)|[A-Za-z_][A-Za-z_]*(?:[._/-][A-Za-z_]+)+(?:\(\))?)(?![\w$@#%^&*!])/gi;
 
 /**
  * `password: the Zq7fakeA9`: a value that starts with a word of a sentence goes up to the end of its clause when
@@ -686,8 +686,8 @@ function sentenceEnd(text, at, kind, { strong, breaks, stop }) {
 const SENTENCE_WORD = new RegExp(`${SENTENCE.source.slice(0, SENTENCE.source.indexOf('[ \\t]+'))}[ \\t]+(?=\\S)`, 'iy');
 const NEXT_FIELD = /[,;][ \t]*["'“]?[A-Za-z_\u3400-\u9fff][\w.\u3400-\u9fff-]{0,40}["'”]?[ \t]*(?:[:：＝]|=(?!=))|[ \t]+(?:#|\/\/)[ \t]/;
 
-/** What is left of a value right before the mark of a cut, as Slate, Strata and DSH write it: `…`, `...`, `[...]`, `… [truncated]`, `[output truncated; …]`, `...[output excerpt truncated]`. */
-const BEFORE_CUT = /[\w$!#%^&*+~?@.-]{4,40}?(?=[ \t]?(?:…|\.{3}(?!\.))|\s{0,3}(?:… ?|\.{3})?\[(?:\.{3}\]|(?:output (?:excerpt )?)?truncated))/y;
+/** What is left of a value right before the mark of a cut, as Slate, Strata and DSH write it: `…`, `...`, `[...]`, `… [truncated]`, `[output truncated; …]`, `...[output excerpt truncated]`, `… [cut 9 more characters…]`. */
+const BEFORE_CUT = /[\w$!#%^&*+~?@.-]{4,40}?(?=[ \t]?(?:…|\.{3}(?!\.))|\s{0,3}(?:… ?|\.{3})?\[(?:\.{3}\]|(?:output (?:excerpt )?)?truncated|cut [\d,]+ more characters))/y;
 
 /** `password: str = "x"`: the type and the `=` after it. */
 const TYPE_NAME = String.raw`(?:string|number|boolean|bool|str|int|integer|bytes|buffer|any|unknown|object|text|none|null|undefined|secretstr|secretstring|(?:promise|optional|array|readonly|partial|record|list|union|maybe|option|final|annotated)(?:<[^\r\n<>]{1,80}>|\[[^\r\n]{1,80}?\]))(?:\[\])?\??`;
@@ -1269,7 +1269,7 @@ function redactOnce(text) {
       const marks = matchAt(/(?:\*{1,3}|~~|__)(?=[ \t]*(?:[是为]|is[ \t\r\n]))/y, text, at);
       const rest = marks ? text.slice(at + marks.length, at + marks.length + VALUE_LOOK).replace(/^[ \t]*(?:[是为]|is)\s*/, '') : '';
       const word = rest.split('\n', rest.search(/```|~~~|<pre/i) >= 0 ? 3 : 2).join('\n').replace(/<\/?[a-z][^<>\n]{0,40}>|[()（）]/gi, ' ');
-      if (hasRandom(word)) at += marks.length;
+      if (hasRandom(word) || looksSecret(matchAt(BEFORE_CUT, rest, 0), 4)) at += marks.length;
     }
 
     let separator = matchAt(SEPARATOR, text, at);
@@ -1560,7 +1560,7 @@ function redactOnce(text) {
     if (/^(?:basic|token)$/i.test(value) && /^[ \t]+\[REDACTED/.test(text.slice(end, end + 20))) continue;
     // `"token": 芝麻：x9`: more than Chinese.
     const goesOn = quote !== '' && !quote.endsWith('`') && CHINESE_END.test(after) && /[A-Za-z\d]/.test(text[end + 1] ?? '');
-    if ((!goesOn && isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), fenced > 0 ? `${separator}\n` : separator, quote)) || isCount(kind, value, quote !== '' || (tight && !kind.token)) || isDirectory(kind, text.slice(start, Math.min(end, start + QUOTE_LOOK + 1)).replace(/[)\]}>.:]+$/, ''), false) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
+    if ((!goesOn && isChineseNote(kind, value, text.slice(Math.max(0, m.index - 12), m.index), fenced > 0 ? `${separator}\n` : separator, quote)) || isCount(kind, value, quote !== '' || (/^[=＝]/.test(separator) && !kind.token)) || isDirectory(kind, text.slice(start, Math.min(end, start + QUOTE_LOOK + 1)).replace(/[)\]}>.:]+$/, ''), false) || stays(text, start, kind, { colon, tight: tight || /^[=＝]$/.test(separator), spaced: /^[ \t]+[=:][ \t]+$/.test(separator), quoted: quote !== '' })) continue;
     // `idToken: IdToken`, `userToken: token`
     if (colon && (!kind.wide || kind.code) && !kind.chinese && /^[A-Za-z]+$/.test(value) && PROPERTY_LEAF.test(value)) continue;
     // "`apiKey`: prefer the other one"
@@ -1586,8 +1586,8 @@ function redactOnce(text) {
     } else if (!tight && kind.weak && !(!kind.token && /^\d{6,}$/.test(value)) && !(kind.lone && /^\d{8,}$/.test(value)) && !isMixed(value, 8) && !isMixed(text.slice(start, Math.min(widen(start, end, kind), start + VALUE_LOOK)), CHINESE_END.test(value) ? 7 : 8)) continue;
     const last = widen(start, end, kind, tight);
     // `password:sunshine Zq7fakeA9`
-    const second = strong ? matchAt(/[ \t]+[^\s"'`,;|，。；：:=＝(){}[\]<>]{8,200}(?=$|[\s"'`,;|，。；)}\]])/y, text, last) : '';
-    if (second && hasRandom(second) && !/^\s*(?:[-/]|\[)/.test(second)) {
+    const second = strong ? matchAt(/(?:[ \t]+[!#-&*+\-./\d?-Z\\^_a-z~]{1,40})?[ \t]+[^\s"'`,;|，。；：:=＝(){}[\]<>]{8,200}(?=$|[\s"'`,;|，。；)}\]])/y, text, last) : '';
+    if (second && hasRandom(second) && last + second.length <= nextNamed(last) && !/^\s*(?:[-/]|\[)/.test(second)) {
       cut(start, last + second.length);
       continue;
     }
