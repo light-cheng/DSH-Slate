@@ -737,7 +737,7 @@ test('many cut URLs: linear', () => {
 const R = 'Zq7fakeA9b'.repeat(4);
 /** For each rule in turn: a text it changes, no word about secrets around it. */
 const SAMPLES = [
-  `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=\\"a b\n${R}\\"`, `A_KEY=""${R}""`, `A_KEY=| ${R}`, `A_KEY=${R}`,
+  `DB_PASSWORD=("a ${R}")`, `--password=${R}`, raw`A_KEY=\"Zq7fakeA9b\"`, `A_KEY=\\"a b\n${R}\\"`, `A_KEY=""${R}""`, `A_KEY=| ${R}`, `A_KEY=${R}`,
   `-----BEGIN PRIVATE KEY-----\n${R}\n-----END PRIVATE KEY-----`, `Authorization: Bearer ${R}`, `Bearer ${R}`, 'postgres://u:Zq7fakeA9b@h/db', `password=${R}`,
   `sk-${R}`, `ghp_${R}`, `sk_live_${R}`, `glpat-${R}`, `hf_${R}`, 'AKIAZQ7FAKEA9BCDEFGH', `tvly-${R}`, `AIza${R.slice(0, 35)}`, `eyJhbGciOiJI.eyJzdWIiOiIx.${R}`,
   'redis://:Zq7fakeA9b@h', 'https://Zq7fakeA9b@h/x', 'postgres://u:Zq7fakeA9b', `https://h/x?token=${R}`,
@@ -900,4 +900,19 @@ test('what the last version hid is hidden: the first word after `密码是` in J
   }
   for (const code of ['token=>{user}', 'authToken=>(name)', '密码=>(name)']) assert.equal(redactSecrets(code), code);
   assert.ok(!redactSecrets('token:\n\n\'"# note # note isn\'t\nsunshine"\'').includes('isn'));
+});
+
+test('marks with quotes in them after `DB_PASSWORD=`: all of what they close, whatever is between', () => {
+  for (const name of ['DB_PASSWORD=', '--password=', 'NPM_TOKEN=', 'API_KEY=', 'SIGNING_KEY=', 'DB_PASSWORD = ']) {
+    for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}'], ['<', '>'], ['（', '）'], ['【', '】'], ['**', '**'], ['<b>', '</b>']]) {
+      for (const [q, e] of [['"', '"'], ["'", "'"], ['`', '`'], ['“', '”'], ['\\"', '\\"']]) for (const value of [R, `a ${R}`, `${R} a`]) {
+        const text = `${name}${open}${q}${value}${e}${close} user=bob`;
+        assert.ok(!shows(redactSecrets(text)) && redactSecrets(text).endsWith(' user=bob'), redactSecrets(text));
+        assert.ok(!shows(redactSecrets(JSON.stringify({ t: text }))));
+      }
+      for (const text of [`${name}${open}"k":"${R}"${close}`, `${name}${open}"${R}","${R}"${close}`]) for (const t of [text, JSON.stringify({ t: text })]) assert.ok(!shows(redactSecrets(t)), t);
+    }
+    if (name !== 'SIGNING_KEY=') assert.ok(!shows(redactSecrets(`${name}1. ${R}`)));
+  }
+  assert.equal(redactSecrets('PRIMARY_KEY = ["id", "name"]'), 'PRIMARY_KEY = [REDACTED] "name"]');
 });

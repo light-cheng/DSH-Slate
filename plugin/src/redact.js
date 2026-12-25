@@ -183,19 +183,53 @@ function redactEscapedQuotes(text) {
   return done ? out + text.slice(done) : text;
 }
 
+const MARK_ENDS = { '(': ')', '[': ']', '{': '}', '<': '>', '（': '）', '【': '】' };
+const QUOTE_ENDS = { '“': '”', '‘': '’', '「': '」', '『': '』' };
+
+/** `DB_PASSWORD=**"a x"**`, `--password=["a x"]`: all of what the quotes and the marks close together. */
+function redactMarkedQuotes(text) {
+  const head = /(?:(?<![A-Za-z0-9_])(?:[A-Za-z0-9_]*_(?:TOKEN|SECRET|PASSWORD)|(?:[A-Za-z0-9_]*_)?(?:API|ACCESS|PRIVATE|SECRET)_KEY)[ \t]*=[ \t]*|(?<![A-Za-z0-9_])[A-Z0-9_]*_KEY=|--(?:password|passwd|token|api[-_]?key|secret|auth[-_]?token)(?:=|[ \t]+))(\*{1,3}|_{1,2}|~~|[([{<（【][ \t]*|<([a-z][a-z1-6]*)(?:[ \t][^<>\r\n]{0,200})?>)(["'`]{1,3}|[“‘「『]|\\+["'])(?!\[REDACTED\]|["'`])/gi;
+  let out = '';
+  let done = 0;
+  for (let m = head.exec(text); m; m = head.exec(text)) {
+    const from = head.lastIndex;
+    const mark = m[1].trim();
+    const quote = QUOTE_ENDS[m[3]] ?? (m[3][0] === '\\' ? m[3] : [...m[3]].reverse().join(''));
+    const close = m[2] ? `</${m[2]}>` : MARK_ENDS[mark] ?? mark;
+    const near = text.slice(from, from + 4096);
+    const line = /[\r\n]/.exec(near)?.index ?? near.length;
+    let at = -1;
+    for (let i = near.indexOf(quote); i >= 0; i = near.indexOf(quote, i + 1)) {
+      if (i > line && at >= 0) break;
+      const rest = near.slice(i + quote.length, i + quote.length + close.length + 9).trimStart();
+      if (rest.startsWith(close) && !/^[\w$@#%^+!-]/.test(rest.slice(close.length))) { at = i; break; }
+      if (i > line) break;
+      if (!rest || /^[\s;]/.test(near.slice(i + quote.length))) at = i;
+    }
+    // Never closed: to the end of the line, or the next name.
+    if (at < 0 && !near.includes(quote)) at = firstKeyIn(near, 0, line);
+    if (at <= 0) continue;
+    out += `${text.slice(done, from)}[REDACTED]`;
+    done = from + at;
+    head.lastIndex = done;
+  }
+  return done ? out + text.slice(done) : text;
+}
+
 const SLATE_SHELL_PRE_PATTERNS = [
+  redactMarkedQuotes,
   // Run before MEM0_SECRET_PATTERNS so backslash escapes (`\ `, `\;`, `\<newline>`) and quoted segments are consumed as a single shell value.
   // `--password=x`, `--token x`, `--token="x"`, `--token="abc"SecretSuffix`, `--api-key=x`, `--secret=x`
-  [/(--(?:password|passwd|token|api[-_]?key|secret|auth[-_]?token)(?:=|\s+))(?!(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)(?<=\n[ \t]*(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)))(?![=:＝：“‘「『]|\\+["']|bearer\s|(?:\*{1,3}|_{1,2}|~~|\([ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)["'`“‘「『]|(?:`{3,20}|~{3,20})[\w+-]{0,20}[ \t]*\r?\n|<pre(?:[ \t][^<>\r\n]{0,200})?>[ \t]*\r?\n|(?<==[ \t]*)(?:[-*+•]|[|#>])[ \t])(?!["']?\[REDACTED\]["']?(?![A-Za-z0-9_$]|\\[^"']))(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|(?<=[A-Za-z])'(?=[A-Za-z]))*'(?![A-Za-z])|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*'|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|(?<=[\w$@#%^+!])["`](?=[\w$@#%^+])(?!["`][\w.-]{1,40}["`][ \t]*:))*/gi, redactShellValue],
+  [/(--(?:password|passwd|token|api[-_]?key|secret|auth[-_]?token)(?:=|\s+))(?!(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)(?<=\n[ \t]*(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)))(?![=:＝：“‘「『]|\\+["']|bearer\s|(?:\*{1,3}|_{1,2}|~~|[([{<（【][ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)(?:["'`]{1,3}|[“‘「『]|\\+["'])\[REDACTED\]|(?:`{3,20}|~{3,20})[\w+-]{0,20}[ \t]*\r?\n|<pre(?:[ \t][^<>\r\n]{0,200})?>[ \t]*\r?\n|(?<==[ \t]*)(?:[-*+•]|\d{1,2}[.)、]|[|#>])[ \t])(?!["']?\[REDACTED\]["']?(?![A-Za-z0-9_$]|\\[^"']))(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|(?<=[A-Za-z])'(?=[A-Za-z]))*'(?![A-Za-z])|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*'|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|(?<=[\w$@#%^+!])["`](?=[\w$@#%^+])(?!["`][\w.-]{1,40}["`][ \t]*:))*/gi, redactShellValue],
   // `API_KEY=\"x\"` in a string: up to the quote with the same backslashes.
   [/((?<![A-Za-z0-9_])[A-Za-z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(\\+["'])(?!\[REDACTED\])((?:(?!\2)[^\r\n]){1,4096})\2/g, '$1$2[REDACTED]$2'],
   // The same over several lines, or never closed.
   redactEscapedQuotes,
   // `MY_KEY=""x""`, `MY_KEY=| x`, `MY_KEY=**"x"**`, `MY_KEY=<pre>` with the value below: the rules for names know `API_KEY` and the like only.
   [/((?<![A-Za-z0-9_])[A-Za-z0-9_]*_KEY\s*=\s*)""(?!\[REDACTED\])[^\s"][^"\r\n]{0,200}""(?![A-Za-z0-9_])/g, '$1[REDACTED]'],
-  [/((?<![A-Za-z0-9_])[A-Za-z0-9_]*_KEY\s*=\s*(?:[|#*+•-][ \t]+|(?:\*{1,3}|_{1,2}|~~|\([ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)["'`“‘「『]|(?:(?:`{3,20}|~{3,20})[\w+-]{0,20}|<pre(?:[ \t][^<>\r\n]{0,200})?>)[ \t]*\r?\n[ \t]*))(?=[^\s"'`|<>”’」』]{0,200}\d)(?=[^\s"'`|<>”’」』]{0,200}[A-Za-z])[^\s"'`|<>[\]\\”’」』]{8,200}(?=[\s|<"'`\\”’」』]|$)/g, '$1[REDACTED]'],
+  [/((?<![A-Za-z0-9_])[A-Za-z0-9_]*_KEY\s*=\s*(?:(?:[|#*+•-]|\d{1,2}[.)、])[ \t]+|(?:\*{1,3}|_{1,2}|~~|\([ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)["'`“‘「『]|(?:(?:`{3,20}|~{3,20})[\w+-]{0,20}|<pre(?:[ \t][^<>\r\n]{0,200})?>)[ \t]*\r?\n[ \t]*))(?=[^\s"'`|<>”’」』]{0,200}\d)(?=[^\s"'`|<>”’」』]{0,200}[A-Za-z])[^\s"'`|<>[\]\\”’」』]{8,200}(?=[\s|<"'`\\”’」』]|$)(?!\\*["'`”’」』][,:])/g, '$1[REDACTED]'],
   // `NPM_TOKEN=x`, `_TOKEN=x`, `_API_TOKEN="x"`, `GH_TOKEN='abc\'`, `export GH_TOKEN="x"`
-  [/((?<![A-Za-z0-9_])[A-Za-z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(?!(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)(?<=\n[ \t]*(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)))(?![=“‘「『]|""[^\s"](?<=(?:TOKEN|SECRET|PASSWORD|(?:API|ACCESS|PRIVATE|SECRET)_KEY)\s*=\s*""[^\s"])|(?:[-*+•][ \t]+|(?:\*{1,3}|_{1,2}|~~|\([ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)["'`“‘「『])\[REDACTED\]|(?<=(?:TOKEN|SECRET|PASSWORD|(?:API|ACCESS|PRIVATE|SECRET)_KEY)\s*=\s*)(?:(?:\*{1,3}|_{1,2}|~~|\([ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)["'`“‘「『]|[-*+•][ \t])|[|#][ \t]|>\s|(?:`{3,20}|~{3,20})[\w+-]{0,20}[ \t]*\r?\n|<pre(?:[ \t][^<>\r\n]{0,200})?>[ \t]*\r?\n|[Bb]earer\s)(?!\\*["']?\[REDACTED\]\\*["']?(?![A-Za-z0-9_$]|\\[^"']))(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|(?<=[A-Za-z])'(?=[A-Za-z]))*'(?![A-Za-z])|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*'|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|(?<=[\w$@#%^+!])["`](?=[\w$@#%^+])(?!["`][\w.-]{1,40}["`][ \t]*:))*/g, redactShellValue],
+  [/((?<![A-Za-z0-9_])[A-Za-z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*)(?!(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)(?<=\n[ \t]*(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)))(?![=“‘「『]|""[^\s"](?<=(?:TOKEN|SECRET|PASSWORD|(?:API|ACCESS|PRIVATE|SECRET)_KEY)\s*=\s*""[^\s"])|(?:(?:[-*+•]|\d{1,2}[.)、])[ \t]+|(?:\*{1,3}|_{1,2}|~~|[([{<（【][ \t]*|<[a-z][a-z1-6]*(?:[ \t][^<>\r\n]{0,200})?>)(?:["'`]{1,3}|[“‘「『]|\\+["']))\[REDACTED\]|(?<=(?:TOKEN|SECRET|PASSWORD|(?:API|ACCESS|PRIVATE|SECRET)_KEY)\s*=\s*)(?:[-*+•]|\d{1,2}[.)、])[ \t]|[|#][ \t]|>\s|(?:`{3,20}|~{3,20})[\w+-]{0,20}[ \t]*\r?\n|<pre(?:[ \t][^<>\r\n]{0,200})?>[ \t]*\r?\n|[Bb]earer\s)(?!\\*["']?\[REDACTED\]\\*["']?(?![A-Za-z0-9_$]|\\[^"']))(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|(?<=[A-Za-z])'(?=[A-Za-z]))*'(?![A-Za-z])|'[^']*'|\\[\s\S]|[^\s"'`;])(?:\\[\s\S]|[^\s"'`;]|"(?:[^"\\\s]|\\[\s\S])*"|'[^'\s]*'|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9])|(?<=[\w$@#%^+!])["`](?=[\w$@#%^+])(?!["`][\w.-]{1,40}["`][ \t]*:))*/g, redactShellValue],
 ];
 
 const SLATE_SECRET_PATTERNS = [
