@@ -822,7 +822,7 @@ function valueInMarks(text, at, kind, { strong, strict, breaks, separator }) {
   if (closers.length && close <= 0) return undefined;
   const inner = (close < 0 ? /^[^\s|，。；、]*/.exec(line)[0] : line.slice(0, close)).trimEnd();
   if (!HAS_TEXT.test(inner) || inner.startsWith(MARK) || /[:：]$/.test(inner) || stays(inner, 0, kind)) return undefined;
-  if (!hasRandom(inner) && !(kind.lone && /^\d{8,}$/.test(inner))) {
+  if (!hasRandom(inner) && !(kind.lone && /^\d{8,}(?=\s|$)/.test(inner))) {
     if (!strong || strict || breaks === 0 || listed || GROUP_WORD.test(inner) || /^\d{1,3}$/.test(inner)) return undefined;
     if (CHINESE_ONLY.test(inner) && isNoteText(inner, '忘记')) return undefined;
     const words = closers[0] === '</' && !/[:：.?!。？！]$/.test(inner) && !startsSentence(inner, 0) && !matchAt(INSTRUCTION, text, from) && !matchAt(LENGTH, inner, 0) && !UI_TEXT.test(inner);
@@ -1268,7 +1268,7 @@ function redactOnce(text) {
       // `**密码**是 x`: only before what looks like a random string.
       const marks = matchAt(/(?:\*{1,3}|~~|__)(?=[ \t]*(?:[是为]|is[ \t\r\n]))/y, text, at);
       const rest = marks ? text.slice(at + marks.length, at + marks.length + VALUE_LOOK).replace(/^[ \t]*(?:[是为]|is)\s*/, '') : '';
-      const word = (/^(["'`]).*?\1|^[“‘「『][^”’」』]*/s.exec(rest) ?? /^[^!-~]*[!-~]{1,200}/.exec(rest))?.[0] ?? '';
+      const word = rest.split('\n', rest.search(/```|~~~|<pre/i) >= 0 ? 3 : 2).join('\n').replace(/<\/?[a-z][^<>\n]{0,40}>|[()（）]/gi, ' ');
       if (hasRandom(word)) at += marks.length;
     }
 
@@ -1298,7 +1298,7 @@ function redactOnce(text) {
         }
       } else if (/--[\w-]*$/.test(text.slice(Math.max(begin, m.index - NAME_LOOK), m.index))) {
         // Below it only a list or a quote, all else on the next line went before.
-        separator = (quote ? '' : matchAt(/[ \t]*\r?\n\s*(?=(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)/y, text, at)) || matchAt(/[ \t]*[是为]\s*(?=[!-~“‘「『])/y, text, at) || matchAt(/[ \t]+(?!-)/y, text, at);
+        separator = (quote ? '' : matchAt(/[ \t]*\r?\n\s*(?=(?:[-*+•]|\d{1,2}[.)、])[ \t]|>)/y, text, at)) || matchAt(/[ \t]*[是为]\s*(?=[（【《]?[!-~“‘「『])/y, text, at) || matchAt(/[ \t]+(?!-)/y, text, at);
         tight = !quote && !separator.includes('\n');
         loose = quote || /[是为]/.test(separator) ? 8 : 0; // "`--api-key` sets the key"
       } else {
@@ -1372,7 +1372,7 @@ function redactOnce(text) {
     // JSON writes a line break as two characters, which used to count as part of the value.
     const equals = stringDepth > 0 && /^\s*[=＝]\s*$/.test(separator);
     let joined = equals && breaks > 0;
-    const boxed = MARKED.test(text[start - bullet.length] ?? '') ? valueInMarks(text, start - bullet.length, kind, { strong, strict, breaks, separator }) : undefined;
+    const boxed = MARKED.test(text[start - bullet.length] ?? '') ? valueInMarks(text, start - bullet.length, kind, { strong: strong || joined, strict, breaks, separator }) : undefined;
     if (boxed) {
       cut(boxed.from, boxed.to);
       continue;
