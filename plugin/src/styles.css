@@ -120,6 +120,18 @@
 .slate-decision-btn {
   font-size: 12px;
   padding: 4px 10px;
+  flex: none;
+}
+
+.slate-decision-paused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
 }
 
 /* Settings page: dot of the floating save bar (layout in dock.css), colours as DSH-Mem0's .mem0-dot. */

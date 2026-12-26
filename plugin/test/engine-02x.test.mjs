@@ -369,7 +369,7 @@ test('settings (0.3.2): no rule-learning keys; old learn* values are ignored, dr
 
   const snap = snapshotSettings(resolved);
   assert.equal('learn' in snap, false);
-  assert.deepEqual(snap.decisionModel, { customBaseUrl: '', customModel: 'decision-1', customHasApiKey: false });
+  assert.deepEqual(snap.decisionModel, { customBaseUrl: '', customModel: 'decision-1', customHasApiKey: false, customPaused: false });
 
   const dropped = settingsLegacyDropOps(old).map((op) => op.path[0]).sort();
   assert.deepEqual(dropped, LEGACY_LEARN_KEYS.filter((k) => k in old).sort());

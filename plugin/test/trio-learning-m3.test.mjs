@@ -741,6 +741,7 @@ test('P1-5/P1-8/P2-12/P2-13/P2-14/P2-16: decision target routing, remote error s
       learnDecisionBaseUrl: 'https://decision.example.com/v1',
       learnDecisionModel: 'dec-custom-1',
       learnDecisionApiKey: 'test-key-xyz',
+      learnDecisionEnabled: true,
     },
     projectId: 'p7777888899990000',
     text: '从现在起始终使用 cursor 分页，禁止 offset',

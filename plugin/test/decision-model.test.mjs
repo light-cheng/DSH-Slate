@@ -91,7 +91,7 @@ describe('决策模型 settings & sanitization', () => {
   it('picks custom → host decision → host default (resolveRuleLearningTarget)', () => {
     const llm = { stream() {}, listModels: () => [{ provider: 'p', id: 'decision-1' }, { provider: 'p', id: 'chat' }] };
     const agentDefaultModel = { currentSelection: () => ({ provider: 'p', model: 'chat' }) };
-    const custom = { learnDecisionBaseUrl: 'https://api.example.com/v1', learnDecisionModel: 'm', learnDecisionApiKey: 'k' };
+    const custom = { learnDecisionBaseUrl: 'https://api.example.com/v1', learnDecisionModel: 'm', learnDecisionApiKey: 'k', learnDecisionEnabled: true };
     assert.equal(resolveRuleLearningTarget({ llm, agentDefaultModel }, custom, {}).kind, 'custom');
     assert.deepEqual(resolveRuleLearningTarget({ llm, agentDefaultModel }, {}, {}), { kind: 'host', provider: 'p', model: 'decision-1' });
     const plain = { stream() {}, listModels: () => [{ provider: 'p', id: 'chat' }] };
@@ -354,5 +354,67 @@ describe('决策模型 test connection: which key is sent', () => {
   it('a key left out of the request falls back to the saved one only for the saved address', async () => {
     assert.ok((await run({ baseUrl: 'https://new.example.com/v1', model: 'm' })).sent.every((r) => r.auth === null));
     assert.ok((await run({})).sent.every((r) => r.auth === 'Bearer saved-key-example'));
+  });
+});
+
+describe('custom decision pause & learnDecisionEnabled', () => {
+  const servicesWithHost = {
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'chat' }) },
+    llm: { stream() {}, listModels: () => [{ provider: 'p', id: 'decision-1' }, { provider: 'p', id: 'chat' }] },
+  };
+  const servicesDefaultOnly = {
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'chat' }) },
+    llm: { stream() {}, listModels: () => [{ provider: 'p', id: 'chat' }] },
+  };
+
+  it('pauses legacy 0.3.1 configs (learnModelMode: auto or learnEnabled: false + custom URL/model) and skips custom-decision', () => {
+    for (const legacy of [
+      { learnModelMode: 'auto', learnDecisionBaseUrl: 'https://api.example.com/v1', learnDecisionModel: 'custom-m' },
+      { learnEnabled: false, learnDecisionBaseUrl: 'https://api.example.com/v1', learnDecisionModel: 'custom-m' },
+    ]) {
+      const resolved = resolveSettings(legacy);
+      assert.equal('learnDecisionEnabled' in resolved, false);
+      assert.equal(snapshotSettings(resolved).decisionModel.customPaused, true);
+      const env = inspectLearnModelEnvironment(servicesWithHost, resolved);
+      assert.equal(env.customDecision.configured, true);
+      assert.equal(env.customDecision.paused, true);
+      assert.equal(env.mode, 'auto');
+      assert.equal(env.activeSource, 'host-decision');
+      assert.equal(resolveRuleLearningTarget(servicesWithHost, resolved).kind, 'host');
+    }
+  });
+
+  it('pauses 0.3.2-0.3.5 custom URL/model configs missing learnDecisionEnabled and falls back to host decision or default', () => {
+    const resolved = resolveSettings({
+      learnDecisionBaseUrl: 'https://api.example.com/v1',
+      learnDecisionModel: 'custom-m',
+      learnDecisionApiKey: 'k',
+    });
+    assert.equal(snapshotSettings(resolved).decisionModel.customPaused, true);
+    const envHost = inspectLearnModelEnvironment(servicesWithHost, resolved);
+    assert.equal(envHost.customDecision.paused, true);
+    assert.equal(envHost.activeSource, 'host-decision');
+    const envDefault = inspectLearnModelEnvironment(servicesDefaultOnly, resolved);
+    assert.equal(envDefault.customDecision.paused, true);
+    assert.equal(envDefault.mode, 'auto');
+    assert.equal(envDefault.activeSource, 'host-default');
+    assert.equal(resolveRuleLearningTarget(servicesDefaultOnly, resolved).kind, 'default');
+  });
+
+  it('activates custom-decision when learnDecisionEnabled is true and unsets it on reset', () => {
+    const resolved = resolveSettings({
+      learnDecisionBaseUrl: 'https://api.example.com/v1',
+      learnDecisionModel: 'custom-m',
+      learnDecisionApiKey: 'k',
+      learnDecisionEnabled: true,
+    });
+    assert.equal(resolved.learnDecisionEnabled, true);
+    assert.equal(snapshotSettings(resolved).decisionModel.customPaused, false);
+    const env = inspectLearnModelEnvironment(servicesWithHost, resolved);
+    assert.equal(env.customDecision.paused, false);
+    assert.equal(env.mode, 'custom');
+    assert.equal(env.activeSource, 'custom-decision');
+    assert.equal(resolveRuleLearningTarget(servicesWithHost, resolved).kind, 'custom');
+    assert.ok(settingsResetOps().some((op) => op.op === 'unset' && op.path.join('.') === 'learnDecisionEnabled'));
   });
 });

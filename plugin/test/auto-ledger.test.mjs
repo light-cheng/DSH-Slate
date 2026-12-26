@@ -348,7 +348,7 @@ test('auto-ledger apply: a model replace of a Mem0-saved memory tells Mem0, and 
 });
 
 // A custom HTTPS decision model answered by a mock fetch: the model's verdict is what gets recorded.
-const MODEL_SETTINGS = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k' };
+const MODEL_SETTINGS = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k', learnDecisionEnabled: true };
 function mockModel(answer) {
   const calls = [];
   const fetchImpl = async (url, init) => {

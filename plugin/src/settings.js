@@ -116,6 +116,8 @@ function pickCustomDecision(input) {
   if (typeof input.learnDecisionApiKey === 'string' && input.learnDecisionApiKey.trim()) {
     out.learnDecisionApiKey = input.learnDecisionApiKey.trim().slice(0, 500);
   }
+  if (input.learnDecisionEnabled === true) out.learnDecisionEnabled = true;
+  else if (input.learnDecisionEnabled === false) out.learnDecisionEnabled = false;
   return out;
 }
 
@@ -175,6 +177,8 @@ export function sanitizeDecisionBaseUrl(raw) {
  */
 export function snapshotSettings(settings) {
   const s = settings && typeof settings === 'object' ? settings : DEFAULT_SETTINGS;
+  const customBaseUrl = sanitizeDecisionBaseUrl(s.learnDecisionBaseUrl);
+  const customModel = typeof s.learnDecisionModel === 'string' ? s.learnDecisionModel.trim() : '';
   return {
     refreshSeconds: s.refreshSeconds,
     recentDoneHours: s.recentDoneHours,
@@ -184,9 +188,10 @@ export function snapshotSettings(settings) {
     otherSessionAction: OTHER_SESSION_ACTIONS.includes(s.otherSessionAction) ? s.otherSessionAction : DEFAULT_SETTINGS.otherSessionAction,
     awaySummary: s.awaySummary !== false,
     decisionModel: {
-      customBaseUrl: sanitizeDecisionBaseUrl(s.learnDecisionBaseUrl),
-      customModel: typeof s.learnDecisionModel === 'string' ? s.learnDecisionModel.trim() : '',
+      customBaseUrl,
+      customModel,
       customHasApiKey: typeof s.learnDecisionApiKey === 'string' && s.learnDecisionApiKey.trim().length > 0,
+      customPaused: Boolean(customBaseUrl && customModel && s.learnDecisionEnabled !== true),
     },
   };
 }
@@ -217,7 +222,7 @@ export function settingsSaveOps(draft, initial) {
  * reminder / rule learning / board / refresh cards.
  */
 export function settingsResetOps() {
-  return [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] }));
+  return [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, 'learnDecisionEnabled', ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] }));
 }
 
 /**

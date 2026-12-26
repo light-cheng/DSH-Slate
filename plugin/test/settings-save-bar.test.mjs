@@ -21,7 +21,7 @@ const h = (type, props, ...children) => ({ type, props: props || {}, children: c
 const tick = () => new Promise((done) => setImmediate(done));
 
 /** Mount the page over a fake `configForms` form; `mutate` answers each save. */
-function mount({ locale = 'en', value = {}, writable = true, mutate = async () => true, callRpc = async () => ({}) } = {}) {
+function mount({ locale = 'en', value = {}, writable = true, mutate = async () => true, callRpc = async () => ({}), snapshot = null } = {}) {
   const hooks = [];
   let at = 0;
   let changed = false;
@@ -68,7 +68,7 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
       return mutate(ops);
     },
   };
-  const feed = { getState: () => ({ snapshot: null }), subscribe: () => () => {} };
+  const feed = { getState: () => ({ snapshot }), subscribe: () => () => {} };
   const { SlateSettingsPage, SlateSaveBar } = new Function(
     'React', 'h', 'SLATE_I18N', 'useDockLocale', 'useDockReducedMotion',
     `${PAGE_SOURCE}\nreturn { SlateSettingsPage, SlateSaveBar };`
@@ -115,6 +115,8 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
         input: (key, value) => byAttr('data-slate-decision-input', key).props.onChange({ target: { value } }),
         testButton: () => byAttr('data-slate-decision-test'),
         message: () => text(byAttr('data-slate-decision-test-msg')),
+        pausedBanner: () => byAttr('data-slate-decision-paused'),
+        resumeButton: () => byAttr('data-slate-decision-resume'),
       };
     },
     actions: () => find(render(), (n) => n.props?.className === 'slate-actions'),
@@ -251,7 +253,10 @@ test('边聊边记 card: only the switch and 决策模型; the switch writes at 
   card.setD({ ...card.ddraft, learnDecisionModel: '' });
   p.inBar('data-slate-save').props.onClick();
   await tick();
-  assert.deepEqual(p.calls[0].ops, [{ op: 'unset', path: ['learnDecisionModel'] }]);
+  assert.deepEqual(p.calls[0].ops, [
+    { op: 'unset', path: ['learnDecisionModel'] },
+    { op: 'unset', path: ['learnDecisionEnabled'] },
+  ]);
   p.unmount();
 });
 
@@ -397,4 +402,80 @@ test('test connection: an answer is only shown beside the values it tested', asy
   p.inBar('data-slate-discard').props.onClick();
   assert.equal(p.ledger().message(), '');
   p.unmount();
+});
+
+test('custom decision model: saving sets learnDecisionEnabled, clearing unsets it, and Resume using unpauses legacy config', async () => {
+  // 1. Default (empty URL/model): paused banner is never rendered even if modelEnv says paused.
+  const empty = mount({
+    snapshot: { decisionModel: { modelEnv: { activeSource: 'host-default', activeModel: { model: 'chat' }, customDecision: { configured: false, paused: true } } } },
+  });
+  assert.equal(empty.ledger().pausedBanner(), null);
+  assert.equal(empty.ledger().resumeButton(), null);
+  empty.unmount();
+
+  // 2. Saving both custom URL and model sets learnDecisionEnabled: true.
+  const saveNew = mount();
+  saveNew.ledger().input('learnDecisionBaseUrl', 'https://api.example.com/v1');
+  saveNew.ledger().input('learnDecisionModel', 'decision-1');
+  saveNew.inBar('data-slate-save').props.onClick();
+  await tick();
+  assert.deepEqual(saveNew.calls[0].ops, [
+    { op: 'set', path: ['learnDecisionBaseUrl'], value: 'https://api.example.com/v1' },
+    { op: 'set', path: ['learnDecisionModel'], value: 'decision-1' },
+    { op: 'set', path: ['learnDecisionEnabled'], value: true },
+  ]);
+  saveNew.unmount();
+
+  // 3. Clearing URL or model unsets learnDecisionEnabled.
+  const clearUrl = mount({ value: { learnDecisionBaseUrl: 'https://api.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionEnabled: true } });
+  clearUrl.ledger().input('learnDecisionBaseUrl', '');
+  clearUrl.inBar('data-slate-save').props.onClick();
+  await tick();
+  assert.deepEqual(clearUrl.calls[0].ops, [
+    { op: 'unset', path: ['learnDecisionBaseUrl'] },
+    { op: 'unset', path: ['learnDecisionEnabled'] },
+  ]);
+  clearUrl.unmount();
+
+  // 4. Paused custom config shows hint + Resume using button; clicking writes learnDecisionEnabled + drops legacy keys and shows Saved.
+  for (const [locale, expectedBtn] of [['zh', '继续使用'], ['en', 'Resume using']]) {
+    const paused = mount({
+      locale,
+      value: {
+        learnModelMode: 'auto',
+        learnDecisionBaseUrl: 'https://api.example.com/v1',
+        learnDecisionModel: 'decision-1',
+      },
+      snapshot: {
+        decisionModel: {
+          modelEnv: {
+            mode: 'auto',
+            activeSource: 'host-default',
+            activeModel: { model: 'chat' },
+            customDecision: { configured: true, paused: true, baseUrl: 'https://api.example.com/v1', model: 'decision-1' },
+          },
+        },
+      },
+    });
+    const btn = paused.ledger().resumeButton();
+    assert.ok(btn, `${locale}: resume button shown`);
+    assert.equal(paused.text(btn), expectedBtn);
+    // Clearing URL in draft hides the paused prompt.
+    paused.ledger().input('learnDecisionBaseUrl', '');
+    assert.equal(paused.ledger().resumeButton(), null);
+    paused.inBar('data-slate-discard').props.onClick();
+    assert.ok(paused.ledger().resumeButton());
+
+    paused.ledger().resumeButton().props.onClick();
+    await tick();
+    assert.equal(paused.calls.length, 1);
+    assert.equal(paused.calls[0].revision, 7);
+    assert.deepEqual(paused.calls[0].ops, [
+      { op: 'set', path: ['learnDecisionEnabled'], value: true },
+      { op: 'unset', path: ['learnModelMode'] },
+    ]);
+    assert.equal(paused.bar()?.props['data-slate-savebar'], 'ok');
+    assert.equal(paused.ledger().resumeButton(), null, 'paused prompt hides once resumed');
+    paused.unmount();
+  }
 });

@@ -33,6 +33,19 @@ function settingsDecisionSaveOps(draft, initial) {
     if (next === prev) continue;
     ops.push(next ? { op: 'set', path: [key], value: next } : { op: 'unset', path: [key] });
   }
+  if (ops.length > 0) {
+    const hasUrl = Boolean(typeof draft.learnDecisionBaseUrl === 'string' && draft.learnDecisionBaseUrl.trim());
+    const hasModel = Boolean(typeof draft.learnDecisionModel === 'string' && draft.learnDecisionModel.trim());
+    if (hasUrl && hasModel) {
+      ops.push({ op: 'set', path: ['learnDecisionEnabled'], value: true });
+    } else {
+      const hadUrl = Boolean(typeof initial.learnDecisionBaseUrl === 'string' && initial.learnDecisionBaseUrl.trim());
+      const hadModel = Boolean(typeof initial.learnDecisionModel === 'string' && initial.learnDecisionModel.trim());
+      if ((hadUrl && !hasUrl) || (hadModel && !hasModel)) {
+        ops.push({ op: 'unset', path: ['learnDecisionEnabled'] });
+      }
+    }
+  }
   return ops;
 }
 
@@ -79,7 +92,7 @@ function SlateToggle({ label, hint, checked, onChange, disabled }) {
  * 「边聊边记」 card (0.3.2): only two items. The switch is a Slate preference shared with the
  * overlay and applies at once; 决策模型 fields are saved with the save bar.
  */
-function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel, callRpc }) {
+function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel, callRpc, onResumeCustom, resuming, customResumed }) {
   const [enabled, setEnabled] = React.useState(autoLedger?.enabled !== false);
   const [switchBusy, setSwitchBusy] = React.useState(false);
   const [switchError, setSwitchError] = React.useState(false);
@@ -156,6 +169,7 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
 
   const modelEnv = scannedEnv || decisionModel?.modelEnv || null;
   const using = settingsDecisionUsing(modelEnv, t);
+  const paused = Boolean(!customResumed && modelEnv?.customDecision?.paused && (ddraft.learnDecisionBaseUrl || '').trim() && (ddraft.learnDecisionModel || '').trim());
   const field = (key, label, extra = {}) =>
     h(
       'label',
@@ -205,6 +219,24 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
           rescanning ? t('settings.decision.rescanning') : t('settings.decision.rescan')
         )
       ),
+      paused
+        ? h(
+            'div',
+            { className: 'slate-decision-paused', 'data-slate-decision-paused': 'true' },
+            h('span', { className: 'slate-hint' }, t('settings.decision.pausedHint')),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'slate-secondary slate-decision-btn',
+                'data-slate-decision-resume': 'true',
+                disabled: !writable || resuming,
+                onClick: () => void onResumeCustom?.(),
+              },
+              resuming ? t('settings.decision.resuming') : t('settings.decision.resume')
+            )
+          )
+        : null,
       h(
         'div',
         { className: 'slate-decision-grid' },
@@ -348,6 +380,8 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
   const [autoLedger, setAutoLedger] = React.useState(() => feed.getState().snapshot?.autoLedger || null);
   const [decisionModel, setDecisionModel] = React.useState(() => feed.getState().snapshot?.decisionModel || null);
   const [savedMinRev, setSavedMinRev] = React.useState(0);
+  const [resuming, setResuming] = React.useState(false);
+  const [customResumed, setCustomResumed] = React.useState(false);
 
   React.useEffect(() => (form?.subscribe ? form.subscribe(() => setSnapshot(form.getSnapshot())) : undefined), [form]);
   React.useEffect(() => {
@@ -356,6 +390,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
       setCapabilities(snap?.capabilities || null);
       setAutoLedger(snap?.autoLedger || null);
       setDecisionModel(snap?.decisionModel || null);
+      if (snap?.decisionModel?.modelEnv?.customDecision?.paused === false) setCustomResumed(false);
     };
     const unsubscribe = feed.subscribe(sync);
     sync();
@@ -424,10 +459,35 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
         if (typeof revAtSave === 'number') setSavedMinRev(revAtSave + 1);
         setInitial({ ...draft });
         setDinitial({ ...ddraft });
+        if (ops.some((op) => op.op === 'set' && op.path?.[0] === 'learnDecisionEnabled' && op.value === true)) setCustomResumed(true);
       }
       setState(accepted ? { phase: 'saved', message: SETTINGS_NEEDS_RESTART ? `${t('settings.saved')} · ${t('settings.restartHint')}` : t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
       setState({ phase: 'error', message: t('settings.saveFailed') });
+    }
+  };
+
+  const resumeCustom = async () => {
+    if (!writable || resuming || state.phase === 'saving' || resetState.phase === 'saving') return;
+    const ops = settingsDedupeOps([
+      { op: 'set', path: ['learnDecisionEnabled'], value: true },
+      ...settingsLegacyDropOps(snapshot.value),
+    ]);
+    setResetState({ phase: 'idle', message: '' });
+    setState({ phase: 'saving', message: '' });
+    setResuming(true);
+    const revAtSave = snapshot?.revision;
+    try {
+      const accepted = await form.mutate(ops, revAtSave);
+      if (accepted) {
+        if (typeof revAtSave === 'number') setSavedMinRev(revAtSave + 1);
+        setCustomResumed(true);
+      }
+      setState(accepted ? { phase: 'saved', message: SETTINGS_NEEDS_RESTART ? `${t('settings.saved')} · ${t('settings.restartHint')}` : t('settings.saved') } : { phase: 'error', message: t('settings.saveFailed') });
+    } catch {
+      setState({ phase: 'error', message: t('settings.saveFailed') });
+    } finally {
+      setResuming(false);
     }
   };
 
@@ -448,6 +508,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
         setInitial({ ...DEFAULT_SETTINGS });
         setDdraft(settingsResolveDecisionDraft({}));
         setDinitial(settingsResolveDecisionDraft({}));
+        setCustomResumed(false);
       }
       setResetState(accepted ? { phase: 'saved', message: t('settings.resetDone') } : { phase: 'error', message: t('settings.saveFailed') });
     } catch {
@@ -463,7 +524,7 @@ function SlateSettingsPage({ ctx, feed, callRpc, api, openSession, getLocale, su
     { className: 'slate-page', 'data-slate-settings': 'true', lang: locale },
     header,
     // Card order: 边聊边记 → status bar → new chat → works with.
-    h(SlateLedgerCard, { t, ddraft, setD, writable, autoLedger, decisionModel, callRpc }),
+    h(SlateLedgerCard, { t, ddraft, setD, writable, autoLedger, decisionModel, callRpc, onResumeCustom: resumeCustom, resuming, customResumed }),
     h(
       'section',
       { className: 'slate-card', 'data-slate-dock': 'true' },

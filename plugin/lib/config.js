@@ -23,6 +23,7 @@ export const Config = z.object({
   learnDecisionBaseUrl: z.string().description('Decision model for Note as you chat: OpenAI-compatible base URL (optional)'),
   learnDecisionModel: z.string().description('Decision model for Note as you chat: model ID (optional)'),
   learnDecisionApiKey: z.string().description('Decision model for Note as you chat: API key or environment variable name (optional, never logged)'),
+  learnDecisionEnabled: z.boolean().description('Use the custom decision model for Note as you chat (optional)'),
 }).i18n({
   zh: {
     dockEnabled: '在底部栏显示。立即生效。',
@@ -34,6 +35,7 @@ export const Config = z.object({
     learnDecisionBaseUrl: '决策模型地址（OpenAI 兼容接口）：边聊边记用它判断约定和待办；不填就用默认模型。',
     learnDecisionModel: '决策模型 ID（可选）。',
     learnDecisionApiKey: '决策模型 API Key 或环境变量名（不写进日志，可选）。',
+    learnDecisionEnabled: '是否启用自定义的边聊边记决策模型（可选）。',
   },
   en: {
     dockEnabled: 'Show in the status bar. Applies immediately.',
@@ -45,5 +47,6 @@ export const Config = z.object({
     learnDecisionBaseUrl: 'Decision model address (OpenAI-compatible): the model Note as you chat uses to judge agreements and todos; leave empty to use the default model.',
     learnDecisionModel: 'Decision model ID (optional).',
     learnDecisionApiKey: 'Decision model API key or env var name (never logged, optional).',
+    learnDecisionEnabled: 'Whether to use the custom decision model for Note as you chat (optional).',
   },
 }).volatile();

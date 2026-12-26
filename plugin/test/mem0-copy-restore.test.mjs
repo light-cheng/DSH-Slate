@@ -121,7 +121,7 @@ async function replaceByChat(h, newText) {
     globalThis.fetch = realFetch;
   }
 }
-const MODEL = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k' };
+const MODEL = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k', learnDecisionEnabled: true };
 
 test('scope: a rule replaced while chatting marks both copies outdated', async () => {
   await withEngine({ settings: MODEL }, async (h) => {
