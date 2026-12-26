@@ -3,14 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { createColdLog } from '../src/coldlog.js';
 import { createUserMessageCache } from '../src/docs/user-messages.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
-import { ev, writeSessionLog } from './helpers/session-log.mjs';
-
-const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+import { ev, fakeHost, writeSessionLog } from './helpers/session-log.mjs';
 
 /** A cache on a clock run by hand. */
 function setup(t, options = {}) {
@@ -40,10 +38,12 @@ function setup(t, options = {}) {
         now = Math.max(now, due[1].at);
         timers.delete(due[0]);
         due[1].fn();
-        await tick(30);
+        await Promise.resolve();
+        await cache.waitIdle();
       }
       now = end;
-      await tick(30);
+      await Promise.resolve();
+      await cache.waitIdle();
     },
   };
 }
@@ -160,4 +160,79 @@ test('engine: dispose waits for the last messages, and a chat gone from the boar
   await done;
   const files = readdirSync(engine.userMessageCache.cacheDir);
   assert.deepEqual(files, ['kept.json']);
+});
+
+test('removeSession removes an existing <sid>.json on disk, waits for any in-flight write, and ignores missing files', async (t) => {
+  const x = setup(t);
+  x.say('s1', 1);
+  await x.pass(1000);
+  assert.equal(existsSync(x.file('s1')), true);
+  await x.cache.removeSession('s1');
+  assert.equal(existsSync(x.file('s1')), false);
+  assert.deepEqual(x.cache.getMessages('s1'), []);
+  // Removing an already missing session never throws.
+  await assert.doesNotReject(() => x.cache.removeSession('missing-session'));
+});
+
+test('engine: deleting a session removes its <sid>.json from disk; archiving or closing keeps it', async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-slate-msg-del-')));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const repo = join(home, 'orders');
+  mkdirSync(repo);
+  const ts = Date.now() - 60_000;
+  const delLog = await writeSessionLog(home, repo, 'deleted', [ev.turnStart(1, ts), ev.turnEnd({ kind: 'completed' }, ts)]);
+  await writeSessionLog(home, repo, 'archived', [ev.turnStart(1, ts), ev.turnEnd({ kind: 'completed' }, ts)]);
+  await writeSessionLog(home, repo, 'closed', [ev.turnStart(1, ts), ev.turnEnd({ kind: 'completed' }, ts)]);
+  const item = (id) => ({ sessionId: id, updatedAt: ts, cwd: repo, running: false, projections: { values: { title: id } } });
+  const host = fakeHost({
+    live: ['deleted', 'archived', 'closed'].map((id) => ({ id, header: { cwd: repo } })),
+    workspaces: [{ id: 'w', path: repo, sessionIds: ['deleted', 'archived', 'closed'] }],
+    list: [item('deleted'), item('archived'), item('closed')],
+  });
+  const engine = createSlateEngine(host.ctx, {
+    dshHome: home,
+    getSettings: () => ({ ...DEFAULT_SETTINGS }),
+    git: async () => ({ stdout: '', error: 'failed' }),
+    branchOf: async () => ({ branch: null }),
+    archiveWatchMs: 0,
+  });
+  t.after(() => engine.dispose());
+
+  for (const id of ['deleted', 'archived', 'closed']) {
+    engine.tracker.handleEvent(host.liveMap.get(id), {
+      type: 'user/message',
+      id: `m-${id}`,
+      seq: 1,
+      time: Date.now(),
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: `msg for ${id}` }] },
+    });
+  }
+  await engine.userMessageCache.flush();
+  const cacheFile = (id) => join(engine.userMessageCache.cacheDir, `${id}.json`);
+  assert.deepEqual(['deleted', 'archived', 'closed'].map((id) => existsSync(cacheFile(id))), [true, true, true]);
+
+  // 1. Merely closed: <sid>.json stays.
+  const closedSession = host.liveMap.get('closed');
+  host.liveMap.delete('closed');
+  engine.tracker.handleDisposed(closedSession);
+  await engine.reconciler.runFresh();
+  await engine.userMessageCache.waitIdle();
+  assert.equal(existsSync(cacheFile('closed')), true, 'closed session keeps cache file');
+
+  // 2. Archived: <sid>.json stays.
+  host.liveMap.delete('archived');
+  host.state.archived = ['archived'];
+  await engine.reconciler.runFresh();
+  await engine.userMessageCache.waitIdle();
+  assert.equal(existsSync(cacheFile('archived')), true, 'archived session keeps cache file');
+
+  // 3. Truly deleted (log gone + unlisted): <sid>.json is removed.
+  host.liveMap.delete('deleted');
+  rmSync(dirname(delLog), { recursive: true, force: true });
+  host.state.list = host.state.list.filter((i) => i.sessionId !== 'deleted');
+  await engine.reconciler.runFresh();
+  await engine.userMessageCache.waitIdle();
+  assert.equal(existsSync(cacheFile('deleted')), false, 'deleted session removes cache file');
+  assert.equal(existsSync(cacheFile('archived')), true);
+  assert.equal(existsSync(cacheFile('closed')), true);
 });

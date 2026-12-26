@@ -659,6 +659,7 @@ export function createSlateEngine(ctx, options = {}) {
     branchOf: options.branchOf,
     listSessions: options.listSessions,
     onUserMessages: (sessionId, entries) => userMessageCache.recordBatch(sessionId, entries, { persist: false }),
+    onSessionDeleted: (id) => userMessageCache.removeSession(id),
     onChange: () => {
       hub.markDirty();
       // End of every cycle (backlog follow-ups included): a session it seeded may be waiting
@@ -806,7 +807,10 @@ export function createSlateEngine(ctx, options = {}) {
     const gone = closed.filter((id) => !index.has(id) && !isArchivedSession(ctx, id));
     if (gone.length === 0 || registrySessions(ctx).size === 0) return;
     for (const id of await reconciler.locator.deletedLogs(gone)) {
-      if (!sessionSetDisposed && !index.has(id)) relayPacks.remove(id);
+      if (!sessionSetDisposed && !index.has(id)) {
+        relayPacks.remove(id);
+        userMessageCache.removeSession(id);
+      }
     }
   };
   const scheduleSessionSetRetry = () => {

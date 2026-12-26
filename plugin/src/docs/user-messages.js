@@ -393,6 +393,34 @@ export function createUserMessageCache(options = {}) {
     }
   }
 
+  /** Wait for writes or removals already started, without triggering waiting timers. */
+  async function waitIdle() {
+    await Promise.allSettled([...writeQueues.values()]);
+  }
+
+  /** Drop a deleted session's pending timer, memory cache and `<sid>.json` file. */
+  function removeSession(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return Promise.resolve();
+    const pending = waiting.get(sessionId);
+    if (pending) {
+      clearTimer(pending.timer);
+      waiting.delete(sessionId);
+    }
+    sessions.delete(sessionId);
+    if (!cacheDir) return Promise.resolve();
+    const filePath = join(cacheDir, safeCacheFileName(sessionId));
+    const prev = writeQueues.get(sessionId) || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => {
+      if (sessions.has(sessionId)) return;
+      return removeStoragePath(root, filePath).catch(() => {});
+    });
+    const tracked = next.finally(() => {
+      if (writeQueues.get(sessionId) === tracked) writeQueues.delete(sessionId);
+    });
+    writeQueues.set(sessionId, tracked);
+    return tracked;
+  }
+
   /** The last write; memory still answers afterwards, nothing more goes to disk. */
   function close() {
     closed = true;
@@ -406,6 +434,8 @@ export function createUserMessageCache(options = {}) {
     listMessages,
     verify,
     flush,
+    waitIdle,
+    removeSession,
     close,
     pruneTotalBytes,
     cacheDir,
