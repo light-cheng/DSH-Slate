@@ -272,6 +272,7 @@ test('engine: ledger entries are recorded with kind decision; deleting a recorde
     await engine.managedStore.addRule(PID, { id: 'u.old0001', text: '统一用 npm 安装依赖', active: true, source: 'auto' });
     // Recorded earlier (0.3.3) but never promoted to global.
     await engine.managedStore.markDecisionRecordedToMem0(PID, 'u.old0001', { event: 'ADD', id: 'mem_old' });
+    await engine.managedStore.addRule(PID, { id: 'u.new0001', text: '统一用 pnpm 安装依赖', active: true, source: 'auto' });
     await engine.ledgerHooks.onDecisionRecorded(PID, 'u.new0001', '统一用 pnpm 安装依赖');
     assert.equal(calls.at(-1).decisionId, 'u.new0001');
     assert.equal(calls.at(-1).kind, 'decision');
@@ -296,6 +297,7 @@ test('engine: Mem0 without recordDecision (or switched off) gets nothing and not
       const engine = createSlateEngine(ctx, { dshHome: dir });
       await engine.managedStore.preloadAll();
       await engine.managedStore.ensureProject(PID, { name: 'Demo' });
+      await engine.managedStore.addRule(PID, { id: 'dec_x', text: 'Use PostgreSQL', active: true });
       assert.equal(await engine.ledgerHooks.onDecisionRecorded(PID, 'dec_x', 'Use PostgreSQL'), null);
       assert.deepEqual(engine.managedStore.getSnapshot(PID)?.meta?.recordedMem0Decisions || {}, {});
     });
@@ -325,6 +327,7 @@ for (const reason of ['unavailable', 'error']) test(`engine: Mem0 answering ${re
     const state = await engine.managedStore.readProject(PID);
     assert.ok(state.doc.decision.some((d) => d.id === 'dec_skip' && d.status === 'active'), 'decision recorded locally');
     assert.deepEqual(state.meta.recordedMem0Decisions || {}, {}, `no meta for ${reason}`);
+    await engine.managedStore.addRule(PID, { id: 'u.skip001', text: '统一用 pnpm', active: true });
     assert.deepEqual(await engine.ledgerHooks.onDecisionRecorded(PID, 'u.skip001', '统一用 pnpm'), { ok: false, reason });
     assert.deepEqual(engine.managedStore.getSnapshot(PID)?.meta?.recordedMem0Decisions || {}, {});
   });

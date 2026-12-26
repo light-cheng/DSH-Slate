@@ -559,9 +559,14 @@ export function createWriteTools(deps) {
     }
     if (tx.edit?.supersededEvent) {
       const eventAt = tx.edit.at || now();
-      const emitted = emitDecisionSuperseded(ctx, { ...tx.edit.supersededEvent, at: eventAt, kind: 'decision' }, eventAt);
-      if (emitted === true && typeof managedStore.recordTrioStat === 'function') {
-        await managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1);
+      if (typeof deps.retireDecision === 'function') {
+        // 0.3.6: the host sends it behind the copies of that decision still under way.
+        await deps.retireDecision(projectId, tx.edit.supersededEvent, eventAt)?.counted;
+      } else {
+        const emitted = emitDecisionSuperseded(ctx, { ...tx.edit.supersededEvent, at: eventAt, kind: 'decision' }, eventAt);
+        if (emitted === true && typeof managedStore.recordTrioStat === 'function') {
+          await managedStore.recordTrioStat(projectId, 'supersededSyncedCount', 1);
+        }
       }
     }
     onMutation(projectId);

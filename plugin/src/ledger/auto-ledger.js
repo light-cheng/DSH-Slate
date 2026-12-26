@@ -121,6 +121,33 @@ export function bigramCoverage(target, source) {
   return hit / a.size;
 }
 
+/**
+ * 0.3.6: what confirming a hand edit of RULES.md did to rules (`before` / `after` it). `retired`: switched
+ * off or taken out, with the text they had; `back`: rules that hold now and did not before. A missing rule
+ * counts as taken out only when that is certain: `file` is 'gone', or its text states neither the rule nor
+ * its id (as a damaged marker or an open code fence would), and no rule new to Slate reads much like it (a
+ * rewording that lost the id).
+ */
+export function rulesChangedByHand({ before, after, file }) {
+  const list = (rules) => (Array.isArray(rules) ? rules : []).filter((r) => r?.id && typeof r.text === 'string' && r.text.trim());
+  const old = list(before);
+  const now = list(after);
+  const flat = (s) => String(s).replace(/\s+/g, ' ');
+  const text = file === 'gone' ? '' : flat(file.text).trim();
+  const fresh = now.filter((r) => r.active !== false && !old.some((o) => o.id === r.id));
+  const alike = (a, b) => flat(a) === flat(b) || Math.max(bigramCoverage(a, b), bigramCoverage(b, a)) >= 0.5;
+  const retired = old.filter((r) => {
+    if (r.active === false) return false;
+    const same = now.find((n) => n.id === r.id);
+    if (same) return same.active === false;
+    if (file === 'gone') return true;
+    if (!text || text.includes(`id=${r.id}`) || text.includes(flat(r.text).trim())) return false;
+    return !fresh.some((n) => alike(n.text, r.text));
+  });
+  const back = now.filter((r) => r.active !== false && !old.some((o) => o.id === r.id && o.active !== false));
+  return { retired, back };
+}
+
 function firstClause(text, re) {
   const parts = String(text).split(/(?<=[。！!；;\n])|(?<=[.!;]\s)/);
   const hit = parts.find((p) => re.test(p)) || parts[0] || '';
@@ -332,8 +359,35 @@ function fireRecordDecision(deps, projectId, id, text) {
   }
 }
 
-function syncedToMem0(deps, projectId, id) {
-  return Boolean(deps.isPromoted?.(projectId, id)) || Boolean(deps.isRecorded?.(projectId, id));
+/**
+ * Undoing an automatic entry says it should never have been noted, not that it stopped being true. So
+ * only the copies Slate wrote are marked: a DEDUP copy is a memory Mem0 already had, and stays.
+ * `before`: the promotion ('ADD' | 'DEDUP' | '') before the rule was deleted, which drops its record.
+ * Returns the event's scope, or '' for nothing to mark.
+ */
+function ownCopiesScope(deps, projectId, rule, before) {
+  const saved = {
+    global: promotionOf(deps, projectId, rule) || before,
+    project: deps.isRecorded?.(projectId, rule.id) ? (deps.wasInMem0?.(projectId, rule.id, 'project') ? 'DEDUP' : 'ADD') : '',
+  };
+  const copies = Object.keys(saved).filter((area) => saved[area]);
+  const own = copies.filter((area) => saved[area] !== 'DEDUP');
+  if (own.length === 0) return '';
+  return own.length === copies.length ? 'all' : own[0];
+}
+
+function promotionOf(deps, projectId, rule) {
+  if (!deps.isPromoted?.(projectId, rule.id)) return '';
+  return deps.wasInMem0?.(projectId, rule.id, 'global') ? 'DEDUP' : 'ADD';
+}
+
+/** Take an automatic entry out, then its copies. One still under way is judged once it has landed. */
+async function removeNotedRule({ managedStore, projectId, rule, deps }) {
+  const before = promotionOf(deps, projectId, rule);
+  const res = await managedStore.deleteRule(projectId, rule.id);
+  const scopeNow = () => ownCopiesScope(deps, projectId, rule, before);
+  if (res.ok && (scopeNow() || deps.copyPending?.(projectId, rule.id))) deps.emitSuperseded?.(projectId, rule.id, rule.text, scopeNow);
+  return res;
 }
 
 function newActivityId() {
@@ -344,8 +398,13 @@ function newActivityId() {
  * Apply validated ops. `deps`:
  * - managedStore
  * - isPromoted(projectId, ruleId) => boolean            rule saved to Mem0 (not queued)
- * - emitSuperseded(projectId, ruleId, oldText) => boolean  only called when promoted or recorded
+ * - emitSuperseded(projectId, ruleId, oldText, scopeNow) => boolean  only called when promoted, recorded
+ *                                                       or copyPending; scopeNow() says which Mem0 copies
+ *                                                       to mark ('' for none), asked when its turn comes
+ * - copyPending(projectId, ruleId) => boolean          0.3.6: a copy is under way or was dropped unsent
  * - isRecorded(projectId, ruleId) => boolean           0.3.3: entry copied to Mem0 via recordDecision
+ * - wasInMem0(projectId, ruleId, 'global' | 'project') => boolean  0.3.6: that copy is a memory Mem0
+ *                                                       already had (DEDUP); read when an entry is undone
  * - recordDecision(projectId, ruleId, text) => void    0.3.3: copy a new entry to Mem0; fire-and-forget,
  *                                                       never awaited, so it can never hold up the ledger
  * Returns the recorded activities.
@@ -401,7 +460,11 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
         await managedStore.patchRuleLinks(projectId, old.id, { replacedBy: id });
         const oldWasPromoted = Boolean(deps.isPromoted?.(projectId, old.id));
         const oldInMem0 = oldWasPromoted || Boolean(deps.isRecorded?.(projectId, old.id));
-        const mem0Superseded = oldInMem0 && !op.fallback ? Boolean(deps.emitSuperseded?.(projectId, old.id, old.text)) : false;
+        let mem0Superseded = false;
+        if (!op.fallback && (oldInMem0 || deps.copyPending?.(projectId, old.id))) {
+          const scopeNow = () => (oldInMem0 || deps.isPromoted?.(projectId, old.id) || deps.isRecorded?.(projectId, old.id) ? 'all' : '');
+          mem0Superseded = Boolean(deps.emitSuperseded?.(projectId, old.id, old.text, scopeNow)) && oldInMem0;
+        }
         const rec = await managedStore.recordLedgerActivity(projectId, {
           id: newActivityId(),
           kind: 'replace_memory',
@@ -435,7 +498,7 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
 
 /**
  * Revert one recorded activity. `deps.repromote(projectId, ruleId)` restores a Mem0 entry,
- * `deps.emitSuperseded` / `deps.isPromoted` as in `applyLedgerOps`.
+ * `deps.recordDecision` its project copy (only when there was one), the others as in `applyLedgerOps`.
  */
 export async function undoLedgerActivity({ managedStore, projectId, activityId, deps = {} }) {
   const state = await managedStore.readProject(projectId);
@@ -445,25 +508,25 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
   let mem0Restored = false;
   if (act.kind === 'add_memory') {
     const rule = (state.rules || []).find((r) => r && r.id === act.targetId);
-    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text);
     if (rule) {
-      const res = await managedStore.deleteRule(projectId, act.targetId);
+      const res = await removeNotedRule({ managedStore, projectId, rule, deps });
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
     }
   } else if (act.kind === 'replace_memory') {
     const rule = (state.rules || []).find((r) => r && r.id === act.targetId);
-    if (rule && syncedToMem0(deps, projectId, rule.id)) deps.emitSuperseded?.(projectId, rule.id, rule.text);
     if (rule) {
-      const res = await managedStore.deleteRule(projectId, act.targetId);
+      const res = await removeNotedRule({ managedStore, projectId, rule, deps });
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
     }
     if (act.oldId) {
       const on = await managedStore.toggleRule(projectId, act.oldId, true);
       if (on.ok) {
         await managedStore.patchRuleLinks(projectId, act.oldId, { replacedBy: null });
-        if (act.oldWasPromoted && act.mem0Superseded && typeof deps.repromote === 'function') {
+        if (((act.oldWasPromoted && act.mem0Superseded) || deps.needsRepromote?.(projectId, act.oldId)) && typeof deps.repromote === 'function') {
           mem0Restored = Boolean(await deps.repromote(projectId, act.oldId).catch(() => false));
         }
+        const old = (state.rules || []).find((r) => r && r.id === act.oldId);
+        if (old?.text && (deps.isRecorded?.(projectId, old.id) || deps.copyPending?.(projectId, old.id))) fireRecordDecision(deps, projectId, old.id, old.text);
       }
     }
   } else if (act.kind === 'add_todo') {

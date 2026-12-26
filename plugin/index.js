@@ -1001,6 +1001,7 @@ export function createSlateEngine(ctx, options = {}) {
         recordDecision: (projectId, decisionId, text) => (typeof ledgerHooks.onDecisionRecorded === 'function'
           ? ledgerHooks.onDecisionRecorded(projectId, decisionId, text)
           : null),
+        ...(typeof ledgerHooks.onDecisionSuperseded === 'function' ? { retireDecision: ledgerHooks.onDecisionSuperseded } : {}),
         now,
       });
     },

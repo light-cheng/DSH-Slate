@@ -378,6 +378,8 @@ export async function readStrataArchive(ctx, rawRef, { maxChars = 12_000 } = {})
 /**
  * Explicitly promote a confirmed project rule to DSH-Mem0 global preferences via `mem0Sync` v1.
  * Never succeeds unless `confirmedByUser === true`. Strips secrets and local paths.
+ * 0.3.6: `restored: true` (with event DEDUP) says this call cleared an outdated mark on a memory Slate
+ * itself wrote; only the boolean `true` passes.
  */
 export async function promoteRuleToMem0(ctx, { ruleId, text, sourceProjects, confirmedByUser, at = Date.now() } = {}) {
   if (confirmedByUser !== true) {
@@ -412,6 +414,7 @@ export async function promoteRuleToMem0(ctx, { ruleId, text, sourceProjects, con
       return {
         ok: true,
         event: safeEvent,
+        ...(res.restored === true ? { restored: true } : {}),
         ...(typeof res.id === 'string' && SAFE_SYNC_ID_RE.test(res.id) ? { id: res.id } : {}),
         ...(typeof res.eventId === 'string' && SAFE_SYNC_ID_RE.test(res.eventId) ? { eventId: res.eventId } : {}),
       };
@@ -444,7 +447,7 @@ export function mem0CanRecordDecision(ctx) {
 
 /**
  * Copy one newly recorded project decision to Mem0 via `mem0Sync.recordDecision` (0.3.3).
- * Fail-open: never throws; returns `{ ok: true, event, id?, eventId? }` or `{ ok: false, reason }` with
+ * Fail-open: never throws; returns `{ ok: true, event, id?, eventId?, updated?, restored? }` or `{ ok: false, reason }` with
  * `reason` limited to SAFE_RECORD_DECISION_REASONS. Text is sanitized (secrets, local paths) to 500 chars.
  */
 export async function recordDecisionToMem0(ctx, { decisionId, projectId, text, at = Date.now(), kind } = {}) {
@@ -479,6 +482,9 @@ export async function recordDecisionToMem0(ctx, { decisionId, projectId, text, a
         event: res.event,
         ...(typeof res.id === 'string' && SAFE_SYNC_ID_RE.test(res.id) ? { id: res.id } : {}),
         ...(typeof res.eventId === 'string' && SAFE_SYNC_ID_RE.test(res.eventId) ? { eventId: res.eventId } : {}),
+        // 0.3.6: on a memory Slate had written, Mem0 replaced the text / cleared an outdated mark.
+        ...(res.updated === true ? { updated: true } : {}),
+        ...(res.restored === true ? { restored: true } : {}),
       };
     }
     return {

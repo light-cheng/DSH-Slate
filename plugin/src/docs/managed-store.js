@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, realpath, rmdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { acquireFileLock, createStoreError, ensureStorageDir, readJsonOrNull, removeStoragePath, resolveStorageRoot, writeAtomicJson } from '../store.js';
-import { applyApproveEdit, applyUndoEdit, createEditEntry, DOC_SECTIONS, readDocSegment, refreshApprovedEdit } from './undo.js';
+import { applyApproveEdit, applyUndoEdit, createEditEntry, decisionsHoldingAgain, decisionsRetiredByHand, decisionsReworded, DOC_SECTIONS, readDocSegment, refreshApprovedEdit } from './undo.js';
 import {
   applyRepoDocsInit,
   applyRepoFilePatchesUndo,
@@ -422,11 +422,29 @@ function normalizePromotedMem0Rules(raw) {
       ...(typeof rec.textDigest === 'string' && rec.textDigest ? { textDigest: rec.textDigest } : {}),
       ...(typeof rec.mem0Id === 'string' && rec.mem0Id ? { mem0Id: rec.mem0Id } : {}),
       ...(typeof rec.eventId === 'string' && rec.eventId ? { eventId: rec.eventId } : {}),
+      // 0.3.6: Mem0 refused it after a restore; saving it again asks Mem0 instead of answering from here.
+      ...(rec.retry === true ? { retry: true } : {}),
       sourceProjects: Array.isArray(rec.sourceProjects) ? rec.sourceProjects.filter((p) => typeof p === 'string' && p).slice(0, 20) : [],
       at: typeof rec.at === 'number' && Number.isFinite(rec.at) ? rec.at : 0,
     };
   }
   return out;
+}
+
+/**
+ * 0.3.6: the event to keep when Mem0 is asked again for a copy it already holds (`prev`, `{ event, id }`).
+ * `updated` (project copies only) proves Slate wrote it: ADD, also over a DEDUP that 0.3.3–0.3.5 recorded
+ * by mistake after a rewording. An explicit ADD of another memory is Slate's too: the one that was there
+ * is gone. Otherwise DEDUP is a memory that was there before Slate, and stays DEDUP; ADD is one Slate
+ * wrote, and stays ADD unless the answer names a different memory.
+ */
+export function keptMem0Event(prev, res) {
+  if (res.updated === true) return 'ADD';
+  if (prev?.event === 'DEDUP') return res.event === 'ADD' && prev.id && res.id && prev.id !== res.id ? 'ADD' : 'DEDUP';
+  if (res.restored === true) return 'ADD';
+  if (prev?.event !== 'ADD') return res.event;
+  const other = Boolean(prev.id && res.id && prev.id !== res.id);
+  return res.event === 'DEDUP' && other ? 'DEDUP' : 'ADD';
 }
 
 /** 0.3.3: decisions copied to Mem0 via `mem0Sync.recordDecision`, keyed by decision id (kept local, never exported). */
@@ -2435,7 +2453,8 @@ export function createManagedDocStore(options = {}) {
           event: ev,
           promoteStatus: isQueued ? 'queued' : 'synced',
           ...(textDigest ? { textDigest } : (prevRec?.textDigest ? { textDigest: prevRec.textDigest } : {})),
-          ...(typeof mem0Res.id === 'string' && mem0Res.id ? { mem0Id: mem0Res.id } : {}),
+          // An answer without an id (QUEUED) says nothing new about which memory it is.
+          ...(typeof mem0Res.id === 'string' && mem0Res.id ? { mem0Id: mem0Res.id } : (prevRec?.mem0Id ? { mem0Id: prevRec.mem0Id } : {})),
           ...(typeof mem0Res.eventId === 'string' && mem0Res.eventId ? { eventId: mem0Res.eventId } : {}),
           sourceProjects: Array.isArray(sourceProjects) && sourceProjects.length > 0 ? sourceProjects : [pid],
           at: t,
@@ -2457,7 +2476,34 @@ export function createManagedDocStore(options = {}) {
     });
   }
 
-  /** 0.3.3: remember the Mem0 copy of a decision (`recordedMem0Decisions[decisionId] = { id, event, at }`). */
+  /** 0.3.6: a promotion Mem0 refused after a restore: it keeps whose memory it is, and needs saving again. */
+  async function markPromotionForRetry(projectId, ruleId) {
+    return withProjectLock(projectId, async (pid, p) => {
+      const state = await readStateLocked(pid, p);
+      const map = normalizePromotedMem0Rules(state.meta.promotedMem0Rules);
+      if (!map[ruleId]) return { ok: false, reason: 'not-promoted' };
+      const meta = { ...state.meta, promotedMem0Rules: { ...map, [ruleId]: { ...map[ruleId], retry: true } }, updatedAt: now() };
+      await writeAtomicJson(p.meta, meta);
+      indexEntry(pid, p.dirName, meta, state.doc, state.rules);
+      return { ok: true };
+    });
+  }
+
+  /** 0.3.6: Slate's own rule or decision `id` as last read or written, or null when it does not hold (any more). */
+  function heldEntry(projectId, id) {
+    const entry = cache.get(findProjectId({ projectId }) || projectId);
+    return (entry?.rules || []).find((r) => r && r.id === id && r.active !== false)
+      || (entry?.doc?.decision || []).find((d) => d && d.id === id && d.status !== 'superseded')
+      || null;
+  }
+  function hasRule(projectId, id) {
+    return (cache.get(findProjectId({ projectId }) || projectId)?.rules || []).some((r) => r && r.id === id);
+  }
+
+  /**
+   * 0.3.3: remember the Mem0 copy of a decision (`recordedMem0Decisions[decisionId] = { id, event, at }`).
+   * Copied again (a restore), the record keeps saying whose memory it is (`keptMem0Event`).
+   */
   async function markDecisionRecordedToMem0(projectId, decisionId, mem0Res = {}) {
     const did = typeof decisionId === 'string' ? decisionId.trim() : '';
     const ev = mem0Res?.event;
@@ -2466,12 +2512,12 @@ export function createManagedDocStore(options = {}) {
       const state = await readStateLocked(pid, p);
       const t = now();
       const prevMap = normalizeRecordedMem0Decisions(state.meta.recordedMem0Decisions);
-      const { [did]: _prev, ...rest } = prevMap;
+      const { [did]: prev, ...rest } = prevMap;
       const nextMap = normalizeRecordedMem0Decisions({
         ...rest,
         [did]: {
-          event: ev,
-          ...(typeof mem0Res.id === 'string' && mem0Res.id ? { id: mem0Res.id } : {}),
+          event: keptMem0Event(prev, mem0Res),
+          ...(typeof mem0Res.id === 'string' && mem0Res.id ? { id: mem0Res.id } : (prev?.id ? { id: prev.id } : {})),
           ...(typeof mem0Res.eventId === 'string' && mem0Res.eventId ? { eventId: mem0Res.eventId } : {}),
           at: t,
         },
@@ -3288,6 +3334,23 @@ export function createManagedDocStore(options = {}) {
         nextDoc = normalizeManagedDoc(nextDoc);
       }
 
+      // 0.3.6: what this did to decisions, so their copies in Mem0 can follow. A file that could not be read is no deletion.
+      const adrPrefix = `${cfg.paths.decision}/`;
+      const unreadable = !liveParsed || liveParsed.readErrors.some((rel) => rel === cfg.paths.decision || rel.startsWith(adrPrefix));
+      const goneRels = new Set(detected.filter((it) => it.kind === 'deleted' && ackedRels.has(it.relPath) && !liveHashes[it.relPath]?.exists).map((it) => it.relPath));
+      const decisionsRetired = decisionsRetiredByHand(state.doc.decision, nextDoc.decision, {
+        onDisk: Object.values(liveParsed?.decisionByRel || {}).flat(),
+        fileOf: (id) => {
+          const rel = state.meta.adrRelById?.[id] || `${adrPrefix}${safeAdrFileName(id)}`;
+          if (unreadable) return 'unsure';
+          return goneRels.has(rel) ? 'gone' : (liveParsed.decisionByRel[rel] || 'unsure');
+        },
+      });
+      const decisionsToCopy = [
+        ...decisionsReworded(state.doc.decision, nextDoc.decision),
+        ...decisionsHoldingAgain(state.doc.decision, nextDoc.decision),
+      ];
+
       const remainingRaw = await detectExternalRepoEdits(cfg.repoRoot, nextFileHashes, cfg.paths);
       const remaining = remainingRaw.map((ext) => ({ ...ext, detectedAt: t }));
       const meta = {
@@ -3320,6 +3383,12 @@ export function createManagedDocStore(options = {}) {
         externalEdits: sanitizeExternalEdits(remaining),
         doc: nextDoc,
         rules: nextRules,
+        decisionsRetired,
+        decisionsToCopy,
+        // 0.3.6: the rules before and after, and the text of RULES.md ('gone' when it was deleted).
+        rulesChange: ackedRels.has(cfg.paths.rules) && (goneRels.has(cfg.paths.rules) || typeof liveParsed?.rulesText === 'string')
+          ? { before: state.rules, after: nextRules, file: goneRels.has(cfg.paths.rules) ? 'gone' : { text: liveParsed.rulesText } }
+          : null,
       };
     });
   }
@@ -3631,6 +3700,9 @@ export function createManagedDocStore(options = {}) {
     attachArchiveRef,
     recordTrioStat,
     markRulePromotedToMem0,
+    markPromotionForRetry,
+    heldEntry,
+    hasRule,
     unmarkRulePromotedToMem0,
     recordStrataFold,
     setFoldDigest,
