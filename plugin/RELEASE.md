@@ -8,6 +8,24 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.3.6 — 2026-12-26
+
+Finishes 0.3.5 archive/delete cleanup, adds the first-turn handoff switch, keeps "New chat with progress" relay packs on disk for 7 days, preserves user text in repository docs (`slate:kept`), keeps Mem0 copies accurate across edits and restores, pauses unconfirmed custom decision models until resumed, and expands/slims secret redaction aligned with DSH-Mem0 (PR #75–#78, #80–#85). Recommend upgrading alongside **DSH-Mem0 0.6.6**; no manual steps from 0.3.5.
+
+#### What changes for you
+
+- **Archive and deleted-session cleanup (PR #75, #80).** Unarchiving mid-refresh or with a poll-only question returns the session cleanly; the overlay skips archived sessions at once; deleted sessions reported closed later or whose log disappeared from disk clear on the next refresh (closing is not treated as delete; unsure cases stay).
+- **First-turn handoff switch & custom model pause (PR #76, #83).** Settings adds the automatic first-turn handoff toggle (turning it off keeps "New chat with progress" working) and pauses unconfirmed custom decision models with a **Resume using** button.
+- **Relay packs on disk for 7 days (PR #77, #81).** Saved under `v3/state/relay/` with cross-process claims and delivery checks against chat history; missing, expired, or slow writes show a clear reason in the overlay; switching chats or projects drops old overlay state.
+- **Repository docs keep your text (PR #84).** Unchanged entries keep your exact words (`[REDACTED]`/truncation stay out of repo files), and unknown block content moves unchanged into `slate:kept`. Already-changed text can be recovered from Git history.
+- **Wider, slimmer secret redaction (PR #78, #85).** Covers multi-line quotes, YAML blocks, prefixed keys, Chinese keys, and unquoted secrets before flattening/cutting, aligned with DSH-Mem0. A few uncommon secret formats may still not be caught.
+- **Mem0 copy sync & review fixes (PR #82, #83).** Queues per-entry Mem0 updates across undo, reword, delete, restore, and confirmed hand edits; deleting a session removes its `<sid>.json` disk message cache (archived/closed keep it); fixes connection-test key scoping, away-time recap counting, undo-strip tooltips, and linear-time link credential checks.
+- **Checked by** `npm run verify` (`803/815` pass, `12` skipped, `0` failed across `74` suites, `482` i18n keys), `TRIO_REQUIRED=1 node --test test/trio-contract.test.mjs` (`10/10`), `TRIO_REQUIRED=1 npm run verify` (`813/815` pass, `2` skipped), and 6-scenario isolated DSH integration checks (`trio-020.mjs` T10 host event-loop delay p99 `10.68ms`, median submit latency `+2.5ms`).
+
+#### Included PRs
+
+#75 archive watcher edge cases · #76 first-turn handoff switch · #77 & #81 7-day relay packs across processes & failed writes · #78 & #85 multi-line/prefixed/slimmed redaction aligned with Mem0 · #80 deleted-log session cleanup · #82 Mem0 copy retire/restore across edits & undo · #83 review findings, custom model pause/resume, deleted-session cache cleanup · #84 preserve user text in repo docs (`slate:kept`)
+
 ### v0.3.5 — 2026-12-23
 
 Archived or deleted sessions no longer leave a stuck notice in the dock and overlay (PR #73). No manual steps when upgrading from 0.3.4.
@@ -16,7 +34,7 @@ Archived or deleted sessions no longer leave a stuck notice in the dock and over
 
 - **Notices clear within about 2 seconds.** Archiving or deleting a session clears its approval, question, error, failing or interrupted notice from the dock and overlay within about 2 seconds, and a late event from an archived session no longer brings it back.
 - **Unarchive restores open approvals.** An approval still waiting shows again after unarchiving; one answered before archiving does not.
-- **Known limit.** A deleted session the host keeps alive without reporting it closed may still stay on the board; unchanged in this release.
+- **Known limit.** A deleted session the host keeps alive without reporting it closed may still stay on the board; unchanged in this release. Three rarer cases are planned for the next release: a deleted session reported as closed only later can keep its notice until the next refresh; a session unarchived while Slate is refreshing can take until the next refresh to return; and a question that was waiting before the archive may come back shown as running.
 - **Checked by** new archive/unarchive/delete tests (10/10, simulated host state, not checked by hand in a live DSH), `npm run verify` (527 pass / 0 fail, 12 skipped across 60 suites, 468 i18n keys) and `TRIO_REQUIRED=1 npm run verify` (537 pass / 0 fail, 2 skipped).
 
 #### Included PRs
@@ -344,6 +362,24 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
 
+### v0.3.6 — 2026-12-26
+
+补完 0.3.5 的归档和已删除会话清理，补上自动首轮交接开关，「带着进度开新对话」的接力包存进本机磁盘保留 7 天，仓库文档保留用户原文并把不认识的内容移到 `slate:kept`，同步完善 Mem0 副本的作废与恢复，对未确认的自定义决策模型先暂停并提供「继续使用」，并扩展精简与 DSH-Mem0 对齐的密钥遮盖（PR #75–#78、#80–#85）。建议与 **DSH-Mem0 0.6.6** 一起升级；从 0.3.5 升级无需其他手动操作。
+
+#### 你能看到的变化
+
+- **归档与已删除会话清理（PR #75、#80）。** 刷新中取消归档或仅轮询拿到的提问能可靠恢复；浮窗立即跳过已归档会话；晚一步通知关闭或磁盘日志消失的会话会在下次刷新清理（仅关闭不算删除，拿不准时保留）。
+- **自动交接开关与自定义模型暂停（PR #76、#83）。** 设置页补上首轮交接开关（关闭后「带着进度开新对话」仍可用）；未明确确认的自定义决策模型先暂停，提供「继续使用」按钮。
+- **接力包写盘保留 7 天（PR #77、#81）。** 存在 `v3/state/relay/` 下并跨进程认领、对照历史核对送达；过期、读不出或写盘慢会提示原因；切换对话或项目时清掉旧浮窗内容。
+- **仓库文档保留用户原文（PR #84）。** 未改过的条目原样写回（不再写入 `[REDACTED]` 或截短文字），不认识的内容移到 `slate:kept`；此前被改写的内容可从 Git 找回。
+- **更完整且精简的密钥遮盖（PR #78、#85）。** 覆盖多行引号、YAML 块、带前缀键名、中文键名与无引号密钥，先脱敏再压行截断，并与 DSH-Mem0 同步。少数罕见密码写法仍可能遮不住。
+- **Mem0 同步与审查修复（PR #82、#83）。** 撤回、重改、删除、恢复与手改确认按条目排队同步 Mem0；删除对话清掉磁盘上的 `<sid>.json` 缓存（归档或关闭保留）；修复测试连接密钥范围、离开计时、撤销条全文提示与链接凭据线性耗时。
+- **验证：** `npm run verify`（803 通过 / 0 失败，12 跳过，74 组测试，482 个 i18n 键）、`TRIO_REQUIRED=1 node --test test/trio-contract.test.mjs`（10/10）、`TRIO_REQUIRED=1 npm run verify`（813 通过 / 0 失败，2 跳过）与 6 场景隔离 DSH 联测全过（`trio-020.mjs` T10 宿主 event-loop delay p99 为 `10.68ms`，提交延迟中位 `+2.5ms`）。
+
+#### 包含的 PR
+
+#75 归档监听边界 · #76 自动交接开关 · #77 & #81 接力包写盘 7 天与跨进程容错 · #78 & #85 多行/前缀/精简脱敏对齐 Mem0 · #80 日志被删会话清理 · #82 Mem0 副本作废与恢复 · #83 审查修复、自定义模型暂停/继续与删会话清缓存 · #84 仓库文档保留原文（`slate:kept`）
+
 ### v0.3.5 — 2026-12-23
 
 归档或删除的会话不会再在 dock 和浮窗里留下消不掉的提示（PR #73）。从 0.3.4 升级无需手动操作。
@@ -352,7 +388,7 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 
 - **提示约 2 秒内消失。** 归档或删除会话后，它的待审批、提问、报错、失败、中断提示约 2 秒内从 dock 和浮窗消失；已归档会话后来的事件也不会再把提示带回来。
 - **取消归档恢复未处理的审批。** 仍在等待的审批会重新显示；归档前已处理的不会再出现。
-- **已知限制。** 宿主删除会话后若仍保留它、又不通知已关闭，它可能仍留在面板上；本版未改动。
+- **已知限制。** 宿主删除会话后若仍保留它、又不通知已关闭，它可能仍留在面板上；本版未改动。另有三种少见情况计划在下个版本修复：会话删除后，宿主过一会儿才通知关闭，提示会留到下一次刷新；取消归档时 Slate 正在刷新，会话要到下一次刷新才回来；归档前在等你回答的提问，取消归档后可能显示为「运行中」。
 - **验证：** 新增归档 / 取消归档 / 删除测试（10/10，模拟宿主状态，未在真实 DSH 里手动验证）、`npm run verify`（527 通过 / 0 失败，12 跳过，60 组测试，468 个 i18n 键）、`TRIO_REQUIRED=1 npm run verify`（537 通过 / 0 失败，2 跳过）。
 
 #### 包含的 PR
