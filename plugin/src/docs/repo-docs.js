@@ -14,6 +14,7 @@ import { constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSy
 import { lstat, mkdir, open, readdir, readFile, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { renameWithRetry } from '../store.js';
+import { redactSecrets } from '../redact.js';
 import { sanitizeExportText } from '../slate-context.js';
 import { parseArchiveRef } from '../interop.js';
 
@@ -234,6 +235,14 @@ export const DEFAULT_REPO_DOC_PATHS = Object.freeze({
 const MANAGED_START_MARKER = '<!-- slate:managed:start -->';
 const MANAGED_BEGIN_MARKER = '<!-- slate:managed:begin -->';
 const MANAGED_END_MARKER = '<!-- slate:managed:end -->';
+const MANAGED_MARKER_RE = /<!--\s*slate:managed:(?:start|begin|end)\s*-->/g;
+/**
+ * Around what the user wrote into the managed block and Slate does not know: it is moved below the
+ * block as it is. Slate does not read it, or an entry deleted in Slate would come back from there.
+ */
+const KEPT_START_MARKER = '<!-- slate:kept:start (moved out of the managed block as written; not read by Slate) -->';
+const KEPT_START_RE = /<!--\s*slate:kept:start\b[^>\r\n]*-->/g;
+const KEPT_END_MARKER = '<!-- slate:kept:end -->';
 const POINTER_MARKER = '<!-- slate:docs-pointer -->';
 
 function findManagedBlockRange(text) {
@@ -261,7 +270,43 @@ function findManagedBlockRange(text) {
   };
 }
 
-function spliceManagedBlock(existingText, block, emptyHeaderLines = []) {
+/** The parts between the `slate:kept` markers, outside the managed block. */
+function keptRanges(text) {
+  const block = findManagedBlockRange(text);
+  const ranges = [];
+  for (const m of text.matchAll(KEPT_START_RE)) {
+    const start = m.index + m[0].length;
+    const end = text.indexOf(KEPT_END_MARKER, start);
+    if (end < 0 || m.index < (ranges.at(-1)?.end ?? 0)) continue;
+    if (block && m.index < block.blockEnd && end > block.startIdx) continue;
+    ranges.push({ start, end });
+  }
+  return ranges;
+}
+
+/** The file as Slate reads it: the kept parts are blank, the lines keep their numbers. */
+function withoutKept(mdText) {
+  let text = String(mdText || '');
+  for (const { start, end } of keptRanges(text)) text = text.slice(0, start) + text.slice(start, end).replace(/[^\r\n]/g, '') + text.slice(end);
+  return text;
+}
+
+const lineNumberAt = (text, offset) => text.slice(0, offset).split(/\r?\n/).length - 1;
+
+function addKept(text, kept) {
+  if (!kept) return text;
+  const at = keptRanges(text).at(-1)?.end;
+  if (at !== undefined) return `${text.slice(0, at).trimEnd()}\n\n${kept}\n${text.slice(at)}`;
+  const { blockEnd } = findManagedBlockRange(text);
+  const rest = text.slice(blockEnd);
+  return `${text.slice(0, blockEnd)}\n\n${KEPT_START_MARKER}\n${kept}\n${KEPT_END_MARKER}${rest}`;
+}
+
+function spliceManagedBlock(existingText, block, emptyHeaderLines = [], kept = '') {
+  return addKept(spliceBlock(existingText, block, emptyHeaderLines), kept);
+}
+
+function spliceBlock(existingText, block, emptyHeaderLines) {
   const src = String(existingText || '');
   const range = findManagedBlockRange(src);
   if (range) {
@@ -557,10 +602,158 @@ function b64d(str) {
 }
 
 function cleanSingleLineText(str) {
-  return String(str ?? '').replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  return String(str ?? '').replace(MANAGED_MARKER_RE, ' ').replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-function formatItemLine(item) {
+const ITEM_LINE_RE = /^[-*]\s+(?:~~)?(.+?)(?:~~)?\s+<!--\s*slate:item\s+([^>]+?)\s*-->$/;
+const PLAIN_BULLET_RE = /^[-*]\s+(?:\[[ xX]\]\s+)?(.+)$/;
+const RULE_LINE_RE = /^[-*]\s+\[([ xX])\]\s+(.+?)\s+<!--\s*slate:rule\s+([^>]+?)\s*-->$/;
+const PLAIN_RULE_RE = /^[-*]\s+\[([ xX])\]\s+(.+)$/;
+const VERIFY_CMD_RE = /Verify command:\s*`([^`]+)`/i;
+/** The sections Slate writes in the managed block of each file: one with entries, the others read on their own. */
+const BLOCK_SECTIONS = {
+  spec: { entries: 'confirmed requirements & goals', others: ['open questions'] },
+  context: { entries: 'terms & conventions', others: ['how to verify', 'glossary tags', 'notes'] },
+  progress: { entries: 'slate recorded progress', others: [] },
+  rules: { entries: 'slate managed rules', others: [] },
+  decision: { entries: 'decision', others: [] },
+};
+/** Written back as a whole, whatever is in them. */
+const WHOLE_SECTIONS = new Set(['notes', 'open questions']);
+const PLACEHOLDERS = new Set([
+  '_No confirmed specification items yet._', '_No context conventions recorded yet._', '- _No verification command recorded yet._',
+  '_No progress entries recorded yet._', '_No project rules recorded yet._',
+]);
+
+/**
+ * The lines of the managed block of a `kind` of file. `raw`: as it is, `n`: its number in the
+ * file. `section`: one Slate writes ('' before the first), or null below a heading of the user.
+ * `questions`: open ones, also under a heading of the user. `code`: in a code block or a comment
+ * over several lines.
+ */
+function managedLines(existingText, kind) {
+  const src = String(existingText || '');
+  const range = findManagedBlockRange(src);
+  if (!range) return [];
+  const { entries, others } = BLOCK_SECTIONS[kind];
+  const first = lineNumberAt(src, range.contentStart);
+  const lines = src.slice(range.contentStart, range.contentEnd).split(/\r?\n/);
+  let section = '';
+  let questions = false;
+  let openFence = null;
+  let html = { inHtmlComment: false, rawHtmlTag: '' };
+  return lines.map((raw, i) => {
+    let code = false;
+    if (!openFence) {
+      const step = stepRawHtmlOrCommentState(raw, html);
+      html = { inHtmlComment: step.inHtmlComment, rawHtmlTag: step.rawHtmlTag };
+      code = step.skipLine || html.inHtmlComment || Boolean(html.rawHtmlTag);
+    }
+    let fence = false;
+    if (!code) {
+      const step = stepCodeFenceState(raw, openFence);
+      openFence = step.openFence;
+      fence = step.toggled || Boolean(openFence);
+    }
+    const heading = code || fence ? null : /^ {0,3}(#{1,6})\s+(.+?)\s*$/.exec(raw);
+    const changes = Boolean(heading) && (heading[1].length <= 2 || !WHOLE_SECTIONS.has(section));
+    if (changes) {
+      const name = heading[2].toLowerCase();
+      section = heading[1].length === 2 && (name === entries || others.includes(name)) ? name : null;
+      if (heading[1].length <= 2) questions = /^(?:open questions|待定问题)(?:\s|$)/.test(name);
+    }
+    const n = first + i;
+    return { n, raw, section, questions, heading: changes, code: code || fence, fence };
+  });
+}
+
+/** What the user has under `## <name>` in the managed block, as it is. Entries of Slate are read as entries. */
+function managedSection(existingText, kind, name) {
+  return managedLines(existingText, kind).filter((l) => l.section === name && !l.heading && (name !== 'notes' || !ITEM_LINE_RE.test(l.raw.trim())));
+}
+
+/**
+ * What the user wrote into the managed block and nothing in the new block stands for, to go below
+ * it: paragraphs, indented lines, code, sections of their own. An entry that Slate read is not kept
+ * twice where its line says no more than the entry.
+ */
+function unknownLines(existingText, kind) {
+  const read = new Set();
+  if (kind === 'rules') parseRulesFromMarkdown(existingText, read);
+  else parseItemsFromMarkdown(existingText, kind, read);
+  const terms = new Set();
+  if (kind === 'context') glossaryOf(existingText, terms);
+  const cmd = kind === 'context' ? verifyCmdOf(existingText)?.own : null;
+  const entryLine = kind === 'rules' ? RULE_LINE_RE : ITEM_LINE_RE;
+  const groups = [[]];
+  for (const { n, raw, section, heading, code } of managedLines(existingText, kind)) {
+    const line = raw.trim();
+    if (!line) {
+      groups.at(-1).push(raw);
+      continue;
+    }
+    const topLevel = !code && leadingIndentColumns(raw) < 2;
+    const known = (heading && section !== null)
+      || WHOLE_SECTIONS.has(section)
+      || (read.has(n) && entryLine.test(line))
+      || (section !== null && !code && PLACEHOLDERS.has(line))
+      || (topLevel && (section === '' || section === BLOCK_SECTIONS[kind].entries) && read.has(n) && !line.includes('<!--'))
+      || (topLevel && section === 'glossary tags' && terms.has(n))
+      || (topLevel && section === 'how to verify' && (/^- Expected pass count: \d+$/.test(line) || (cmd && line === `- Verify command: \`${cmd}\``)))
+      || (kind === 'decision' && section === '' && /^- (?:Status: (?:Active|Superseded)|Superseded by: [A-Za-z0-9._-]+)$/.test(line));
+    if (known) groups.push([]);
+    else groups.at(-1).push(raw);
+  }
+  return groups.map(trimBlankLines).filter((g) => g.length > 0).map((g) => g.join('\n')).join('\n\n');
+}
+
+/**
+ * The words of the managed block as they are in the file. What Slate reads is redacted and cut to
+ * length; an entry that has not changed is written back in the user's own words. Entries with
+ * metadata go by id, bullets the user added by the text they are read as.
+ */
+function ownWords(existingText, kind) {
+  const byId = new Map();
+  const added = new Map();
+  const rules = kind === 'rules';
+  const pattern = rules ? RULE_LINE_RE : ITEM_LINE_RE;
+  const maxLen = rules ? 240 : 400;
+  const [textAt, metaAt] = rules ? [2, 3] : [1, 2];
+  const [plainPattern, plainAt] = rules ? [PLAIN_RULE_RE, 2] : [PLAIN_BULLET_RE, 1];
+  const { others } = BLOCK_SECTIONS[kind];
+  for (const { raw, section, questions, code } of managedLines(existingText, kind)) {
+    if (questions || code) continue;
+    const line = raw.replace(MANAGED_MARKER_RE, '').trim();
+    const m = pattern.exec(line);
+    if (m) {
+      const { id } = parseMetaPairs(m[metaAt]);
+      if (!id || byId.has(id)) continue;
+      const own = m[textAt].replace(/^~~|~~$/g, '');
+      const seen = sanitizeParsedMarkdownText(own, maxLen);
+      if (seen !== own) byId.set(id, { seen, own });
+    } else if (!others.includes(section) && plainPattern.test(line)) {
+      const own = plainPattern.exec(line)[plainAt].replace(/<!--[\s\S]*?-->/g, '').trim();
+      const seen = sanitizeParsedMarkdownText(own, maxLen);
+      if (own && seen && seen !== own) added.set(seen, [...new Set([...(added.get(seen) || []), own])]);
+    }
+  }
+  return { byId, added };
+}
+
+function wordsOf(entry, words) {
+  const text = cleanSingleLineText(entry.text);
+  const known = words?.byId.get(entry.id);
+  if (known) return known.seen === text ? cleanSingleLineText(known.own) : text;
+  return cleanSingleLineText(words?.added.get(text)?.[0] ?? text);
+}
+
+/** Bullets that are read as the same text as `entry` (cut or redacted) but say something else. */
+function otherWords(entry, words) {
+  const written = wordsOf(entry, words);
+  return (words?.added.get(cleanSingleLineText(entry.text)) || []).map(cleanSingleLineText).filter((own) => own !== written);
+}
+
+function formatItemLine(item, words = null) {
   const parts = [
     `id=${item.id}`,
     `status=${item.status === 'superseded' ? 'superseded' : 'active'}`,
@@ -577,7 +770,7 @@ function formatItemLine(item) {
   if (item.sessionId) parts.push(`sessionId=${item.sessionId}`);
   if (item.archiveRef) parts.push(`archiveRef=${b64e(item.archiveRef)}`);
   if (item.foldId) parts.push(`foldId=${item.foldId}`);
-  const text = cleanSingleLineText(item.text);
+  const text = wordsOf(item, words);
   return `- ${item.status === 'superseded' ? '~~' : ''}${text}${item.status === 'superseded' ? '~~' : ''} <!-- slate:item ${parts.join(' ')} -->`;
 }
 
@@ -618,37 +811,34 @@ function sanitizeParsedMarkdownText(raw, maxLen = 400) {
   return sanitizeExportText(String(raw ?? ''), maxLen);
 }
 
-function parseItemsFromMarkdown(mdText, sectionKey) {
+/** @param {Set<number>} [readLines] gets the numbers of the lines that are read as items */
+function parseItemsFromMarkdown(mdText, sectionKey, readLines = new Set()) {
   const items = [];
   const seenIds = new Set();
   const seenTexts = new Set();
   const plainCandidates = [];
-  let effectiveText = String(mdText || '');
-  let hasManagedSlice = false;
-  if (sectionKey === 'progress') {
-    const range = findManagedBlockRange(effectiveText);
-    if (range) {
-      effectiveText = effectiveText.slice(range.contentStart, range.contentEnd);
-      hasManagedSlice = true;
-    }
-  }
-  const lines = effectiveText.split(/\r?\n/);
-  let inCodeFence = false;
+  const lines = withoutKept(mdText).split(/\r?\n/);
+  const block = new Map(managedLines(mdText, sectionKey).map((l) => [l.n, l]));
+  const { others } = BLOCK_SECTIONS[sectionKey];
+  let openFence = null;
   let inOpenQuestions = false;
   let fallbackIdx = 0;
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (line.startsWith('```')) {
-      inCodeFence = !inCodeFence;
-      continue;
-    }
-    if (inCodeFence) continue;
-    if (line === MANAGED_START_MARKER || line === MANAGED_BEGIN_MARKER || line === MANAGED_END_MARKER) {
+  for (const [n, rawLine] of lines.entries()) {
+    const line = rawLine.replace(MANAGED_MARKER_RE, '').trim();
+    const inBlock = block.get(n);
+    // PROGRESS: only the managed block, when there is one.
+    if (sectionKey === 'progress' && block.size > 0 && !inBlock) continue;
+    if (inBlock) {
+      openFence = null;
       inOpenQuestions = false;
-      continue;
+      if (inBlock.code || inBlock.heading || inBlock.questions) continue;
+    } else {
+      const step = stepCodeFenceState(rawLine, openFence);
+      openFence = step.openFence;
+      if (step.toggled || openFence) continue;
     }
-    if (/^##\s+(?:Open Questions|待定问题)(?:\s|$)/i.test(line)) {
+    if (!inBlock && /^##\s+(?:Open Questions|待定问题)(?:\s|$)/i.test(line)) {
       inOpenQuestions = true;
       continue;
     }
@@ -659,15 +849,19 @@ function parseItemsFromMarkdown(mdText, sectionKey) {
     // Never parse anything under Open Questions / 待定问题 as active spec, even with slate:item metadata.
     if (inOpenQuestions) continue;
 
-    const itemMatch = line.match(/^[-*]\s+(?:~~)?(.+?)(?:~~)?\s+<!--\s*slate:item\s+([^>]+?)\s*-->$/);
+    const itemMatch = line.match(ITEM_LINE_RE);
     if (itemMatch) {
       const attrs = parseMetaPairs(itemMatch[2]);
       const id = safeParsedId(attrs.id, sectionKey, ++fallbackIdx);
-      if (seenIds.has(id)) continue;
+      const itemText = sanitizeParsedMarkdownText(itemMatch[1].replace(/^~~|~~$/g, ''), 400);
+      if (seenIds.has(id)) {
+        if (seenTexts.has(itemText)) readLines.add(n);
+        continue;
+      }
       seenIds.add(id);
       const status = attrs.status === 'superseded' ? 'superseded' : 'active';
-      const itemText = sanitizeParsedMarkdownText(itemMatch[1].replace(/^~~|~~$/g, ''), 400);
       if (!itemText) continue;
+      readLines.add(n);
       seenTexts.add(itemText);
       const item = {
         id,
@@ -704,9 +898,11 @@ function parseItemsFromMarkdown(mdText, sectionKey) {
       continue;
     }
 
+    // Terms, notes and the verify command are read on their own.
+    if (inBlock && others.includes(inBlock.section)) continue;
     // Only extract plain bullets for user-maintained SPEC/CONTEXT/DECISION/RULES; unmanaged root PROGRESS checklists stay outside Slate items unless inside managed markers.
-    if (sectionKey === 'progress' && !hasManagedSlice) continue;
-    const plainBullet = line.match(/^[-*]\s+(?:\[[ xX]\]\s+)?(.+)$/);
+    if (sectionKey === 'progress' && !inBlock) continue;
+    const plainBullet = line.match(PLAIN_BULLET_RE);
     if (plainBullet) {
       const stripped = plainBullet[1].replace(/<!--[\s\S]*?-->/g, '').trim();
       if (!stripped || /^_.*_$/.test(stripped)) continue;
@@ -715,6 +911,7 @@ function parseItemsFromMarkdown(mdText, sectionKey) {
       if (sectionKey === 'decision' && /^(?:Status|Superseded by|状态|已被替代)\s*[:：]/i.test(stripped)) continue;
       const cleanPlain = sanitizeParsedMarkdownText(stripped, 400);
       if (!cleanPlain) continue;
+      readLines.add(n);
       plainCandidates.push(cleanPlain);
     }
   }
@@ -738,7 +935,21 @@ function parseItemsFromMarkdown(mdText, sectionKey) {
   return items;
 }
 
-function renderSpecManagedBlock(doc, openQuestions = []) {
+const trimBlankLines = (lines) => {
+  const from = lines.findIndex((l) => l.trim());
+  return from < 0 ? [] : lines.slice(from, lines.findLastIndex((l) => l.trim()) + 1);
+};
+
+/** The questions as the user has them, without Slate's default ones that no longer apply. Null: none there. */
+function ownQuestions(existingText, openQuestions) {
+  const current = new Set((Array.isArray(openQuestions) ? openQuestions : []).map(cleanSingleLineText));
+  const gone = new Set(Object.values(DEFAULT_OPEN_QUESTIONS).flat().filter((q) => !current.has(q)).map((q) => `- ${q}`));
+  const own = trimBlankLines(managedSection(existingText, 'spec', 'open questions').map((l) => l.raw).filter((raw) => !gone.has(raw.trim())));
+  return own.length > 0 ? own : null;
+}
+
+function renderSpecManagedBlock(doc, openQuestions = [], existingText = '') {
+  const words = ownWords(existingText, 'spec');
   const lines = [
     MANAGED_START_MARKER,
     '## Confirmed Requirements & Goals',
@@ -748,29 +959,30 @@ function renderSpecManagedBlock(doc, openQuestions = []) {
   if (specItems.length === 0) {
     lines.push('_No confirmed specification items yet._');
   } else {
-    for (const item of specItems) lines.push(formatItemLine(item));
+    for (const item of specItems) lines.push(formatItemLine(item, words), ...otherWords(item, words).map((own) => `- ${own}`));
   }
-  if (Array.isArray(openQuestions) && openQuestions.length > 0) {
-    lines.push('', '## Open Questions', '');
-    for (const q of openQuestions) {
-      lines.push(`- ${cleanSingleLineText(q)}`);
-    }
-  }
+  const questions = ownQuestions(existingText, openQuestions)
+    ?? (Array.isArray(openQuestions) ? openQuestions : []).map((q) => `- ${cleanSingleLineText(q)}`);
+  if (questions.length > 0) lines.push('', '## Open Questions', '', ...questions);
   lines.push(MANAGED_END_MARKER);
   return lines.join('\n');
 }
 
 function renderSpecMarkdown(doc, openQuestions = [], existingText = '') {
-  const block = renderSpecManagedBlock(doc, openQuestions);
+  const block = renderSpecManagedBlock(doc, openQuestions, existingText);
   return spliceManagedBlock(existingText, block, [
     '# Project Specification (SPEC)',
     '',
     '<!-- Managed by DSH-Slate (`docs/.slate.json` mode). Spec entries require verified user quotes. -->',
-  ]);
+  ], unknownLines(existingText, 'spec'));
 }
 
-function renderContextManagedBlock(doc) {
+function renderContextManagedBlock(doc, existingText = '') {
+  const words = ownWords(existingText, 'context');
   const cm = doc?.contextMeta && typeof doc.contextMeta === 'object' ? doc.contextMeta : {};
+  // Two terms may be read as the same text: both stay.
+  const terms = new Map();
+  for (const { seen, own } of glossaryOf(existingText)) terms.set(seen, [...new Set([...(terms.get(seen) || []), own])]);
   const lines = [
     MANAGED_START_MARKER,
     '## Terms & Conventions',
@@ -780,55 +992,85 @@ function renderContextManagedBlock(doc) {
   if (items.length === 0) {
     lines.push('_No context conventions recorded yet._');
   } else {
-    for (const item of items) lines.push(formatItemLine(item));
+    for (const item of items) lines.push(formatItemLine(item, words), ...otherWords(item, words).map((own) => `- ${own}`));
   }
   lines.push('', '## How to Verify', '');
-  if (cm.verifyCmd) lines.push(`- Verify command: \`${cleanSingleLineText(cm.verifyCmd)}\``);
+  if (cm.verifyCmd) lines.push(`- Verify command: \`${ownVerifyCmd(existingText, cm.verifyCmd)}\``);
   if (Number.isInteger(cm.expectedPassCount)) lines.push(`- Expected pass count: ${cm.expectedPassCount}`);
   if (!cm.verifyCmd && !Number.isInteger(cm.expectedPassCount)) {
     lines.push('- _No verification command recorded yet._');
   }
   if (Array.isArray(cm.terms) && cm.terms.length > 0) {
-    lines.push('', '## Glossary Tags', '', ...cm.terms.map((t) => `- ${cleanSingleLineText(t)}`));
+    lines.push('', '## Glossary Tags', '', ...cm.terms.flatMap((t) => (terms.get(t) ?? [t]).map((own) => `- ${cleanSingleLineText(own)}`)));
   }
-  if (cm.notes) {
-    lines.push('', '## Notes', '', cleanSingleLineText(cm.notes));
-  }
+  // Slate does not change the notes: those in the file are the user's latest.
+  const notes = trimBlankLines(managedSection(existingText, 'context', 'notes').map((l) => l.raw));
+  if (notes.length > 0) lines.push('', '## Notes', '', ...notes);
+  else if (cm.notes) lines.push('', '## Notes', '', cleanSingleLineText(cm.notes));
   lines.push(MANAGED_END_MARKER);
   return lines.join('\n');
 }
 
 function renderContextMarkdown(doc, existingText = '') {
-  const block = renderContextManagedBlock(doc);
-  return spliceManagedBlock(existingText, block, ['# Project Context (CONTEXT)']);
+  const block = renderContextManagedBlock(doc, existingText);
+  return spliceManagedBlock(existingText, block, ['# Project Context (CONTEXT)'], unknownLines(existingText, 'context'));
+}
+
+/** Entries under `## Glossary Tags`: as shown, and as the file has them. */
+function glossaryOf(mdText, readLines = new Set()) {
+  const block = new Map(managedLines(mdText, 'context').map((l) => [l.n, l]));
+  const terms = [];
+  let inGlossary = false;
+  for (const [n, raw] of withoutKept(mdText).split(/\r?\n/).entries()) {
+    const t = raw.replace(MANAGED_MARKER_RE, '').trim();
+    const inBlock = block.get(n);
+    if (inBlock) inGlossary = inBlock.section === 'glossary tags' && !inBlock.code && !inBlock.heading;
+    else if (block.has(n - 1)) inGlossary = false;
+    if (!inBlock && /^##\s+Glossary Tags(?:\s|$)/i.test(t)) { inGlossary = true; continue; }
+    if (/^##\s+/.test(t)) { inGlossary = false; continue; }
+    if (!inGlossary || !/^[-*]\s+/.test(t)) continue;
+    const own = t.replace(/^[-*]\s+/, '');
+    const seen = sanitizeParsedMarkdownText(own, 80);
+    if (!seen || /^_.*_$/.test(seen)) continue;
+    readLines.add(n);
+    terms.push({ seen, own });
+  }
+  return terms;
+}
+
+/** The first verify command: as shown, and as the file has it. */
+function verifyCmdOf(mdText) {
+  const src = withoutKept(mdText).replace(MANAGED_MARKER_RE, '');
+  const m = VERIFY_CMD_RE.exec(src);
+  if (!m) return null;
+  const seen = sanitizeParsedMarkdownText(m[1], 160);
+  return seen && !/^_.*_$/.test(seen) ? { seen, own: m[1] } : null;
+}
+
+function ownVerifyCmd(existingText, cmd) {
+  const known = verifyCmdOf(existingText);
+  return cleanSingleLineText(known && known.seen === cmd ? known.own : cmd);
 }
 
 function parseContextMetaFromMarkdown(mdText) {
   const out = {};
-  const cmdMatch = String(mdText || '').match(/Verify command:\s*`([^`]+)`/i);
-  if (cmdMatch) {
-    const cleanCmd = sanitizeParsedMarkdownText(cmdMatch[1], 160);
-    if (cleanCmd && !/^_.*_$/.test(cleanCmd)) out.verifyCmd = cleanCmd;
-  }
-  const epcMatch = String(mdText || '').match(/Expected pass count:\s*(\d+)/i);
+  const cmd = verifyCmdOf(mdText);
+  if (cmd) out.verifyCmd = cmd.seen;
+  const epcMatch = withoutKept(mdText).match(/Expected pass count:\s*(\d+)/i);
   if (epcMatch) out.expectedPassCount = Number(epcMatch[1]);
-  const lines = String(mdText || '').split(/\r?\n/);
-  let inGlossary = false;
-  const terms = [];
-  for (const raw of lines) {
-    const t = raw.trim();
-    if (/^##\s+Glossary Tags(?:\s|$)/i.test(t)) { inGlossary = true; continue; }
-    if (/^##\s+/.test(t)) { inGlossary = false; continue; }
-    if (inGlossary && /^[-*]\s+/.test(t)) {
-      const cleanTerm = sanitizeParsedMarkdownText(t.replace(/^[-*]\s+/, ''), 80);
-      if (cleanTerm && !/^_.*_$/.test(cleanTerm)) terms.push(cleanTerm);
-    }
-  }
+  const terms = glossaryOf(mdText).map(({ seen }) => seen);
   if (terms.length > 0) out.terms = [...new Set(terms)];
+  const rawNotes = managedSection(mdText, 'context', 'notes')
+    .map((l) => l.raw)
+    .join('\n')
+    .replace(MANAGED_MARKER_RE, ' ');
+  const notes = sanitizeParsedMarkdownText(rawNotes, 2000);
+  if (notes) out.notes = notes;
   return Object.keys(out).length > 0 ? out : null;
 }
 
-function renderProgressManagedBlock(doc) {
+function renderProgressManagedBlock(doc, existingText = '') {
+  const words = ownWords(existingText, 'progress');
   const items = Array.isArray(doc?.progress) ? doc.progress : [];
   const lines = [
     MANAGED_START_MARKER,
@@ -838,15 +1080,15 @@ function renderProgressManagedBlock(doc) {
   if (items.length === 0) {
     lines.push('_No progress entries recorded yet._');
   } else {
-    for (const item of items) lines.push(formatItemLine(item));
+    for (const item of items) lines.push(formatItemLine(item, words), ...otherWords(item, words).map((own) => `- ${own}`));
   }
   lines.push(MANAGED_END_MARKER);
   return lines.join('\n');
 }
 
 function renderProgressMarkdown(doc, existingText = '') {
-  const block = renderProgressManagedBlock(doc);
-  return spliceManagedBlock(existingText, block, ['# Project Progress (PROGRESS)']);
+  const block = renderProgressManagedBlock(doc, existingText);
+  return spliceManagedBlock(existingText, block, ['# Project Progress (PROGRESS)'], unknownLines(existingText, 'progress'));
 }
 
 export function safeAdrFileName(decisionId) {
@@ -854,7 +1096,10 @@ export function safeAdrFileName(decisionId) {
   return `ADR-${clean}.md`;
 }
 
-function renderAdrManagedBlock(item) {
+/** `items`: the decisions the file holds. More than one when the user adds a bullet to it. */
+function renderAdrManagedBlock(items, existingText = '') {
+  const [item] = items;
+  const words = ownWords(existingText, 'decision');
   const status = item.status === 'superseded' ? 'Superseded' : 'Active';
   const lines = [
     MANAGED_START_MARKER,
@@ -863,18 +1108,19 @@ function renderAdrManagedBlock(item) {
     '',
     '## Decision',
     '',
-    formatItemLine(item),
+    ...items.flatMap((it) => [formatItemLine(it, words), ...otherWords(it, words).map((own) => `- ${own}`)]),
     MANAGED_END_MARKER,
   ];
   return lines.join('\n');
 }
 
-function renderAdrMarkdown(item, existingText = '') {
-  const block = renderAdrManagedBlock(item);
-  return spliceManagedBlock(existingText, block, [`# ADR (${item.id})`]);
+function renderAdrMarkdown(items, existingText = '') {
+  const block = renderAdrManagedBlock(items, existingText);
+  return spliceManagedBlock(existingText, block, [`# ADR (${items[0].id})`], unknownLines(existingText, 'decision'));
 }
 
-function renderRulesManagedBlock(rules = []) {
+function renderRulesManagedBlock(rules = [], existingText = '') {
+  const words = ownWords(existingText, 'rules');
   const lines = [
     MANAGED_START_MARKER,
     '## Slate Managed Rules',
@@ -894,7 +1140,8 @@ function renderRulesManagedBlock(rules = []) {
         `created=${Number(r.createdAt) || 0}`,
         `updated=${Number(r.updatedAt) || 0}`,
       ];
-      lines.push(`- [${box}] ${cleanSingleLineText(r.text)} <!-- slate:rule ${meta.join(' ')} -->`);
+      lines.push(`- [${box}] ${wordsOf(r, words)} <!-- slate:rule ${meta.join(' ')} -->`);
+      for (const own of otherWords(r, words)) lines.push(`- [${box}] ${own}`);
     }
   }
   lines.push(MANAGED_END_MARKER);
@@ -1031,15 +1278,14 @@ function stripPlainRuleLinesOutsideManagedBlock(existingText, removePlainRuleTex
   const range = findManagedBlockRange(src);
   const lines = src.split(/\r?\n/);
   const kept = [];
-  let offset = 0;
+  // Neither the block nor what was moved out of it.
+  const readable = withoutKept(src).split(/\r?\n/);
+  const managed = range ? [lineNumberAt(src, range.startIdx), lineNumberAt(src, range.blockEnd)] : null;
   let openFence = null;
   let htmlState = { inHtmlComment: false, rawHtmlTag: '' };
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    const lineStart = offset;
-    const lineEnd = lineStart + line.length;
-    offset = lineEnd + 1;
-    const inManaged = Boolean(range && lineStart >= range.startIdx && lineEnd <= range.blockEnd);
+    const inManaged = Boolean(managed && i >= managed[0] && i <= managed[1]) || readable[i] !== line;
     if (!inManaged) {
       let commentStep = { skipLine: false, openedUnclosedComment: false, unclosedTail: '' };
       if (!openFence) {
@@ -1057,7 +1303,7 @@ function stripPlainRuleLinesOutsideManagedBlock(existingText, removePlainRuleTex
         continue;
       }
       const trimmed = line.trim();
-      const plain = trimmed.match(/^[-*]\s+\[([ xX])\]\s+(.+)$/);
+      const plain = trimmed.match(PLAIN_RULE_RE);
       if (plain && !/<!--\s*slate:rule\s+/i.test(trimmed)) {
         const bodyForParse = commentStep.openedUnclosedComment && commentStep.unclosedTail
           ? plain[2].slice(0, Math.max(0, plain[2].length - commentStep.unclosedTail.length))
@@ -1083,24 +1329,31 @@ function stripPlainRuleLinesOutsideManagedBlock(existingText, removePlainRuleTex
 
 function renderRulesMarkdown(rules = [], existingText = '', opts = {}) {
   const cleanedExisting = stripPlainRuleLinesOutsideManagedBlock(existingText, opts?.removePlainRuleTexts);
-  const block = renderRulesManagedBlock(rules);
+  const block = renderRulesManagedBlock(rules, cleanedExisting);
   return spliceManagedBlock(cleanedExisting, block, [
     '# Project Rules',
     '',
     '<!-- Managed by DSH-Slate. Use `0.3.x` Rules tab or tool rules to manage. -->',
-  ]);
+  ], unknownLines(cleanedExisting, 'rules'));
 }
 
-function parseRulesFromMarkdown(mdText) {
+/** @param {Set<number>} [readLines] gets the numbers of the lines that are read as rules */
+function parseRulesFromMarkdown(mdText, readLines = new Set()) {
   const rules = [];
   const seen = new Set();
   const seenTexts = new Set();
   const plainCandidates = [];
-  const lines = String(mdText || '').split(/\r?\n/);
+  const lines = withoutKept(mdText).split(/\r?\n/).map((line) => line.replace(MANAGED_MARKER_RE, ''));
+  const block = managedLines(mdText, 'rules');
+  const edges = new Set(block.length > 0 ? [block[0].n, block.at(-1).n + 1] : []);
   let idx = 0;
   let openFence = null;
   let htmlState = { inHtmlComment: false, rawHtmlTag: '' };
-  for (const raw of lines) {
+  for (const [n, raw] of lines.entries()) {
+    if (edges.has(n)) {
+      openFence = null;
+      htmlState = { inHtmlComment: false, rawHtmlTag: '' };
+    }
     let commentStep = { skipLine: false, openedUnclosedComment: false, unclosedTail: '' };
     if (!openFence) {
       commentStep = stepRawHtmlOrCommentState(raw, htmlState);
@@ -1114,14 +1367,16 @@ function parseRulesFromMarkdown(mdText) {
       ? raw.slice(0, Math.max(0, raw.length - commentStep.unclosedTail.length))
       : raw;
     const line = rawForParse.trim();
-    const m = line.match(/^[-*]\s+\[([ xX])\]\s+(.+?)\s+<!--\s*slate:rule\s+([^>]+?)\s*-->$/);
+    const m = line.match(RULE_LINE_RE);
     if (m) {
       const attrs = parseMetaPairs(m[3]);
       const id = safeParsedId(attrs.id, 'rule', ++idx);
-      if (seen.has(id)) continue;
-      seen.add(id);
+      const known = seen.has(id);
       const text = sanitizeParsedMarkdownText(m[2], 240);
-      if (!text) continue;
+      if (known && seenTexts.has(text)) readLines.add(n);
+      seen.add(id);
+      if (known || !text) continue;
+      readLines.add(n);
       seenTexts.add(text);
       rules.push({
         id,
@@ -1133,10 +1388,11 @@ function parseRulesFromMarkdown(mdText) {
       });
       continue;
     }
-    const plain = line.match(/^[-*]\s+\[([ xX])\]\s+(.+)$/);
+    const plain = line.match(PLAIN_RULE_RE);
     if (plain) {
       const text = sanitizeParsedMarkdownText(plain[2].replace(/<!--[\s\S]*?-->/g, ''), 240);
       if (!text || /^_.*_$/.test(text)) continue;
+      readLines.add(n);
       plainCandidates.push({ text, active: plain[1].toLowerCase() === 'x' });
     }
   }
@@ -1402,13 +1658,15 @@ export async function syncRepoMarkdownFiles({
       throw new Error(`Unsafe ADR path (${adrDirCheck.reason})`);
     }
     const decisions = Array.isArray(doc?.decision) ? doc.decision : [];
+    const byRel = new Map();
     for (const item of decisions) {
       if (!item || !item.id) continue;
       const customRel = adrRelById && typeof adrRelById[item.id] === 'string' && adrRelById[item.id].startsWith(`${adrDirCheck.rel}/`)
         ? adrRelById[item.id]
         : `${adrDirCheck.rel}/${safeAdrFileName(item.id)}`;
-      specs.push({ relPath: customRel, section: 'decision', builder: (existing) => renderAdrMarkdown(item, existing) });
+      byRel.set(customRel, [...(byRel.get(customRel) || []), item]);
     }
+    for (const [relPath, items] of byRel) specs.push({ relPath, section: 'decision', builder: (existing) => renderAdrMarkdown(items, existing) });
   }
 
   // Preflight every target before modifying ANY file on disk.
@@ -2022,14 +2280,18 @@ export async function buildRepoInitPreview({
   const contextMd = renderContextMarkdown(baseDoc, existingContextText);
   const progressMd = renderProgressMarkdown(baseDoc, effectiveProgText);
   const rulesMd = renderRulesMarkdown(rules, existingRulesText);
-  const adrFiles = (Array.isArray(baseDoc.decision) ? baseDoc.decision : [])
-    .filter((d) => d && d.id)
-    .map((d) => {
-      const relPath = adrRelById[d.id] || `${paths.decision}/${safeAdrFileName(d.id)}`;
+  const adrByRel = new Map();
+  for (const d of Array.isArray(baseDoc.decision) ? baseDoc.decision : []) {
+    if (!d || !d.id) continue;
+    const relPath = adrRelById[d.id] || `${paths.decision}/${safeAdrFileName(d.id)}`;
+    adrByRel.set(relPath, [...(adrByRel.get(relPath) || []), d]);
+  }
+  const adrFiles = [...adrByRel]
+    .map(([relPath, items]) => {
       const existingAdrText = keepExistingBodies ? (existingRawByRel[relPath] || '') : '';
       return {
         relPath,
-        content: renderAdrMarkdown(d, existingAdrText),
+        content: renderAdrMarkdown(items, existingAdrText),
       };
     });
 
@@ -2077,17 +2339,18 @@ export async function buildRepoInitPreview({
     agentsContents,
   }));
 
+  // For the page. The drafts keep the files as they are.
   const sections = [
-    { key: 'spec', relPath: paths.spec, count: baseDoc.spec?.length || 0, preview: specMd },
-    { key: 'context', relPath: paths.context, count: baseDoc.context?.length || 0, preview: contextMd },
-    { key: 'progress', relPath: paths.progress, count: baseDoc.progress?.length || 0, preview: progressMd },
+    { key: 'spec', relPath: paths.spec, count: baseDoc.spec?.length || 0, preview: redactSecrets(specMd) },
+    { key: 'context', relPath: paths.context, count: baseDoc.context?.length || 0, preview: redactSecrets(contextMd) },
+    { key: 'progress', relPath: paths.progress, count: baseDoc.progress?.length || 0, preview: redactSecrets(progressMd) },
     {
       key: 'decision',
       relPath: paths.decision,
       count: adrFiles.length,
-      preview: adrFiles.length > 0 ? adrFiles.map((f) => `### ${f.relPath}\n${f.content}`).join('\n') : '_No decisions recorded yet._',
+      preview: adrFiles.length > 0 ? adrFiles.map((f) => `### ${f.relPath}\n${redactSecrets(f.content)}`).join('\n') : '_No decisions recorded yet._',
     },
-    { key: 'rules', relPath: paths.rules, count: rules.length, preview: rulesMd },
+    { key: 'rules', relPath: paths.rules, count: rules.length, preview: redactSecrets(rulesMd) },
   ];
 
   const estimatedChars = configText.length
