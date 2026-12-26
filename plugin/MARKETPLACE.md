@@ -3,7 +3,7 @@
 Package metadata for DSH Marketplace & npm publishing:
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
-- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.5`; latest published `0.3.4`)
+- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.6`; latest published `0.3.5`)
 - Marketplace submission PR: <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162> (entry `light-cheng/DSH-Slate`; updated `0.2.5` description in the repository root `MARKETPLACE.md`)
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -12,6 +12,7 @@ Package metadata for DSH Marketplace & npm publishing:
 
 ## Recent versions
 
+- **0.3.6:** Finishes archive/delete board cleanup (PR #75, #80), adds the first-turn handoff switch and custom decision-model pause/resume flow in settings (PR #76, #83), keeps "New chat with progress" relay packs on disk for 7 days across processes and failed writes (PR #77, #81), preserves handwritten text in repository docs while moving unknown block content to `slate:kept` (PR #84), widens and slims secret redaction aligned with DSH-Mem0 (PR #78, #85), keeps Mem0 rule/decision copies in sync across undo/reword/restore/hand-edits (PR #82), and cleans up deleted-session message caches and recap timing (PR #83). Recommend upgrading alongside DSH-Mem0 0.6.6.
 - **0.3.5:** Archiving or deleting a session now clears its approval, question, error, failing or interrupted notice from the dock and overlay within about 2 seconds, instead of leaving it until a later refresh; unarchiving brings back an approval still waiting for you (PR #73). No change you need to act on.
 - **0.3.4:** Fixes the dock staying on "1 pending" with nothing to confirm (PR #70 by @Rogerhub212, thank you), makes the redaction tests stable under a sandbox or temporary HOME (PR #71), and removes the code left behind by the retired counter. No change you need to act on.
 - **0.3.3:** Copies the decisions Slate notes while you chat to DSH-Mem0 via `mem0Sync.recordDecision` (PR #68; needs DSH-Mem0 0.6.5+ with project partitions, a failed copy never affects Slate's ledger), lets Mem0 retire the exact old entry by id when a decision is replaced, undone or deleted (`slate/decision-superseded` gains `kind` / `ruleId`), and steadies two Windows tests.
