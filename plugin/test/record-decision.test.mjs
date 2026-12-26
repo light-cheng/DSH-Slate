@@ -18,6 +18,7 @@ import { formatDecisionSupersededEvent } from '../src/slate-context.js';
 import { applyLedgerOps } from '../src/ledger/auto-ledger.js';
 import { createManagedDocStore } from '../src/docs/managed-store.js';
 import { decisionsAddedByEdit } from '../src/docs/undo.js';
+import { ovTextDigest } from '../src/ui/overlay-model.js';
 
 const PID = 'p0123456789abcdef';
 
@@ -330,5 +331,55 @@ for (const reason of ['unavailable', 'error']) test(`engine: Mem0 answering ${re
     await engine.managedStore.addRule(PID, { id: 'u.skip001', text: '统一用 pnpm', active: true });
     assert.deepEqual(await engine.ledgerHooks.onDecisionRecorded(PID, 'u.skip001', '统一用 pnpm'), { ok: false, reason });
     assert.deepEqual(engine.managedStore.getSnapshot(PID)?.meta?.recordedMem0Decisions || {}, {});
+  });
+});
+
+test('engine: a new link address reaches Mem0, for a decision and for a promoted rule; the shown text keeps the label', async () => {
+  await withTemp(async (dir) => {
+    const recorded = [];
+    const promoted = [];
+    const svc = mem0SyncWith(async (p) => { recorded.push(p.text); return { ok: true, event: 'ADD', id: 'mem_1' }; });
+    svc.promoteRule = async (p) => { promoted.push(p.text); return { ok: true, event: 'ADD', id: 'mem_g' }; };
+    const engine = createSlateEngine(fakeCtx({ mem0Sync: svc }), { dshHome: dir });
+    const store = engine.managedStore;
+    await store.preloadAll();
+    await store.ensureProject(PID, { name: 'Demo' });
+    const memory = async () => (await engine.endpoints.getOverlayState({ projectId: PID })).v3Ledger.memories.find((m) => m.id === 'u.api0001');
+    for (const version of ['v1', 'v2']) {
+      const text = `Use [the API](https://example.org/${version}) in \`__init__.py\``;
+      await store.addRule(PID, { id: 'u.api0001', text, active: true, source: 'auto' });
+      await engine.ledgerHooks.onDecisionRecorded(PID, 'u.api0001', text);
+      const m = await memory();
+      assert.equal(m.text, 'Use the API in __init__.py');
+      const send = () => engine.endpoints.promoteLedgerMemory({ projectId: PID, memoryId: m.id, expectedTextDigest: m.digest, confirmedByUser: true });
+      assert.equal((await send()).ok, true);
+      assert.equal((await send()).idempotent, true, 'the same text is not promoted twice');
+    }
+    const want = ['v1', 'v2'].map((v) => `Use the API (https://example.org/${v}) in __init__.py`);
+    assert.deepEqual(recorded, want);
+    assert.deepEqual(promoted, want);
+  });
+});
+
+test('engine: a rule promoted before 0.3.6 with another plain-text form stays promoted', async () => {
+  await withTemp(async (dir) => {
+    const promoted = [];
+    const svc = mem0SyncWith(async () => ({ ok: true, event: 'ADD', id: 'mem_1' }));
+    svc.promoteRule = async (p) => { promoted.push(p.text); return { ok: true, event: 'ADD', id: 'mem_g' }; };
+    const engine = createSlateEngine(fakeCtx({ mem0Sync: svc }), { dshHome: dir });
+    const store = engine.managedStore;
+    await store.preloadAll();
+    await store.ensureProject(PID, { name: 'Demo' });
+    await store.addRule(PID, { id: 'u.ini0001', text: 'Always add `__init__.py`', active: true, source: 'auto' });
+    // What 0.3.5 stored: the digest of "Always add init.py".
+    await store.markRulePromotedToMem0(PID, 'u.ini0001', { event: 'ADD', id: 'mem_g' }, [PID], ovTextDigest('Always add init.py'));
+    const m = (await engine.endpoints.getOverlayState({ projectId: PID })).v3Ledger.memories.find((x) => x.id === 'u.ini0001');
+    assert.equal(m.global, true, 'still shown as global');
+    assert.deepEqual(promoted, [], 'nothing is sent by itself');
+    // An explicit promotion sends the right file name once, then is idempotent.
+    const send = () => engine.endpoints.promoteLedgerMemory({ projectId: PID, memoryId: m.id, expectedTextDigest: m.digest, confirmedByUser: true });
+    await send();
+    assert.equal((await send()).idempotent, true);
+    assert.deepEqual(promoted, ['Always add __init__.py']);
   });
 });

@@ -351,7 +351,9 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
   const customModel = typeof settings?.learnDecisionModel === 'string' ? settings.learnDecisionModel.trim() : '';
   const keyInfo = resolveDecisionApiKey(settings?.learnDecisionApiKey, env);
   const customConfigured = Boolean(customBaseUrl && customModel);
-  const mode = customConfigured ? 'custom' : 'auto';
+  const customPaused = customConfigured && settings?.learnDecisionEnabled !== true;
+  const customActive = customConfigured && !customPaused;
+  const mode = customActive ? 'custom' : 'auto';
 
   const detectedDecision = detected.primary
     ? { provider: detected.primary.provider, model: detected.primary.model, name: detected.primary.name }
@@ -359,10 +361,10 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
 
   let activeSource = 'none';
   let activeModel = null;
-  if (mode === 'custom' && customConfigured) {
+  if (customActive) {
     activeSource = 'custom-decision';
     activeModel = { provider: 'custom', model: customModel, name: customModel };
-  } else if (mode === 'auto' && detectedDecision) {
+  } else if (detectedDecision) {
     activeSource = 'host-decision';
     activeModel = detectedDecision;
   } else if (defaultInfo) {
@@ -371,7 +373,7 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
   }
 
   let envState = 'none';
-  if (detectedDecision || (mode === 'custom' && customConfigured)) {
+  if (detectedDecision || customActive) {
     envState = 'detected';
   } else if (defaultInfo?.forcedThinking) {
     envState = 'forced_thinking';
@@ -387,6 +389,7 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
     defaultModel: defaultInfo,
     customDecision: {
       configured: customConfigured,
+      paused: customPaused,
       baseUrl: customBaseUrl,
       model: customModel,
       hasApiKey: keyInfo.kind !== 'none' && Boolean(keyInfo.token),
@@ -1383,11 +1386,15 @@ export function createDecisionModelService({ ctx = null, services = null, getSet
     },
     async testDecisionModel(config = {}) {
       const s = settingsNow();
-      const pick = (key, fallback) => (typeof config[key] === 'string' && config[key].trim() ? config[key].trim() : fallback);
+      // An empty string is a cleared field and stays empty; only a field left out reads the saved value.
+      const pick = (key, saved) => (typeof config[key] === 'string' ? config[key].trim() : saved);
+      const baseUrl = pick('baseUrl', s.learnDecisionBaseUrl);
+      // The saved key belongs to the saved address: it never goes to another one by itself.
+      const savedKey = sanitizeDecisionBaseUrl(baseUrl) === sanitizeDecisionBaseUrl(s.learnDecisionBaseUrl) ? s.learnDecisionApiKey : '';
       return testDecisionEndpoint({
-        baseUrl: pick('baseUrl', s.learnDecisionBaseUrl),
+        baseUrl,
         model: pick('model', s.learnDecisionModel),
-        apiKey: pick('apiKey', s.learnDecisionApiKey),
+        apiKey: pick('apiKey', savedKey),
       }, { env, fetchImpl });
     },
   };

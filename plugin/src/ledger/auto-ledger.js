@@ -24,7 +24,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { redactSecrets } from '../redact.js';
 import { sanitizeExportText } from '../slate-context.js';
-import { detectVetoText } from '../docs/managed-store.js';
+import { detectVetoText, DOCS_RULES_LIMIT } from '../docs/managed-store.js';
 import { completeWithDecisionModel } from '../learn/llm.js';
 
 export const AUTO_LEDGER_MAX_OPS = 3;
@@ -472,6 +472,7 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
           oldId: old.id,
           text: op.text,
           oldText: old.text,
+          oldRule: old,
           sessionId,
           oldWasPromoted,
           mem0Superseded,
@@ -494,6 +495,22 @@ export async function applyLedgerOps({ managedStore, projectId, sessionId = '', 
     }
   }
   return activities;
+}
+
+/** Make the replaced entry of `act` active again, also after the bounded rule list pushed it out. */
+async function bringBackRule(managedStore, projectId, act) {
+  const on = await managedStore.toggleRule(projectId, act.oldId, true);
+  if (on.ok || on.reason !== 'rule-not-found') return on;
+  const rule = act.oldRule || { text: act.oldText, source: 'auto' };
+  if (!rule.text) return on;
+  const rules = (await managedStore.readProject(projectId)).rules || [];
+  if (rules.length >= DOCS_RULES_LIMIT) return { ok: false, reason: 'rules-full' };
+  try {
+    const next = await managedStore.addRule(projectId, { ...rule, id: act.oldId, active: true });
+    return next.some((r) => r && r.id === act.oldId && r.active !== false) ? { ok: true } : on;
+  } catch (err) {
+    return { ok: false, reason: err?.code || 'undo-failed' };
+  }
 }
 
 /**
@@ -519,14 +536,17 @@ export async function undoLedgerActivity({ managedStore, projectId, activityId, 
       if (!res.ok) return { ok: false, reason: res.reason || 'undo-failed' };
     }
     if (act.oldId) {
-      const on = await managedStore.toggleRule(projectId, act.oldId, true);
-      if (on.ok) {
-        await managedStore.patchRuleLinks(projectId, act.oldId, { replacedBy: null });
-        if (((act.oldWasPromoted && act.mem0Superseded) || deps.needsRepromote?.(projectId, act.oldId)) && typeof deps.repromote === 'function') {
-          mem0Restored = Boolean(await deps.repromote(projectId, act.oldId).catch(() => false));
-        }
-        const old = (state.rules || []).find((r) => r && r.id === act.oldId);
-        if (old?.text && (deps.isRecorded?.(projectId, old.id) || deps.copyPending?.(projectId, old.id))) fireRecordDecision(deps, projectId, old.id, old.text);
+      const on = await bringBackRule(managedStore, projectId, act);
+      // Not undone while the old entry is not back: the same undo can be tried again.
+      if (!on.ok) return { ok: false, reason: on.reason || 'undo-failed' };
+      await managedStore.patchRuleLinks(projectId, act.oldId, { replacedBy: null });
+      if (((act.oldWasPromoted && act.mem0Superseded) || deps.needsRepromote?.(projectId, act.oldId)) && typeof deps.repromote === 'function') {
+        mem0Restored = Boolean(await deps.repromote(projectId, act.oldId).catch(() => false));
+      }
+      const old = (state.rules || []).find((r) => r && r.id === act.oldId) || act.oldRule;
+      const oldText = old?.text || act.oldText;
+      if (oldText && (deps.isRecorded?.(projectId, act.oldId) || deps.copyPending?.(projectId, act.oldId))) {
+        fireRecordDecision(deps, projectId, act.oldId, oldText);
       }
     }
   } else if (act.kind === 'add_todo') {

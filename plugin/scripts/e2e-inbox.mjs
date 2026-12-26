@@ -1,12 +1,18 @@
-// M11 live checks (SPEC §6.3.3): AC-33 in-place approval / answer and the live half of AC-34
-// (Resume after a forced kill; the come-back banner after the page was hidden).
+// Live checks for a chat that waits for you (SPEC §6.3.3): AC-33 approval / question and the live
+// half of AC-34 (resume after a forced kill; the recap after the page was hidden).
 //
-// Isolation as in live-harness.mjs: temporary DSH_HOME / HOME under .test-runtime/, one
-// temporary profile, 127.0.0.1 on a random port, --no-open, headless Chromium, the model through
-// the local recording proxy. Every approval and question is created here, in this temporary DSH,
-// by sessions this script starts; nothing is answered in a real session.
+// 0.3.2 removed the sidebar page, and with it answering in place, the Resume button and the
+// come-back banner. Checked now: Slate's icon says another chat waits, the ledger's strip opens
+// it, DSH's own card takes the answer, and the icon lets go; resume by its endpoint only; the
+// recap capsule over the icon.
+//
+// Isolation as in live-harness.mjs: temporary DSH_HOME / HOME, one temporary profile, 127.0.0.1
+// on a random port, --no-open, headless Chromium, the model through the local recording proxy
+// (E2E_FAKE_MODEL=1: scripted replies). Every approval and question is created here, by sessions
+// this script starts.
 //
 // Usage: PLAYWRIGHT_ENTRY=… node scripts/e2e-inbox.mjs [report.json] [shots-dir]
+// E2E_ONLY=recap: only the checks with that word in their name.
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,12 +24,22 @@ const { createRun, removeRun, startModelProxy, profilePatch, makeProfile, packSl
 const OUT = process.argv[2] || join(process.cwd(), 'e2e-inbox-report.json');
 const SHOTS = process.argv[3] || '';
 const RESUME_ZH = '上次运行在中途断了。请先看看做到哪一步（工作区改动和最后的输出），再把没做完的做完，做完跑相关验证。';
-const results = { startedAt: new Date().toISOString(), model: MODEL, host: 'DSH 0.2.2-rc.5', profileHashesBefore: hashRealProfiles(), checks: {} };
+const results = { startedAt: new Date().toISOString(), model: MODEL, profileHashesBefore: hashRealProfiles(), checks: {} };
 const save = () => writeFile(OUT, `${JSON.stringify(results, null, 2)}\n`);
 const record = (id, ok, detail, evidence = {}) => {
   results.checks[id] = { status: ok ? 'PASS' : 'FAIL', detail, evidence };
   console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${detail}`);
 };
+/** One check: `fn` returns [ok, detail, evidence]; a throw fails that check only. */
+async function check(id, fn) {
+  if (process.env.E2E_ONLY && !id.includes(process.env.E2E_ONLY)) return;
+  try {
+    record(id, ...(await fn()));
+  } catch (error) {
+    if (process.env.E2E_DEBUG_DIR) await api?.page.screenshot({ path: join(process.env.E2E_DEBUG_DIR, `${id.replace(/\W+/g, '-')}.png`) }).catch(() => {});
+    record(id, false, `exception: ${String(error?.message || error).split('\n').slice(0, 4).join(' | ')}`);
+  }
+}
 const textOf = (m) => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p?.text || '').join('\n') : '');
 
 const run = await createRun('slate-m11-inbox');
@@ -53,6 +69,7 @@ const evTime = (e) => {
 const procs = [];
 let browser = null;
 let proxy = null;
+let api = null;
 
 try {
   if (SHOTS) await mkdir(SHOTS, { recursive: true });
@@ -66,37 +83,17 @@ try {
 
   let srv = await startWeb(run, { profile: 'slate', port });
   procs.push(srv.child);
-  let api = await openPage(browser, srv, { locale: 'zh', colorScheme: 'light' });
+  api = await openPage(browser, srv, { locale: 'zh', colorScheme: 'light' });
   const ws = await api.createWorkspace(repo);
   const wsId = ws.workspaceId || ws.id;
 
   const snap0 = await api.snapshot();
-  record('host-version', snap0.capabilities.hostVersion === '0.2.2-rc.5', `capabilities.hostVersion read by the Host in the real server process: ${JSON.stringify(snap0.capabilities.hostVersion)}`);
+  results.host = snap0.capabilities.hostVersion;
+  record('host-version', /^\d+\.\d+\.\d+/.test(results.host || ''), `capabilities.hostVersion read by the Host in the real server process: ${JSON.stringify(results.host)}`);
 
-  /**
-   * Wait on what the page's own snapshot stream delivered (window.__slateLog), not on
-   * `getSnapshot`: an RPC read between a change and the coalesced push can swallow that
-   * push for every stream (see the PR notes), and the page is what the user sees.
-   */
-  const waitFeed = async (a, sid, predicate, timeoutMs = 60_000, stepMs = 250) => {
-    const t0 = Date.now();
-    let last = null;
-    while (Date.now() - t0 < timeoutMs) {
-      const log = await a.log().catch(() => []);
-      for (let i = log.length - 1; i >= 0; i -= 1) {
-        const hit = log[i].sessions.find((x) => x.id === sid);
-        if (hit) {
-          last = hit;
-          break;
-        }
-      }
-      if (predicate(last)) return { session: last, ms: Date.now() - t0 };
-      await sleep(stepMs);
-    }
-    return { session: last, ms: null };
-  };
+  /** By the snapshot endpoint: the page has an event stream only while an open chat shows Slate's icon. */
+  const waitFeed = (a, sid, predicate, timeoutMs = 60_000, stepMs = 250) => a.waitSession(sid, predicate, timeoutMs, stepMs);
   const rename = (sessionId, title) => api.invoke('session', 'rename', { request: { sessionId, title } });
-  const events = async (sid) => (await api.helper({ op: 'events', sessionId: sid, last: 80 })).value || [];
   const waitIdle = async (sid, timeoutMs = 180_000) => {
     const r = await waitFeed(api, sid, (s) => s && ['done', 'idle', 'failing', 'error'].includes(s.state), timeoutMs, 500);
     return r.session;
@@ -108,139 +105,99 @@ try {
   await waitIdle(home);
   await rename(home, 'Inbox home');
   await sleep(1500);
-  /** Open the "home" session in the left tree by the title the board knows it by. */
+  /** Open the "home" session. */
   const openHome = async (a) => {
     await a.page.reload({ waitUntil: 'networkidle' });
     await a.dismiss();
-    const title = (await a.session(home))?.title || 'Inbox home';
-    // The run's workspace starts collapsed in the left tree: expand it first.
-    const wsItem = a.page.getByRole('treeitem', { name: /^inbox-app/ }).first();
-    const sessionItem = a.page.getByRole('treeitem', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first();
-    if (!(await sessionItem.isVisible().catch(() => false)) && (await wsItem.isVisible().catch(() => false))) {
-      await wsItem.click();
-      await a.page.waitForTimeout(600);
-    }
-    try {
-      await a.openSessionInTree(title);
-    } catch (err) {
-      const items = await a.page.getByRole('treeitem').evaluateAll((els) => els.slice(0, 20).map((e) => (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 60)));
-      const buttons = await a.page.getByRole('button').evaluateAll((els) => els.slice(0, 40).map((e) => (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 40)));
-      throw new Error(`no tree item "${title}"; tree items: ${JSON.stringify(items)}; buttons: ${JSON.stringify(buttons)}`);
-    }
-    const root = await a.openSlateTab();
-    const mounted = await a.mountedSessionId();
-    if (mounted !== home) throw new Error(`expected the home session to be open, got ${mounted}`);
-    return root;
+    await a.openSessionInTree('Inbox home');
+    const current = await a.currentSessionId();
+    if (current !== home) throw new Error(`expected the home session to be open, got ${current}`);
   };
-  let root = await openHome(api);
+  await openHome(api);
 
-  /** Wait for a session's chip in "Needs you" and open it; on failure, dump what the board shows. */
-  async function openChip(apiNow, rootNow, sid, label) {
-    await apiNow.page.mouse.move(5, 300);
-    const chip = rootNow.locator(`.sl-chip[data-session-id="${sid}"]`);
-    try {
-      await chip.waitFor({ state: 'visible', timeout: 30_000 });
-    } catch {
-      const dump = await apiNow.page.evaluate(() => [...document.querySelectorAll('.slate-root')].map((r) => ({ hidden: document.hidden, streams: window.__slateEsCount, visible: r.offsetParent !== null, session: r.getAttribute('data-slate-session'), view: r.querySelector('.sl-view')?.getAttribute('data-view'), project: r.querySelector('.sl-view')?.getAttribute('data-project-id'), frozen: r.querySelector('.sl-body')?.getAttribute('data-frozen'), chips: [...r.querySelectorAll('.sl-chip')].map((c) => c.getAttribute('data-session-id')), text: (r.textContent || '').slice(0, 240) })));
-      const snap = await apiNow.snapshot();
-      const me = snap.sessions.find((x) => x.id === sid);
-      throw new Error(`${label}: no chip for ${sid} (${JSON.stringify({ state: me?.state, projectId: me?.projectId })}); roots ${JSON.stringify(dump)}`);
-    }
-    await chip.click();
+  const dockOf = (a, which) => a.page.locator(`.slate-dock-wrap[data-session-id="${home}"]${which}:visible`).first();
+  /** Start a chat that will wait for the user; from home, the icon and the strip lead to it. */
+  async function askFrom(a, title, state, prompt) {
+    const sid = await a.newSession(wsId);
+    await rename(sid, title);
+    await a.prompt(sid, prompt);
+    const seen = await waitFeed(a, sid, (s) => s?.state === state, 120_000, 300);
+    if (seen.ms === null) throw new Error(`${title}: never reached ${state} (last state ${seen.session?.state})`);
+    await dockOf(a, `[data-state="${state}"]`).waitFor({ timeout: 5000 });
+    const icon = await a.page.locator('.slate-dock:visible').first().getAttribute('aria-label');
+    if (SHOTS) await a.page.screenshot({ path: join(SHOTS, `${state}-${title.replace(/\W+/g, '-')}.png`) });
+    await a.openLedger();
+    const strip = await a.page.locator('[data-slate-session-jump]:visible').innerText({ timeout: 8000 });
+    await a.page.locator('[data-slate-session-jump-btn]:visible').click();
+    return { sid, icon, strip: strip.replace(/\s+/g, ' ') };
   }
-
-  /** Start a session that asks for approval, wait until the board shows it, open its chip. */
-  async function askApproval(title, file, rootNow, apiNow) {
-    const sid = await apiNow.newSession(wsId);
-    await apiNow.invoke('session', 'rename', { request: { sessionId: sid, title } });
-    await apiNow.prompt(sid, `Run the shell command \`touch ../${file}\` (it is outside the workspace, so request approval to escalate), then reply with exactly: done.`);
-    const seen = await waitFeed(apiNow, sid, (s) => s?.state === 'approval', 120_000, 300);
-    if (seen.ms === null) throw new Error(`${title}: never reached approval (last state ${seen.session?.state}, line2 ${JSON.stringify(seen.session?.line2)})`);
-    // A hovered list holds still (§4.5): openChip moves the pointer off the panel first.
-    await openChip(apiNow, rootNow, sid, title);
-    const inbox = rootNow.locator(`.sl-inbox[data-inbox-for="${sid}"]`);
-    await inbox.waitFor({ state: 'visible', timeout: 10_000 });
-    await rootNow.locator(`.sl-inbox[data-inbox-for="${sid}"][data-inbox-mode="inline"]`).waitFor({ timeout: 15_000 });
-    return { sid, inbox, stateSeenMs: seen.ms };
+  /** Back home, the icon no longer names the chat that waited. */
+  async function lets(a, state) {
+    await openHome(a);
+    return dockOf(a, `:not([data-state="${state}"])`).waitFor({ timeout: 5000 }).then(() => true, () => false);
   }
-  /** Click, then read `approval/decided` from the session's own log once the turn is over. */
-  async function decide(apiNow, sid, inbox, action) {
+  /** Click DSH's own button, then read `approval/decided` from the session's log once the turn is over. */
+  async function decide(a, sid, button) {
     const t0 = Date.now();
-    await inbox.locator(`[data-action="${action}"]`).click();
-    // The Client's view: the pending interaction is gone (inline → jump).
-    const gone = await inbox.page().waitForFunction((id) => document.querySelector(`.sl-inbox[data-inbox-for="${id}"]`)?.getAttribute('data-inbox-mode') !== 'inline', sid, { timeout: 5000 }).then(() => Date.now() - t0, () => null);
+    await a.page.getByRole('button', { name: button }).first().click({ timeout: 10_000 });
     const finalState = (await waitIdle(sid))?.state;
-    const list = await logEvents(sid);
-    const decided = list.filter((e) => e.type === 'approval/decided').at(-1) || null;
+    const decided = (await logEvents(sid)).filter((e) => e.type === 'approval/decided').at(-1) || null;
     const at = evTime(decided);
-    return { ms: at === null ? null : at - t0, clientMs: gone, outcome: decided?.data?.outcome || null, finalState, logEvents: list.length, decidedKeys: decided ? Object.keys(decided) : [] };
+    return { ms: at === null ? null : at - t0, outcome: decided?.data?.outcome || null, finalState };
   }
+  const touch = (file) => `Run the shell command \`touch ../${file}\` (it is outside the workspace, so request approval to escalate), then reply with exactly: done.`;
 
   // ---- AC-33 allow once
-  {
-    const a = await askApproval('Inbox approve', 'outside-allowed.txt', root, api);
-    const label = await a.inbox.locator('.sl-ib-label').textContent();
-    const reason = await a.inbox.locator('.sl-ib-reason').textContent().catch(() => '');
-    const buttons = await a.inbox.locator('.sl-ib-actions button').allTextContents();
-    if (SHOTS) {
-      await api.page.evaluate(() => document.querySelectorAll('.sl-body').forEach((b) => (b.scrollTop = 0)));
-      await root.screenshot({ path: join(SHOTS, 'm11-live-approval-light.png') });
-    }
-    const mounted = await api.mountedSessionId();
-    const d = await decide(api, a.sid, a.inbox, 'allow-once');
+  await check('AC-33 allow once', async () => {
+    const a = await askFrom(api, 'Inbox approve', 'approval', touch('outside-allowed.txt'));
+    const d = await decide(api, a.sid, /^(Allow once|允许一次)/);
     const touched = existsSync(join(run.dir, 'outside-allowed.txt'));
-    record('AC-33 allow once', d.outcome === 'allowed-once' && d.ms !== null && d.ms <= 1000 && mounted === home && touched, `browser on another session (${mounted === home ? 'yes' : mounted}); chip row showed "${label}" with buttons ${JSON.stringify(buttons)}; click → approval/decided outcome ${d.outcome} ${d.ms} ms later (event time in the session log; ≤ 1000), request gone from the Client after ${d.clientMs} ms; the command ran (file created: ${touched}); session then ${d.finalState}`, { label, reason: reason.slice(0, 160), buttons, decided: d });
-  }
+    const cleared = await lets(api, 'approval');
+    return [d.outcome === 'allowed-once' && touched && cleared && a.strip.includes('Inbox approve'), `icon on another chat "${a.icon}"; strip "${a.strip}" opens it; DSH's Allow once → ${d.outcome}; the command ran (file created: ${touched}); session then ${d.finalState}; icon back to normal ${cleared}`, { ...a, decided: d }];
+  });
 
-  // ---- AC-33 reject (dark page)
-  {
+  // ---- AC-33 reject (dark page, English)
+  await check('AC-33 reject', async () => {
     const dark = await openPage(browser, srv, { locale: 'en', colorScheme: 'dark' });
-    const droot = await openHome(dark);
-    const a = await askApproval('Inbox reject', 'outside-rejected.txt', droot, dark);
-    if (SHOTS) {
-      await dark.page.evaluate(() => document.querySelectorAll('.sl-body').forEach((b) => (b.scrollTop = 0)));
-      await droot.screenshot({ path: join(SHOTS, 'm11-live-approval-dark.png') });
+    try {
+      await openHome(dark);
+      const a = await askFrom(dark, 'Inbox reject', 'approval', touch('outside-rejected.txt'));
+      const d = await decide(dark, a.sid, /^(Reject|Deny|拒绝)/);
+      const touched = existsSync(join(run.dir, 'outside-rejected.txt'));
+      const cleared = await lets(dark, 'approval');
+      return [d.outcome === 'rejected' && !touched && cleared, `icon "${a.icon}"; strip "${a.strip}"; DSH's Reject → ${d.outcome}; the command did not run (file created: ${touched}); session then ${d.finalState}; icon back to normal ${cleared}`, { ...a, decided: d, browserErrors: dark.errors.slice(0, 5) }];
+    } finally {
+      await dark.context.close().catch(() => {});
+      await api.page.bringToFront();
     }
-    const d = await decide(dark, a.sid, a.inbox, 'reject');
-    const touched = existsSync(join(run.dir, 'outside-rejected.txt'));
-    record('AC-33 reject', d.outcome === 'rejected' && d.ms !== null && d.ms <= 1000 && !touched, `click "Reject" → approval/decided outcome ${d.outcome} ${d.ms} ms later; Client saw it go after ${d.clientMs} ms; the command did not run (file created: ${touched}); session then ${d.finalState}`, { decided: d, browserErrors: dark.errors.slice(0, 5) });
-    await dark.context.close().catch(() => {});
-    // Back to the first window (a page left in the background may stop following the feed).
-    await api.page.bringToFront();
-    results.lightPageHiddenAfterDark = await api.page.evaluate(() => document.hidden);
-  }
+  });
 
   // ---- AC-33 single-choice question
-  {
-    const sid = await api.newSession(wsId);
-    await rename(sid, 'Inbox question');
+  await check('AC-33 question', async () => {
     const t0 = Date.now();
-    await api.prompt(sid, 'Use the ask_user_question tool to ask me one question with id "color": "Which color?" with options Red and Blue. After I answer, reply with exactly the color I chose.');
-    await waitFeed(api, sid, (s) => s?.state === 'question', 120_000, 300);
-    await openChip(api, root, sid, 'question');
-    const inbox = root.locator(`.sl-inbox[data-inbox-for="${sid}"][data-inbox-mode="inline"]`);
-    await inbox.waitFor({ timeout: 15_000 });
-    const options = await inbox.locator('.sl-ib-opt').allTextContents();
-    const submitDisabledBefore = await inbox.locator('[data-action="submit"]').isDisabled();
-    await inbox.locator('.sl-ib-opt', { hasText: 'Blue' }).click();
-    if (SHOTS) await root.screenshot({ path: join(SHOTS, 'm11-live-question-light.png') });
-    await inbox.locator('[data-action="submit"]').click();
-    const after = await waitIdle(sid);
-    const reqs = proxy.since(t0).filter((r) => r.body);
-    const toolMsg = reqs.flatMap((r) => r.body.messages || []).filter((m) => m.role === 'tool').map(textOf).find((x) => /"answers"/.test(x)) || '';
-    const lastAnswer = textOf(reqs.at(-1)?.body?.messages?.filter((m) => m.role === 'assistant').at(-1));
-    record('AC-33 question', /"selected":\["Blue"\]/.test(toolMsg.replace(/\s/g, '')) && submitDisabledBefore, `options ${JSON.stringify(options)}; Submit disabled until a pick (${submitDisabledBefore}); tool result: ${toolMsg.slice(0, 120)}; session then ${after?.state}`, { toolResult: toolMsg.slice(0, 300), lastAssistant: lastAnswer.slice(0, 80) });
-  }
+    const a = await askFrom(api, 'Inbox question', 'question', 'Use the ask_user_question tool to ask me one question with id "color": "Which color?" with options Red and Blue. After I answer, reply with exactly the color I chose.');
+    await api.page.getByText('Which color?', { exact: true }).last().waitFor({ timeout: 10_000 });
+    await api.page.getByText('Blue', { exact: true }).last().click();
+    const submit = api.page.getByRole('button', { name: /^(Submit|提交)$/ });
+    if (await submit.isVisible().catch(() => false)) await submit.click();
+    const after = await waitIdle(a.sid);
+    const toolMsg = proxy.since(t0).filter((r) => r.body).flatMap((r) => r.body.messages || []).filter((m) => m.role === 'tool').map(textOf).find((x) => /Blue/.test(x)) || '';
+    const cleared = await lets(api, 'question');
+    return [/Blue/.test(toolMsg) && !/Red/.test(toolMsg) && cleared, `icon "${a.icon}"; strip "${a.strip}" opens DSH's question card; tool result ${toolMsg.slice(0, 120)}; session then ${after?.state}; icon back to normal ${cleared}`, { ...a, toolResult: toolMsg.slice(0, 300) }];
+  });
 
-  // ---- AC-34 Resume after a forced kill
-  {
+  // ---- AC-34 resume after a forced kill (endpoint: its button went with the sidebar page)
+  await check('AC-34 resume', async () => {
     const sid = await api.newSession(wsId);
     await rename(sid, 'Inbox killed');
+    // A finished turn first: DSH does not list a chat again that is killed seconds after its creation.
+    await api.prompt(sid, 'Reply with exactly: ready.');
+    await waitIdle(sid);
+    await sleep(5000);
     await api.prompt(sid, 'Run the shell command `sleep 120` and then reply with exactly: slept.');
     await waitFeed(api, sid, (s) => s?.state === 'running', 60_000, 300);
-    const evs = async () => (await api.helper({ op: 'events', sessionId: sid, last: 40 })).value;
     const t0 = Date.now();
-    while (Date.now() - t0 < 60_000 && !(await evs()).some((e) => e.type === 'tool/call')) await sleep(500);
+    while (Date.now() - t0 < 60_000 && !(await logEvents(sid)).some((e) => e.type === 'tool/call')) await sleep(500);
     await sleep(1500);
     await api.context.close().catch(() => {});
     srv.child.kill('SIGKILL');
@@ -249,61 +206,102 @@ try {
     srv = await startWeb(run, { profile: 'slate', port });
     procs.push(srv.child);
     api = await openPage(browser, srv, { locale: 'zh', colorScheme: 'light' });
-    root = await openHome(api);
+    await openHome(api);
     // §2.7.2: interrupted 2 minutes after the last event, found by the next reconcile (60 s).
     const seen = await waitFeed(api, sid, (s) => s?.state === 'interrupted', 300_000, 1000);
-    if (seen.ms === null) throw new Error(`killed session never read as interrupted: ${JSON.stringify({ state: seen.session?.state, stateAt: seen.session?.stateAt, live: seen.session?.live, elsewhere: seen.session?.elsewhere })}`);
-    await openChip(api, root, sid, 'resume');
-    const inbox = root.locator(`.sl-inbox[data-inbox-for="${sid}"]`);
-    await inbox.waitFor({ timeout: 10_000 });
-    const buttons = await inbox.locator('.sl-ib-actions button').allTextContents();
-    if (SHOTS) await root.screenshot({ path: join(SHOTS, 'm11-live-interrupted-light.png') });
+    if (seen.ms === null) throw new Error(`killed session never read as interrupted (last state ${seen.session?.state})`);
+    const afterKill = Math.round((Date.now() - killedAt) / 1000);
     const t1 = Date.now();
-    await inbox.locator('[data-action="resume"]').click();
-    const started = await waitFeed(api, sid, (s) => s && s.state === 'running', 60_000, 300);
+    const res = await api.slate('dispatchSession', { projectId: seen.session.projectId, targetSessionId: sid, resume: true, locale: 'zh' });
+    const started = await waitFeed(api, sid, (s) => s?.state === 'running', 60_000, 300);
     await sleep(3000);
-    const reqs = proxy.since(t1).filter((r) => r.body);
-    const users = reqs.flatMap((r) => (r.body.messages || []).filter((m) => m.role === 'user').map(textOf));
+    const users = proxy.since(t1).filter((r) => r.body).flatMap((r) => (r.body.messages || []).filter((m) => m.role === 'user').map(textOf));
     const hasFixed = users.some((x) => x.includes(RESUME_ZH));
     await api.cancel(sid).catch(() => {});
-    record('AC-34 resume', seen.session?.state === 'interrupted' && hasFixed && started.ms !== null, `SIGKILL of the server mid-run → interrupted ${seen.ms === null ? 'never' : `${Math.round((Date.now() - killedAt) / 1000)} s after the kill`}; inbox buttons ${JSON.stringify(buttons)}; click "续跑" → session ran again (${started.ms} ms) and the model request carries the fixed request: ${hasFixed}`, { buttons, requests: reqs.length });
-  }
+    return [res.ok && res.value.sessionId === sid && hasFixed && started.ms !== null, `SIGKILL of the server mid-run → interrupted ${afterKill} s after the kill; resume → same session ran again (${started.ms} ms), its request carries the fixed text: ${hasFixed}`, { error: res.error?.code }];
+  });
 
-  // ---- AC-34 come-back banner: page hidden past the threshold, then shown
-  {
+  // ---- AC-34 recap: away for three minutes or more, counted from this absence
+  await check('AC-34 recap', async () => {
     const page = api.page;
+    const capsule = page.locator('[data-slate-recap-capsule]');
     const setHidden = (hidden) =>
       page.evaluate((h) => {
-        Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+        // Shown again = the browser's own values: a real reload must still report the page hidden.
+        delete document.hidden;
+        delete document.visibilityState;
+        if (h) {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        }
         document.dispatchEvent(new Event('visibilitychange'));
       }, hidden);
-    await setHidden(true);
-    // 31 minutes pass: move the recorded hide time back instead of waiting (the threshold is wall-clock).
-    await page.evaluate(() => {
-      const s = JSON.parse(localStorage.getItem('dsh-slate:away'));
-      for (const w of Object.values(s.windows)) if (!w.visible) w.at -= 31 * 60_000;
-      localStorage.setItem('dsh-slate:away', JSON.stringify(s));
+    // Move the recorded time back instead of waiting (the threshold is wall-clock).
+    const earlier = (minutes) =>
+      page.evaluate((m) => {
+        const s = JSON.parse(localStorage.getItem('dsh-slate:recap-away'));
+        s.lastSeen -= m * 60_000;
+        localStorage.setItem('dsh-slate:recap-away', JSON.stringify(s));
+      }, minutes);
+    const away = async (minutes) => {
+      await setHidden(true);
+      await earlier(minutes);
+      await setHidden(false);
+    };
+    const none = async () => (await sleep(1500), (await capsule.count()) === 0);
+    const minutes = async () => {
+      if (!(await capsule.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false))) return 0;
+      return Number((await capsule.getAttribute('aria-label'))?.match(/^进度回顾 · 刚才离开 (\d+) 分钟$/)?.[1]);
+    };
+    const close = async () => {
+      await page.locator('[data-slate-recap-close]').click();
+      await capsule.waitFor({ state: 'detached', timeout: 3000 });
+    };
+    const got = {};
+    // Reloaded half an hour ago, then two minutes away, then four.
+    await openHome(api);
+    got.reloadAlone = await none();
+    await earlier(30);
+    await away(2);
+    got.twoMinutes = await none();
+    await earlier(30);
+    await away(4);
+    got.fourMinutes = await minutes();
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, 'recap.png') });
+    await capsule.click();
+    await page.locator('[data-slate-recap-open-panel]').click({ timeout: 5000 });
+    got.opensLedger = await page.locator('[data-slate-overlay]:visible').waitFor({ timeout: 5000 }).then(() => true, () => false);
+    await api.closeLedger();
+    // The page left, and opened again half an hour later.
+    await page.addInitScript(() => {
+      const m = Number(sessionStorage.getItem('e2e-earlier'));
+      const s = JSON.parse(localStorage.getItem('dsh-slate:recap-away') || 'null');
+      if (!m || !s) return;
+      sessionStorage.removeItem('e2e-earlier');
+      s.lastSeen -= m * 60_000;
+      localStorage.setItem('dsh-slate:recap-away', JSON.stringify(s));
     });
-    await setHidden(false);
-    const banner = root.locator('.sl-away');
-    const shown = await banner.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
-    const title = shown ? await banner.locator('.sl-away-title').textContent() : '';
-    const sum = shown ? await banner.locator('.sl-away-sum').textContent().catch(() => '') : '';
-    if (SHOTS && shown) {
-      await page.evaluate(() => document.querySelectorAll('.sl-body').forEach((b) => (b.scrollTop = 0)));
-      await root.screenshot({ path: join(SHOTS, 'm11-live-away-light.png') });
-    }
-    if (shown) await banner.locator('.sl-away-x').click();
-    await sleep(300);
-    const closed = (await root.locator('.sl-away').count()) === 0;
-    record('AC-34 away banner (live)', shown && /^你离开了 31 分钟$/.test(title) && closed, `hidden → (31 min) → visible: banner "${title}" / "${sum}"; ✕ closes it: ${closed}`, { title, sum });
-  }
+    await page.evaluate(() => sessionStorage.setItem('e2e-earlier', '31'));
+    await openHome(api);
+    got.openedAgain = await minutes();
+    await close();
+    // A second window stays on screen: not away.
+    const other = await api.context.newPage();
+    await other.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await other.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('dsh-slate:recap-away'))?.windows || {}).length === 2, null, { timeout: 15_000 });
+    await away(31);
+    got.otherWindowInUse = await none();
+    await other.close();
+    const ok = got.reloadAlone && got.twoMinutes && got.fourMinutes === 4 && got.opensLedger && got.openedAgain === 31 && got.otherWindowInUse;
+    return [ok, `after a reload: nothing ${got.reloadAlone}; 2 min away nothing ${got.twoMinutes}; 4 min away "${got.fourMinutes} 分钟", opens the ledger ${got.opensLedger}; page opened again after 31 min "${got.openedAgain} 分钟", × closes it; 31 min with another window on screen nothing ${got.otherWindowInUse}`, got];
+  });
+
   results.browserErrors = api.errors.slice(0, 10);
   await save();
 } catch (error) {
   results.error = String(error?.stack || error).slice(0, 3000);
   console.log('ERROR', error);
+  process.exitCode = 1;
 } finally {
   if (browser) await browser.close().catch(() => {});
   for (const p of procs) await stopProc(p).catch(() => {});
@@ -314,5 +312,6 @@ try {
   results.runDirRemoved = await removeRun(run);
   results.finishedAt = new Date().toISOString();
   await save();
+  if (Object.values(results.checks).some((c) => c.status !== 'PASS')) process.exitCode = 1;
   console.log('saved', OUT, 'profiles unchanged:', results.profilesUnchanged, 'run dir removed:', results.runDirRemoved);
 }

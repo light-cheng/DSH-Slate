@@ -21,6 +21,9 @@ export const USER_MESSAGE_FILE_BYTES = 64 * 1024;
 export const USER_MESSAGE_TOTAL_BYTES = 2 * 1024 * 1024;
 export const USER_MESSAGE_COLD_MAX_BYTES = 4 * 1024 * 1024;
 const MEMORY_SESSION_LRU_LIMIT = 200;
+/** A session's file is written this long after its latest message, and this long after the first unwritten one at most. */
+export const USER_MESSAGE_WRITE_DELAY_MS = 1000;
+export const USER_MESSAGE_WRITE_MAX_WAIT_MS = 5000;
 
 function textFromContent(content) {
   if (typeof content === 'string') return content;
@@ -150,7 +153,11 @@ function safeCacheFileName(sessionId) {
 
 /**
  * Create a bounded per-session cache for real user messages with coldlog fallback.
- * @param {object} [options]
+ *
+ * Memory is up to date at once; the file follows a moment later. DSH syncs its own log to disk while
+ * it prepares the request, and a sync of ours at that time holds the request back (SPEC T10).
+ * A crash loses that moment of the cache only: the chat log still has the messages.
+ * @param {object} [options] `isDeleted(sessionId)`: asked before each write; a deleted chat is not written.
  */
 export function createUserMessageCache(options = {}) {
   const root = options.root || null;
@@ -166,14 +173,24 @@ export function createUserMessageCache(options = {}) {
   const sessions = new Map();
   /** @type {Map<string, Promise<void>>} */
   const writeQueues = new Map();
+  const isDeleted = options.isDeleted || (async () => false);
+  const setTimer = options.setTimer || ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = options.clearTimer || ((timer) => clearTimeout(timer));
+  /** Sessions whose latest messages wait to be written. @type {Map<string, { since: number, timer: unknown }>} */
+  const waiting = new Map();
+  let closed = false;
   let writesSincePrune = 0;
   let pruning = null;
 
   function touch(sessionId, list) {
     sessions.delete(sessionId);
     sessions.set(sessionId, list);
-    while (sessions.size > MEMORY_SESSION_LRU_LIMIT) {
-      sessions.delete(sessions.keys().next().value);
+    if (sessions.size <= MEMORY_SESSION_LRU_LIMIT) return;
+    for (const id of sessions.keys()) {
+      // Not on disk yet: it stays until it is.
+      if (waiting.has(id) || writeQueues.has(id)) continue;
+      sessions.delete(id);
+      if (sessions.size <= MEMORY_SESSION_LRU_LIMIT) return;
     }
   }
 
@@ -248,12 +265,26 @@ export function createUserMessageCache(options = {}) {
     return pruning;
   }
 
+  /** Write this session's file soon, together with whatever else it says until then. */
+  function scheduleWrite(sessionId) {
+    if (!cacheDir || closed) return;
+    const at = now();
+    const since = waiting.get(sessionId)?.since ?? at;
+    clearTimer(waiting.get(sessionId)?.timer);
+    const delay = Math.max(0, Math.min(USER_MESSAGE_WRITE_DELAY_MS, since + USER_MESSAGE_WRITE_MAX_WAIT_MS - at));
+    const timer = setTimer(() => enqueueWrite(sessionId), delay);
+    timer?.unref?.();
+    waiting.set(sessionId, { since, timer });
+  }
+
   function enqueueWrite(sessionId) {
-    if (!cacheDir) return Promise.resolve();
+    clearTimer(waiting.get(sessionId)?.timer);
+    waiting.delete(sessionId);
     const prev = writeQueues.get(sessionId) || Promise.resolve();
     const next = prev.catch(() => {}).then(async () => {
       const current = sessions.get(sessionId);
       if (!current || current.length === 0) return;
+      if (await isDeleted(sessionId).catch(() => false)) return;
       const filePath = join(cacheDir, safeCacheFileName(sessionId));
       const payload = fitFilePayload(sessionId, current);
       await writeAtomicJson(filePath, payload).catch(() => {});
@@ -278,7 +309,7 @@ export function createUserMessageCache(options = {}) {
       return [...existing];
     }
     touch(sessionId, merged);
-    if (opts.persist !== false) void enqueueWrite(sessionId);
+    if (opts.persist !== false) scheduleWrite(sessionId);
     return [...merged];
   }
 
@@ -289,7 +320,7 @@ export function createUserMessageCache(options = {}) {
     const existing = sessions.get(sessionId) || [];
     const merged = mergeEntries(existing, list);
     touch(sessionId, merged);
-    if (opts.persist !== false) void enqueueWrite(sessionId);
+    if (opts.persist !== false) scheduleWrite(sessionId);
     return [...merged];
   }
 
@@ -331,7 +362,7 @@ export function createUserMessageCache(options = {}) {
     if (fromCold.length > 0) {
       const merged = mergeEntries(sessions.get(sessionId) || [], fromCold);
       touch(sessionId, merged);
-      void enqueueWrite(sessionId);
+      scheduleWrite(sessionId);
       return [...merged];
     }
     return inMem ? [...inMem] : [];
@@ -347,17 +378,53 @@ export function createUserMessageCache(options = {}) {
     if (coldAll.length > 0) {
       const merged = mergeEntries(sessions.get(sessionId) || [], coldAll.slice(-maxPerSession));
       touch(sessionId, merged);
-      void enqueueWrite(sessionId);
+      scheduleWrite(sessionId);
     }
     return verifyUserQuote(coldAll, { quote, userMessageId });
   }
 
+  /** Write now whatever waits; resolves when it is on disk (or has failed). */
   async function flush() {
+    for (const sessionId of [...waiting.keys()]) enqueueWrite(sessionId);
     await Promise.allSettled([...writeQueues.values()]);
     if (writesSincePrune > 0) {
       writesSincePrune = 0;
       await pruneTotalBytes().catch(() => {});
     }
+  }
+
+  /** Wait for writes or removals already started, without triggering waiting timers. */
+  async function waitIdle() {
+    await Promise.allSettled([...writeQueues.values()]);
+  }
+
+  /** Drop a deleted session's pending timer, memory cache and `<sid>.json` file. */
+  function removeSession(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return Promise.resolve();
+    const pending = waiting.get(sessionId);
+    if (pending) {
+      clearTimer(pending.timer);
+      waiting.delete(sessionId);
+    }
+    sessions.delete(sessionId);
+    if (!cacheDir) return Promise.resolve();
+    const filePath = join(cacheDir, safeCacheFileName(sessionId));
+    const prev = writeQueues.get(sessionId) || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => {
+      if (sessions.has(sessionId)) return;
+      return removeStoragePath(root, filePath).catch(() => {});
+    });
+    const tracked = next.finally(() => {
+      if (writeQueues.get(sessionId) === tracked) writeQueues.delete(sessionId);
+    });
+    writeQueues.set(sessionId, tracked);
+    return tracked;
+  }
+
+  /** The last write; memory still answers afterwards, nothing more goes to disk. */
+  function close() {
+    closed = true;
+    return flush();
   }
 
   return {
@@ -367,6 +434,9 @@ export function createUserMessageCache(options = {}) {
     listMessages,
     verify,
     flush,
+    waitIdle,
+    removeSession,
+    close,
     pruneTotalBytes,
     cacheDir,
   };

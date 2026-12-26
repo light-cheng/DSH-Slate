@@ -9,15 +9,22 @@
 // - the model goes through a local recording proxy in front of the Magpie gateway
 //   (127.0.0.1:3425, model workbuddy/deepseek-v4.1-flash unless E2E_MODEL names another); the gateway takes any
 //   bearer, so no credential is read, stored or printed;
+// - E2E_FAKE_MODEL=1 answers from scripts/fake-model.mjs instead: the gateway is never contacted,
+//   and e2e-helper/guard.js refuses every other outbound connection of the DSH process. It is tried
+//   out on DSH's own runtime before DSH starts, and a DSH process that does not report it as
+//   working is stopped before it gets a prompt: the script then fails;
+// - every DSH process started is listed in <run>/pids;
 // - ~/.dsh/profiles/{desktop,web}/package.json are hashed before and after.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { answer } from './fake-model.mjs';
 import { loadPlaywright } from './playwright-entry.mjs';
 
 export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,6 +46,30 @@ export function hashRealProfiles() {
   );
 }
 
+const FAKE_MODEL = process.env.E2E_FAKE_MODEL === '1';
+
+/** One more local port the DSH process may reach (a stand-in server this script started). */
+export function allowPort(port) {
+  process.env.E2E_ALLOWED_PORTS = [process.env.E2E_ALLOWED_PORTS, port].filter(Boolean).join(',');
+}
+
+const guardLines = (run) => {
+  const file = join(run.dir, 'connections.log');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
+};
+/** Did this DSH process load the guard and prove it? (Always true with a real model: no guard then.) */
+const isGuarded = (run, pid) => !FAKE_MODEL || guardLines(run).includes(`guarded ${pid}`);
+
+/** Before the first DSH process: the guard must work on DSH's own runtime. Throws when it does not. */
+function checkGuard(run) {
+  if (!FAKE_MODEL || run.guardChecked) return;
+  if (!process.env.E2E_ALLOWED_PORTS) throw new Error('e2e guard: start the model proxy before DSH');
+  const runtime = resolve(dirname(DSH_BIN), '..', '..', '..', '..', 'MacOS', 'DeepSeek Harness');
+  const res = spawnSync(runtime, [join(HELPER_DIR, 'guard.js')], { env: run.env({ ELECTRON_RUN_AS_NODE: '1' }), encoding: 'utf8', timeout: 20_000 });
+  if (res.status !== 0 || !isGuarded(run, res.pid)) throw new Error(`e2e guard does not work, DSH was not started (exit ${res.status}): ${run.scrub(res.stderr || guardLines(run).join(' '))}`);
+  run.guardChecked = true;
+}
+
 export async function createRun(label) {
   // LIVE_RUN_ROOT puts the run outside this git checkout (needed when a test must see a
   // home folder that is not inside any repository, e.g. trio T4).
@@ -51,6 +82,8 @@ export async function createRun(label) {
     DSH_HOME: run.dshHome,
     HOME: run.home,
     MAGPIE_GATEWAY_KEY: 'local-gateway',
+    DSH_MEM0_NO_DEFAULT_MAGPIE: '1',
+    E2E_GUARD_LOG: join(dir, 'connections.log'),
     GIT_CONFIG_NOSYSTEM: '1',
     // The run lives inside this repository's checkout; stop git discovery at the run
     // folder so the temporary HOME is not mistaken for part of the DSH-Slate repo.
@@ -102,7 +135,7 @@ export async function startModelProxy() {
         rec.systemBytes = Buffer.byteLength(system);
         rec.tools = Array.isArray(json.tools) ? json.tools.map((t) => t?.function?.name || t?.name).filter(Boolean).sort() : [];
         rec.toolsSha = sha256(JSON.stringify(json.tools || []));
-        rec.nonSlateToolsSha = sha256(JSON.stringify((Array.isArray(json.tools) ? json.tools : []).filter((t) => !['slate_propose', 'slate_record'].includes(t?.function?.name || t?.name))));
+        rec.nonSlateToolsSha = sha256(JSON.stringify((Array.isArray(json.tools) ? json.tools : []).filter((t) => !['slate_init', 'slate_propose', 'slate_record'].includes(t?.function?.name || t?.name))));
         const users = messages.filter((m) => m.role === 'user');
         rec.userCount = users.length;
         rec.lastUser = textOf(users.at(-1)).slice(0, 4000);
@@ -117,6 +150,11 @@ export async function startModelProxy() {
         rec.injectedFailure = failStatus;
         res.writeHead(failStatus, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { message: `e2e injected ${failStatus}`, type: 'server_error', code: String(failStatus) } }));
+        return;
+      }
+      if (FAKE_MODEL) {
+        rec.fake = true;
+        answer(JSON.parse(body.toString('utf8') || '{}'), res).catch((e) => res.destroy(e));
         return;
       }
       const t0 = Date.now();
@@ -157,6 +195,13 @@ export async function startModelProxy() {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  let canary = null;
+  if (FAKE_MODEL) {
+    canary = net.createServer((socket) => socket.destroy());
+    await new Promise((r) => canary.listen(0, '127.0.0.1', r));
+    process.env.E2E_CANARY_PORT = String(canary.address().port);
+    allowPort(server.address().port);
+  }
   return {
     port: server.address().port,
     records,
@@ -168,6 +213,7 @@ export async function startModelProxy() {
     close: () =>
       new Promise((r) => {
         for (const u of upstreams) u.destroy();
+        canary?.close();
         upstreams.clear();
         server.closeAllConnections?.();
         server.close(() => r());
@@ -207,7 +253,11 @@ ${slateBlock}${extra}`;
 }
 
 /** Create a profile from a shipped template, install packages, write the patch layer. */
-export async function makeProfile(run, { name, base, packages = [], patch }) {
+export async function makeProfile(run, { name, base, packages = [], patch: given }) {
+  // DSH's default workspace is in the real ~/Documents whatever HOME says: keep it inside the run.
+  const patch = base === 'web' && given !== undefined && !given.includes('documentsDirectory')
+    ? `${given.trimEnd()}\n- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(join(run.home, 'Documents'))}\n`
+    : given;
   execFileSync(DSH_BIN, ['--profile', name, '--from-default-profile', base, '--help'], { env: run.env(), stdio: 'ignore' });
   if (packages.length) execFileSync(DSH_BIN, ['plugin', '--profile', name, 'add', ...packages], { env: run.env(), stdio: 'ignore', timeout: 300_000 });
   if (patch !== undefined) await writeFile(join(run.dshHome, 'profiles', name, 'cordis.patch.yml'), patch, 'utf8');
@@ -237,12 +287,14 @@ export async function freePort() {
 }
 
 export function startWeb(run, { profile, cwd, args = [], port = 0 }) {
+  checkGuard(run);
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(DSH_BIN, ['--profile', profile, '--host', '127.0.0.1', '--port', String(port), '--no-open', ...args], {
       cwd: cwd || run.dir,
       env: run.env(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    appendFileSync(join(run.dir, 'pids'), `${child.pid} web ${profile}\n`);
     let output = '';
     const timer = setTimeout(() => rejectPromise(new Error(`web start timeout\n${run.scrub(output).slice(-2000)}`)), 90_000);
     const onData = (chunk) => {
@@ -250,7 +302,14 @@ export function startWeb(run, { profile, cwd, args = [], port = 0 }) {
       const m = output.match(/dsh web:\s*(http:\/\/127\.0\.0\.1:\d+\S*)/);
       if (m && timer) {
         clearTimeout(timer);
-        setTimeout(() => resolvePromise({ child, url: m[1], origin: new URL(m[1]).origin, output: () => output }), 500);
+        setTimeout(() => {
+          if (!isGuarded(run, child.pid)) {
+            child.kill('SIGKILL');
+            rejectPromise(new Error(`e2e guard not active in the DSH process ${child.pid} (${profile}): stopped`));
+            return;
+          }
+          resolvePromise({ child, url: m[1], origin: new URL(m[1]).origin, output: () => output });
+        }, 500);
       }
     };
     child.stdout.on('data', onData);
@@ -280,8 +339,10 @@ export function stopProc(child, ms = 6000) {
 
 /** One headless turn (`--json`); optional kill once `killAfter` appears in stdout. */
 export function headless(run, { profile, cwd, prompt, policy = 'never', perm = 'workspace-write', killAfter, signal = 'SIGKILL', timeoutMs = 240_000, onSpawn }) {
-  return new Promise((resolvePromise) => {
+  checkGuard(run);
+  return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(DSH_BIN, ['--profile', profile, '--json', '--permission-mode', perm, '--approval-policy', policy, prompt], { cwd, env: run.env(), stdio: ['ignore', 'pipe', 'pipe'] });
+    appendFileSync(join(run.dir, 'pids'), `${child.pid} headless\n`);
     onSpawn?.(child);
     let out = '';
     let err = '';
@@ -290,6 +351,10 @@ export function headless(run, { profile, cwd, prompt, policy = 'never', perm = '
     child.stdout.on('data', (c) => {
       out += c;
       sid = sid || (out.match(/"sessionId"\s*:\s*"([^"]+)"/) || [])[1] || '';
+      if (sid && !isGuarded(run, child.pid)) {
+        child.kill('SIGKILL');
+        rejectPromise(new Error(`e2e guard not active in the headless DSH process ${child.pid}: stopped`));
+      }
       if (killAfter && !killed && out.includes(killAfter)) {
         killed = true;
         setTimeout(() => child.kill(signal), 1500);
@@ -327,9 +392,10 @@ export async function makeRepo(dir, { origin = '', tests = {}, files = {} } = {}
 
 export function chromiumExecutable() {
   return [
+    process.env.E2E_CHROMIUM || '',
     join(homedir(), 'Library', 'Caches', 'ms-playwright', 'chromium_headless_shell-1234', 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell'),
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ].find((p) => existsSync(p));
+  ].find((p) => p && existsSync(p));
 }
 
 export async function launchBrowser() {
@@ -441,32 +507,38 @@ export async function openPage(browser, server, { locale = 'en', colorScheme = '
       await page.waitForTimeout(250);
     }
   };
-  api.openSlateTab = async () => {
-    // keepMounted: the host keeps one hidden tab per visited session; use the visible one.
-    const root = page.locator('.slate-root:visible').first();
-    if (await root.isVisible().catch(() => false)) return root;
-    const openBtn = page.getByRole('button', { name: 'Open right sidebar' });
-    if (await openBtn.isVisible().catch(() => false)) {
-      await openBtn.click();
-      await page.waitForTimeout(400);
-    }
-    if (await root.isVisible().catch(() => false)) return root;
-    const entry = page.locator('[data-sidebar-right-guide-entry="dsh-slate"]').first();
-    if (await entry.isVisible().catch(() => false)) await entry.click();
-    else {
-      const btn = page.getByRole('button', { name: /^(Projects|项目)\b/ }).first();
-      if (await btn.isVisible().catch(() => false)) await btn.click();
-      else await page.getByRole('tab', { name: /Projects|项目/ }).first().click().catch(() => {});
-    }
-    await root.waitFor({ state: 'visible', timeout: 15_000 });
-    return root;
+  /** The project ledger over the status icon: the only page Slate has since 0.3.2. */
+  api.openLedger = async () => {
+    const ledger = page.locator('[data-slate-overlay]:visible').first();
+    if (!(await ledger.isVisible().catch(() => false))) await page.locator('.slate-dock:visible').first().click({ timeout: 15_000 });
+    await ledger.waitFor({ timeout: 15_000 });
+    return ledger;
+  };
+  api.closeLedger = async () => {
+    if (await page.locator('[data-slate-overlay]:visible').count()) await page.keyboard.press('Escape');
+    await page.locator('[data-slate-overlay]:visible').waitFor({ state: 'detached', timeout: 5000 });
   };
   /** Open a session the way a user does: its entry in the left session tree. */
   api.openSessionInTree = async (title) => {
-    await page.getByRole('treeitem', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first().click();
+    // By its visible text: the row's accessible name starts with a status when the chat is unread.
+    const row = page.getByRole('treeitem').filter({ has: page.getByText(title, { exact: true }) }).last();
+    // A page opened after a restart starts with its workspaces folded.
+    const folded = page.locator('[role="treeitem"][aria-expanded="false"]');
+    for (let i = 0; i < 12 && !(await row.isVisible().catch(() => false)) && (await folded.count()) > 0; i += 1) {
+      await folded.first().click();
+      await page.waitForTimeout(400);
+    }
+    // A workspace lists its five latest chats; the older ones are behind "Show N more sessions".
+    const more = page.getByText(/^(Show \d+ more sessions?|.*\d+ 个会话.*)$/);
+    for (let i = 0; i < 8 && !(await row.isVisible().catch(() => false)) && (await more.count()) > 0; i += 1) {
+      await more.first().click();
+      await page.waitForTimeout(400);
+    }
+    await row.click();
     await page.waitForTimeout(600);
   };
-  api.mountedSessionId = () => page.locator('.slate-root:visible').first().getAttribute('data-slate-session', { timeout: 3000 }).catch(() => null);
+  /** The chat on screen, by Slate's icon in its composer. */
+  api.currentSessionId = () => page.locator('.slate-dock-wrap:visible').first().getAttribute('data-session-id', { timeout: 3000 }).catch(() => null);
   return api;
 }
 

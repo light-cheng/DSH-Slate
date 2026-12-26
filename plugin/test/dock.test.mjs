@@ -361,7 +361,7 @@ test('settings page: unset / set semantics like Strata; defaults shared with the
   const edited = { ...initial, dockDetails: true, dockEnabled: false };
   assert.deepEqual(settingsSaveOps({ ...edited, dockDetails: false }, edited), [{ op: 'unset', path: ['dockDetails'] }], 'back to default → unset');
   assert.deepEqual(settingsSaveOps({ ...initial, refreshSeconds: 10, awaySummary: false }, initial), [], 'the removed board / refresh keys are never written');
-  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset clears 决策模型 and drops stored keys of the removed settings cards');
+  assert.deepEqual(settingsResetOps(), [...SETTINGS_KEYS, ...DECISION_MODEL_KEYS, 'learnDecisionEnabled', ...LEGACY_SETTINGS_KEYS].map((key) => ({ op: 'unset', path: [key] })), 'reset clears 决策模型 and drops stored keys of the removed settings cards');
   assert.deepEqual(SETTINGS_KEYS, ['dockEnabled', 'dockDetails', 'handoffEnabled', 'offerSaveToMemory']);
   const page = await readFile(join(ROOT, 'src', 'settings-page.js'), 'utf8');
   assert.equal(/SETTINGS_DEFAULTS\s*=/.test(page), false, 'page uses the shared DEFAULT_SETTINGS');

@@ -211,7 +211,7 @@ test('fold-digest 0.3.2: the decision model writes the topic and summary once, c
   assert.match(prompt, /^Assistant: /m);
   assert.doesNotMatch(prompt, /Time sampled|export async function|npm test/);
 
-  const settings = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k' };
+  const settings = { learnDecisionBaseUrl: 'https://decision.example.com/v1', learnDecisionModel: 'decision-1', learnDecisionApiKey: 'k', learnDecisionEnabled: true };
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;

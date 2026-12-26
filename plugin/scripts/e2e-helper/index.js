@@ -6,6 +6,8 @@
 export const name = 'dsh-slate-e2e-helper';
 export const inject = [];
 
+import './guard.js';
+
 const folds = [];
 // T10: host event-loop delay, sampled every 10 ms for the whole life of the process.
 let loopHistogram = null;

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { buildRelayPack } from '../src/handoff/relay.js';
 import { collectCrossSyncItems, createCrossSyncPlanner } from '../src/ledger/cross-sync.js';
 
 const T0 = 1_800_000_000_000;
@@ -217,6 +218,64 @@ test('cross-sync planner: works when the host passes only the step\'s new messag
     assert.match(n.content[0].text, /problem\+json/);
     // A later step in the same turn (delta = tool output / reply): nothing.
     assert.equal(planner('sess-b', session, [assistant('改好了')]), null);
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cross-sync planner: more than one turn of news arrives in order, and what was replaced meanwhile never does', () => {
+  const act = (n, kind, targetId, text, extra = {}) => ({ id: `la_${n}`, kind, targetId, text, at: T0 + n, sessionId: 'sess-a', ...extra });
+  const snap = {
+    meta: {
+      ledgerActivity: [
+        act(1, 'add_memory', 'r1', 'Page by offset'),
+        act(2, 'add_todo', 't1', 'Write the paging test'),
+        act(3, 'add_todo', 't2', 'Update the docs'),
+        act(4, 'add_todo', 't3', 'Check the export'),
+        act(5, 'replace_memory', 'r2', 'Page by cursor', { oldId: 'r1', oldText: 'Page by offset' }),
+        act(6, 'add_memory', 'r3', 'Use pnpm'),
+      ],
+    },
+    rules: [{ id: 'r1', text: 'Page by offset', active: false }, { id: 'r2', text: 'Page by cursor', active: true }, { id: 'r3', text: 'Use pnpm', active: true }],
+    folds: [],
+  };
+  const planner = createCrossSyncPlanner({
+    managedStore: { getSnapshot: () => snap },
+    index: new Map([['sess-b', { id: 'sess-b', projectId: 'p1', turn: 3 }], ['sess-a', { id: 'sess-a', listTitle: 'Paging' }]]),
+    now: () => T0,
+  });
+  const msgs = [user('look'), assistant('ok'), user('go on')];
+  const linesOf = (notice) => notice.content[0].text.split('\n').slice(1);
+  assert.deepEqual(linesOf(planner('sess-b', null, msgs)), [
+    '- New todo: Write the paging test', '- New todo: Update the docs', '- New todo: Check the export', '- Changed to: Page by cursor (was: Page by offset)',
+  ]);
+  // Finished or stopped before its turn came: not news any more.
+  snap.rules[2].active = false;
+  assert.equal(planner('sess-b', null, msgs), null);
+  snap.meta.ledgerActivity.push(act(7, 'add_todo', 't4', 'Tag the build'), act(8, 'done_todo', 't4', 'Tag the build'));
+  assert.deepEqual(linesOf(planner('sess-b', null, msgs)), ['- Done: Tag the build']);
+});
+
+test('cross-sync after a relay: a rule replaced between making the pack and the first message still arrives', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-xsync-relay-'));
+  const { engine, handlers } = makeHarness(dir);
+  try {
+    const { pid } = await seed(engine, dir);
+    const madeAt = T0 - 60_000;
+    engine.relayPacks.put('sess-b', buildRelayPack({ fromSessionId: 'sess-c', fromTitle: 'Orders', projectId: pid, at: madeAt, strataOn: false, recap: { now: 'Paging is in review.' }, memories: [{ text: 'Page by offset' }] }));
+    Object.assign(engine.index.get('sess-b'), { turn: 1 });
+    await engine.managedStore.recordLedgerActivity(pid, { id: 'la_before', kind: 'add_memory', targetId: 'r0', text: 'Already in the pack', at: madeAt - 1, sessionId: 'sess-a' });
+    await engine.managedStore.recordLedgerActivity(pid, { id: 'la_change', kind: 'replace_memory', targetId: 'r2', oldId: 'r1', text: 'Page by cursor', oldText: 'Page by offset', at: madeAt + 1000, sessionId: 'sess-a' });
+    const agent = { session: { id: 'sess-b', cwd: '' }, inject: () => {} };
+    const run = async (messages) => (await handlers['agent/pre-step']({ agent }, async () => ({ kind: 'enter', messages }))).messages;
+    const first = await run([user('Go on')]);
+    assert.equal(first.at(-1).source?.purpose, 'relay');
+    Object.assign(engine.index.get('sess-b'), { turn: 2 });
+    const second = await run([...first, assistant('ok'), user('And now?')]);
+    assert.equal(second.at(-1).source?.purpose, 'cross-sync');
+    assert.match(second.at(-1).content[0].text, /Changed to: Page by cursor \(was: Page by offset\)/);
+    assert.doesNotMatch(second.at(-1).content[0].text, /Already in the pack/);
   } finally {
     engine.dispose();
     rmSync(dir, { recursive: true, force: true });

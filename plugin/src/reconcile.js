@@ -210,6 +210,7 @@ export function createReconciler(deps) {
   const dshHome = resolveDshHome(deps.dshHome);
   const now = deps.now || Date.now;
   const onChange = deps.onChange || (() => {});
+  const onSessionDeleted = typeof deps.onSessionDeleted === 'function' ? deps.onSessionDeleted : () => {};
   const branchOf = deps.branchOf || collectGitSnapshot;
   /** Set by the default `session/list` read when the gateway call failed (this cycle). */
   let listFailedThisCycle = false;
@@ -609,6 +610,7 @@ export function createReconciler(deps) {
     for (const id of await deletedOnDisk(ids, list, listFailed)) {
       ids.delete(id);
       index.delete(id);
+      onSessionDeleted(id);
     }
     // A live session not seeded yet (new, or just unarchived) goes first: until its log is
     // read it reads idle, and the pending poll ignores an idle session's question or approval,
@@ -680,7 +682,17 @@ export function createReconciler(deps) {
     if (unplaced.length > 0) {
       const noGateway = !deps.listSessions && typeof get('typertGateway')?.invoke !== 'function';
       const listBlind = listFailed || noGateway || Boolean(await locator.rootAway?.());
-      for (const rec of unplaced) if (!listBlind || !rec.projectId) index.delete(rec.id);
+      const deletedIds = !listBlind && typeof locator.deletedLogs === 'function'
+        ? await locator.deletedLogs(unplaced.map((rec) => rec.id))
+        : new Set();
+      for (const rec of unplaced) {
+        if (!listBlind || !rec.projectId) {
+          index.delete(rec.id);
+          if (deletedIds.has(rec.id)) onSessionDeleted(rec.id);
+        }
+        // Kept, but closed: it asks for nothing and runs nothing any more.
+        else finalizeCold(rec, { live: false, now: t, runningElsewhere: rec.runningElsewhere });
+      }
     }
 
     const recs = [...index.values()].filter((r) => !r.hidden);

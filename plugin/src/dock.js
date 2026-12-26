@@ -274,22 +274,33 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
     }
   }, [api]);
 
-  // Trigger Recap capsule when returning after >= 3 min away on a substantive session.
+  // Trigger Recap capsule when returning after >= 3 min away on a substantive session. Right after a
+  // page load the sessions are not known yet: the absence waits for the first snapshot. The page may
+  // also open on a new chat: the absence is still there for the chat opened next.
+  const pendingRecap = React.useRef(null);
+  const decideRecap = React.useCallback(() => {
+    const pending = pendingRecap.current;
+    if (!pending || pending.skipped === sessionIdRef.current) return;
+    const decision = recapDecide({ snapshot: feedStateRef.current?.snapshot, sessionId: sessionIdRef.current, at: pending.at, now: Date.now() });
+    if (decision === 'wait') return;
+    if (decision === 'skip') {
+      pending.skipped = sessionIdRef.current;
+      return;
+    }
+    pendingRecap.current = null;
+    if (decision === 'show') loadAndShowRecap({ awayMinutes: pending.minutes, expanded: false });
+  }, [loadAndShowRecap]);
   React.useEffect(() => {
-    if (!recapTracker || typeof recapTracker.subscribe !== 'function') return undefined;
-    const maybeShow = (mins) => {
-      if (mins < 3) return;
-      const snap = feedStateRef.current?.snapshot;
-      if (typeof ovSessionHasSubstantiveConversation === 'function'
-        && !ovSessionHasSubstantiveConversation(snap, sessionIdRef.current)) {
-        return;
-      }
-      loadAndShowRecap({ awayMinutes: mins, expanded: false });
+    if (!recapTracker) return undefined;
+    const onReturn = (minutes) => {
+      pendingRecap.current = { minutes, at: Date.now() };
+      decideRecap();
     };
-    const pendingMins = recapTracker.getAwayMinutes?.() || 0;
-    if (pendingMins >= 3) maybeShow(pendingMins);
-    return recapTracker.subscribe(maybeShow);
-  }, [recapTracker, loadAndShowRecap]);
+    const minutes = recapTracker.getAwayMinutes();
+    if (minutes > 0) onReturn(minutes);
+    return recapTracker.subscribe(onReturn);
+  }, [recapTracker, decideRecap]);
+  React.useEffect(decideRecap, [feedState.snapshot, sessionId, decideRecap]);
 
   // Intercept `/recap` command in the composer input (without sending to the model).
   React.useEffect(() => {

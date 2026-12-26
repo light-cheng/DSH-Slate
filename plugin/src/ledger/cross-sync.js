@@ -71,12 +71,26 @@ function scrub(text, names) {
   return out;
 }
 
-/** Items another chat produced: auto-ledger activity and Strata folds, newest last. */
+/**
+ * Whether what `act` added no longer holds: the entry was replaced since, or stopped or deleted by
+ * hand; the todo was finished since. Whoever did it, the old line would read as a new agreement.
+ */
+function isOutdated(act, acts, snap) {
+  if (!act.targetId) return false;
+  if (act.kind === 'add_todo') return acts.some((b) => b && !b.undone && b.kind === 'done_todo' && b.targetId === act.targetId);
+  if (act.kind !== 'add_memory' && act.kind !== 'replace_memory') return false;
+  if (acts.some((b) => b && !b.undone && b.kind === 'replace_memory' && b.oldId === act.targetId)) return true;
+  const rule = Array.isArray(snap?.rules) ? snap.rules.find((r) => r && r.id === act.targetId) : null;
+  return rule?.active === false;
+}
+
+/** Items another chat produced: auto-ledger activity that still holds and Strata folds, newest last. */
 export function collectCrossSyncItems(snap, targetSessionId) {
   const items = [];
   const acts = Array.isArray(snap?.meta?.ledgerActivity) ? snap.meta.ledgerActivity : [];
   for (const a of acts) {
     if (!a || a.undone || !SYNC_KINDS.has(a.kind) || !a.sessionId || a.sessionId === targetSessionId || !a.text) continue;
+    if (isOutdated(a, acts, snap)) continue;
     items.push({ key: `act:${a.id}`, kind: a.kind, text: a.text, oldText: a.oldText || '', at: Number(a.at) || 0, fromSessionId: a.sessionId });
   }
   const folds = Array.isArray(snap?.folds) ? snap.folds : [];
@@ -151,9 +165,10 @@ export function createCrossSyncPlanner(deps) {
 
     const fresh = collectCrossSyncItems(snap, sid).filter((it) => it.at > st.since && !st.sent.has(it.key));
     if (fresh.length === 0) return null;
-    // One source chat per turn: the one with the newest item. The rest wait for the next turn.
+    // One source chat per turn: the one with the newest item, its oldest news first, so a correction
+    // never arrives before what it corrects. The rest wait for the next turn.
     const fromSessionId = fresh[fresh.length - 1].fromSessionId;
-    const picked = fresh.filter((it) => it.fromSessionId === fromSessionId).slice(-CROSS_SYNC_MAX_LINES);
+    const picked = fresh.filter((it) => it.fromSessionId === fromSessionId).slice(0, CROSS_SYNC_MAX_LINES);
 
     const fromRec = index ? index.get(fromSessionId) : null;
     const privateNames = [snap?.meta?.name].filter(Boolean);
@@ -197,9 +212,12 @@ export function createCrossSyncPlanner(deps) {
       },
     };
   }
-  /** The first-turn handoff just carried the project's state into `sid`: news starts after it. */
-  planCrossSync.noteHandoff = (sid) => {
-    if (sid) stateOf(sid).since = now();
+  /**
+   * The first-turn handoff just carried the project's state into `sid`: news starts after it. A relay
+   * pack carries the state of when it was made (`stateAt`), so what changed since then is still news.
+   */
+  planCrossSync.noteHandoff = (sid, stateAt = now()) => {
+    if (sid) stateOf(sid).since = stateAt;
   };
   return planCrossSync;
 }

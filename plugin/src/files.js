@@ -236,12 +236,15 @@ export function guessBashWrites(command) {
  * The same path in the same turn from the same call is merged.
  * @returns {object | null} the stored touch
  */
-export function addTouch(list, touch, max = MAX_FILE_TOUCHES) {
+export function addTouch(list, touch, max = MAX_FILE_TOUCHES, onEvicted = null) {
   if (!touch?.path) return null;
   const existing = list.findIndex((t) => t.path === touch.path && t.turn === touch.turn && t.via === touch.via && (t.callId || '') === (touch.callId || ''));
   if (existing >= 0) list.splice(existing, 1);
   list.push(touch);
-  if (list.length > max) list.splice(0, list.length - max);
+  if (list.length > max) {
+    const evicted = list.splice(0, list.length - max);
+    if (onEvicted) evicted.forEach(onEvicted);
+  }
   return touch;
 }
 

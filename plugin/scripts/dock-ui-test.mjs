@@ -677,7 +677,7 @@ async function main() {
       await emit(snapshotWith((s) => {
         const clean = noRed(s);
         for (const sess of clean.sessions) {
-          if (['approval', 'question', 'interrupted'].includes(sess.state)) sess.state = 'idle';
+          if (['approval', 'question', 'interrupted', 'running'].includes(sess.state)) sess.state = 'idle';
         }
         return clean;
       }));

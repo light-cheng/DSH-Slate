@@ -483,6 +483,11 @@ export function createEngineEndpoints(engine) {
     return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(redactSecrets(val ?? '')), maxLen), privateNames);
   }
 
+  /** The text of an entry as it is copied to Mem0: `cleanOverlayText`, with the address of each link. */
+  function cleanCopyText(val, privateNames = []) {
+    return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(redactSecrets(val ?? ''), { links: true }), 500), privateNames);
+  }
+
   function canOpenSession(id) {
     if (!id || isArchivedSession(engine.ctx, id)) return false;
     return Boolean(engine.index?.get?.(id)) || registrySessions(engine.ctx).has(id);
@@ -1385,7 +1390,7 @@ export function createEngineEndpoints(engine) {
       }
       unsentCopies.delete(key);
       sent.text = entry.text;
-      const text = names ? cleanOverlayText(entry.text, 500, names.privateNames) : sanitizeExportText(entry.text, 500);
+      const text = names ? cleanCopyText(entry.text, names.privateNames) : sanitizeExportText(entry.text, 500);
       sent.at = copyAt();
       const res = await recordDecisionToMem0(engine.ctx, { decisionId, projectId, text, at: sent.at, kind: 'decision' });
       if (res?.ok && typeof engine.managedStore?.markDecisionRecordedToMem0 === 'function') {
@@ -1492,7 +1497,7 @@ export function createEngineEndpoints(engine) {
       const rule = (stateAfter.rules || []).find((r) => r && r.id === ruleId);
       if (!rule?.text) return false;
       const { allRulePrivateList } = await collectRulePrivacyContext(projectId, stateAfter.meta);
-      const cleanText = cleanOverlayText(rule.text, 500, allRulePrivateList);
+      const cleanText = cleanCopyText(rule.text, allRulePrivateList);
       const queued = laneBusy(projectId, ruleId, 'global');
       const run = promoteRuleNow({
         projectId,
@@ -1719,7 +1724,8 @@ export function createEngineEndpoints(engine) {
         archiveRef: linkedFold?.archiveRef || null,
         sourceKind: 'rule',
         readonlyFromRepoDocs: Boolean(snap?.docsDetected && !localRuleIds.has(r.id)),
-        digest: ovTextDigest(text),
+        // Of the text a promotion sends, so a new link address asks Mem0 again.
+        digest: ovTextDigest(cleanCopyText(r.text, allRulePrivateList)),
         createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
         ...(r.source === 'auto' ? { auto: true } : {}),
         ...(r.sessionId ? { sessionId: safeOverlayId(r.sessionId, 120) } : {}),
@@ -1747,7 +1753,7 @@ export function createEngineEndpoints(engine) {
           sourceKind: 'doc',
           docSection: sec,
           readonlyFromRepoDocs: Boolean(snap?.docsDetected && !localDocIdsBySec[sec].has(it.id)),
-          digest: ovTextDigest(text),
+          digest: ovTextDigest(cleanCopyText(sanitizeExportText(it.text, 300), privateNames)),
           createdAt: typeof it.createdAt === 'number' ? it.createdAt : 0,
         });
       }
@@ -2232,8 +2238,8 @@ export function createEngineEndpoints(engine) {
         snapCache,
         recurringGroups,
       });
-      const cleanText = cleanOverlayText(rule.text, 500, privateNames);
-      const cleanRecurringText = cleanOverlayText(rule.text, 500, recurringNames);
+      const cleanText = cleanCopyText(rule.text, privateNames);
+      const cleanRecurringText = cleanCopyText(rule.text, recurringNames);
       if (ovTextDigest(cleanText) !== expectedTextDigest && ovTextDigest(cleanRecurringText) !== expectedTextDigest) {
         return { ok: false, reason: 'rule-text-mismatch' };
       }
@@ -2661,11 +2667,8 @@ export function createEngineEndpoints(engine) {
 
     async testDecisionModel(payload) {
       if (!engine.decisionModel) throw rpcError('slate/unavailable', 'Decision model is not available');
-      return engine.decisionModel.testDecisionModel({
-        baseUrl: typeof payload.baseUrl === 'string' ? payload.baseUrl.trim() : '',
-        model: typeof payload.model === 'string' ? payload.model.trim() : '',
-        apiKey: typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '',
-      });
+      const { baseUrl, model, apiKey } = payload || {};
+      return engine.decisionModel.testDecisionModel({ baseUrl, model, apiKey });
     },
 
     // ---- 0.3.0 M1 status-bar overlay & managed doc endpoints (PR-M1-B) ----
@@ -3307,7 +3310,7 @@ export function createEngineEndpoints(engine) {
         rule = { id: rid, text: cleanDocText, active: true };
       }
       const { privateNames } = await collectRulePrivacyContext(projectId, state.meta);
-      const cleanText = cleanOverlayText(rule.text, 500, privateNames);
+      const cleanText = cleanCopyText(rule.text, privateNames);
       const expectedTextDigest = typeof body.expectedTextDigest === 'string' && body.expectedTextDigest
         ? body.expectedTextDigest
         : ovTextDigest(cleanText);

@@ -105,7 +105,13 @@ export function createSlateEngine(ctx, options = {}) {
     mem0ProjectOf: (target) => mem0ProjectOf(ctx, target),
   });
   const storageRoot = resolveStorageRoot(options.dshHome);
-  const userMessageCache = options.userMessageCache || createUserMessageCache({ root: storageRoot, coldlog, now });
+  const userMessageCache = options.userMessageCache || createUserMessageCache({
+    root: storageRoot,
+    coldlog,
+    now,
+    // Off the board and not merely archived, or its log is gone from disk.
+    isDeleted: async (sid) => (!index.has(sid) && !isArchivedSession(ctx, sid)) || (await reconciler.locator.deletedLogs([sid])).has(sid),
+  });
   const managedStore = options.managedStore || createManagedDocStore({ root: storageRoot, now });
   let disposed = false;
   let preloaded = Boolean(options.managedStore);
@@ -653,6 +659,7 @@ export function createSlateEngine(ctx, options = {}) {
     branchOf: options.branchOf,
     listSessions: options.listSessions,
     onUserMessages: (sessionId, entries) => userMessageCache.recordBatch(sessionId, entries, { persist: false }),
+    onSessionDeleted: (id) => userMessageCache.removeSession(id),
     onChange: () => {
       hub.markDirty();
       // End of every cycle (backlog follow-ups included): a session it seeded may be waiting
@@ -800,7 +807,10 @@ export function createSlateEngine(ctx, options = {}) {
     const gone = closed.filter((id) => !index.has(id) && !isArchivedSession(ctx, id));
     if (gone.length === 0 || registrySessions(ctx).size === 0) return;
     for (const id of await reconciler.locator.deletedLogs(gone)) {
-      if (!sessionSetDisposed && !index.has(id)) relayPacks.remove(id);
+      if (!sessionSetDisposed && !index.has(id)) {
+        relayPacks.remove(id);
+        userMessageCache.removeSession(id);
+      }
     }
   };
   const scheduleSessionSetRetry = () => {
@@ -1025,7 +1035,7 @@ export function createSlateEngine(ctx, options = {}) {
         onHandoff: (brief, pack) => {
           if (disposed) return;
           if (pack) relayPacks.markDelivered(brief.sessionId, pack);
-          crossSyncPlanner.noteHandoff(brief.sessionId);
+          crossSyncPlanner.noteHandoff(brief.sessionId, pack?.at || undefined);
           latestHandoff = {
             id: brief.id,
             projectId: brief.projectId,
@@ -1155,8 +1165,9 @@ export function createSlateEngine(ctx, options = {}) {
       if (archiveWatch) clearInterval(archiveWatch);
       facts.flush().catch(() => {});
       relayPacks.dispose().catch(() => {});
-      userMessageCache.flush().catch(() => {});
       hub.dispose();
+      // The host waits for this one before the plugin is gone.
+      return userMessageCache.close().catch(() => {});
     },
   };
 }
