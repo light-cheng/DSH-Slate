@@ -8,6 +8,19 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.3.7 — 2026-12-28
+
+Compatibility patch release removing the `<0.4.0-0` upper bound from `engines.dsh` (`>=0.2.1-rc.5`) so DSH `0.4.0-rc.1` and newer versions install and run Slate cleanly (PR #87), verified in an isolated DSH `0.4.0-rc.1` environment. Recommend upgrading alongside **DSH-Mem0 0.6.7** and **DSH-Strata 0.5.7**; no manual steps from 0.3.6.
+
+#### What changes for you
+
+- **Supports DSH `0.4.0-rc.1` and newer (PR #87).** `package.json` and the READMEs now use `engines.dsh: ">=0.2.1-rc.5"`, and isolated DSH `0.4.0-rc.1` smoke checks passed for the dock, overlay, settings page, RPCs, and Trio links (`linked` with DSH-Mem0 and DSH-Strata; inline pending replies fall back cleanly to jumping back to the session on `0.4.0-rc.1`).
+- **Checked by** `NODE_TEST_CONCURRENCY=3 npm run verify` (`803/815` pass, `12` skipped, `0` failed across `74` suites, `482` i18n keys), `npm pack --dry-run`, `leak-scan.sh` (`0` leaks), and isolated DSH `0.4.0-rc.1` smoke testing.
+
+#### Included PRs
+
+#87 remove DSH upper bound in `engines.dsh` (`>=0.2.1-rc.5`)
+
 ### v0.3.6 — 2026-12-26
 
 Finishes 0.3.5 archive/delete cleanup, adds the first-turn handoff switch, keeps "New chat with progress" relay packs on disk for 7 days, preserves user text in repository docs (`slate:kept`), keeps Mem0 copies accurate across edits and restores, pauses unconfirmed custom decision models until resumed, and expands/slims secret redaction aligned with DSH-Mem0 (PR #75–#78, #80–#85). Recommend upgrading alongside **DSH-Mem0 0.6.6**; no manual steps from 0.3.5.
@@ -361,6 +374,19 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.3.7 — 2026-12-28
+
+兼容性补丁版本。去掉 `engines.dsh` 的 `<0.4.0-0` 上限（改为 `>=0.2.1-rc.5`），支持 DSH `0.4.0-rc.1` 及后续版本（PR #87），并已在隔离 DSH `0.4.0-rc.1` 实测通过。建议与 **DSH-Mem0 0.6.7**、**DSH-Strata 0.5.7** 一起升级；从 0.3.6 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **支持 DSH `0.4.0-rc.1` 及后续版本（PR #87）。** `package.json` 与 README 说明已改为 `engines.dsh: ">=0.2.1-rc.5"`；隔离 DSH `0.4.0-rc.1` 实测状态栏、浮窗、设置页、核心 RPC 与三件套联动均正常（三端互显 `linked`；`0.4.0-rc.1` 上待处理条目的原地作答回退为跳回会话）。
+- **验证：** `NODE_TEST_CONCURRENCY=3 npm run verify`（803 通过 / 0 失败，12 跳过，74 组测试，482 个 i18n 键）、`npm pack --dry-run`、泄漏扫描（0 命中）与隔离 DSH `0.4.0-rc.1` 联测通过。
+
+#### 包含的 PR
+
+#87 去掉 `engines.dsh` 的 `<0.4.0-0` 上限（`>=0.2.1-rc.5`）
 
 ### v0.3.6 — 2026-12-26
 

@@ -8,6 +8,21 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.3.7 — 2026-12-28
+
+A compatibility patch release. Removes the `<0.4.0-0` upper bound from `engines.dsh` (now `>=0.2.1-rc.5`) so DSH `0.4.0-rc.1` and newer versions can install and run Slate (PR #87). Tested in an isolated DSH `0.4.0-rc.1` environment alongside the sibling plugins. Recommend upgrading alongside **DSH-Mem0 0.6.7** and **DSH-Strata 0.5.7**; upgrading from 0.3.6 needs no manual steps.
+
+#### What changes for you
+
+- **Works on DSH `0.4.0-rc.1` and newer (PR #87).** `plugin/package.json` and the install docs now declare `engines.dsh: ">=0.2.1-rc.5"` without the `<0.4.0-0` cap, so DSH `0.4.0-rc.1` no longer blocks Slate from installing or starting.
+- **Verified in an isolated DSH `0.4.0-rc.1` setup.** The dock icon, project ledger overlay, settings page, session tracking, and Trio links (`DSH-Strata` and `DSH-Mem0` both `linked`) run without errors. Note: on `0.4.0-rc.1`, `src/inbox.js` does not yet list `0.4.0-rc.1` as a verified host for inline pending replies, so clicking an inline pending item falls back cleanly to jumping back to that session.
+
+#### How it was checked
+
+- `cd plugin && NODE_TEST_CONCURRENCY=3 npm run verify` (isolated temp `HOME` / `DSH_HOME`): `803/815` tests passed (`12` skipped, `0` failed) across `74` suites and `482` i18n keys.
+- `npm pack --dry-run` and `leak-scan.sh`: clean package contents, `0` leaks.
+- Isolated DSH `0.4.0-rc.1` integration check (PR #87): Slate, Mem0, and Strata showed `linked` across all three plugins; dock, overlay, settings, and RPC smoke checks passed with `0` console/page errors.
+
 ### v0.3.6 — 2026-12-26
 
 Finishes the archive and deleted-session cleanup from 0.3.5, adds the missing switch for automatic first-turn handoffs, keeps "New chat with progress" relay packs on disk across restarts and multi-process runs, preserves handwritten text in repository docs (`slate:kept`), keeps Mem0 rule/decision copies in sync across edits and restores, pauses unconfirmed custom decision models until resumed, and expands secret redaction aligned with DSH-Mem0. Recommend upgrading alongside **DSH-Mem0 0.6.6**; no manual data migration is needed when upgrading from 0.3.5.
@@ -500,6 +515,21 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.3.7 — 2026-12-28
+
+兼容性补丁版本。去掉 `engines.dsh` 的 `<0.4.0-0` 上限（改为 `>=0.2.1-rc.5`），让 DSH `0.4.0-rc.1` 及后续版本可以正常安装并启用 Slate（PR #87），并已在隔离 DSH `0.4.0-rc.1` 环境实测通过。建议与 **DSH-Mem0 0.6.7**、**DSH-Strata 0.5.7** 一起升级；从 0.3.6 升级无需其他手动操作。
+
+#### 你能看到的变化
+
+- **支持 DSH `0.4.0-rc.1` 及后续版本（PR #87）。** `plugin/package.json` 与安装说明里的 `engines.dsh` 放宽为 `>=0.2.1-rc.5`，不再在升到 DSH `0.4.0-rc.1` 时被版本上限拦住。
+- **已在隔离 DSH `0.4.0-rc.1` 实测通过。** 状态栏图标、项目账本浮窗、设置页、会话追踪以及与 `DSH-Strata`、`DSH-Mem0` 的三件套联动（三端均为 `linked`）都正常可用。顺带说明：`src/inbox.js` 目前还没有把 `0.4.0-rc.1` 列入原地作答的已核对宿主名单，在 `0.4.0-rc.1` 上点击待处理条目会按原样回退为跳回对应会话，不影响正常使用。
+
+#### 怎么验证的
+
+- `cd plugin && NODE_TEST_CONCURRENCY=3 npm run verify`（独立临时 `HOME` / `DSH_HOME`）：`815` 项测试中 `803` 项通过（`12` 项跳过，`0` 失败），覆盖 `74` 组测试与 `482` 个 i18n 键。
+- `npm pack --dry-run` 与 `leak-scan.sh`：包内文件干净，真实泄漏 `0` 条。
+- 隔离 DSH `0.4.0-rc.1` 联测（PR #87）：三端 `family` 状态互显 `linked`，状态栏、浮窗、设置页与核心 RPC 冒烟通过，控制台 `0` 报错。
 
 ### v0.3.6 — 2026-12-26
 
