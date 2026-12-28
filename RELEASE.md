@@ -8,6 +8,21 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.3.8 — 2026-12-28
+
+A bugfix release addressing Issue #89 (thank you `@svs27` for reporting it on DSH `0.4.0-rc.1` Windows) with PR #90. Identifies which session needs your attention directly from the dock tooltip and project overlay, and makes Strata fold summaries readable without raw metadata or early truncation. Verified in an isolated DSH `0.4.0-rc.1` environment (`0` console/page errors). Upgrading from 0.3.7 needs no manual steps.
+
+#### What changes for you
+
+- **See which session needs attention and jump straight to it (PR #90, fixes #89).** Hovering over the status-bar badge (such as `1 error` or `2 waiting`) now shows each affected session across projects (`<Status> · <Project> · <Session>`), and opening the project overlay lists up to 5 sessions needing attention at the top with a one-click **Open** button. Archived or hidden sessions are excluded right away.
+- **Readable fold summaries in Progress Recap (PR #90, fixes #89).** Cleans out leaked Strata headers (`Fold f1 · T1 · ...`), `Contains:`, `Tool results folded here`, `Restore: decompress(...)`, and empty `()` brackets from both new and existing fold summaries, preserves line breaks and real project names instead of `[project]`, raises limits to `12` bullets × `1200` characters (`4000` characters for summary, trimmed at natural sentence boundaries), and clamps long bullets (`> 240` chars or `> 4` lines) to 4 lines with an inline **Show more / Show less** toggle.
+
+#### How it was checked
+
+- `cd plugin && NODE_TEST_CONCURRENCY=3 npm run verify` (isolated temp `HOME` / `DSH_HOME`): `808/820` tests passed (`12` skipped, `0` failed) across `74` suites and `486` i18n keys.
+- `npm pack --dry-run` and `leak-scan.sh`: clean package contents, `0` leaks.
+- Isolated DSH `0.4.0-rc.1` Playwright verification (`1440×900`, `zh`/`en` × `light`/`dark`, `0` console/page errors): confirmed dock tooltip and overlay attention list with cross-project one-click jump and immediate archive cleanup, cleaned `@svs27`-style T2 nested fold output, and `414px`-wide wrapping with working **Show more / Show less** toggles.
+
 ### v0.3.7 — 2026-12-28
 
 A compatibility patch release. Removes the `<0.4.0-0` upper bound from `engines.dsh` (now `>=0.2.1-rc.5`) so DSH `0.4.0-rc.1` and newer versions can install and run Slate (PR #87). Tested in an isolated DSH `0.4.0-rc.1` environment alongside the sibling plugins. Recommend upgrading alongside **DSH-Mem0 0.6.7** and **DSH-Strata 0.5.7**; upgrading from 0.3.6 needs no manual steps.
@@ -515,6 +530,21 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.3.8 — 2026-12-28
+
+问题修复版本，合入了 PR #90，解决 Issue #89 反馈的两处体验问题（感谢 `@svs27` 在 DSH `0.4.0-rc.1` Windows 上的反馈）。现在从状态栏悬停提示和项目账本浮窗就能直接看清是哪个会话需要处理并一键跳过去，进度回顾里的折叠摘要也去掉了多余的内部字段、保留换行并支持长条目展开。已在隔离 DSH `0.4.0-rc.1` 环境实测通过（控制台 `0` 报错）。从 0.3.7 升级无需其他手动操作。
+
+#### 你能看到的变化
+
+- **状态栏和浮窗直接标出受影响会话并支持一键跳转（PR #90，修复 #89）。** 鼠标悬停在状态栏提示（如 `1 报错`、`2 条待处理`）上时，会逐条列出跨项目需要处理的会话（`状态 · 项目 · 会话名`）；打开浮窗顶部也会显示最多 5 条受影响会话和「去查看」按钮，点一下就能直接切过去，已归档或隐藏的会话会自动排除。
+- **进度回顾里的折叠摘要更易读（PR #90，修复 #89）。** 清理新旧折叠记录里带进来的 `Fold f1 · T1 · ...` 头、`Contains:`、`Tool results folded here`、`Restore: decompress(...)` 和空括号 `()`，保留自然换行和真实项目名（不再替换成 `[project]`）；放宽单条长度上限到 `1200` 字（最多 `12` 条，总摘要 `4000` 字，优先按句末边界收尾）；单条超过 `240` 字或 `4` 行时默认收起成 4 行，并在下方提供「展开全文 / 收起」按钮。
+
+#### 怎么验证的
+
+- `cd plugin && NODE_TEST_CONCURRENCY=3 npm run verify`（独立临时 `HOME` / `DSH_HOME`）：`820` 项测试中 `808` 项通过（`12` 项跳过，`0` 失败），覆盖 `74` 组测试与 `486` 个 i18n 键。
+- `npm pack --dry-run` 与 `leak-scan.sh`：包内文件干净，真实泄漏 `0` 条。
+- 隔离 DSH `0.4.0-rc.1` Playwright 实测（`1440×900`，中/英 × 浅/深，控制台 `0` 报错）：验证了跨项目状态栏悬停提示、浮窗「去查看」直达跳转及归档即时清除，验证了复刻 `@svs27` T2 嵌套折叠记录清理干净，以及 `414px` 宽度下长条目自动换行与「展开全文 / 收起」切换正常。
 
 ### v0.3.7 — 2026-12-28
 

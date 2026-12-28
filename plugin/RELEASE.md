@@ -8,6 +8,20 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.3.8 — 2026-12-28
+
+Bugfix release (PR #90, fixes #89; thank you `@svs27` for reporting on DSH `0.4.0-rc.1` Windows). Shows affected sessions directly in the dock tooltip and overlay jump list, and cleans Strata fold summaries while preserving line breaks, real project names, and full long bullets, verified in an isolated DSH `0.4.0-rc.1` environment. No manual steps from 0.3.7.
+
+#### What changes for you
+
+- **Affected sessions in dock tooltip & overlay (PR #90, fixes #89).** Hovering over the status-bar badge lists affected cross-project sessions (`<Status> · <Project> · <Session>`), and the overlay lists up to 5 sessions needing attention at the top with a one-click **Open** button; archived or hidden sessions are excluded immediately.
+- **Readable Strata fold summaries (PR #90, fixes #89).** Strips leaked `Fold f1 · T1 · ...` headers, `Contains:`, `Tool results folded here`, `Restore: decompress(...)`, and empty `()` brackets from new and stored fold summaries, keeps line breaks and real project names, expands limits to `12` bullets × `1200` chars (`4000` chars summary), and clamps bullets `> 240` chars or `> 4` lines with an inline **Show more / Show less** toggle.
+- **Checked by** `NODE_TEST_CONCURRENCY=3 npm run verify` (`808/820` pass, `12` skipped, `0` failed across `74` suites, `486` i18n keys), `npm pack --dry-run`, `leak-scan.sh` (`0` leaks), and isolated DSH `0.4.0-rc.1` Playwright verification (`0` console/page errors).
+
+#### Included PRs
+
+#90 show affected sessions on dock/overlay and clean fold summaries (#89)
+
 ### v0.3.7 — 2026-12-28
 
 Compatibility patch release removing the `<0.4.0-0` upper bound from `engines.dsh` (`>=0.2.1-rc.5`) so DSH `0.4.0-rc.1` and newer versions install and run Slate cleanly (PR #87), verified in an isolated DSH `0.4.0-rc.1` environment. Recommend upgrading alongside **DSH-Mem0 0.6.7** and **DSH-Strata 0.5.7**; no manual steps from 0.3.6.
@@ -374,6 +388,20 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.3.8 — 2026-12-28
+
+问题修复版本（PR #90，修复 #89，感谢 `@svs27` 在 DSH `0.4.0-rc.1` Windows 上的反馈）。在状态栏悬停提示与浮窗顶部直接标出需要处理的会话并支持一键跳转，同时清理折叠摘要里的多余内部字段并保留换行、真实项目名与完整长条目，已在隔离 DSH `0.4.0-rc.1` 实测通过。从 0.3.7 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **状态栏和浮窗标出受影响会话并支持一键跳转（PR #90，修复 #89）。** 悬停状态栏提示会逐条显示跨项目需要处理的会话（`状态 · 项目 · 会话名`），浮窗顶部列出最多 5 条受影响会话和「去查看」按钮，已归档或隐藏的会话会立即排除。
+- **折叠摘要更易读（PR #90，修复 #89）。** 清理新旧折叠记录里的 `Fold f1 · T1 · ...` 头、`Contains:`、`Tool results folded here`、`Restore: decompress(...)` 与空括号 `()`，保留换行和真实项目名，放宽上限到 `12` 条 × `1200` 字（总摘要 `4000` 字），长条目（`> 240` 字或 `> 4` 行）默认收起为 4 行并提供「展开全文 / 收起」切换。
+- **验证：** `NODE_TEST_CONCURRENCY=3 npm run verify`（808 通过 / 0 失败，12 跳过，74 组测试，486 个 i18n 键）、`npm pack --dry-run`、泄漏扫描（0 命中）与隔离 DSH `0.4.0-rc.1` Playwright 实测（控制台 `0` 报错）通过。
+
+#### 包含的 PR
+
+#90 状态栏与浮窗显示受影响会话，并清理折叠摘要里的元数据（#89）
 
 ### v0.3.7 — 2026-12-28
 
