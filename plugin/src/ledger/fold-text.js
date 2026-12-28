@@ -13,6 +13,23 @@ import { stripInlineMarkdown } from '../plain-text.js';
 
 const AUTO_TOPIC_RE = /^(?:s\d+\s*[–—-]\s*s\d+\s+)?automatic digest\s*\((\d+)\s+messages?\)\s*$/i;
 const RANGE_PREFIX_RE = /^s\d+\s*[–—-]\s*s\d+\s+/i;
+// Strata fold checkpoint headers (full or truncated) and boilerplate lines that leak into T2/T3 summaries.
+const FOLD_HEADER_RE = /(?:^|\s)(?:Fold|Automatic digest)\s+f\d+\s*·\s*T\d+(?:\s*·\s*(?:s\d+(?:\s*[–—-]\s*s?\d*)?|~?\d+(?:\s+[a-zA-Z]+(?:\s+folded)?)?|…))*(?:\s*·)?…?(?=\s|$)/gi;
+const FOLD_CONTAINS_LINE_RE = /^[ \t]*Contains:\s*f\d+\s*\(T\d+\)[^\n]*$/gim;
+const FOLD_CONTAINS_INLINE_RE = /(?:^|\s)Contains:\s*(?:f\d+\s*\(T\d+\)(?:\s*,\s*)?)+/gi;
+const FOLD_RESTORE_LINE_RE = /^[ \t]*Restore:\s*decompress\([^)]*\)[^\n]*$/gim;
+const FOLD_RESTORE_INLINE_RE = /(?:^|\s)Restore:\s*decompress\([^)]*\)/gi;
+const FOLD_TOOL_HEADER_LINE_RE = /^[ \t]*Tool results folded here(?:\s*\([^)]*\))?:[^\n]*$/gim;
+const FOLD_TOOL_HEADER_INLINE_RE = /(?:^|\s)Tool results folded here(?:\s*\([^)]*\))?:\s*/gi;
+const FOLD_TOOL_ITEM_LINE_RE = /^[ \t]*-\s+\[(?!user\b|assistant\b)[A-Za-z0-9_:-]{2,}\]\s+[^\n]*$/gim;
+const FOLD_SUBTOPIC_PREFIX_RE = /(?:^|\s)Topic:\s*(?:(?:s\d+\s*[–—-]\s*s?\d+\s+)?automatic digest\s*\(\d+\s+messages?\)\s*|(?:s\d+\s*[–—-]\s*s?\d+\s+)?)?/gi;
+// Marker-only parenthesized groups removed before individual marker replacement so `([path])` never leaves `()`.
+const EMPTY_MARKER_PARENS_RE = /[(（]\s*(?:(?:<(?:home|tmp|temp|path|user)>(?:\[path\])?|\[(?:temp path|path|home|redacted[^\]\n]{0,40}|secret|email|token|url)\]|\{\{[A-Z][A-Z0-9_]{0,40}(?:_[^}\s]{0,40})?\}\})[\s,，;；/]*)+[)）]/gi;
+const PATH_PLACEHOLDER_PARENS_RE = /[(（]\s*(?:(?:<(?:home|tmp|temp|path|user)>(?:\[path\])?|\[(?:temp path|path|home)\])[\s,，;；/]*)+\s*[)）]/gi;
+const PATH_PLACEHOLDER_RES = [
+  /\[(?:temp path|path|home)\]/gi,
+  /<(?:home|tmp|temp|path|user)>(?:\[path\])?/gi,
+];
 // Speaker / nested-fold markers that start a new message inside a digest (one line or flattened).
 const SEGMENT_RE = /(?:^|\s)-\s+(?:\[(user|assistant)\s+s\d+\]|\((?:fold|card)\s+[^)]*\))\s*/gi;
 // A tool call: on its own indented line, or (flattened to one line) an arrow followed by a tool
@@ -66,12 +83,40 @@ export function autoDigestTopic(topic) {
   return m ? { count: Number(m[1]) || 0 } : null;
 }
 
+/** Strip Strata fold checkpoint headers, boilerplate lines, and sub-topic prefixes. */
+export function stripStrataFoldMeta(text, { stripSubTopic = true } = {}) {
+  let out = String(text ?? '')
+    .replace(FOLD_TOOL_ITEM_LINE_RE, '')
+    .replace(FOLD_TOOL_HEADER_LINE_RE, '')
+    .replace(FOLD_CONTAINS_LINE_RE, '')
+    .replace(FOLD_RESTORE_LINE_RE, '')
+    .replace(FOLD_HEADER_RE, ' ')
+    .replace(FOLD_CONTAINS_INLINE_RE, ' ')
+    .replace(FOLD_RESTORE_INLINE_RE, ' ')
+    .replace(FOLD_TOOL_HEADER_INLINE_RE, ' ');
+  if (stripSubTopic) out = out.replace(FOLD_SUBTOPIC_PREFIX_RE, ' ');
+  return out;
+}
+
+/** Strip OS-path placeholders and empty parens around them without touching `[REDACTED]`. */
+export function stripFoldPathPlaceholders(text) {
+  let out = String(text ?? '').replace(PATH_PLACEHOLDER_PARENS_RE, ' ');
+  for (const re of PATH_PLACEHOLDER_RES) out = out.replace(re, ' ');
+  return out
+    .replace(/(?:^|(?<=\s))\(\s*\)(?=$|[\s，。！？,.;:：])|（\s*）/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ([，。；：、,.;:!?！？])/g, '$1')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
 /** Strip markers and placeholders; collapse spaces. */
 export function stripFoldMarkers(text) {
-  let out = String(text ?? '');
+  let out = String(text ?? '').replace(EMPTY_MARKER_PARENS_RE, ' ');
   for (const re of MARKER_RES) out = out.replace(re, ' ');
   return out
     .replace(/`{1,3}\s*`{1,3}/g, ' ')
+    .replace(/(?:^|(?<=\s))\(\s*\)(?=$|[\s，。！？,.;:：])|（\s*）/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/ ([，。；：、,.;:!?！？])/g, '$1')
     .replace(/[ \t]+/g, ' ')
@@ -84,20 +129,31 @@ export function isFoldNoise(text) {
   return NOISE_RES.some((re) => re.test(s));
 }
 
+function splitWrittenSegments(text) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return [];
+  const parts = raw
+    .split(/\n[ \t]*\n+|\n(?=[ \t]*(?:[-*•·]|\d+[.)、])\s+)|(?<=[。！？!?;；\s])\s*(?=【[^】\n]{1,30}】)/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : [raw];
+}
+
 /**
  * Split a digest into the messages people wrote: `[{ role, text }]`, tool calls and their
- * output dropped, injected text dropped. A text with no speaker markers (a hand-written
- * compress summary) comes back as one `{ role: '' }` item, cleaned.
+ * output dropped, injected text dropped. A non-digest summary is split into readable
+ * paragraph / section items, cleaned.
  */
 export function foldUtterances(raw, { strict = false } = {}) {
   const text = String(raw ?? '');
   const marks = [...text.matchAll(SEGMENT_RE)];
   const out = [];
   const push = (role, body, digest) => {
+    const cleanedBody = !role ? stripStrataFoldMeta(body) : body;
     // In a digest, a message's own words end where its tool calls begin.
     const strictish = digest || strict;
-    const toolAt = strictish ? body.search(TOOL_START_RE) : -1;
-    const words = toolAt >= 0 ? body.slice(0, toolAt) : body;
+    const toolAt = strictish ? cleanedBody.search(TOOL_START_RE) : -1;
+    const words = toolAt >= 0 ? cleanedBody.slice(0, toolAt) : cleanedBody;
     let lines = words.split(/\n+/).filter((line) => line.trim());
     // A message carrying the skill catalog or Mem0 results was injected, not written: drop it
     // whole. A written summary only loses the offending lines.
@@ -107,22 +163,49 @@ export function foldUtterances(raw, { strict = false } = {}) {
     if (clean && /[\p{L}\p{N}]/u.test(clean)) out.push({ role, text: clean });
   };
   if (marks.length === 0) {
-    push('', text.replace(/^Topic:[^\n]*\n?/i, ''), false);
+    for (const seg of splitWrittenSegments(stripStrataFoldMeta(text))) {
+      push('', seg, false);
+    }
     return out;
   }
   // Words before the first speaker marker still belong to the digest.
-  if (marks[0].index > 0) push('', text.slice(0, marks[0].index), true);
+  if (marks[0].index > 0) push('', text.slice(0, marks[0].index), false);
   for (let i = 0; i < marks.length; i += 1) {
     const start = marks[i].index + marks[i][0].length;
     const end = i + 1 < marks.length ? marks[i + 1].index : text.length;
-    push((marks[i][1] || '').toLowerCase(), text.slice(start, end), true);
+    const role = (marks[i][1] || '').toLowerCase();
+    const body = text.slice(start, end);
+    if (!role) {
+      for (const seg of splitWrittenSegments(stripStrataFoldMeta(body))) {
+        push('', seg, false);
+      }
+    } else {
+      push(role, body, true);
+    }
   }
   return out;
 }
 
 function clip(text, max) {
   const chars = Array.from(String(text ?? ''));
-  return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : chars.join('');
+  if (chars.length <= max) return chars.join('');
+  if (max <= 1) return chars.slice(0, max).join('');
+  const limit = max - 1;
+  const minCut = Math.floor(limit * 0.7);
+  let cut = -1;
+  for (let i = limit - 1; i >= minCut; i -= 1) {
+    const ch = chars[i];
+    if (ch === '\n' || ch === ' ' || ch === '。' || ch === '！' || ch === '？' || ch === '!' || ch === '?' || ch === ';' || ch === '；') {
+      cut = i;
+      break;
+    }
+  }
+  if (cut > 0 && cut >= minCut) {
+    const includeChar = chars[cut] !== ' ' && chars[cut] !== '\n';
+    const head = chars.slice(0, includeChar ? cut + 1 : cut).join('').trimEnd();
+    if (head) return `${head}…`;
+  }
+  return `${chars.slice(0, limit).join('').trimEnd()}…`;
 }
 
 function sentencesOf(text) {
@@ -183,31 +266,40 @@ export function digestTopicAndSummary(items) {
  * messages as bullets; a written summary keeps its words without markers or injected text.
  */
 export function cleanFoldFields({ topic = '', summary = '', bullets = [], autoCount = 0, modelDigest = false } = {}) {
-  topic = String(topic ?? '').slice(0, 2000);
+  const rawTopic = String(topic ?? '').slice(0, 2000);
   summary = String(summary ?? '').slice(0, MAX_SUMMARY_IN);
   bullets = (Array.isArray(bullets) ? bullets : []).slice(0, 50).map((b) => String(b ?? '').slice(0, 2000));
-  const auto = autoDigestTopic(topic);
+  const auto = autoDigestTopic(rawTopic);
   // Cleaning runs on every read and write: a count found earlier stays with the fold.
   const keptCount = auto ? auto.count : (Number.isInteger(autoCount) && autoCount > 0 ? autoCount : 0);
   const items = foldUtterances(summary);
   const said = items.map((it) => it.text);
-  let cleanTopic = auto ? '' : stripFoldMarkers(String(topic).replace(RANGE_PREFIX_RE, ''));
+  let cleanTopic = auto ? '' : stripFoldMarkers(stripStrataFoldMeta(rawTopic.replace(RANGE_PREFIX_RE, '')));
   if (isFoldNoise(cleanTopic)) cleanTopic = '';
   // A digest stored before 0.3.2 kept every message strung together with 「；」: read it as messages.
   const legacyDigest = !auto && keptCount > 0 && !modelDigest && summary.split('；').length >= 3;
-  const digestItems = auto ? items : (legacyDigest ? summary.split('；').map((x) => ({ role: '', text: stripFoldMarkers(x) })).filter((it) => it.text) : null);
+  const digestItems = auto ? items : (legacyDigest ? summary.split('；').map((x) => ({ role: '', text: stripFoldMarkers(stripStrataFoldMeta(x)) })).filter((it) => it.text) : null);
   const digest = digestItems ? digestTopicAndSummary(digestItems) : null;
   if (auto) cleanTopic = digest.topic;
   const ownBullets = (Array.isArray(bullets) ? bullets : [])
-    .map((b) => (isFoldNoise(b) ? '' : stripFoldMarkers(b)))
+    .flatMap((b) => splitWrittenSegments(stripStrataFoldMeta(b)).map((seg) => (isFoldNoise(seg) ? '' : stripFoldMarkers(seg))))
     .filter((b) => b && /[\p{L}\p{N}]/u.test(b));
   // Bullets cut from a digest line by line still carry its markers; rebuild them from the messages.
   const digestBullets = items.some((it) => it.role) || auto;
-  const outBullets = (digestBullets ? said : (ownBullets.length ? ownBullets : said)).map((b) => clip(stripInlineMarkdown(b), 160)).filter(Boolean).slice(0, 8);
+  const outBullets = (digestBullets ? said : (ownBullets.length ? ownBullets : said))
+    .map((b) => clip(stripInlineMarkdown(b), 1200))
+    .filter(Boolean)
+    .slice(0, 12);
   const plain = (x) => stripInlineMarkdown(x).replace(/\s+/g, ' ').trim();
+  if (!auto && !cleanTopic && rawTopic.trim()) {
+    const firstReadable = outBullets[0] || said[0] || '';
+    if (firstReadable) {
+      cleanTopic = firstSentence(firstReadable, 40).replace(/[。！？!?.]+$/u, '');
+    }
+  }
   return {
     topic: clip(plain(cleanTopic), 120),
-    summary: clip(plain(digest ? digest.summary : said.join(' ')), 600),
+    summary: clip(plain(digest ? digest.summary : said.join(' ')), 4000),
     bullets: outBullets,
     ...(keptCount ? { autoCount: keptCount } : {}),
   };

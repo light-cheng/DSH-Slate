@@ -35,7 +35,8 @@ import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
 import { ratioThresholds } from './snapshot.js';
-import { autoDigestTopic, cleanArchiveText } from './ledger/fold-text.js';
+import { DOCK_ATTENTION_STATES, DOCK_RANK } from './dock-model.js';
+import { autoDigestTopic, cleanArchiveText, cleanFoldFields, stripFoldMarkers, stripFoldPathPlaceholders } from './ledger/fold-text.js';
 import { summarizeDigestWithModel } from './ledger/fold-digest.js';
 import { stripInlineMarkdown } from './plain-text.js';
 
@@ -481,6 +482,29 @@ export function createEngineEndpoints(engine) {
     // Plain text in the overlay: Markdown goes before the cut. Secrets go before the Markdown, with
     // which the indentation of a YAML block goes too, and once more for one that Markdown hid.
     return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(redactSecrets(val ?? '')), maxLen), privateNames);
+  }
+
+  function cleanFoldOverlayText(val, maxLen) {
+    // Strip fold markers first, redact secrets & scrub OS paths, then clean path-placeholder parens without dropping [REDACTED].
+    const pre = stripFoldMarkers(val ?? '');
+    const clean = sanitizeExportText(stripInlineMarkdown(redactSecrets(pre)), maxLen);
+    return stripFoldPathPlaceholders(clean);
+  }
+
+  function cleanFoldEntryForOverlay(f, { summaryMax = 2000, bulletMax = 1200, bulletLimit = 12 } = {}) {
+    const cleaned = cleanFoldFields({
+      topic: f?.topic || '',
+      summary: f?.summary || '',
+      bullets: Array.isArray(f?.bullets) ? f.bullets : [],
+      autoCount: f?.autoCount,
+      modelDigest: f?.digestBy === 'model',
+    });
+    return {
+      cleaned,
+      topic: cleanFoldOverlayText(cleaned.topic, 120),
+      summary: cleanFoldOverlayText(cleaned.summary, summaryMax),
+      bullets: cleaned.bullets.map((b) => cleanFoldOverlayText(b, bulletMax)).filter(Boolean).slice(0, bulletLimit),
+    };
   }
 
   /** The text of an entry as it is copied to Mem0: `cleanOverlayText`, with the address of each link. */
@@ -1650,6 +1674,8 @@ export function createEngineEndpoints(engine) {
     allRulePrivateList,
     trioContracts,
     projSessions: providedProjSessions = null,
+    allSessions: providedAllSessions = null,
+    projectDisplayMap = null,
     currentSessionId = '',
   }) {
     const foldsRaw = Array.isArray(state?.folds) && state.folds.length > 0
@@ -1659,17 +1685,21 @@ export function createEngineEndpoints(engine) {
       .filter(Boolean)
       .map((f) => {
         const sid = safeOverlayId(f.sessionId, 120) || '';
+        const { cleaned, topic, summary, bullets } = cleanFoldEntryForOverlay(f, {
+          summaryMax: 2000,
+          bulletMax: 1200,
+          bulletLimit: 12,
+        });
+        const autoCount = Number.isInteger(f.autoCount) && f.autoCount > 0 ? f.autoCount : (cleaned.autoCount || 0);
         return {
           foldId: safeOverlayId(f.foldId, 80) || 'fold',
           sessionId: sid,
           sessionTitle: resolveFoldSessionTitle(sid, privateNames, providedProjSessions),
           tier: Number.isInteger(f.tier) && f.tier > 0 ? f.tier : 1,
-          topic: cleanOverlayText(f.topic || '', 120, privateNames),
-          summary: cleanOverlayText(f.summary || '', 500, privateNames),
-          ...(f.autoCount ? { autoCount: f.autoCount } : {}),
-          bullets: Array.isArray(f.bullets)
-            ? f.bullets.map((b) => cleanOverlayText(b, 200, privateNames)).filter(Boolean).slice(0, 6)
-            : [],
+          topic,
+          summary,
+          ...(autoCount ? { autoCount } : {}),
+          bullets,
           archiveRef: typeof f.archiveRef === 'string' && parseArchiveRef(f.archiveRef) ? f.archiveRef : null,
           createdAt: typeof f.createdAt === 'string' ? f.createdAt : '',
           at: typeof f.at === 'number' && Number.isFinite(f.at) ? f.at : 0,
@@ -1842,6 +1872,32 @@ export function createEngineEndpoints(engine) {
       }
     }
 
+    // Cross-project sessions needing attention (error / approval / question / failing / interrupted),
+    // excluding currentSessionId and archived/hidden sessions.
+    const attentionPool = Array.isArray(providedAllSessions)
+      ? providedAllSessions.filter((rec) => rec && !rec.hidden && !archivedNow.has(rec.id))
+      : (engine.index ? [...engine.index.values()].filter((rec) => rec && !rec.hidden && !archivedNow.has(rec.id)) : []);
+    const attentionCandidates = [];
+    for (const s of attentionPool) {
+      if (!s.id || (currentSessionId && s.id === currentSessionId)) continue;
+      const kind = typeof engine.effectiveState === 'function' ? engine.effectiveState(s) : s.state;
+      if (!DOCK_ATTENTION_STATES.includes(kind)) continue;
+      const pid = typeof s.projectId === 'string' ? s.projectId : '';
+      const pName = pid && pid !== 'unassigned' ? (projectDisplayMap?.get(pid) || '') : '';
+      const at = Number(s.stateAt || s.lastEventAt || s.updatedAt || 0) || 0;
+      attentionCandidates.push({
+        sessionId: s.id,
+        projectId: pid,
+        projectName: pName,
+        title: sanitizeExportText(stripInlineMarkdown(redactSecrets(s.eventTitle || s.listTitle || s.firstUserText || '')), 80),
+        kind,
+        at,
+      });
+    }
+    attentionCandidates.sort((a, b) => (DOCK_RANK[a.kind] || 99) - (DOCK_RANK[b.kind] || 99) || b.at - a.at);
+    const attentionTotal = attentionCandidates.length;
+    const attentionSessions = attentionCandidates.slice(0, 5);
+
     // 0.3.2 ① 带着进度开新对话: context pressure of the current chat (Strata only) and the pack
     // this chat was started with.
     const strataOn = Boolean(
@@ -1923,6 +1979,8 @@ export function createEngineEndpoints(engine) {
       todos,
       strataFolds,
       pendingSession,
+      attentionSessions,
+      attentionTotal,
       trioActive,
       autoLedger: {
         enabled: engine.managedStore?.getPrefsSync?.().autoLedger !== false,
@@ -1985,11 +2043,14 @@ export function createEngineEndpoints(engine) {
     });
     const sessionCountByPid = new Map();
     const sessionsByPid = new Map();
+    const allVisibleSessions = [];
     // Archived since the last watch or reconcile: never counted or offered (pendingSession).
     const archivedNow = archivedSetOf();
     if (engine.index) {
       for (const rec of engine.index.values()) {
-        if (!rec || rec.hidden || !rec.projectId || archivedNow.has(rec.id)) continue;
+        if (!rec || rec.hidden || archivedNow.has(rec.id)) continue;
+        allVisibleSessions.push(rec);
+        if (!rec.projectId) continue;
         sessionCountByPid.set(rec.projectId, (sessionCountByPid.get(rec.projectId) || 0) + 1);
         let arr = sessionsByPid.get(rec.projectId);
         if (!arr) {
@@ -2089,6 +2150,7 @@ export function createEngineEndpoints(engine) {
       }
     }
     const currentDisplayName = displayEntries.find((d) => d.projectId === projectId)?.name || projectId;
+    const projectDisplayMap = new Map(displayEntries.map((d) => [d.projectId, d.name]));
     const v3Ledger = buildV3Ledger({
       projectId,
       projectName: currentDisplayName,
@@ -2101,6 +2163,8 @@ export function createEngineEndpoints(engine) {
       allRulePrivateList,
       trioContracts,
       projSessions: sessionsByPid.get(projectId) || [],
+      allSessions: allVisibleSessions,
+      projectDisplayMap,
       currentSessionId,
     });
     return {
@@ -3657,9 +3721,17 @@ export function createEngineEndpoints(engine) {
       if (!fold && !rawArchive) {
         return { ok: true, found: false, fold: null, rawArchive: null };
       }
-      const bullets = fold?.bullets?.length
-        ? fold.bullets.map((b) => cleanOverlayText(b, 200, privateNames)).filter(Boolean)
-        : (fold?.summary ? [cleanOverlayText(fold.summary, 280, privateNames)].filter(Boolean) : []);
+      const cleanedFold = fold
+        ? cleanFoldEntryForOverlay(fold, { summaryMax: 4000, bulletMax: 1200, bulletLimit: 12 })
+        : null;
+      const bullets = cleanedFold
+        ? (cleanedFold.bullets.length > 0
+            ? cleanedFold.bullets
+            : (cleanedFold.summary ? [cleanFoldOverlayText(cleanedFold.cleaned.summary, 2000)].filter(Boolean) : []))
+        : [];
+      const foldAutoCount = fold
+        ? (Number.isInteger(fold.autoCount) && fold.autoCount > 0 ? fold.autoCount : (cleanedFold?.cleaned?.autoCount || 0))
+        : 0;
       const foldSid = safeOverlayId(fold?.sessionId, 120) || '';
       return {
         ok: true,
@@ -3670,9 +3742,9 @@ export function createEngineEndpoints(engine) {
               sessionId: foldSid,
               sessionTitle: resolveFoldSessionTitle(foldSid, privateNames),
               tier: fold.tier || 1,
-              topic: cleanOverlayText(fold.topic || '', 120, privateNames),
-              summary: cleanOverlayText(fold.summary || '', 500, privateNames),
-              ...(fold.autoCount ? { autoCount: fold.autoCount } : {}),
+              topic: cleanedFold.topic,
+              summary: cleanedFold.summary,
+              ...(foldAutoCount ? { autoCount: foldAutoCount } : {}),
               bullets,
               archiveRef: resolvedRef,
               createdAt: fold.createdAt || '',

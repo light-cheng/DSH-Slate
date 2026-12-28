@@ -120,8 +120,8 @@ function normalizeFoldItem(raw, nowMs = Date.now()) {
     modelDigest: raw.digestBy === 'model',
   });
   const topic = cleaned.topic.slice(0, 120);
-  const summary = cleaned.summary.replace(/\s+/g, ' ').trim().slice(0, 600);
-  const bullets = cleaned.bullets.map((b) => b.slice(0, 240)).filter(Boolean).slice(0, 8);
+  const summary = cleaned.summary.replace(/\s+/g, ' ').trim().slice(0, 4000);
+  const bullets = cleaned.bullets.map((b) => b.slice(0, 1200)).filter(Boolean).slice(0, 12);
   const archiveRef = typeof raw.archiveRef === 'string' && raw.archiveRef.startsWith('strata://archive/') ? raw.archiveRef.trim() : null;
   const range = raw.range && typeof raw.range === 'object'
     ? {

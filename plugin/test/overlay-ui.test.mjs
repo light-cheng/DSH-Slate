@@ -12,6 +12,7 @@ import {
   ovActionFailureSpec,
   ovActiveRulesCount,
   ovAnonymousProjectName,
+  ovAttentionSessions,
   ovDetectHandoffToast,
   ovDocCounts,
   ovFamilyRowInfo,
@@ -257,6 +258,10 @@ test('0.3.2 bundle & UI hygiene: retired right sidebar, v3 single-layer ledger &
   assert.equal(builtClient.includes('sidebar.right.pane.tab'), false, 'sidebar.right.pane.tab retired from bundle');
   assert.equal(builtClient.includes('今天做完了'), false, 'old activity board string retired from bundle');
   assert.equal(dockSrc.includes('slate-dock-card'), false, 'retired hover card removed from dock.js');
+  assert.ok(dockSrc.includes('dockTooltip(t, { view, contextHigh })'), 'dock.js sets unconditional tooltip via dockTooltip');
+  assert.ok(overlaySrc.includes('data-slate-attention-list'), 'overlay.js renders cross-project attention list');
+  assert.ok(overlaySrc.includes('data-slate-attention-jump'), 'overlay.js renders jump buttons for attention sessions');
+  assert.ok(overlaySrc.includes('data-slate-fold-bullet-toggle'), 'overlay.js renders inline fold bullet toggle');
   assert.equal(overlaySrc.includes('SlateInitWizardModal'), false, '5-step init wizard retired from overlay.js');
   assert.ok(overlaySrc.includes('projectEpochRef'), 'overlay.js guards cross-project async races');
   assert.ok(overlaySrc.includes('data-slate-v3-sec'), 'overlay.js renders v3 3-section ledger');
@@ -570,4 +575,45 @@ test('R8 P1-1 & P2-4: snapshot redacts secrets in project names/handoff and disa
     eventAt: now,
   });
   assert.equal(snapIter.projects.find((p) => p.projectId === 'p_iter_alpha')?.name, 'alpha');
+});
+
+test('Issue #89: ovAttentionSessions prefers server list (filtering archived) and falls back cleanly from snapshot', () => {
+  const snapshot = {
+    projects: [
+      { projectId: 'p1', name: 'Alpha', kind: 'git' },
+      { projectId: 'p2', name: 'Beta', kind: 'git' },
+      { projectId: 'unassigned', name: '', kind: 'unassigned' },
+    ],
+    sessions: [
+      { id: 'cur', projectId: 'p1', title: 'Current', state: 'error', stateAt: 9000 },
+      { id: 's1', projectId: 'p1', title: 'Err 1', state: 'error', stateAt: 5000 },
+      { id: 's1', projectId: 'p1', title: 'Err 1 dup', state: 'error', stateAt: 5000 },
+      { id: 's2', projectId: 'p2', title: 'Fail 2', state: 'failing', stateAt: 8000 },
+      { id: 's3', projectId: 'p2', title: 'Approve 3', state: 'approval', stateAt: 6000 },
+      { id: 's4', projectId: 'p1', title: 'Ask 4', state: 'question', stateAt: 7000 },
+      { id: 's5', projectId: 'unassigned', title: 'Stop 5', state: 'interrupted', stateAt: 4000 },
+      { id: 's6', projectId: 'p2', title: 'Err 6', state: 'error', stateAt: 8500 },
+      { id: 's7', projectId: 'p1', title: 'Done', state: 'done', stateAt: 9999 },
+    ],
+  };
+
+  // Fallback before overlayState finishes loading: dedups, excludes currentSessionId and done, sorts by priority then newest.
+  const fb = ovAttentionSessions({ snapshot, overlayState: null, currentSessionId: 'cur', max: 5 });
+  assert.equal(fb.total, 6);
+  assert.deepEqual(fb.items.map((x) => x.sessionId), ['s6', 's1', 's3', 's4', 's2']);
+  assert.equal(fb.items[0].projectName, 'Beta');
+
+  // Server-authoritative v3Ledger.attentionSessions overrides stale snapshot (so archived sessions stay out).
+  const server = ovAttentionSessions({
+    snapshot,
+    overlayState: {
+      v3Ledger: {
+        attentionSessions: [{ sessionId: 's3', projectId: 'p2', projectName: 'Beta', title: 'Approve 3', kind: 'approval', at: 6000 }],
+        attentionTotal: 1,
+      },
+    },
+    currentSessionId: 'cur',
+  });
+  assert.equal(server.total, 1);
+  assert.deepEqual(server.items.map((x) => x.sessionId), ['s3']);
 });

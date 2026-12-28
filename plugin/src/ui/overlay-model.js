@@ -474,6 +474,51 @@ export function ovFamilyRowInfo(caps, name) {
  */
 export const V3_RECAP_AWAY_MINUTES_MIN = 3;
 
+const OV_ATTENTION_STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted']);
+const OV_ATTENTION_RANK = Object.freeze({ error: 1, approval: 2, question: 3, failing: 4, interrupted: 5 });
+
+export function ovAttentionSessions({ snapshot = null, overlayState = null, currentSessionId = null, max = 5 } = {}) {
+  const limit = Math.max(0, Number(max) || 5);
+  const serverList = overlayState?.v3Ledger?.attentionSessions;
+  if (Array.isArray(serverList)) {
+    return {
+      items: serverList.slice(0, limit),
+      total: Math.max(Number(overlayState?.v3Ledger?.attentionTotal) || 0, serverList.length),
+    };
+  }
+  const sessions = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
+  const projects = new Map(
+    (Array.isArray(snapshot?.projects) ? snapshot.projects : [])
+      .filter((p) => p && typeof p.projectId === 'string')
+      .map((p) => [p.projectId, p.kind === 'unassigned' ? '' : ovSanitizeProjectLabel(p.name || '')])
+  );
+  const seen = new Set();
+  const candidates = [];
+  for (const s of sessions) {
+    if (!s || typeof s.id !== 'string' || !s.id || seen.has(s.id)) continue;
+    seen.add(s.id);
+    if (currentSessionId && s.id === currentSessionId) continue;
+    if (!OV_ATTENTION_STATES.includes(s.state)) continue;
+    const rawAt = s.stateAt ?? s.lastActivityAt;
+    const ms = typeof rawAt === 'number' ? rawAt : Date.parse(rawAt || '');
+    const at = Number.isFinite(ms) ? ms : 0;
+    const projectId = typeof s.projectId === 'string' ? s.projectId : '';
+    candidates.push({
+      sessionId: s.id,
+      projectId,
+      projectName: projectId && projectId !== 'unassigned' ? (projects.get(projectId) || '') : '',
+      title: typeof s.title === 'string' ? s.title : '',
+      kind: s.state,
+      at,
+    });
+  }
+  candidates.sort((a, b) => (OV_ATTENTION_RANK[a.kind] || 99) - (OV_ATTENTION_RANK[b.kind] || 99) || b.at - a.at);
+  return {
+    items: candidates.slice(0, limit),
+    total: candidates.length,
+  };
+}
+
 export function ovSessionHasSubstantiveConversation(snapshot, currentSessionId) {
   if (!snapshot || !Array.isArray(snapshot.sessions) || !currentSessionId) return false;
   const rec = snapshot.sessions.find((s) => s && s.id === currentSessionId);

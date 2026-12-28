@@ -512,7 +512,7 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
         'data-dwell': view.dwelling ? 'true' : undefined,
         'data-details': view.details ? 'true' : undefined,
         'data-context-high': contextHigh ? 'true' : undefined,
-        ...(contextHigh ? { title: t('dock.contextHigh') } : {}),
+        title: dockTooltip(t, { view, contextHigh }),
       },
       h(SlateDockGlyph, { tone: view.tone, hollow: view.hollow, sweep: view.sweep, motion, reduced }),
       // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).

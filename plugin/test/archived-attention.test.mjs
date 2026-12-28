@@ -454,8 +454,36 @@ test('overlay: a session archived while getOverlayState waits on I/O is not the 
     const r = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 's2' });
     engine.dispose();
     assert.notEqual(r.v3Ledger.pendingSession?.sessionId, 's1');
+    assert.equal(r.v3Ledger.attentionSessions.some((x) => x.sessionId === 's1'), false, 'archived session must not appear in attentionSessions');
+    assert.equal(r.v3Ledger.attentionTotal, 0, 'archived session must not count toward attentionTotal');
     assert.equal(r.v3Ledger.sessionCount, 1);
     assert.equal(r.projects.find((p) => p.projectId === pid)?.sessionCount, 1, 'the project list count agrees');
+  });
+});
+
+test('overlay: cross-project archived session is excluded from attentionSessions immediately', async () => {
+  await withHome(async (home) => {
+    const { host, engine } = await setup(home, 'error', { watchMs: 60_000 });
+    const repoOther = join(home, 'repos', 'OtherProj');
+    await mkdir(repoOther, { recursive: true });
+    const t = Date.now();
+    await writeSessionLog(home, repoOther, 's_other', [ev.turnStart(1, t), ev.turnEnd({ kind: 'completed' }, t)]);
+    const sOther = { id: 's_other', header: { cwd: repoOther } };
+    host.state.workspaces.push({ id: 'w2', path: repoOther, sessionIds: ['s_other'] });
+    host.state.list.push({ sessionId: 's_other', updatedAt: t, cwd: repoOther, running: false, projections: { values: { title: 'Other cur' } } });
+    host.liveMap.set('s_other', sOther);
+    await engine.reconciler.run();
+    const otherPid = engine.index.get('s_other').projectId;
+
+    const before = await engine.endpoints.getOverlayState({ projectId: otherPid, sessionId: 's_other' });
+    assert.equal(before.v3Ledger.attentionTotal, 1);
+    assert.equal(before.v3Ledger.attentionSessions[0].sessionId, 's1');
+
+    host.state.archived = ['s1'];
+    const after = await engine.endpoints.getOverlayState({ projectId: otherPid, sessionId: 's_other' });
+    engine.dispose();
+    assert.equal(after.v3Ledger.attentionTotal, 0);
+    assert.deepEqual(after.v3Ledger.attentionSessions, []);
   });
 });
 
