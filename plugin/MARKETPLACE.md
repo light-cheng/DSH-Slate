@@ -3,7 +3,7 @@
 Package metadata for DSH Marketplace & npm publishing:
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
-- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.7`; latest published `0.3.6`)
+- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.8`; latest published `0.3.7`)
 - Marketplace submission PR: <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162> (entry `light-cheng/DSH-Slate`; updated `0.2.5` description in the repository root `MARKETPLACE.md`)
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -12,6 +12,7 @@ Package metadata for DSH Marketplace & npm publishing:
 
 ## Recent versions
 
+- **0.3.8:** Fixes Issue #89 (thank you `@svs27`, PR #90): shows affected cross-project sessions in the status-bar tooltip and a one-click **Open** list at the top of the overlay, cleans leaked Strata fold headers/markers and preserves line breaks, real project names, and longer bullet limits (`12` × `1200` chars) with an inline **Show more / Show less** toggle on long bullets, verified in an isolated DSH `0.4.0-rc.1` environment.
 - **0.3.7:** Removes the `<0.4.0-0` upper bound from `engines.dsh` (`>=0.2.1-rc.5`, PR #87) so DSH `0.4.0-rc.1` and newer versions install and run cleanly, verified in an isolated DSH `0.4.0-rc.1` setup. Recommend upgrading alongside DSH-Mem0 0.6.7 and DSH-Strata 0.5.7.
 - **0.3.6:** Finishes archive/delete board cleanup (PR #75, #80), adds the first-turn handoff switch and custom decision-model pause/resume flow in settings (PR #76, #83), keeps "New chat with progress" relay packs on disk for 7 days across processes and failed writes (PR #77, #81), preserves handwritten text in repository docs while moving unknown block content to `slate:kept` (PR #84), widens and slims secret redaction aligned with DSH-Mem0 (PR #78, #85), keeps Mem0 rule/decision copies in sync across undo/reword/restore/hand-edits (PR #82), and cleans up deleted-session message caches and recap timing (PR #83). Recommend upgrading alongside DSH-Mem0 0.6.6.
 - **0.3.5:** Archiving or deleting a session now clears its approval, question, error, failing or interrupted notice from the dock and overlay within about 2 seconds, instead of leaving it until a later refresh; unarchiving brings back an approval still waiting for you (PR #73). No change you need to act on.
