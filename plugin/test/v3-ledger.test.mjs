@@ -343,3 +343,84 @@ test('0.3.2 copy compliance: zero forbidden words or retired colloquialisms acro
     }
   }
 });
+
+test('Issue #89: cross-project attentionSessions in v3Ledger and un-scrubbed readable fold details', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-89-'));
+  try {
+    const repoA = join(dir, 'Workspace');
+    const repoB = join(dir, 'Backend');
+    mkdirSync(repoA, { recursive: true });
+    mkdirSync(repoB, { recursive: true });
+
+    const h = makeHarness(dir, {
+      workspaces: [
+        { id: 'ws-a', path: repoA, sessionIds: ['cur-a'] },
+        { id: 'ws-b', path: repoB, sessionIds: ['err-b', 'fail-b', 'app-b', 'q-b', 'int-b', 'err-b2'] },
+      ],
+    });
+    try {
+      await h.engine.managedStore.preloadAll();
+      const idA = await h.engine.identity.resolveCwd(repoA, { sessionId: 'cur-a' });
+      const idB = await h.engine.identity.resolveCwd(repoB, { sessionId: 'err-b' });
+      await h.engine.managedStore.ensureProject(idA.projectId, { name: 'Workspace', repoRoot: repoA });
+      await h.engine.managedStore.ensureProject(idB.projectId, { name: 'Backend', repoRoot: repoB });
+
+      const cur = h.engine.index.ensure('cur-a');
+      Object.assign(cur, { projectId: idA.projectId, cwd: repoA, state: 'error', listTitle: 'Current chat', lastEventAt: 1_800_000_090_000 });
+      const mk = (id, pid, cwd, state, title, at) => {
+        const rec = h.engine.index.ensure(id);
+        Object.assign(rec, { projectId: pid, cwd, state, listTitle: title, stateAt: at, lastEventAt: at, updatedAt: at });
+      };
+      mk('err-b', idB.projectId, repoB, 'error', 'Backend API failed', 1_800_000_080_000);
+      mk('err-b2', idB.projectId, repoB, 'error', 'Earlier Backend error', 1_800_000_010_000);
+      mk('app-b', idB.projectId, repoB, 'approval', 'Approve Backend run', 1_800_000_050_000);
+      mk('q-b', idB.projectId, repoB, 'question', 'Answer Backend', 1_800_000_040_000);
+      mk('fail-b', idB.projectId, repoB, 'failing', 'Test failed', 1_800_000_030_000);
+      mk('int-b', idB.projectId, repoB, 'interrupted', 'Interrupted run', 1_800_000_020_000);
+      const hidden = h.engine.index.ensure('hid-b');
+      Object.assign(hidden, { projectId: idB.projectId, cwd: repoB, state: 'error', hidden: true, listTitle: 'Hidden', stateAt: 1_800_000_099_000 });
+      const unass = h.engine.index.ensure('unassigned-1');
+      Object.assign(unass, { projectId: 'unassigned', state: 'error', listTitle: 'Unassigned err', stateAt: 1_800_000_070_000 });
+
+      const ov = await h.engine.endpoints.getOverlayState({ projectId: idA.projectId, sessionId: 'cur-a' });
+      assert.equal(ov.v3Ledger.attentionTotal, 7, 'all 7 cross-project non-hidden attention sessions counted (cur-a excluded)');
+      assert.equal(ov.v3Ledger.attentionSessions.length, 5, 'capped at 5');
+      assert.deepEqual(
+        ov.v3Ledger.attentionSessions.map((x) => x.sessionId),
+        ['err-b', 'unassigned-1', 'err-b2', 'app-b', 'q-b'],
+        'sorted by DOCK_RANK then newest first'
+      );
+      assert.equal(ov.v3Ledger.attentionSessions[0].projectName, 'Backend');
+      assert.equal(ov.v3Ledger.attentionSessions[0].title, 'Backend API failed', 'project name not replaced with [project]');
+      assert.equal(ov.v3Ledger.attentionSessions[1].projectName, '', 'unassigned leaves projectName empty');
+
+      // Fold detail: T2 nested fold + long handwritten summary keep project name (no [project]) and do not truncate at 500 chars.
+      const longTask = `【当前任务】用户正在整理 Workspace 目录下的文件，准备去重归档。${'确认各子目录重复文件清单并记录状态。'.repeat(32)}`;
+      await h.engine.handleFoldLandedM3({
+        projectId: idA.projectId,
+        sessionId: 'cur-a',
+        foldId: 'f-89',
+        tier: 2,
+        auto: true,
+        topic: 's00001–s00020 automatic digest (6 messages)',
+        summary: [
+          '- (fold f1) Fold f1 · T1 · s00015–s00728 · 239 nodes · ~165503 tokens folded',
+          'Topic: Workspace 去重归档',
+          `任务：${longTask} → 目标 ([path])。`,
+          '- (fold f2) Fold f2 · T1 · s00732–s00804 · 24 nodes · ~17493 tok…',
+        ].join('\n'),
+      });
+      const detail = await h.engine.endpoints.readStrataFoldDetail({ projectId: idA.projectId, foldId: 'f-89', includeRaw: false });
+      assert.equal(detail.found, true);
+      assert.equal(detail.fold.bullets.length, 1);
+      assert.equal(detail.fold.bullets[0].includes('[project]'), false, 'fold detail must keep project name');
+      assert.ok(detail.fold.bullets[0].includes('Workspace'), 'Workspace preserved in fold detail');
+      assert.ok(detail.fold.bullets[0].length > 600, `long bullet preserved (>600 chars, got ${detail.fold.bullets[0].length})`);
+      assert.doesNotMatch(detail.fold.bullets[0], /Fold f1|Fold f2|\(\)|Topic:/);
+    } finally {
+      h.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

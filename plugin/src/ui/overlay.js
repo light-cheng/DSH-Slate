@@ -247,6 +247,7 @@ function SlateStatusOverlay({
   const [foldShowRaw, setFoldShowRaw] = React.useState(false);
   const [foldRawLoading, setFoldRawLoading] = React.useState(false);
   const [foldRawResult, setFoldRawResult] = React.useState(null);
+  const [expandedFoldBullets, setExpandedFoldBullets] = React.useState(() => ({}));
   const [summaryCopied, setSummaryCopied] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -295,6 +296,7 @@ function SlateStatusOverlay({
     autoSeqRef.current = null;
     projectEpochRef.current += 1;
     setFoldViewRef(null);
+    setExpandedFoldBullets({});
     setUndoBar(null);
     setAddingTodo(false);
     setSearchRes(null);
@@ -346,6 +348,7 @@ function SlateStatusOverlay({
     if (!open) {
       wasOpenRef.current = false;
       setFoldViewRef(null);
+      setExpandedFoldBullets({});
       setSummaryCopied(false);
       setAddingTodo(false);
       setSearchOpen(false);
@@ -593,7 +596,15 @@ function SlateStatusOverlay({
     currentProjectId: activePid,
     currentSessionId: sessionId,
   });
-  const showPendingBar = Boolean(pending && pending.sessionId && pending.sessionId !== dismissedPendingId);
+  const attention = ovAttentionSessions({
+    snapshot,
+    overlayState,
+    currentSessionId: sessionId,
+  });
+  const attentionIds = new Set(attention.items.map((it) => it.sessionId));
+  const showPendingBar = Boolean(
+    pending && pending.sessionId && pending.sessionId !== dismissedPendingId && !attentionIds.has(pending.sessionId)
+  );
 
   const recapNow = ledger?.progressRecap?.now
     || (memories.length > 0 && !ledger?.hasActiveSession ? t('ledger.recap.emptyWithRules') : t('ledger.recap.emptyNow'));
@@ -891,6 +902,7 @@ function SlateStatusOverlay({
     setFoldDetail(null);
     setFoldShowRaw(false);
     setFoldRawResult(null);
+    setExpandedFoldBullets({});
     setFoldViewRef({
       foldId: foldId || latestFold?.foldId || null,
       archiveRef: archiveRef || latestFold?.archiveRef || null,
@@ -1210,7 +1222,10 @@ function SlateStatusOverlay({
                   type: 'button',
                   className: 'sl-v3-back-btn',
                   'data-slate-fold-back': 'true',
-                  onClick: () => setFoldViewRef(null),
+                  onClick: () => {
+                    setExpandedFoldBullets({});
+                    setFoldViewRef(null);
+                  },
                 },
                 t('ledger.drawer.back')
               )
@@ -1365,7 +1380,32 @@ function SlateStatusOverlay({
                   foldDetailLoading
                     ? h('div', { className: 'sl-v3-strata-meta' }, t('shell.loading'))
                     : (activeFoldBullets.length > 0
-                        ? h('ul', { className: 'sl-v3-strata-bullets' }, activeFoldBullets.map((b, i) => h('li', { key: i }, b)))
+                        ? h(
+                            'ul',
+                            { className: 'sl-v3-strata-bullets' },
+                            activeFoldBullets.map((b, i) => {
+                              const bulletText = String(b ?? '');
+                              const isLong = Array.from(bulletText).length > 240 || bulletText.split('\n').length > 4;
+                              const isExpanded = Boolean(expandedFoldBullets[i]);
+                              return h(
+                                'li',
+                                { key: i },
+                                h('div', { className: isLong && !isExpanded ? 'sl-v3-bullet-clamped' : undefined }, bulletText),
+                                isLong
+                                  ? h(
+                                      'button',
+                                      {
+                                        type: 'button',
+                                        className: 'sl-v3-sec-action sl-v3-bullet-toggle',
+                                        'data-slate-fold-bullet-toggle': i,
+                                        onClick: () => setExpandedFoldBullets((prev) => ({ ...prev, [i]: !prev[i] })),
+                                      },
+                                      isExpanded ? t('ledger.drawer.collapseBullet') : t('ledger.drawer.expandBullet')
+                                    )
+                                  : null
+                              );
+                            })
+                          )
                         : h('div', { className: 'sl-v3-strata-meta' }, t('ledger.drawer.emptyBullets')))
                 ),
                 h(
@@ -1443,6 +1483,52 @@ function SlateStatusOverlay({
                     },
                     t('ledger.drawer.jumpSource')
                   )
+                : null
+            )
+          : null,
+        attention.items.length > 0
+          ? h(
+              'div',
+              { key: 'attention', className: 'sl-v3-attention-list', 'data-slate-attention-list': 'true' },
+              attention.items.map((item) => {
+                const shortId = String(item.sessionId || '').replace(/^session-/, '').slice(0, 8);
+                const text = [
+                  t(`dock.state.${item.kind}`),
+                  item.projectName && item.projectId !== activePid ? item.projectName : '',
+                  item.title || t('session.untitled', { id: shortId }),
+                ].filter(Boolean).join(' · ');
+                const isErr = item.kind === 'error' || item.kind === 'failing';
+                return h(
+                  'div',
+                  {
+                    key: item.sessionId,
+                    className: 'sl-v3-attention-row',
+                    'data-slate-attention-row': item.sessionId,
+                    'data-state': item.kind,
+                  },
+                  h(
+                    'div',
+                    { className: 'sl-v3-jump-left', title: text },
+                    h('span', { className: `sl-v3-jump-dot${isErr ? ' is-error' : ''}`, 'aria-hidden': 'true' }),
+                    h('span', { className: 'sl-v3-attention-text' }, text)
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'sl-v3-mini-btn is-pri',
+                      'data-slate-attention-jump': item.sessionId,
+                      onClick: () => {
+                        onClose();
+                        onJumpSession?.(item.sessionId);
+                      },
+                    },
+                    t('ledger.action.jumpToSession')
+                  )
+                );
+              }),
+              attention.total > attention.items.length
+                ? h('div', { className: 'sl-v3-attention-more' }, t('ledger.attention.more', { n: attention.total - attention.items.length }))
                 : null
             )
           : null,

@@ -244,3 +244,77 @@ test('fold-digest 0.3.2: the decision model writes the topic and summary once, c
   assert.equal(fold.digestBy, 'model');
   assert.equal(fold.autoCount, 5);
 });
+
+test('Issue #89 fold-text: T2 nested fold metadata stripped, empty segments & ([path]) cleaned, legacy records re-cleaned, multiline & limits relaxed', async () => {
+  const { normalizeFoldLandedFull } = await import('../src/interop.js');
+  const t2Raw = [
+    '- (fold f1) Fold f1 · T1 · s00015–s00728 · 239 nodes · ~165503 tokens folded',
+    'Topic: Documents\\Work 去重归档：盘点、确认与执行',
+    '任务：用户说「去重归档到我们的workspace」→ 目标 (/Users/alice/workspace)。时间线树整理完成，已核对全部目录。',
+    'Contains: f0 (T0)',
+    'Tool results folded here (2 calls):',
+    '- [bash] npm test',
+    '- [read] /Users/alice/workspace/index.js',
+    'Restore: decompress("f1")',
+    '- (fold f2) Fold f2 · T1 · s00732–s00804 · 24 nodes · ~17493 tok…',
+  ].join('\n');
+
+  const norm = normalizeFoldLandedFull({
+    sessionId: 'sess-89',
+    foldId: 'f3',
+    tier: 2,
+    auto: true,
+    topic: 's00001–s00050 automatic digest (6 messages)',
+    summary: t2Raw,
+  });
+  assert.ok(norm);
+  assert.ok(norm.summary.includes('\n'), 'normalizeFoldLandedFull keeps newlines for cleanFoldFields');
+  assert.match(norm.topic, /automatic digest \(6 messages\)/, '200-char topic avoids truncating auto-digest label');
+
+  const cleaned = cleanFoldFields({ topic: norm.topic, summary: norm.summary });
+  assert.equal(cleaned.autoCount, 6);
+  const all = [cleaned.topic, cleaned.summary, ...cleaned.bullets].join('\n');
+  for (const bad of [/Fold f1/, /Fold f2/, /239 nodes/, /~165503/, /~17493/, /Contains:/, /Tool results folded here/, /Restore:\s*decompress/, /npm test/, /\(\)/, /Topic:/]) {
+    assert.doesNotMatch(all, bad, `must strip ${bad}`);
+  }
+  assert.equal(cleaned.bullets.length, 1, 'metadata-only f2 segment dropped cleanly');
+  assert.match(cleaned.bullets[0], /Documents\\Work 去重归档：盘点、确认与执行/);
+  assert.match(cleaned.bullets[0], /目标。时间线树整理完成/);
+  assert.deepEqual(cleanFoldFields(cleaned), cleaned, 'idempotent');
+
+  // Empty parens cleanup does not break code identifiers like list().
+  assert.equal(stripFoldMarkers('`list()` 导出的 `list(items)` 在 ([path]) 里'), '`list()` 导出的 `list(items)` 在 里');
+
+  // Legacy corrupted fold already persisted by 0.3.7 is re-cleaned on read.
+  const legacyCorrupted = cleanFoldFields({
+    topic: 'Fold f1 · T1 · s00015–s00728 · 239 node…',
+    summary: 'Fold f1 · T1 · s00015–s00728 · 239 nodes · ~165503 tokens folded Topic: Documents\\Work 去重归档：盘点、确认与执行 任务：用户说「去重归档到我们的workspace」→ 目标 ([path])。 时间线树 tree 整理完成',
+    bullets: [
+      'Fold f1 · T1 · s00015–s00728 · 239 nodes · ~165503 tokens folded Topic: Documents\\Work 去重归档：盘点、确认与执行 任务：用户说「去重归档到我们的workspace」→ 目标 ()。 时间线树 tree 整理完成',
+      'Fold f2 · T1 · s00732–s00804 · 24 nodes · ~17493 tok…',
+    ],
+    autoCount: 6,
+  });
+  assert.equal(legacyCorrupted.autoCount, 6);
+  assert.doesNotMatch(legacyCorrupted.topic, /Fold f1|239 node/);
+  assert.match(legacyCorrupted.topic, /Documents\\Work 去重归档/);
+  assert.equal(legacyCorrupted.bullets.length, 1);
+  assert.doesNotMatch(legacyCorrupted.bullets[0], /Fold f1|Topic:|\(\)/);
+  assert.match(legacyCorrupted.bullets[0], /目标。 时间线树 tree 整理完成/);
+
+  // Hand-written multi-section summary (> 500 chars) splits into multiple bullets and does not hard-cut at 160/280/500.
+  const longSectionA = `【当前任务】用户正在整理文档并确认归档方案。${'补充说明细节内容与目录结构确认。'.repeat(35)}`;
+  const longSectionB = `【当前进展】已完成第一步盘点，tasks: t1-understand 进行中，接下来核对重复条目并执行迁移。${'详细记录各阶段核对进展。'.repeat(25)}`;
+  const longMulti = `${longSectionA}\n${longSectionB}\n- 第一项：核对重名文件\n- 第二项：确认最终目录`;
+  const multiCleaned = cleanFoldFields({ topic: '文档归档整理', summary: longMulti });
+  assert.equal(multiCleaned.bullets.length, 4, JSON.stringify(multiCleaned.bullets));
+  assert.ok(multiCleaned.bullets[0].length > 500, `bullet 0 kept > 500 chars (${multiCleaned.bullets[0].length})`);
+  assert.ok(multiCleaned.summary.length > 900, `summary kept > 900 chars (${multiCleaned.summary.length})`);
+  assert.equal(multiCleaned.bullets[2], '第一项：核对重名文件');
+  assert.equal(multiCleaned.bullets[3], '第二项：确认最终目录');
+
+  // Natural sentence boundary clipping in the last 30% of max.
+  const boundarySrc = `${'甲'.repeat(950)}。${'乙'.repeat(400)}`;
+  const boundaryOut = cleanFoldFields({ topic: '边界测试', summary: boundarySrc });
+  assert.ok(boundaryOut.bullets[0].endsWith('。…'), `clips at sentence boundary: ${boundaryOut.bullets[0].slice(-10)}`);
+});

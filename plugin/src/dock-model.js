@@ -363,6 +363,20 @@ export function dockView(t, { snapshot, currentSessionId = null, failures = 0, n
   };
 }
 
+/** Native button tooltip for the dock: lists needing-attention sessions across projects. */
+export function dockTooltip(t, { view, contextHigh = false } = {}) {
+  const rows = Array.isArray(view?.attentionRows) ? view.attentionRows : [];
+  if (rows.length > 0) {
+    const lines = rows.map((row) => row?.text).filter(Boolean);
+    const extra = dockAttentionTotal(view?.counts) - rows.length;
+    if (extra > 0) lines.push(t('dock.tooltip.more', { n: extra }));
+    if (contextHigh) lines.push(t('dock.contextHigh'));
+    return lines.join('\n');
+  }
+  if (contextHigh) return t('dock.contextHigh');
+  return view?.full || '';
+}
+
 // ---------------------------------------------------------------------------
 // M10: colour and motion D, "the lanes themselves move" (SPEC §4.8.2 / §4.8.3).
 // Pure parts only: which event plays, the resting look, and the geometry of each

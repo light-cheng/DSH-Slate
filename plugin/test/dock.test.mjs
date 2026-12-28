@@ -389,3 +389,56 @@ test('dockDetails note equals the sibling DSH-Strata page word for word (when th
   assert.equal(pick(/dockDetailsHint: '(On:[^']*)'/), en['settings.dockDetailsHint']);
   assert.equal(pick(/dockDetailsHint: '(打开后[^']*)'/), zh['settings.dockDetailsHint']);
 });
+
+test('Issue #89 dockTooltip: single error, multi across projects + extra count, contextHigh, and ready/running fallback', () => {
+  const singleSnap = snap([ses('err1', 'error', T0, { title: '修复报错' })]);
+  const singleViewZh = M.dockView(tz, { snapshot: singleSnap, now: T0 });
+  const singleViewEn = M.dockView(te, { snapshot: singleSnap, now: T0 });
+  assert.equal(M.dockTooltip(tz, { view: singleViewZh }), '报错 · dsh-slate · 修复报错');
+  assert.equal(M.dockTooltip(te, { view: singleViewEn }), 'Error · dsh-slate · 修复报错');
+
+  // Cross-project 7 attention sessions -> 5 rows + "+2 more"
+  const multiProjects = [
+    { projectId: 'p1', name: 'Alpha', kind: 'git' },
+    { projectId: 'p2', name: 'Beta', kind: 'git' },
+  ];
+  const multiSessions = [
+    { id: 's1', projectId: 'p1', title: 'S1', state: 'error', stateAt: iso(T0), lastActivityAt: iso(T0), live: true },
+    { id: 's2', projectId: 'p2', title: 'S2', state: 'failing', stateAt: iso(T0 - 1000), lastActivityAt: iso(T0 - 1000), live: true },
+    { id: 's3', projectId: 'p1', title: 'S3', state: 'approval', stateAt: iso(T0 - 2000), lastActivityAt: iso(T0 - 2000), live: true },
+    { id: 's4', projectId: 'p2', title: 'S4', state: 'question', stateAt: iso(T0 - 3000), lastActivityAt: iso(T0 - 3000), live: true },
+    { id: 's5', projectId: 'p1', title: 'S5', state: 'interrupted', stateAt: iso(T0 - 4000), lastActivityAt: iso(T0 - 4000), live: true },
+    { id: 's6', projectId: 'p2', title: 'S6', state: 'error', stateAt: iso(T0 - 5000), lastActivityAt: iso(T0 - 5000), live: true },
+    { id: 's7', projectId: 'p1', title: 'S7', state: 'approval', stateAt: iso(T0 - 6000), lastActivityAt: iso(T0 - 6000), live: true },
+  ];
+  const multiSnap = { v: 3, revision: 1, settings: { ...DEFAULT_SETTINGS }, capabilities: {}, projects: multiProjects, sessions: multiSessions };
+  const multiViewZh = M.dockView(tz, { snapshot: multiSnap, now: T0 });
+  const multiViewEn = M.dockView(te, { snapshot: multiSnap, now: T0 });
+  const tipZh = M.dockTooltip(tz, { view: multiViewZh, contextHigh: true });
+  assert.deepEqual(tipZh.split('\n'), [
+    '报错 · Alpha · S1',
+    '报错 · Beta · S6',
+    '待审批 · Alpha · S3',
+    '待审批 · Alpha · S7',
+    '待回答 · Beta · S4',
+    '另有 2 个会话需要处理',
+    zh['dock.contextHigh'],
+  ]);
+  const tipEn = M.dockTooltip(te, { view: multiViewEn, contextHigh: false });
+  assert.deepEqual(tipEn.split('\n'), [
+    'Error · Alpha · S1',
+    'Error · Beta · S6',
+    'Needs approval · Alpha · S3',
+    'Needs approval · Alpha · S7',
+    'Needs answer · Beta · S4',
+    '+2 more needing attention',
+  ]);
+
+  // No attention rows: contextHigh wins over view.full; otherwise view.full (ready/running).
+  const readyView = M.dockView(tz, { snapshot: snap([]), now: T0 });
+  assert.equal(M.dockTooltip(tz, { view: readyView, contextHigh: true }), zh['dock.contextHigh']);
+  assert.equal(M.dockTooltip(tz, { view: readyView, contextHigh: false }), readyView.full);
+
+  const runningView = M.dockView(te, { snapshot: snap([ses('r1', 'running')]), now: T0 });
+  assert.equal(M.dockTooltip(te, { view: runningView, contextHigh: false }), 'Slate · 1 session running');
+});

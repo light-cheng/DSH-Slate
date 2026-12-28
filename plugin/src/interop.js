@@ -274,6 +274,37 @@ export function parseArchiveRef(rawRef) {
 }
 
 /**
+ * Clean each non-empty line of a fold summary while preserving newlines and capping total size,
+ * so multi-line summaries and nested T2/T3 fold blocks reach `cleanFoldFields` intact.
+ */
+function sanitizeFoldSummaryInput(rawText) {
+  // Redact secrets on the full multi-line string BEFORE splitting lines so quoted / YAML
+  // multi-line secrets are caught across line breaks.
+  const { content } = redactBlock(String(rawText ?? ''), 20000);
+  const lines = content.split(/\r?\n/);
+  const out = [];
+  let total = 0;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    const clean = sanitizeExportText(trimmed, 2000);
+    if (!clean) continue;
+    const sep = out.length > 0 ? 1 : 0;
+    if (total + sep + clean.length > 20000) {
+      const remain = 20000 - total - sep;
+      if (remain > 1) out.push(sanitizeExportText(clean, remain));
+      break;
+    }
+    out.push(clean);
+    total += sep + clean.length;
+  }
+  return out.join('\n').trim();
+}
+
+/**
  * Full M3 fold payload normalization (retaining sanitized summary, auto, archiveRef, and range
  * separately from `normalizeFoldLanded` so the tracker fold cache stays minimal).
  */
@@ -291,13 +322,13 @@ export function normalizeFoldLandedFull(payload, now = Date.now()) {
   }
   // P2-10: Only explicit boolean `false` counts as manual fold; missing or non-boolean defaults to safe auto=true (0 LLM).
   const auto = payload.auto !== false;
-  const topic = sanitizeExportText(typeof payload.topic === 'string' ? payload.topic : '', 60);
-  const summary = sanitizeExportText(typeof payload.summary === 'string' ? payload.summary : '', 600);
+  const topic = sanitizeExportText(typeof payload.topic === 'string' ? payload.topic : '', 200);
+  const summary = sanitizeFoldSummaryInput(typeof payload.summary === 'string' ? payload.summary : '');
   const bullets = Array.isArray(payload.bullets)
     ? payload.bullets
-        .map((b) => sanitizeExportText(typeof b === 'string' ? b : '', 200))
+        .map((b) => sanitizeExportText(typeof b === 'string' ? b : '', 1000))
         .filter(Boolean)
-        .slice(0, 8)
+        .slice(0, 20)
     : [];
   const range = payload.range && typeof payload.range === 'object'
     ? {
