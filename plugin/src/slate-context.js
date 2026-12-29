@@ -33,6 +33,102 @@ const LOCAL_PATH_PATTERNS = [
   new RegExp(`(?<![\\w\\\\])\\\\\\\\[^${PATH_STOP}]+`, 'g'),
 ];
 
+/** Quoted secret or key block whose end was already cut off before arriving here. */
+export const UNCLOSED_SECRETS = Object.freeze([
+  /((?:api[_-]?key|secret|private[_-]?key|access[_-]?key|token|password|passwd|pwd|credentials?)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])(?:(?!\2)[\s\S])*$/i,
+  /()-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*$/,
+]);
+
+function redactAllSecrets(rawText) {
+  let s = redactSecrets(String(rawText ?? ''));
+  for (const re of UNCLOSED_SECRETS) s = s.replace(re, '$1[REDACTED]');
+  return s;
+}
+
+function expandRepoRootVariants(repoRoots = []) {
+  const variants = new Set();
+  for (const raw of Array.isArray(repoRoots) ? repoRoots : []) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().replace(/[\\/]+$/, '');
+    if (!trimmed || trimmed === '/' || trimmed === '~' || /^[A-Za-z]:$/.test(trimmed)) continue;
+    const add = (r) => {
+      const clean = String(r || '').trim().replace(/[\\/]+$/, '');
+      if (clean && clean !== '/' && clean !== '~' && !/^[A-Za-z]:$/.test(clean)) variants.add(clean);
+    };
+    add(trimmed);
+    const tilde = homeToTilde(trimmed);
+    if (tilde !== trimmed) add(tilde);
+    const privateVarPrefix = `${'/private'}${'/var/'}`;
+    if (trimmed.startsWith(privateVarPrefix)) add(trimmed.slice('/private'.length));
+    else if (trimmed.startsWith('/var/')) add(`${'/private'}${trimmed}`);
+  }
+  return [...variants].sort((a, b) => b.length - a.length);
+}
+
+function relativizeRepoPaths(text, repoRoots = []) {
+  const roots = expandRepoRootVariants(repoRoots);
+  if (!text || roots.length === 0) return text;
+  let out = text;
+  for (const root of roots) {
+    const leadMatch = root.match(/^(?:\\\\|\/)/);
+    const lead = leadMatch ? (leadMatch[0] === '\\\\' ? '\\\\\\\\' : '[\\\\/]') : '';
+    const body = root.slice(leadMatch ? leadMatch[0].length : 0);
+    const escapedBody = body
+      .split(/[\\/]+/)
+      .filter(Boolean)
+      .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('[\\\\/]');
+    if (!escapedBody) continue;
+    const escaped = `${lead}${escapedBody}`;
+    const isWin = /^[A-Za-z]:|^\\\\/.test(root);
+    const prefix = `(?:(?<![\\w.:/@-])@)?(?<![\\w.:/-])(?:file:\\/\\/(?:localhost)?)?`;
+    const re = new RegExp(`${prefix}${escaped}[\\\\/]+([^${PATH_STOP}]+)`, isWin ? 'gi' : 'g');
+    out = out.replace(re, (_, rel) => String(rel).replace(/\\/g, '/').replace(/^\/+/, ''));
+  }
+  return out;
+}
+
+function cleanAtPathPrefixes(text) {
+  return String(text ?? '')
+    .replace(/(?:^|(?<=\n))[ \t]*@\[path\]:[ \t]*/g, '')
+    .replace(/@\[path\](?::(?=\s|$|[，。；、！？,.]))?/g, '[path]');
+}
+
+/**
+ * Sanitize handoff/relay text: redact secrets (including unclosed ones), convert paths inside
+ * `repoRoots` to clean relative paths before scrubbing external paths, strip host temp paths,
+ * clean ugly `@[path]:` / `@[path]` prefixes, and optionally clamp to `maxChars`.
+ * @param {unknown} rawText
+ * @param {{ maxChars?: number, repoRoots?: string[], multiline?: boolean }} [opts]
+ */
+export function sanitizeHandoffText(rawText, { maxChars = 0, repoRoots = [], multiline = false } = {}) {
+  let text = redactAllSecrets(rawText);
+  text = relativizeRepoPaths(text, repoRoots);
+  text = homeToTilde(stripHostTempPaths(text));
+  for (const pattern of LOCAL_PATH_PATTERNS) {
+    text = text.replace(pattern, '[path]');
+  }
+  text = cleanAtPathPrefixes(text);
+  if (multiline) {
+    text = text
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  } else {
+    text = text.replace(/\s+/g, ' ').trim();
+  }
+  if (maxChars > 0) {
+    const chars = Array.from(text);
+    if (chars.length > maxChars) {
+      text = `${trimCutMarker(chars.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd())}…`;
+    }
+  }
+  return text;
+}
+
 /** Strip secrets, temp paths, home prefix, and absolute/home file paths from exported strings. */
 export function sanitizeExportText(rawText, maxChars = 0) {
   let text = homeToTilde(stripHostTempPaths(redactSecrets(String(rawText ?? ''))));

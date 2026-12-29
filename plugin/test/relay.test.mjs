@@ -142,7 +142,10 @@ for (const strata of [true, false]) {
       const notice = planner('sess-new', { id: 'sess-new', cwd: repo }, [{ role: 'user', content: [{ type: 'text', text: '继续' }] }]);
       assert.ok(notice, 'first turn carries the pack');
       const text = notice.content[0].text;
-      assert.match(text, strata ? /strata-fold/ : /slate-recap/);
+      assert.match(text, /【接力自上一个对话：「Orders paging」（背景交接，非当前用户输入）】/);
+      assert.match(text, /## 本项目约定/);
+      assert.doesNotMatch(text, /\((?:strata-fold|slate-recap|rules|todos|recent-capture|doc\.decision)\)/);
+      if (strata) assert.match(text, /决定用 cursor/);
       assert.match(text, /cursor 分页/);
       assert.match(text, /测试/);
       assert.equal(notice.source.purpose, 'relay');
@@ -342,8 +345,11 @@ test('loader/volatile-update refreshes live session pressures immediately and af
       lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
     }, 20);
     handlers.get('loader/volatile-update')();
-    // Wait for the 50 ms secondary resample to land.
-    await new Promise((r) => setTimeout(r, 90));
+    // Poll up to 400 ms for the 50 ms secondary resample to land (avoids slow-CI flakiness).
+    const deadline = Date.now() + 400;
+    while (plugin.engine.index.get('sess-v').ratio.showMin !== 0.45 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
 
     assert.equal(plugin.engine.index.get('sess-v').ratio.showMin, 0.45);
     assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), false);

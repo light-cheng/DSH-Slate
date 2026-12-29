@@ -315,8 +315,8 @@ test('Reset stays in the bottom row: two clicks, its own status, no save bar', a
 
 test('first-turn handoff switch: shown in both languages, saved as handoffEnabled and read back', async () => {
   const words = {
-    zh: ['新对话首轮静默交接', '开场自动带上当前阶段、已定约束和未决问题。关掉后，点「带着进度开新对话」仍会带上进度。'],
-    en: ['Quiet first-turn handoff', 'Carries stage, agreed rules, and open items into new sessions. When off, “New chat with progress” still carries progress over.'],
+    zh: ['新对话首轮静默交接', '默认关闭，普通新对话不会自动注入交接内容，只有点「带着进度开新对话」才会带上进度；手动打开后仍可恢复自动首轮交接。'],
+    en: ['Quiet first-turn handoff', 'Off by default: ordinary new chats stay clean with no automatic handoff; only “New chat with progress” carries progress over. Turn it on to restore automatic first-turn handoff.'],
   };
   for (const [locale, [label, hint]] of Object.entries(words)) {
     const stored = {};
@@ -329,34 +329,34 @@ test('first-turn handoff switch: shown in both languages, saved as handoffEnable
     };
     const p = mount({ locale, value: stored, mutate });
     assert.ok(p.handoff(), `${locale}: the page has the switch`);
-    assert.deepEqual([p.handoff().props.label, p.handoff().props.hint, p.handoff().props.checked], [label, hint, true]);
+    assert.deepEqual([p.handoff().props.label, p.handoff().props.hint, p.handoff().props.checked], [label, hint, false]);
     assert.equal(p.bar(), null);
 
-    // Off → save bar → saved as `false`; a page opened afterwards reads it back.
-    p.handoff().props.onChange(false);
-    assert.equal(p.handoff().props.checked, false);
+    // On → save bar → saved as `true`; a page opened afterwards reads it back.
+    p.handoff().props.onChange(true);
+    assert.equal(p.handoff().props.checked, true);
     assert.equal(p.bar().props['data-slate-savebar'], 'warn');
     p.inBar('data-slate-save').props.onClick();
     await tick();
-    assert.deepEqual(p.calls[0].ops, [{ op: 'set', path: ['handoffEnabled'], value: false }]);
+    assert.deepEqual(p.calls[0].ops, [{ op: 'set', path: ['handoffEnabled'], value: true }]);
     assert.equal(p.bar().props['data-slate-savebar'], 'ok');
     p.unmount();
-    const off = mount({ locale, value: stored, mutate });
-    assert.equal(off.handoff().props.checked, false, `${locale}: read back as off`);
-
-    // Discard keeps the saved value; back on is the default, so the key is unset.
-    off.handoff().props.onChange(true);
-    off.inBar('data-slate-discard').props.onClick();
-    assert.equal(off.handoff().props.checked, false);
-    assert.equal(off.bar(), null);
-    off.handoff().props.onChange(true);
-    off.inBar('data-slate-save').props.onClick();
-    await tick();
-    assert.deepEqual(off.calls[0].ops, [{ op: 'unset', path: ['handoffEnabled'] }]);
-    off.unmount();
     const on = mount({ locale, value: stored, mutate });
     assert.equal(on.handoff().props.checked, true, `${locale}: read back as on`);
+
+    // Discard keeps the saved value; back off is the default, so the key is unset.
+    on.handoff().props.onChange(false);
+    on.inBar('data-slate-discard').props.onClick();
+    assert.equal(on.handoff().props.checked, true);
+    assert.equal(on.bar(), null);
+    on.handoff().props.onChange(false);
+    on.inBar('data-slate-save').props.onClick();
+    await tick();
+    assert.deepEqual(on.calls[0].ops, [{ op: 'unset', path: ['handoffEnabled'] }]);
     on.unmount();
+    const off = mount({ locale, value: stored, mutate });
+    assert.equal(off.handoff().props.checked, false, `${locale}: read back as off`);
+    off.unmount();
   }
 });
 
@@ -364,12 +364,12 @@ test('first-turn handoff switch: read-only page disables it, Restore defaults un
   const locked = mount({ writable: false });
   assert.equal(locked.handoff()?.props.disabled, true);
   locked.unmount();
-  const p = mount({ value: { handoffEnabled: false } });
+  const p = mount({ value: { handoffEnabled: true } });
   p.reset().props.onClick();
   p.reset().props.onClick();
   await tick();
   assert.ok(p.calls[0].ops.some((op) => op.op === 'unset' && op.path[0] === 'handoffEnabled'));
-  assert.equal(p.handoff().props.checked, true);
+  assert.equal(p.handoff().props.checked, false);
   p.unmount();
 });
 

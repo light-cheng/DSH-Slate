@@ -261,6 +261,7 @@ function SlateStatusOverlay({
   const [relayUnsaved, setRelayUnsaved] = React.useState(null);
   const [dismissedSyncAt, setDismissedSyncAt] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
+  const [startingRelay, setStartingRelay] = React.useState(false);
   const [loadErrorKey, setLoadErrorKey] = React.useState('');
   const [boxStyle, setBoxStyle] = React.useState(null);
 
@@ -830,6 +831,7 @@ function SlateStatusOverlay({
     if (!sessionId || !api?.startRelaySession || busy) return;
     const left = leavingWatch();
     setBusy(true);
+    setStartingRelay(true);
     try {
       const res = await api.startRelaySession({ sessionId, locale });
       if (res?.ok && res.sessionId) {
@@ -847,6 +849,7 @@ function SlateStatusOverlay({
     } catch {
       if (!left()) setLoadErrorKey('ledger.relay.failed');
     } finally {
+      setStartingRelay(false);
       setBusy(false);
     }
   };
@@ -1058,7 +1061,9 @@ function SlateStatusOverlay({
 
   const renderRelayCard = () => {
     if (!relayIncoming) return relayGone ? renderRelayGone() : null;
-    const subKey = relayIncoming.stageKind === 'fold' ? 'ledger.relay.cardSubFold' : 'ledger.relay.cardSubRecap';
+    const subKey = relayIncoming.stageKind === 'model'
+      ? 'ledger.relay.cardSubModel'
+      : (relayIncoming.stageKind === 'fold' ? 'ledger.relay.cardSubFold' : 'ledger.relay.cardSubRecap');
     return h(
       'div',
       { key: 'relay-card', className: 'sl-v3-relay-card', 'data-slate-relay-card': relayIncoming.delivered ? 'delivered' : 'pending' },
@@ -1109,7 +1114,7 @@ function SlateStatusOverlay({
         h(
           'div',
           { className: 'sl-v3-fold-layer' },
-          h('div', { className: 'sl-v3-strata-card-title' }, p.stageKind === 'fold' ? t('ledger.relay.stageFold') : t('ledger.relay.stageRecap')),
+          h('div', { className: 'sl-v3-strata-card-title' }, p.stageKind === 'model' ? t('ledger.relay.stageModel') : (p.stageKind === 'fold' ? t('ledger.relay.stageFold') : t('ledger.relay.stageRecap'))),
           h('div', { className: 'sl-v3-strata-card' }, p.stageText || t('ledger.relay.none'))
         ),
         h(
@@ -1649,7 +1654,7 @@ function SlateStatusOverlay({
                       disabled: busy,
                       onClick: handleStartRelay,
                     },
-                    t('ledger.relay.start')
+                    startingRelay ? t('ledger.relay.starting') : t('ledger.relay.start')
                   )
                 )
               : null

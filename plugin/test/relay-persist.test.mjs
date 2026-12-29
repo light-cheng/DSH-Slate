@@ -527,9 +527,9 @@ test('restart: the first turn right after start carries the pack, once', async (
   });
 });
 
-test('nothing to carry: the new chat opens as an ordinary one', async () => {
+test('nothing to carry: the new chat opens as an ordinary one (handoffEnabled=true still auto-hands off; default stays clean)', async () => {
   await withEngines(async ({ repo, clock, open, noteNew, relayDir }) => {
-    const h = open();
+    const h = open({ settings: { handoffEnabled: true } });
     const { engine } = h;
     await engine.managedStore.preloadAll();
     const { projectId: pid } = await engine.identity.resolveCwd(repo, { sessionId: 'sess-1' });
@@ -541,10 +541,15 @@ test('nothing to carry: the new chat opens as an ordinary one', async () => {
     noteNew(h, pid);
     const read = async () => (await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-new' })).v3Ledger.relay;
     assert.equal((await read()).incoming, null, 'no card that promises progress');
-    // By its first turn the project has something of its own: an ordinary automatic handoff.
+    // By its first turn the project has something of its own: an ordinary automatic handoff when enabled.
     await engine.managedStore.ensureProject(pid, { name: 'orders-api', repoRoot: repo });
     await engine.ledgerHooks.onUserText('sess-1', '以后都按 cursor 分页', { id: 'a1' });
     assert.equal((await h.step('sess-new', repo))[0]?.source.purpose, 'handoff');
+    // With default settings (handoffEnabled=false), an ordinary new chat stays completely clean.
+    const hDefault = open();
+    await hDefault.engine.managedStore.preloadAll();
+    Object.assign(hDefault.engine.index.ensure('sess-plain-default'), { projectId: pid, cwd: repo, turn: 1, live: true });
+    assert.deepEqual(await hDefault.step('sess-plain-default', repo), []);
     clock.t = T0 + 8 * DAY;
     assert.equal((await read()).gone, null);
   });
@@ -567,7 +572,7 @@ for (const kind of ['expired', 'unreadable']) {
       const pid = await firstRun();
       if (kind === 'expired') clock.t = T0 + 8 * DAY;
       else for (const f of packFiles(relayDir)) writeFileSync(join(relayDir, f), '{broken');
-      const h = open();
+      const h = open({ settings: { handoffEnabled: true } });
       h.engine.start();
       noteNew(h, pid);
       const notices = await h.step('sess-new', repo);
@@ -581,7 +586,7 @@ for (const kind of ['expired', 'unreadable']) {
         Object.assign(h.engine.index.ensure('sess-1'), { projectId: pid, cwd: repo, turn: 40 });
         assert.equal((await read()).gone.fromSessionId, 'sess-1');
       }
-      // The same project's ordinary new chat still gets the automatic handoff.
+      // The same project's ordinary new chat still gets the automatic handoff when handoffEnabled=true.
       Object.assign(h.engine.index.ensure('sess-plain'), { projectId: pid, cwd: repo, turn: 1, live: true });
       assert.equal((await h.step('sess-plain', repo))[0]?.source.purpose, 'handoff');
       await h.engine.endpoints.dismissRelayNotice({ sessionId: 'sess-new' });

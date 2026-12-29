@@ -8,7 +8,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { sanitizeExportText } from '../slate-context.js';
+import { sanitizeExportText, sanitizeHandoffText } from '../slate-context.js';
+import { DEFAULT_SETTINGS } from '../settings.js';
 import { readRelay } from '../interop.js';
 import { stripInlineMarkdown } from '../plain-text.js';
 import { UNASSIGNED_ID } from '../identity.js';
@@ -17,22 +18,26 @@ import { NOTICE_FORM, NOTICE_SOURCE_KIND } from '../notice.js';
 import { ledgerMemoryId } from '../ledger/auto-ledger.js';
 
 export const HANDOFF_MAX_CHARS = 800;
+export const RELAY_MAX_CHARS = 2400;
 export const BACKFILL_STALE_MS = 24 * 3600 * 1000;
 const ATTEMPTED_SESSION_CAP = 500;
 
-function scrubPrivateNames(text, privateNames = []) {
-  let out = String(text ?? '');
-  if (!out || !Array.isArray(privateNames) || privateNames.length === 0) return out;
-  const names = [...new Set(privateNames.map((n) => (typeof n === 'string' ? n.trim() : '')).filter((n) => n.length >= 2))]
-    .sort((a, b) => b.length - a.length);
-  for (const name of names) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = /^[A-Za-z0-9_-]+$/.test(name)
-      ? new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, 'gi')
-      : new RegExp(escaped, 'gi');
-    out = out.replace(pattern, '[project]');
+function collectRepoRoots({ cwd = '', projectId = '', identity = null, snap = null, projects = null } = {}) {
+  const roots = [];
+  const push = (r) => {
+    if (typeof r !== 'string') return;
+    const trimmed = r.trim();
+    if (trimmed && !roots.includes(trimmed)) roots.push(trimmed);
+  };
+  push(cwd);
+  if (cwd && typeof identity?.rootsOf === 'function') {
+    const r = identity.rootsOf(cwd);
+    push(r?.main);
+    push(r?.worktree);
   }
-  return out;
+  push(snap?.meta?.repoRoot);
+  push(projects?.get?.(projectId)?.repoRoot);
+  return roots;
 }
 
 export const HANDOFF_DECLARATION = Object.freeze({
@@ -145,7 +150,7 @@ function isFailedEvidence(ev) {
   return false;
 }
 
-function collectBackfill({ projectId, sessionId, index, projects, privateNames = [] }) {
+function collectBackfill({ projectId, sessionId, index, projects, repoRoots = [] }) {
   if (!projectId || projectId === UNASSIGNED_ID || !index) return [];
   const currentRec = sessionId ? index.get(sessionId) : null;
   const peers = [...index.values()]
@@ -157,13 +162,12 @@ function collectBackfill({ projectId, sessionId, index, projects, privateNames =
   let bestCheck = null;
   for (const peer of peers) {
     const peerAt = peer.lastEventAt || peer.updatedAt || 0;
-    const rawTitle = sanitizeExportText(peer.eventTitle || peer.listTitle || peer.firstUserText || peer.id, 40);
-    const title = scrubPrivateNames(rawTitle, privateNames);
+    const title = sanitizeHandoffText(peer.eventTitle || peer.listTitle || peer.firstUserText || peer.id, { maxChars: 40, repoRoots });
     const evList = Array.isArray(peer.evidence) ? peer.evidence : [];
     for (const ev of evList) {
       if (!ev || typeof ev !== 'object' || ev.interesting === false) continue;
       const evAt = (typeof ev.at === 'number' && Number.isFinite(ev.at) && ev.at > 0) ? ev.at : peerAt;
-      const evSummary = scrubPrivateNames(sanitizeExportText(ev.summary || ev.command || '', 110), privateNames);
+      const evSummary = sanitizeHandoffText(ev.summary || ev.command || '', { maxChars: 110, repoRoots });
       if (!evSummary) continue;
       const entry = {
         kind: 'evidence',
@@ -194,9 +198,9 @@ function collectBackfill({ projectId, sessionId, index, projects, privateNames =
 
   for (const peer of peers.slice(0, 3)) {
     const peerAt = peer.lastEventAt || peer.updatedAt || 0;
-    const title = scrubPrivateNames(sanitizeExportText(peer.eventTitle || peer.listTitle || peer.firstUserText || peer.id, 40), privateNames);
+    const title = sanitizeHandoffText(peer.eventTitle || peer.listTitle || peer.firstUserText || peer.id, { maxChars: 40, repoRoots });
     if (!bestEvidence && peer.progress) {
-      const prog = scrubPrivateNames(sanitizeExportText(peer.progress, 120), privateNames);
+      const prog = sanitizeHandoffText(peer.progress, { maxChars: 120, repoRoots });
       if (prog) {
         out.push({
           kind: 'progress',
@@ -223,7 +227,7 @@ function collectBackfill({ projectId, sessionId, index, projects, privateNames =
     }
   }
   if (bestCommit && Number.isFinite(bestCommit.at) && bestCommit.at > 0) {
-    const subj = scrubPrivateNames(sanitizeExportText(bestCommit.subject || '', 90), privateNames);
+    const subj = sanitizeHandoffText(bestCommit.subject || '', { maxChars: 90, repoRoots });
     out.push({
       kind: 'commit',
       at: bestCommit.at,
@@ -234,9 +238,150 @@ function collectBackfill({ projectId, sessionId, index, projects, privateNames =
   return out;
 }
 
+function buildRelayBriefText({ relay, relayTitle, zh, effectiveMax, repoRoots }) {
+  const clean = (val, max) => sanitizeHandoffText(stripInlineMarkdown(String(val ?? '')), { maxChars: max, repoRoots });
+  const pushUnique = (target, seen, text, section, sourceTag) => {
+    const s = clean(text, 300);
+    if (!s) return;
+    const key = s.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    target.push({ section, text: s, sourceTag, isBackfill: false });
+  };
+
+  const stageItems = [];
+  const stageSeen = new Set();
+  const stageSourceTag = relay.stageKind === 'model' ? 'relay-model' : (relay.stageKind === 'fold' ? 'strata-fold' : 'slate-recap');
+  const todoSet = new Set(
+    (Array.isArray(relay.todos) ? relay.todos : [])
+      .map((td) => clean(td, 140).toLowerCase())
+      .filter(Boolean),
+  );
+  if (relay.goal) {
+    pushUnique(stageItems, stageSeen, relay.goal, 'stage', stageSourceTag);
+  } else if (relay.stageText) {
+    const cleanStage = clean(relay.stageText, 300);
+    if (cleanStage && !todoSet.has(cleanStage.toLowerCase())) {
+      pushUnique(stageItems, stageSeen, cleanStage, 'stage', stageSourceTag);
+    }
+  }
+  for (const d of (Array.isArray(relay.done) ? relay.done : [])) {
+    pushUnique(stageItems, stageSeen, d, 'stage', stageSourceTag);
+  }
+  for (const r of (Array.isArray(relay.recent) ? relay.recent : [])) {
+    pushUnique(stageItems, stageSeen, r, 'stage', 'recent-turns');
+  }
+
+  const changeItems = [];
+  const changeSeen = new Set();
+  for (const f of (Array.isArray(relay.files) ? relay.files : [])) {
+    pushUnique(changeItems, changeSeen, f, 'change', 'files');
+  }
+  for (const c of (Array.isArray(relay.checks) ? relay.checks : [])) {
+    pushUnique(changeItems, changeSeen, c, 'change', 'checks');
+  }
+
+  const nextItems = [];
+  const nextSeen = new Set();
+  for (const td of (Array.isArray(relay.todos) ? relay.todos : [])) {
+    pushUnique(nextItems, nextSeen, td, 'todo', 'todos');
+  }
+  for (const n of (Array.isArray(relay.next) ? relay.next : [])) {
+    pushUnique(nextItems, nextSeen, n, 'todo', 'next');
+  }
+
+  const ruleItems = [];
+  const ruleSeen = new Set();
+  for (const m of (Array.isArray(relay.memories) ? relay.memories : [])) {
+    pushUnique(ruleItems, ruleSeen, m, 'redline', 'rules');
+  }
+
+  if (stageItems.length === 0 && changeItems.length === 0 && nextItems.length === 0 && ruleItems.length === 0) {
+    return null;
+  }
+
+  const titleDisplay = relayTitle || (zh ? '上一个对话' : 'previous chat');
+  const header = zh
+    ? `【接力自上一个对话：「${titleDisplay}」（背景交接，非当前用户输入）】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。`
+    : `[Handoff from previous chat: "${titleDisplay}" (background context, not from the user)]\nContinue from this progress based on the user's new request; no need to repeat this handoff.`;
+
+  const headings = zh
+    ? {
+        stage: '## 上个对话做到哪了',
+        change: '## 刚改过的文件与检查结果',
+        next: '## 未完成待办与下一步',
+        rule: '## 本项目约定',
+      }
+    : {
+        stage: '## Where the previous chat left off',
+        change: '## Files changed & recent checks',
+        next: '## Open todos & next steps',
+        rule: '## Project agreements',
+      };
+
+  const renderSections = (chosen) => {
+    const blocks = [header];
+    for (const [key, list] of [
+      ['stage', chosen.stage],
+      ['change', chosen.change],
+      ['next', chosen.next],
+      ['rule', chosen.rule],
+    ]) {
+      if (list.length === 0) continue;
+      blocks.push(`${headings[key]}\n${list.map((it) => `- ${it.text}`).join('\n')}`);
+    }
+    return blocks.join('\n\n');
+  };
+
+  const chosen = { stage: [], change: [], next: [], rule: [] };
+  const sectionChars = (key, list) => (list.length === 0 ? 0 : Array.from(`${headings[key]}\n${list.map((it) => `- ${it.text}`).join('\n')}`).length + 2);
+  const reserveNext = nextItems.length > 0 && effectiveMax > 600
+    ? Math.min(500, sectionChars('next', nextItems.slice(0, 3)))
+    : 0;
+  const reserveRule = ruleItems.length > 0 && effectiveMax > 600
+    ? Math.min(600, sectionChars('rule', ruleItems.slice(0, 4)))
+    : 0;
+
+  const tryAdd = (key, it, limit) => {
+    chosen[key].push(it);
+    const len = Array.from(renderSections(chosen)).length;
+    if (len <= limit) return true;
+    chosen[key].pop();
+    return false;
+  };
+
+  const preReserveCap = Math.max(Array.from(header).length + 40, effectiveMax - reserveNext - reserveRule);
+  const overflowStage = [];
+  const overflowChange = [];
+  for (const it of stageItems) if (!tryAdd('stage', it, preReserveCap)) overflowStage.push(it);
+  for (const it of changeItems) if (!tryAdd('change', it, preReserveCap)) overflowChange.push(it);
+  for (const it of nextItems) tryAdd('next', it, effectiveMax);
+  for (const it of ruleItems) tryAdd('rule', it, effectiveMax);
+  for (const it of overflowStage) tryAdd('stage', it, effectiveMax);
+  for (const it of overflowChange) tryAdd('change', it, effectiveMax);
+
+  const includedItems = [...chosen.stage, ...chosen.change, ...chosen.next, ...chosen.rule];
+  if (includedItems.length === 0) {
+    const fallback = stageItems[0] || nextItems[0] || ruleItems[0] || changeItems[0];
+    const secKey = stageItems[0] ? 'stage' : (nextItems[0] ? 'next' : (ruleItems[0] ? 'rule' : 'change'));
+    const overhead = Array.from(`${header}\n\n${headings[secKey]}\n- `).length;
+    const avail = effectiveMax - overhead;
+    if (avail < 8) return null;
+    const clipped = clampChars(fallback.text, avail);
+    chosen[secKey].push({ ...fallback, text: clipped });
+    includedItems.push({ ...fallback, text: clipped });
+  }
+
+  return {
+    text: clampChars(renderSections(chosen), effectiveMax),
+    includedItems,
+  };
+}
+
 /**
- * Build a bounded silent first-turn handoff brief (`<= maxChars`, default `800`).
- * Returns `null` when the project has nothing managed and no prior captures to pass over.
+ * Build a bounded silent first-turn handoff brief (`<= maxChars`, default `800` for ordinary
+ * handoffs, `2400` for relay packs). Returns `null` when the project has nothing managed and no
+ * prior captures to pass over.
  */
 export function buildHandoffBrief({
   sessionId,
@@ -248,10 +393,12 @@ export function buildHandoffBrief({
   index,
   projects = null,
   nowMs = Date.now(),
-  maxChars = HANDOFF_MAX_CHARS,
+  maxChars = undefined,
   relay = null,
 }) {
-  const effectiveMax = Math.max(0, Math.min(HANDOFF_MAX_CHARS, Math.floor(maxChars)));
+  const cap = relay ? RELAY_MAX_CHARS : HANDOFF_MAX_CHARS;
+  const requestedMax = maxChars === undefined ? cap : maxChars;
+  const effectiveMax = Math.max(0, Math.min(cap, Math.floor(requestedMax)));
   if (effectiveMax < 60) return null;
 
   const rec = sessionId && index ? index.get(sessionId) : null;
@@ -270,14 +417,58 @@ export function buildHandoffBrief({
   if (!managed && !relay) {
     return null;
   }
+  const repoRoots = collectRepoRoots({ cwd, projectId, identity, snap, projects });
   const doc = snap?.doc || { spec: [], context: [], decision: [], progress: [] };
   const rules = uniqueActiveMemories(snap?.rules);
-  const privateNames = [
-    snap?.meta?.name,
-    projects?.get?.(projectId)?.name,
-  ].filter(Boolean);
 
-  const backfill = collectBackfill({ projectId, sessionId, index, projects, privateNames });
+  const id = `ho_${createHash('sha256').update(`${projectId}:${sessionId}:${nowMs}`).digest('hex').slice(0, 12)}`;
+  const sessionTitle = sanitizeHandoffText(rec?.eventTitle || rec?.listTitle || rec?.firstUserText || sessionId, { maxChars: 60, repoRoots });
+
+  if (relay) {
+    const relayTitle = sanitizeHandoffText(relay.fromTitle || '', { maxChars: 48, repoRoots });
+    const sampleText = [
+      rec?.firstUserText || '',
+      relayTitle,
+      relay.stageText || '',
+      relay.goal || '',
+      ...(Array.isArray(relay.done) ? relay.done : []),
+      ...(Array.isArray(relay.recent) ? relay.recent : []),
+      ...(Array.isArray(relay.memories) ? relay.memories : []),
+      ...(Array.isArray(relay.todos) ? relay.todos : []),
+      ...(Array.isArray(relay.next) ? relay.next : []),
+    ].join(' ');
+    const zh = hasCjk(sampleText) || (!/[A-Za-z]{2,}/.test(sampleText) && String(relay.locale || '').toLowerCase().startsWith('zh'));
+    const built = buildRelayBriefText({ relay, relayTitle, zh, effectiveMax, repoRoots });
+    if (!built) return null;
+    const summaryTitle = relayTitle || (zh ? '上一个对话' : 'previous chat');
+    return {
+      id,
+      projectId,
+      sessionId,
+      sessionTitle,
+      relayFrom: relay.fromSessionId || '',
+      at: nowMs,
+      backfilled: false,
+      backfillNote: '',
+      synced: false,
+      items: built.includedItems,
+      text: built.text,
+      notice: {
+        role: 'user',
+        id,
+        content: [{ type: 'text', text: built.text }],
+        source: {
+          kind: NOTICE_SOURCE_KIND,
+          form: NOTICE_FORM,
+          purpose: 'relay',
+          handoffId: id,
+          summary: zh ? `已带上「${summaryTitle}」的进度` : `Carried over progress from "${summaryTitle}"`,
+        },
+      },
+    };
+  }
+
+  const backfill = collectBackfill({ projectId, sessionId, index, projects, repoRoots });
   const dismissals = snap?.meta?.conflictDismissals || [];
   const conflicts = detectParallelFileConflicts(projectId, index, nowMs)
     .filter((c) => !isConflictDismissed(c, dismissals));
@@ -301,24 +492,13 @@ export function buildHandoffBrief({
   const latestFoldAt = latestFold ? (latestFold.at || Date.parse(latestFold.createdAt || '') || 0) : 0;
   const newestBackfillAt = backfill.reduce((mx, b) => Math.max(mx, Number(b?.at) || 0), 0);
 
-  // 0.3.2 ①: a relay pack (带着进度开新对话) decides the stage, memory and todos itself.
-  if (relay && relay.stageText) {
-    items.push({
-      section: 'stage',
-      text: sanitizeExportText(relay.stageText, 240),
-      sourceTag: relay.stageKind === 'fold' ? 'strata-fold' : 'slate-recap',
-      isBackfill: false,
-    });
-  }
   // 1. Stage (prefer newer Strata fold summary for cross-session relay, else doc.progress / backfill)
-  if (relay) {
-    // Stage already taken from the relay pack.
-  } else if (
+  if (
     latestFold
     && (latestFold.summary || latestFold.topic)
     && latestFoldAt >= Math.max(latestProg ? progressUpdatedAt : 0, newestBackfillAt)
   ) {
-    const foldText = sanitizeExportText(latestFold.summary || latestFold.topic, 180);
+    const foldText = sanitizeHandoffText(latestFold.summary || latestFold.topic, { maxChars: 180, repoRoots });
     if (foldText) {
       items.push({
         section: 'stage',
@@ -330,7 +510,7 @@ export function buildHandoffBrief({
   } else if (latestProg && !needsBackfill) {
     items.push({
       section: 'stage',
-      text: sanitizeExportText(latestProg.text, 180),
+      text: sanitizeHandoffText(latestProg.text, { maxChars: 180, repoRoots }),
       sourceTag: 'doc.progress',
       isBackfill: false,
     });
@@ -341,7 +521,7 @@ export function buildHandoffBrief({
     if (primary) {
       items.push({
         section: 'stage',
-        text: sanitizeExportText(primary.text, 180),
+        text: sanitizeHandoffText(primary.text, { maxChars: 180, repoRoots }),
         sourceTag: primary.sourceTag,
         isBackfill: true,
       });
@@ -350,7 +530,7 @@ export function buildHandoffBrief({
     if (commitBf && commitBf !== primary) {
       items.push({
         section: 'stage',
-        text: sanitizeExportText(commitBf.text, 140),
+        text: sanitizeHandoffText(commitBf.text, { maxChars: 140, repoRoots }),
         sourceTag: commitBf.sourceTag,
         isBackfill: true,
       });
@@ -358,7 +538,7 @@ export function buildHandoffBrief({
     if (!primary && latestProg) {
       items.push({
         section: 'stage',
-        text: sanitizeExportText(latestProg.text, 180),
+        text: sanitizeHandoffText(latestProg.text, { maxChars: 180, repoRoots }),
         sourceTag: 'doc.progress',
         isBackfill: false,
       });
@@ -367,40 +547,35 @@ export function buildHandoffBrief({
     specUsedAsStage = true;
     items.push({
       section: 'stage',
-      text: sanitizeExportText(activeSpecs[activeSpecs.length - 1].text, 160),
+      text: sanitizeHandoffText(activeSpecs[activeSpecs.length - 1].text, { maxChars: 160, repoRoots }),
       sourceTag: 'doc.spec',
       isBackfill: false,
     });
   }
 
-  // 2. Project specs, agreed decisions & active rules ("red lines")
-  if (relay) {
-    for (const text of (Array.isArray(relay.memories) ? relay.memories : [])) {
-      items.push({ section: 'redline', text: sanitizeExportText(text, 140), sourceTag: 'rules', isBackfill: false });
-    }
-  }
-  if (!relay && !specUsedAsStage && activeSpecs.length > 0) {
+  // 2. Project specs, agreed decisions & active rules
+  if (!specUsedAsStage && activeSpecs.length > 0) {
     for (const sp of activeSpecs.slice(-2)) {
       items.push({
         section: 'redline',
-        text: sanitizeExportText(sp.text, 150),
+        text: sanitizeHandoffText(sp.text, { maxChars: 150, repoRoots }),
         sourceTag: 'doc.spec',
         isBackfill: false,
       });
     }
   }
-  for (const dec of (relay ? [] : activeDecisions.slice(-2))) {
+  for (const dec of activeDecisions.slice(-2)) {
     items.push({
       section: 'redline',
-      text: sanitizeExportText(dec.text, 150),
+      text: sanitizeHandoffText(dec.text, { maxChars: 150, repoRoots }),
       sourceTag: 'doc.decision',
       isBackfill: false,
     });
   }
-  for (const rule of (relay ? [] : rules.slice(-2))) {
+  for (const rule of rules.slice(-2)) {
     items.push({
       section: 'redline',
-      text: sanitizeExportText(rule.text, 140),
+      text: sanitizeHandoffText(rule.text, { maxChars: 140, repoRoots }),
       sourceTag: 'rules',
       isBackfill: false,
     });
@@ -419,7 +594,7 @@ export function buildHandoffBrief({
   if (issueItem) {
     items.push({
       section: 'issue',
-      text: sanitizeExportText(issueItem.text, 150),
+      text: sanitizeHandoffText(issueItem.text, { maxChars: 150, repoRoots }),
       sourceTag: issueItem.sourceTag,
       isBackfill: true,
     });
@@ -427,14 +602,12 @@ export function buildHandoffBrief({
 
   // 4. Incomplete todos (!done, up to 5 most recent; reserved budget so prior rules never crowd them out)
   const todosRaw = Array.isArray(snap?.todos) ? snap.todos : [];
-  const openTodos = relay
-    ? (Array.isArray(relay.todos) ? relay.todos : []).map((text) => ({ text, done: false }))
-    : todosRaw
-      .filter((td) => td && !td.done && typeof td.text === 'string' && td.text.trim())
-      .slice(-5);
+  const openTodos = todosRaw
+    .filter((td) => td && !td.done && typeof td.text === 'string' && td.text.trim())
+    .slice(-5);
   const todoItems = [];
   for (const td of openTodos) {
-    const cleanTodo = sanitizeExportText(td.text, 120);
+    const cleanTodo = sanitizeHandoffText(td.text, { maxChars: 120, repoRoots });
     if (cleanTodo) {
       todoItems.push({
         section: 'todo',
@@ -458,10 +631,10 @@ export function buildHandoffBrief({
   const lines = [header];
   const includedItems = [];
   const formatLine = (it) => {
-    const cleanItemText = scrubPrivateNames(it.text, privateNames);
+    const cleanItemText = it.text;
     return {
       cleanItemText,
-      line: `- [${labels[it.section]}] ${cleanItemText} (${it.sourceTag})`,
+      line: `- [${labels[it.section]}] ${cleanItemText}`,
     };
   };
 
@@ -489,11 +662,10 @@ export function buildHandoffBrief({
       // If a single todo plus header/existing items barely exceeds effectiveMax, clamp its text if >= 16 chars fit.
       const usedLen = Array.from(lines.join('\n')).length + 1;
       const prefix = `- [${labels.todo}] `;
-      const suffix = ` (${it.sourceTag})`;
-      const avail = effectiveMax - usedLen - Array.from(prefix).length - Array.from(suffix).length;
+      const avail = effectiveMax - usedLen - Array.from(prefix).length;
       if (avail >= 16) {
         const clamped = clampChars(cleanItemText, avail);
-        lines.push(`${prefix}${clamped}${suffix}`);
+        lines.push(`${prefix}${clamped}`);
         includedItems.push({ ...it, text: clamped });
       }
       continue;
@@ -510,15 +682,14 @@ export function buildHandoffBrief({
   }
   if (includedItems.length === 0) {
     const firstPool = items.length > 0 ? items : todoItems;
-    const first = { ...firstPool[0], text: scrubPrivateNames(firstPool[0].text, privateNames) };
+    const first = { ...firstPool[0] };
     const avail = effectiveMax - Array.from(header).length - 1;
     if (avail < 12) return null;
     const prefix = `- [${labels[first.section]}] `;
-    const suffix = ` (${first.sourceTag})`;
-    const textAvail = avail - Array.from(prefix).length - Array.from(suffix).length;
+    const textAvail = avail - Array.from(prefix).length;
     if (textAvail >= 4) {
       const sentText = clampChars(first.text, textAvail);
-      lines.push(`${prefix}${sentText}${suffix}`);
+      lines.push(`${prefix}${sentText}`);
       includedItems.push({ ...first, text: sentText });
     } else {
       const sentLine = clampChars(`${prefix}${first.text}`, avail);
@@ -527,21 +698,14 @@ export function buildHandoffBrief({
       includedItems.push({ ...first, text: sentText });
     }
   }
-  const text = clampChars(scrubPrivateNames(lines.join('\n'), privateNames), effectiveMax);
+  const text = clampChars(lines.join('\n'), effectiveMax);
   const backfilled = includedItems.some((i) => i.isBackfill);
-  const id = `ho_${createHash('sha256').update(`${projectId}:${sessionId}:${nowMs}`).digest('hex').slice(0, 12)}`;
-  const sessionTitle = scrubPrivateNames(
-    sanitizeExportText(rec?.eventTitle || rec?.listTitle || rec?.firstUserText || sessionId, 60),
-    privateNames,
-  );
 
-  const relayTitle = relay ? scrubPrivateNames(sanitizeExportText(relay.fromTitle || '', 40), privateNames) : '';
   return {
     id,
     projectId,
     sessionId,
     sessionTitle,
-    ...(relay ? { relayFrom: relay.fromSessionId || '' } : {}),
     at: nowMs,
     backfilled,
     backfillNote: backfilled ? (zh ? '文档落后，已自动附带最近捕捉进度与测试证据' : 'Backfilled from recent captures') : '',
@@ -555,13 +719,11 @@ export function buildHandoffBrief({
       source: {
         kind: NOTICE_SOURCE_KIND,
         form: NOTICE_FORM,
-        purpose: relay ? 'relay' : 'handoff',
+        purpose: 'handoff',
         handoffId: id,
-        summary: relay
-          ? (zh ? `已带上「${relayTitle}」的进度` : `Carried over progress from "${relayTitle}"`)
-          : zh
-            ? (backfilled ? '新对话首轮交接（含自动补齐）' : '新对话首轮交接')
-            : (backfilled ? 'First-turn project handoff (backfilled)' : 'First-turn project handoff'),
+        summary: zh
+          ? (backfilled ? '新对话首轮交接（含自动补齐）' : '新对话首轮交接')
+          : (backfilled ? 'First-turn project handoff (backfilled)' : 'First-turn project handoff'),
       },
     },
   };
@@ -674,7 +836,11 @@ export function createHandoffPlanner(deps) {
       return null;
     }
     // The user's own "New chat with progress" click outranks the automatic-handoff switch.
-    if (getSettings?.()?.handoffEnabled === false && !relay) return null;
+    const rawSettings = getSettings?.();
+    const handoffEnabled = typeof rawSettings?.handoffEnabled === 'boolean'
+      ? rawSettings.handoffEnabled
+      : DEFAULT_SETTINGS.handoffEnabled;
+    if (!handoffEnabled && !relay) return null;
     const rec = index ? index.get(sid) : null;
     const userTurns = countRealUserTurns(session, list, rec);
     const prevPending = pendingYielded.get(sid);
@@ -717,9 +883,13 @@ export function createHandoffPlanner(deps) {
       return null;
     }
 
-    const maxChars = Number.isFinite(stepOpts?.maxChars)
-      ? Math.min(HANDOFF_MAX_CHARS, stepOpts.maxChars)
-      : HANDOFF_MAX_CHARS;
+    const cap = relay ? RELAY_MAX_CHARS : HANDOFF_MAX_CHARS;
+    const requestedMax = relay && Number.isFinite(stepOpts?.relayMaxChars)
+      ? stepOpts.relayMaxChars
+      : stepOpts?.maxChars;
+    const maxChars = Number.isFinite(requestedMax)
+      ? Math.min(cap, requestedMax)
+      : cap;
     if (maxChars < 60) {
       return null;
     }
@@ -901,9 +1071,9 @@ function noticeTextKey(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-// How notices write one entry: `- [label] text (source)` in a handoff or relay, `- label：text（原：…）` in
-// a cross-chat sync, `label：text` in a rule reminder.
-const HANDOFF_ENTRY_RE = /^- \[[^\]]*\] (.*) \([\w.-]+\)$/;
+// How notices write one entry: `- [label] text` (or legacy `(source)`) in a handoff,
+// `- text` in a relay section, `- label：text（原：…）` in a cross-chat sync, `label：text` in a rule reminder.
+const HANDOFF_ENTRY_RE = /^- \[[^\]]*\] (.*?)(?: \([\w.-]+\))?$/;
 const LABELLED_ENTRY_RE = /^(?:- )?(?:新约定|改为|项目规则提示|New agreement|Changed to|Project rule note)(?:：|: ?)(.*)$/i;
 const REPLACED_TAIL_RE = /(?:（原：.*）| \(was: .*\))$/;
 
@@ -921,17 +1091,23 @@ function deliveredNoticeEntries(messages = []) {
   const out = new Set();
   for (const raw of parts.join('\n').split('\n')) {
     const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
     const labelled = LABELLED_ENTRY_RE.exec(line);
-    const entry = HANDOFF_ENTRY_RE.exec(line)?.[1] ?? (labelled ? labelled[1].replace(REPLACED_TAIL_RE, '') : line.replace(/^- /, ''));
+    const handoffMatch = HANDOFF_ENTRY_RE.exec(line);
+    const entry = handoffMatch?.[1] ?? (labelled ? labelled[1].replace(REPLACED_TAIL_RE, '') : line.replace(/^- (?:\[[ xX]\] )?/, ''));
     if (entry) out.add(noticeTextKey(stripInlineMarkdown(entry)));
   }
   return out;
 }
 
 /** True when a notice in this conversation already carried the memory's whole text, not only how it begins. */
-function memoryAlreadyDelivered(rule, delivered) {
-  const text = sanitizeExportText(rule.text);
-  return delivered.has(noticeTextKey(stripInlineMarkdown(text)));
+function memoryAlreadyDelivered(rule, delivered, repoRoots = []) {
+  const candidates = [
+    sanitizeExportText(rule.text),
+    sanitizeHandoffText(rule.text, { repoRoots }),
+    stripInlineMarkdown(rule.text),
+  ];
+  return candidates.some((text) => text && delivered.has(noticeTextKey(stripInlineMarkdown(text))));
 }
 
 function lastRealUserText(messages = []) {
@@ -1004,6 +1180,7 @@ export function createRuleNoticePlanner(deps) {
     const resolvedPid = snap?.projectId || projectId || '';
     if (!resolvedPid || !managedStore?.isManaged?.(resolvedPid)) return null;
 
+    const repoRoots = collectRepoRoots({ cwd, projectId: resolvedPid, identity, snap });
     const activeRules = uniqueActiveMemories(snap?.rules);
     if (activeRules.length === 0) return null;
     // A memory the first-turn handoff, a relay pack or a cross-chat sync already carried in this
@@ -1017,7 +1194,7 @@ export function createRuleNoticePlanner(deps) {
     let matchedRule = null;
     for (const r of activeRules) {
       if (sentBySessionRule.has(sentKey(sid, r))) continue;
-      if (memoryAlreadyDelivered(r, delivered)) {
+      if (memoryAlreadyDelivered(r, delivered, repoRoots)) {
         sentBySessionRule.add(sentKey(sid, r));
         continue;
       }

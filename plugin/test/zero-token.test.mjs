@@ -115,26 +115,44 @@ test('With connection: RPC + SSE routes, 3 static doc tools, and single pre-step
   assert.deepEqual(calls.on, ['loader/volatile-update:global', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute']);
   assert.equal(calls.on.some((n) => n.startsWith('approval/request')), false, 'X18: no Host approval responder');
 
-  // Execute a real managed-project first-turn handoff through pre-step: still 0 llm.stream / llm.prepareCall / prompt calls.
+  // Execute a real managed-project first-turn handoff through pre-step: default is clean (0 injection),
+  // and with handoffEnabled: true it delivers with 0 llm.stream / llm.prepareCall / prompt calls.
   const pid = 'p1111222233334444';
   await plugin.engine.managedStore.mutateDoc(pid, (doc) => {
     doc.decision.push({ id: 'd1', text: 'Keep handoff zero-LLM', source: 'user-quote', status: 'active', createdAt: 1, updatedAt: 1 });
   });
-  const rec = plugin.engine.index.ensure('sess-zt-handoff');
+  const recClean = plugin.engine.index.ensure('sess-zt-clean');
+  recClean.projectId = pid;
+  recClean.turn = 1;
+  recClean.firstUserText = 'Start clean work';
+  const preStep = calls.handlers.get('agent/pre-step')?.[0];
+  assert.equal(typeof preStep, 'function');
+  const cleanResult = await preStep(
+    { agent: { id: 'sess-zt-clean', session: { id: 'sess-zt-clean', messages: [{ role: 'user', content: 'Start clean work' }] } } },
+    async () => ({ kind: 'enter', messages: [{ role: 'user', content: 'Start clean work' }] }),
+  );
+  assert.equal(cleanResult.messages.length, 1, 'default handoffEnabled=false keeps ordinary new chats clean');
+
+  const { ctx: ctxOn, calls: callsOn } = spyCtx({ withConnection: true });
+  const pluginOn = new DshSlate(ctxOn, { refreshSeconds: 30, dockDetails: true, handoffEnabled: true });
+  await pluginOn.engine.managedStore.mutateDoc(pid, (doc) => {
+    doc.decision.push({ id: 'd2', text: 'Keep handoff zero-LLM when enabled', source: 'user-quote', status: 'active', createdAt: 2, updatedAt: 2 });
+  });
+  const rec = pluginOn.engine.index.ensure('sess-zt-handoff');
   rec.projectId = pid;
   rec.turn = 1;
   rec.firstUserText = 'Start work';
-  const preStep = calls.handlers.get('agent/pre-step')?.[0];
-  assert.equal(typeof preStep, 'function');
-  const stepResult = await preStep(
+  const preStepOn = callsOn.handlers.get('agent/pre-step')?.[0];
+  const stepResult = await preStepOn(
     { agent: { id: 'sess-zt-handoff', session: { id: 'sess-zt-handoff', messages: [{ role: 'user', content: 'Start work' }] } } },
     async () => ({ kind: 'enter', messages: [{ role: 'user', content: 'Start work' }] }),
   );
   assert.equal(stepResult.messages.length, 2);
   assert.equal(stepResult.messages[1].source.purpose, 'handoff');
-  assert.equal(calls.llmStream, 0);
-  assert.equal(calls.llmPrepareCall, 0);
-  assert.equal(calls.sessionPrompt, 0);
+  assert.equal(calls.llmStream + callsOn.llmStream, 0);
+  assert.equal(calls.llmPrepareCall + callsOn.llmPrepareCall, 0);
+  assert.equal(calls.sessionPrompt + callsOn.sessionPrompt, 0);
+  pluginOn.engine?.dispose();
 
   plugin.engine?.dispose();
   assert.equal(plugin.settings.refreshSeconds, 60, 'refresh interval is internal since 0.3.2');
