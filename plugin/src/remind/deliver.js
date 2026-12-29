@@ -13,6 +13,7 @@
  */
 
 import { noticeOwner } from '../notice.js';
+import { RELAY_MAX_CHARS } from '../handoff/brief.js';
 
 function sessionIdOf(agentLike) {
   const id = agentLike?.session?.id ?? agentLike?.id;
@@ -100,8 +101,9 @@ export function createDeliverer(ctx) {
       },
     };
   }
-  function notePreStep(sessionId, activeMessages = []) {
-    if (!sessionId) return TURN_NOTICE_MAX_CHARS;
+  function notePreStep(sessionId, activeMessages = [], maxTurnChars = TURN_NOTICE_MAX_CHARS) {
+    const budget = Number.isFinite(maxTurnChars) ? Math.max(0, Math.floor(maxTurnChars)) : TURN_NOTICE_MAX_CHARS;
+    if (!sessionId) return budget;
     const st = getTurnState(sessionId);
     const turnIndex = userTurnCountOf(activeMessages);
     if (st.turnIndex !== turnIndex) {
@@ -130,7 +132,7 @@ export function createDeliverer(ctx) {
     if (inTurnMsgChars > st.turnChars) {
       st.turnChars = inTurnMsgChars;
     }
-    return Math.max(0, TURN_NOTICE_MAX_CHARS - st.turnChars);
+    return Math.max(0, budget - st.turnChars);
   }
   function markNoticeSent(sessionId, key, notice = null) {
     if (!sessionId) return;
@@ -274,6 +276,7 @@ export function mountStepHooks(ctx, facts, deliverer, opts = {}) {
       });
       const hasSlateNotice = currentStepNotices.some((m) => m?.source?.kind === 'dsh-slate' && m?.source?.form === 'notice');
       const remainingChars = deliverer?.notePreStep ? deliverer.notePreStep(sid, activeList) : TURN_NOTICE_MAX_CHARS;
+      const relayMaxChars = deliverer?.notePreStep ? deliverer.notePreStep(sid, activeList, RELAY_MAX_CHARS) : RELAY_MAX_CHARS;
       let slateCandidate = null;
       if (typeof opts?.handoffPlanner === 'function') {
         if (typeof opts?.ensureReady === 'function' && (typeof opts?.isReady !== 'function' || !opts.isReady())) {
@@ -285,6 +288,7 @@ export function mountStepHooks(ctx, facts, deliverer, opts = {}) {
         }
         slateCandidate = opts.handoffPlanner(sid, agent?.session || null, activeList, {
           maxChars: remainingChars,
+          relayMaxChars,
           hasOtherNotice,
           hasSlateNotice,
         });

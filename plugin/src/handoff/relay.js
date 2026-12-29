@@ -25,7 +25,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { plainClip } from '../plain-text.js';
-import { sanitizeExportText } from '../slate-context.js';
+import { sanitizeHandoffText, UNCLOSED_SECRETS } from '../slate-context.js';
 import {
   acquireFileLock, createExclusiveJsonSync, isProcessAlive, removeStorageFileSync, removeStoragePath,
   RENAME_RETRY_CODES, resolveStorageRoot, writeAtomicJson,
@@ -56,23 +56,83 @@ export const RELAY_CLAIM_HOLD_MS = 15 * 60 * 1000;
 /** A claim without readable content: its process may be writing it this moment, or it stopped there. */
 const CLAIM_BLANK_MS = 10 * 1000;
 
-export const RELAY_MEMORY_MAX = 5;
+export const RELAY_MEMORY_MAX = 8;
 export const RELAY_TODO_MAX = 5;
-
-/** A quoted secret or key block whose end was already cut off: no shared pattern matches it. */
-const UNCLOSED_SECRETS = [
-  /((?:api[_-]?key|secret|private[_-]?key|access[_-]?key|token|password|passwd|pwd|credentials?)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\])(?:(?!\2)[\s\S])*$/i,
-  /()-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*$/,
-];
+export const RELAY_DONE_MAX = 6;
+export const RELAY_RECENT_MAX = 4;
+export const RELAY_FILE_MAX = 8;
+export const RELAY_CHECK_MAX = 6;
+export const RELAY_NEXT_MAX = 6;
 
 /**
  * Secrets go from the whole text first, and only then is it cut: a cut inside a secret would
  * leave a half that no pattern knows. Again after Markdown is gone, which can hide one.
  */
-function cleanLine(text, max) {
-  let s = plainClip(sanitizeExportText(text), 0);
+function cleanLine(text, max, repoRoots = []) {
+  let s = plainClip(sanitizeHandoffText(text, { repoRoots }), 0);
   for (const re of UNCLOSED_SECRETS) s = s.replace(re, '$1[REDACTED]');
-  return plainClip(sanitizeExportText(s), max);
+  return plainClip(sanitizeHandoffText(s, { repoRoots }), max);
+}
+
+function cleanTextArray(list, maxItems, maxItemChars, repoRoots = []) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const val = typeof raw === 'string' ? raw : (raw && typeof raw.text === 'string' ? raw.text : '');
+    if (!val) continue;
+    const cleaned = cleanLine(val, maxItemChars, repoRoots);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function formatRecentTurns(recentTurns, recent, repoRoots = [], zh = false) {
+  if (Array.isArray(recent) && recent.length > 0) {
+    return cleanTextArray(recent, RELAY_RECENT_MAX, 240, repoRoots);
+  }
+  if (!Array.isArray(recentTurns) || recentTurns.length === 0) return [];
+  const out = [];
+  for (const turn of recentTurns.slice(-2)) {
+    if (!turn) continue;
+    if (typeof turn === 'string') {
+      const s = cleanLine(turn, 240, repoRoots);
+      if (s) out.push(s);
+      continue;
+    }
+    const u = cleanLine(turn.user || '', 180, repoRoots);
+    const a = cleanLine(turn.assistant || '', 220, repoRoots);
+    if (u && a) {
+      out.push(zh ? `用户：${u}` : `User: ${u}`);
+      out.push(zh ? `助手：${a}` : `Assistant: ${a}`);
+    } else if (u) {
+      out.push(zh ? `用户：${u}` : `User: ${u}`);
+    } else if (a) {
+      out.push(zh ? `助手：${a}` : `Assistant: ${a}`);
+    }
+    if (out.length >= RELAY_RECENT_MAX) break;
+  }
+  return out.slice(0, RELAY_RECENT_MAX);
+}
+
+function mergeFilesAndChanged(files, changed, repoRoots = []) {
+  const baseFiles = cleanTextArray(files, RELAY_FILE_MAX, 160, repoRoots);
+  const modelChanged = cleanTextArray(changed, RELAY_FILE_MAX, 200, repoRoots);
+  if (modelChanged.length === 0) return baseFiles;
+  if (baseFiles.length === 0) return modelChanged;
+  const out = [...modelChanged];
+  for (const f of baseFiles) {
+    if (out.length >= RELAY_FILE_MAX) break;
+    const fLow = f.toLowerCase();
+    if (out.some((c) => c.toLowerCase().includes(fLow))) continue;
+    out.push(f);
+  }
+  return out.slice(0, RELAY_FILE_MAX);
 }
 
 /**
@@ -80,28 +140,140 @@ function cleanLine(text, max) {
  *   fromSessionId: string, fromTitle: string, projectId: string, at: number,
  *   strataOn: boolean,
  *   fold?: { topic?: string, summary?: string, foldId?: string } | null,
+ *   folds?: Array<{ topic?: string, summary?: string, foldId?: string }>,
  *   recap?: { now?: string, next?: string } | null,
- *   memories?: Array<{ text: string }>, todos?: Array<{ text: string, done?: boolean }>,
+ *   recentTurns?: Array<{ user?: string, assistant?: string } | string>,
+ *   recent?: string[],
+ *   files?: string[],
+ *   checks?: string[],
+ *   memories?: Array<{ text: string } | string>,
+ *   todos?: Array<{ text: string, done?: boolean } | string>,
+ *   modelSummary?: { goal?: string, done?: string[], changed?: string[], next?: string[] } | null,
+ *   goal?: string,
+ *   done?: string[],
+ *   next?: string[],
+ *   summaryBy?: 'model' | 'deterministic',
+ *   repoRoots?: string[],
+ *   locale?: string,
  * }} input
  */
-export function buildRelayPack({ fromSessionId, fromTitle, projectId, at, strataOn, fold = null, recap = null, memories = [], todos = [] }) {
+export function buildRelayPack({
+  fromSessionId,
+  fromTitle,
+  projectId,
+  at,
+  strataOn,
+  fold = null,
+  folds = null,
+  recap = null,
+  recentTurns = null,
+  recent = null,
+  files = [],
+  checks = [],
+  memories = [],
+  todos = [],
+  modelSummary = null,
+  goal: explicitGoal = '',
+  done: explicitDone = null,
+  next: explicitNext = null,
+  summaryBy: explicitSummaryBy = '',
+  repoRoots = [],
+  locale = '',
+}) {
+  const foldList = Array.isArray(folds) && folds.length > 0
+    ? folds.filter((f) => f && (f.summary || f.topic)).slice(0, 2)
+    : (fold && (fold.summary || fold.topic) ? [fold] : []);
+  const primaryFold = foldList[0] || null;
+  const hasModelSummary = Boolean(
+    modelSummary
+    && typeof modelSummary === 'object'
+    && (modelSummary.goal || modelSummary.done?.length || modelSummary.changed?.length || modelSummary.next?.length),
+  );
+  const zhHint = /[\u3400-\u9fff]/.test(
+    `${fromTitle || ''} ${primaryFold?.summary || ''} ${primaryFold?.topic || ''} ${recap?.now || ''} ${modelSummary?.goal || ''} ${
+      Array.isArray(recentTurns) ? recentTurns.map((t) => (typeof t === 'string' ? t : `${t?.user || ''} ${t?.assistant || ''}`)).join(' ') : ''
+    }`,
+  ) || String(locale || '').toLowerCase().startsWith('zh');
+
+  const goal = hasModelSummary
+    ? cleanLine(modelSummary.goal || '', 240, repoRoots)
+    : cleanLine(explicitGoal, 240, repoRoots);
+  const done = hasModelSummary
+    ? cleanTextArray(modelSummary.done, RELAY_DONE_MAX, 200, repoRoots)
+    : (Array.isArray(explicitDone)
+        ? cleanTextArray(explicitDone, RELAY_DONE_MAX, 200, repoRoots)
+        : (strataOn && foldList.length > 1
+            ? cleanTextArray(
+                foldList.slice(1).map((f) => (f.topic && f.summary ? `${f.topic}：${f.summary}` : (f.summary || f.topic))),
+                RELAY_DONE_MAX,
+                260,
+                repoRoots,
+              )
+            : []));
+  const recentList = formatRecentTurns(recentTurns, recent, repoRoots, zhHint);
+  const fileList = hasModelSummary
+    ? mergeFilesAndChanged(files, modelSummary.changed, repoRoots)
+    : cleanTextArray(files, RELAY_FILE_MAX, 160, repoRoots);
+  const checkList = cleanTextArray(checks, RELAY_CHECK_MAX, 180, repoRoots);
+  const nextList = hasModelSummary
+    ? cleanTextArray(modelSummary.next, RELAY_NEXT_MAX, 200, repoRoots)
+    : cleanTextArray(explicitNext, RELAY_NEXT_MAX, 200, repoRoots);
+
   let stageKind = 'recap';
   let stageText = '';
-  if (strataOn && fold && (fold.summary || fold.topic)) {
+  if (hasModelSummary) {
+    stageKind = 'model';
+    stageText = cleanLine(
+      [goal, done[0], nextList[0]].filter(Boolean).join(zhHint ? '；' : '; '),
+      300,
+      repoRoots,
+    ) || goal;
+  } else if (strataOn && primaryFold && (primaryFold.summary || primaryFold.topic)) {
     stageKind = 'fold';
-    stageText = cleanLine(fold.topic && fold.summary ? `${fold.topic}：${fold.summary}` : (fold.summary || fold.topic), 300);
-  } else {
-    stageText = cleanLine([recap?.now, recap?.next].filter(Boolean).join(' '), 300);
+    stageText = cleanLine(
+      primaryFold.topic && primaryFold.summary
+        ? `${primaryFold.topic}：${primaryFold.summary}`
+        : (primaryFold.summary || primaryFold.topic),
+      300,
+      repoRoots,
+    );
+  } else if (recap?.now || recap?.next) {
+    stageText = cleanLine([recap?.now, recap?.next].filter(Boolean).join(' '), 300, repoRoots);
+  } else if (recentList.length > 0) {
+    stageText = cleanLine(recentList.slice(-2).join(' '), 300, repoRoots);
   }
+
+  const summaryBy = hasModelSummary
+    ? 'model'
+    : (explicitSummaryBy === 'model' || explicitSummaryBy === 'deterministic' ? explicitSummaryBy : undefined);
+  const cleanMemories = memories
+    .filter((m) => m && (typeof m === 'string' || m.text))
+    .slice(0, RELAY_MEMORY_MAX)
+    .map((m) => cleanLine(typeof m === 'string' ? m : m.text, 160, repoRoots))
+    .filter(Boolean);
+  const cleanTodos = todos
+    .filter((td) => td && (typeof td === 'string' ? td : (td.text && !td.done)))
+    .slice(-RELAY_TODO_MAX)
+    .map((td) => cleanLine(typeof td === 'string' ? td : td.text, 120, repoRoots))
+    .filter(Boolean);
+
   return {
     fromSessionId: String(fromSessionId || ''),
-    fromTitle: cleanLine(fromTitle, 60),
+    fromTitle: cleanLine(fromTitle, 60, repoRoots),
     projectId: String(projectId || ''),
     at: Number(at) || 0,
     stageKind,
     stageText,
-    memories: memories.filter((m) => m && m.text).slice(0, RELAY_MEMORY_MAX).map((m) => cleanLine(m.text, 150)),
-    todos: todos.filter((td) => td && td.text && !td.done).slice(-RELAY_TODO_MAX).map((td) => cleanLine(td.text, 120)),
+    ...(summaryBy ? { summaryBy } : {}),
+    ...(goal ? { goal } : {}),
+    ...(done.length > 0 ? { done } : {}),
+    ...(recentList.length > 0 ? { recent: recentList } : {}),
+    ...(fileList.length > 0 ? { files: fileList } : {}),
+    ...(checkList.length > 0 ? { checks: checkList } : {}),
+    ...(nextList.length > 0 ? { next: nextList } : {}),
+    ...(locale === 'zh' || locale === 'en' ? { locale } : {}),
+    memories: cleanMemories,
+    todos: cleanTodos,
     delivered: false,
     deliveredAt: 0,
   };
@@ -118,13 +290,28 @@ const textList = (v, max) => (Array.isArray(v) ? v.filter((x) => typeof x === 's
 /** The known fields of a pack, or null when it is not one. */
 function normalizePack(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.stageText !== 'string' || !Number.isFinite(p.at)) return null;
+  const stageKind = p.stageKind === 'model' ? 'model' : (p.stageKind === 'fold' ? 'fold' : 'recap');
+  const goal = typeof p.goal === 'string' ? p.goal : '';
+  const done = textList(p.done, RELAY_DONE_MAX);
+  const recent = textList(p.recent, RELAY_RECENT_MAX);
+  const files = textList(p.files, RELAY_FILE_MAX);
+  const checks = textList(p.checks, RELAY_CHECK_MAX);
+  const next = textList(p.next, RELAY_NEXT_MAX);
   return {
     fromSessionId: idText(p.fromSessionId),
     fromTitle: typeof p.fromTitle === 'string' ? p.fromTitle : '',
     projectId: idText(p.projectId),
     at: p.at,
-    stageKind: p.stageKind === 'fold' ? 'fold' : 'recap',
+    stageKind,
     stageText: p.stageText,
+    ...(p.summaryBy === 'model' || p.summaryBy === 'deterministic' ? { summaryBy: p.summaryBy } : {}),
+    ...(goal ? { goal } : {}),
+    ...(done.length > 0 ? { done } : {}),
+    ...(recent.length > 0 ? { recent } : {}),
+    ...(files.length > 0 ? { files } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
+    ...(next.length > 0 ? { next } : {}),
+    ...(p.locale === 'zh' || p.locale === 'en' ? { locale: p.locale } : {}),
     memories: textList(p.memories, RELAY_MEMORY_MAX),
     todos: textList(p.todos, RELAY_TODO_MAX),
     delivered: p.delivered === true,
@@ -136,19 +323,40 @@ function normalizePack(p) {
 function redactPack(p) {
   const pack = normalizePack(p);
   if (!pack) return null;
+  const goal = pack.goal ? cleanLine(pack.goal, 240) : '';
+  const done = pack.done ? pack.done.map((x) => cleanLine(x, 200)).filter(Boolean) : [];
+  const recent = pack.recent ? pack.recent.map((x) => cleanLine(x, 240)).filter(Boolean) : [];
+  const files = pack.files ? pack.files.map((x) => cleanLine(x, 200)).filter(Boolean) : [];
+  const checks = pack.checks ? pack.checks.map((x) => cleanLine(x, 180)).filter(Boolean) : [];
+  const next = pack.next ? pack.next.map((x) => cleanLine(x, 200)).filter(Boolean) : [];
   return {
     ...pack,
     fromTitle: cleanLine(pack.fromTitle, 60),
     stageText: cleanLine(pack.stageText, 300),
-    memories: pack.memories.map((m) => cleanLine(m, 150)).filter(Boolean),
+    ...(goal ? { goal } : {}),
+    ...(done.length > 0 ? { done } : {}),
+    ...(recent.length > 0 ? { recent } : {}),
+    ...(files.length > 0 ? { files } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
+    ...(next.length > 0 ? { next } : {}),
+    memories: pack.memories.map((m) => cleanLine(m, 160)).filter(Boolean),
     todos: pack.todos.map((m) => cleanLine(m, 120)).filter(Boolean),
   };
 }
 
 /** Whether a redacted pack says anything: what redaction left as bare placeholders does not count. */
 function hasContent(pack) {
-  return [pack.stageText, ...pack.memories, ...pack.todos]
-    .some((text) => /[\p{L}\p{N}]/u.test(text.replace(/\[(?:REDACTED|path|temp path|host temp file)\]/g, '')));
+  return [
+    pack.stageText,
+    pack.goal || '',
+    ...(pack.done || []),
+    ...(pack.recent || []),
+    ...(pack.files || []),
+    ...(pack.checks || []),
+    ...(pack.next || []),
+    ...pack.memories,
+    ...pack.todos,
+  ].some((text) => /[\p{L}\p{N}]/u.test(text.replace(/\[(?:REDACTED|path|temp path|host temp file)\]/g, '')));
 }
 
 /** `promise`, or false when it takes longer than `ms`. */

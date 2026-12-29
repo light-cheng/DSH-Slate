@@ -23,20 +23,21 @@ import { sessionWorkingDirectory } from './vendor/project-scope.js';
 import { isProjectId } from './store.js';
 import { detectVetoText, keptMem0Event, sanitizeExternalEdits } from './docs/managed-store.js';
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
-import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
+import { emitDecisionSuperseded, sanitizeExportText, sanitizeHandoffText } from './slate-context.js';
 import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRestoredByUndo } from './docs/undo.js';
 import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0, samplePressure } from './interop.js';
 import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
-import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
+import { detectParallelFileConflicts, isConflictDismissed, uniqueActiveMemories } from './handoff/brief.js';
 import { TURN_NOTICE_MAX_CHARS } from './remind/deliver.js';
 import { prefilterLedgerText, applyLedgerOps, ledgerMemoryId, planLedgerOps, undoLedgerActivity, rulesChangedByHand } from './ledger/auto-ledger.js';
 import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
+import { summarizeRelayWithModel } from './handoff/relay-summary.js';
 import { CONTEXT_FOLD_LINE_THRESHOLD, ratioThresholds } from './snapshot.js';
 import { DOCK_ATTENTION_STATES, DOCK_RANK } from './dock-model.js';
-import { autoDigestTopic, cleanArchiveText, cleanFoldFields, stripFoldMarkers, stripFoldPathPlaceholders } from './ledger/fold-text.js';
+import { autoDigestTopic, cleanArchiveText, cleanFoldFields, isFoldNoise, looksLikeToolOutput, stripFoldMarkers, stripFoldPathPlaceholders } from './ledger/fold-text.js';
 import { summarizeDigestWithModel } from './ledger/fold-digest.js';
 import { stripInlineMarkdown } from './plain-text.js';
 
@@ -478,20 +479,26 @@ export function createEngineEndpoints(engine) {
     return out;
   }
 
-  function cleanOverlayText(val, maxLen, privateNames = []) {
+  function cleanOverlayText(val, maxLen, privateNames = [], repoRoots = []) {
     // Plain text in the overlay: Markdown goes before the cut. Secrets go before the Markdown, with
     // which the indentation of a YAML block goes too, and once more for one that Markdown hid.
-    return scrubPrivateNames(sanitizeExportText(stripInlineMarkdown(redactSecrets(val ?? '')), maxLen), privateNames);
+    const sanitized = Array.isArray(repoRoots) && repoRoots.length > 0
+      ? sanitizeHandoffText(stripInlineMarkdown(redactSecrets(val ?? '')), { maxChars: maxLen, repoRoots })
+      : sanitizeExportText(stripInlineMarkdown(redactSecrets(val ?? '')), maxLen);
+    return scrubPrivateNames(sanitized, privateNames);
   }
 
-  function cleanFoldOverlayText(val, maxLen) {
+  function cleanFoldOverlayText(val, maxLen, repoRoots = []) {
     // Strip fold markers first, redact secrets & scrub OS paths, then clean path-placeholder parens without dropping [REDACTED].
     const pre = stripFoldMarkers(val ?? '');
-    const clean = sanitizeExportText(stripInlineMarkdown(redactSecrets(pre)), maxLen);
+    const stripped = stripInlineMarkdown(redactSecrets(pre));
+    const clean = Array.isArray(repoRoots) && repoRoots.length > 0
+      ? sanitizeHandoffText(stripped, { maxChars: maxLen, repoRoots })
+      : sanitizeExportText(stripped, maxLen);
     return stripFoldPathPlaceholders(clean);
   }
 
-  function cleanFoldEntryForOverlay(f, { summaryMax = 2000, bulletMax = 1200, bulletLimit = 12 } = {}) {
+  function cleanFoldEntryForOverlay(f, { summaryMax = 2000, bulletMax = 1200, bulletLimit = 12 } = {}, repoRoots = []) {
     const cleaned = cleanFoldFields({
       topic: f?.topic || '',
       summary: f?.summary || '',
@@ -501,10 +508,90 @@ export function createEngineEndpoints(engine) {
     });
     return {
       cleaned,
-      topic: cleanFoldOverlayText(cleaned.topic, 120),
-      summary: cleanFoldOverlayText(cleaned.summary, summaryMax),
-      bullets: cleaned.bullets.map((b) => cleanFoldOverlayText(b, bulletMax)).filter(Boolean).slice(0, bulletLimit),
+      topic: cleanFoldOverlayText(cleaned.topic, 120, repoRoots),
+      summary: cleanFoldOverlayText(cleaned.summary, summaryMax, repoRoots),
+      bullets: cleaned.bullets.map((b) => cleanFoldOverlayText(b, bulletMax, repoRoots)).filter(Boolean).slice(0, bulletLimit),
     };
+  }
+
+  function collectProjectRepoRoots(projectId, extraRoots = []) {
+    const roots = [];
+    const push = (r) => {
+      if (typeof r !== 'string') return;
+      const trimmed = r.trim();
+      if (trimmed && !roots.includes(trimmed)) roots.push(trimmed);
+    };
+    if (typeof engine.projectRootsOf === 'function') {
+      for (const r of engine.projectRootsOf(projectId) || []) push(r);
+    }
+    for (const r of Array.isArray(extraRoots) ? extraRoots : []) push(r);
+    if (typeof engine.identity?.rootsOf === 'function') {
+      for (const r of [...roots]) {
+        const pair = engine.identity.rootsOf(r);
+        if (pair?.main) push(pair.main);
+        if (pair?.worktree) push(pair.worktree);
+      }
+    }
+    return roots;
+  }
+
+  function extractRecentConversationTurns(session, { repoRoots = [], maxTurns = 2 } = {}) {
+    let rawMsgs = null;
+    try {
+      rawMsgs = typeof session?.deriveMessages === 'function'
+        ? session.deriveMessages()
+        : (Array.isArray(session?.messages) ? session.messages : null);
+    } catch {
+      rawMsgs = null;
+    }
+    if (!Array.isArray(rawMsgs) || rawMsgs.length === 0) return [];
+    const textOfMsg = (msg) => {
+      if (!msg) return '';
+      if (typeof msg.content === 'string') return msg.content;
+      if (!Array.isArray(msg.content)) return '';
+      return msg.content
+        .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n');
+    };
+    const turns = [];
+    let current = null;
+    for (const m of rawMsgs) {
+      if (!m || typeof m !== 'object') continue;
+      if (m.source && typeof m.source === 'object' && m.source.form === 'notice') continue;
+      if (m.role === 'user') {
+        if (m.source?.kind && m.source.kind !== 'user') continue;
+        const raw = textOfMsg(m).trim();
+        if (!raw || isMachineSession({ firstUserText: raw })) continue;
+        const lines = raw.split(/\n+/).filter((line) => line.trim());
+        if (lines.some((line) => isFoldNoise(line))) continue;
+        const cleaned = sanitizeHandoffText(
+          stripInlineMarkdown(stripFoldMarkers(raw)),
+          { maxChars: 240, repoRoots },
+        );
+        if (!cleaned) continue;
+        current = { user: cleaned, assistant: '' };
+        turns.push(current);
+      } else if (m.role === 'assistant') {
+        const raw = textOfMsg(m).trim();
+        if (!raw) continue;
+        const lines = raw.split(/\n+/).filter((line) => line.trim() && !isFoldNoise(line));
+        const body = lines.join('\n').trim();
+        if (!body || looksLikeToolOutput(body)) continue;
+        const cleaned = sanitizeHandoffText(
+          stripInlineMarkdown(stripFoldMarkers(body)),
+          { maxChars: 280, repoRoots },
+        );
+        if (!cleaned) continue;
+        if (!current) {
+          current = { user: '', assistant: cleaned };
+          turns.push(current);
+        } else {
+          current.assistant = cleaned;
+        }
+      }
+    }
+    return turns.filter((t) => t.user || t.assistant).slice(-maxTurns);
   }
 
   /** The text of an entry as it is copied to Mem0: `cleanOverlayText`, with the address of each link. */
@@ -1826,9 +1913,33 @@ export function createEngineEndpoints(engine) {
     const projSessions = [...rawProjSessions].sort(
       (a, b) => (b.lastEventAt || b.updatedAt || 0) - (a.lastEventAt || a.updatedAt || 0),
     );
+    const repoRoots = [];
+    const pushRoot = (r) => {
+      if (typeof r !== 'string') return;
+      const trimmed = r.trim();
+      if (trimmed && !repoRoots.includes(trimmed)) repoRoots.push(trimmed);
+    };
+    pushRoot(state?.meta?.repoRoot || '');
+    pushRoot(snap?.meta?.repoRoot || '');
+    for (const s of (Array.isArray(providedProjSessions) ? providedProjSessions : [])) {
+      pushRoot(s?.cwd || '');
+      pushRoot(s?.workspacePath || '');
+    }
+    if (engine.workspaceCwdsByProject instanceof Map) {
+      for (const wsCwd of engine.workspaceCwdsByProject.get(projectId) || []) pushRoot(wsCwd);
+    }
+    if (typeof engine.identity?.rootsOf === 'function') {
+      for (const r of [...repoRoots]) {
+        const pair = engine.identity.rootsOf(r);
+        if (pair?.main) pushRoot(pair.main);
+        if (pair?.worktree) pushRoot(pair.worktree);
+      }
+    }
+    const selfNameSet = new Set(privateNames);
+    const otherProjectPrivateNames = allRulePrivateList.filter((n) => !selfNameSet.has(n));
     const activeRec = (currentSessionId && projSessions.find((s) => s.id === currentSessionId)) || projSessions[0] || null;
     if (activeRec?.progress) {
-      sessionBestNow = cleanOverlayText(activeRec.progress, 200, privateNames);
+      sessionBestNow = cleanOverlayText(activeRec.progress, 200, [], repoRoots);
     }
 
     const recapNow = cleanOverlayText(
@@ -1838,12 +1949,13 @@ export function createEngineEndpoints(engine) {
       || (latestHandoff?.items?.[0]?.text)
       || '',
       240,
-      privateNames,
+      [],
+      repoRoots,
     );
     const firstOpenTodo = todos.find((td) => !td.done);
     const recapNext = firstOpenTodo
-      ? cleanOverlayText(firstOpenTodo.text, 200, privateNames)
-      : cleanOverlayText(latestHandoff?.items?.find((it) => it.section === 'issue')?.text || '', 200, privateNames);
+      ? cleanOverlayText(firstOpenTodo.text, 200, [], repoRoots)
+      : cleanOverlayText(latestHandoff?.items?.find((it) => it.section === 'issue')?.text || '', 200, [], repoRoots);
 
     // 100% certain multi-session state only: another visible session awaiting approval/question or just finished.
     let pendingSession = null;
@@ -1941,12 +2053,29 @@ export function createEngineEndpoints(engine) {
       incoming: incomingPack && incomingPack.projectId === projectId
         ? {
             fromSessionId: incomingPack.fromSessionId,
-            fromTitle: cleanOverlayText(incomingPack.fromTitle, 60, privateNames),
+            fromTitle: cleanOverlayText(incomingPack.fromTitle, 60, [], repoRoots),
             at: incomingPack.at,
             stageKind: incomingPack.stageKind,
-            stageText: cleanOverlayText(incomingPack.stageText, 300, privateNames),
-            memories: incomingPack.memories.map((m) => cleanOverlayText(m, 150, allRulePrivateList)).filter(Boolean),
-            todos: incomingPack.todos.map((m) => cleanOverlayText(m, 120, privateNames)).filter(Boolean),
+            stageText: cleanOverlayText(incomingPack.stageText, 300, [], repoRoots),
+            ...(incomingPack.summaryBy ? { summaryBy: incomingPack.summaryBy } : {}),
+            ...(incomingPack.goal ? { goal: cleanOverlayText(incomingPack.goal, 240, [], repoRoots) } : {}),
+            ...(Array.isArray(incomingPack.done) && incomingPack.done.length > 0
+              ? { done: incomingPack.done.map((x) => cleanOverlayText(x, 200, [], repoRoots)).filter(Boolean) }
+              : {}),
+            ...(Array.isArray(incomingPack.recent) && incomingPack.recent.length > 0
+              ? { recent: incomingPack.recent.map((x) => cleanOverlayText(x, 240, [], repoRoots)).filter(Boolean) }
+              : {}),
+            ...(Array.isArray(incomingPack.files) && incomingPack.files.length > 0
+              ? { files: incomingPack.files.map((x) => cleanOverlayText(x, 200, [], repoRoots)).filter(Boolean) }
+              : {}),
+            ...(Array.isArray(incomingPack.checks) && incomingPack.checks.length > 0
+              ? { checks: incomingPack.checks.map((x) => cleanOverlayText(x, 180, [], repoRoots)).filter(Boolean) }
+              : {}),
+            ...(Array.isArray(incomingPack.next) && incomingPack.next.length > 0
+              ? { next: incomingPack.next.map((x) => cleanOverlayText(x, 200, [], repoRoots)).filter(Boolean) }
+              : {}),
+            memories: incomingPack.memories.map((m) => cleanOverlayText(m, 160, otherProjectPrivateNames, repoRoots)).filter(Boolean),
+            todos: incomingPack.todos.map((m) => cleanOverlayText(m, 120, [], repoRoots)).filter(Boolean),
             delivered: Boolean(incomingPack.delivered),
             unsaved: Boolean(relayState.unsaved),
           }
@@ -3468,24 +3597,183 @@ export function createEngineEndpoints(engine) {
       if (!projectId || !isProjectId(projectId)) throw rpcError('slate/invalid-project', 'This chat has no project');
       const workspacePath = rec.workspacePath || rec.cwd;
       if (!workspacePath) throw rpcError('slate/invalid-workspace', 'Unknown workspace');
-      const ov = await getOverlayStateHandler({ projectId, sessionId: rec.id });
-      const ledger = ov?.v3Ledger || {};
-      const strataOn = Boolean(ledger.relay?.strataOn);
-      const folds = Array.isArray(ledger.strataFolds) ? ledger.strataFolds : [];
-      // Only this chat's own fold: another chat's fold would carry someone else's progress.
-      const fold = folds.find((f) => f.sessionId === rec.id) || null;
-      const fromTitle = cleanOverlayText(rec.eventTitle || rec.listTitle || rec.firstUserText || '', 40, [])
-        || (body.locale === 'en' ? 'previous chat' : '上一个对话');
+
+      const state = await engine.managedStore.readProject(projectId).catch(() => null);
+      const snap = engine.managedStore.getSnapshot(projectId) || null;
+      const repoRoots = collectProjectRepoRoots(projectId, [
+        workspacePath,
+        rec.cwd || '',
+        rec.workspacePath || '',
+        state?.meta?.repoRoot || '',
+        snap?.meta?.repoRoot || '',
+      ]);
+      const { privateNames, allRulePrivateList } = await collectRulePrivacyContext(projectId, state?.meta || null);
+      const selfNameSet = new Set(privateNames);
+      const otherPrivateNames = allRulePrivateList.filter((n) => !selfNameSet.has(n));
+
+      const contracts = safeTrioContracts();
+      const strataOn = Boolean(
+        (contracts.strataBudget?.state && contracts.strataBudget.state !== 'off')
+        || (contracts.strataArchive?.state && contracts.strataArchive.state !== 'off')
+      );
+
+      // 1. Up to 2 latest Strata folds belonging ONLY to `rec.id`.
+      const foldsRaw = Array.isArray(state?.folds) && state.folds.length > 0
+        ? state.folds
+        : (Array.isArray(snap?.folds) ? snap.folds : []);
+      const sessionFolds = foldsRaw
+        .filter((f) => f && f.sessionId === rec.id && (f.summary || f.topic))
+        .sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
+        .slice(0, 2)
+        .map((f) => {
+          const cleaned = cleanFoldEntryForOverlay(f, { summaryMax: 600, bulletMax: 300, bulletLimit: 6 }, repoRoots);
+          return {
+            foldId: safeOverlayId(f.foldId, 80) || 'fold',
+            topic: cleaned.topic,
+            summary: cleaned.summary,
+            bullets: cleaned.bullets,
+            at: Number(f.at) || 0,
+          };
+        })
+        .filter((f) => f.topic || f.summary);
+
+      // 2. Recent 2 user -> assistant turns after the fold from live session history.
+      const liveSession = engine.ctx?.get?.('sessions')?.get?.(rec.id) || null;
+      const recentTurns = extractRecentConversationTurns(liveSession, { repoRoots, maxTurns: 2 });
+
+      // 3. Up to 8 project-relative modified files from `rec.changes?.top`.
+      const files = [];
+      const seenFiles = new Set();
+      for (const rawFile of (Array.isArray(rec.changes?.top) ? rec.changes.top : [])) {
+        const rel = sanitizeHandoffText(rawFile, { maxChars: 160, repoRoots });
+        if (!rel || seenFiles.has(rel)) continue;
+        seenFiles.add(rel);
+        files.push(rel);
+        if (files.length >= 8) break;
+      }
+
+      // 4. Recent checks/tests (`rec.evidence`) + latest git commit (`rec.lastCommit`).
+      const checks = [];
+      const evRaw = Array.isArray(rec.evidence) ? rec.evidence : [];
+      const interestingEv = evRaw.filter((ev) => ev && typeof ev === 'object' && ev.interesting !== false);
+      const pickedEv = (interestingEv.length > 0 ? interestingEv : evRaw.filter((ev) => ev && typeof ev === 'object')).slice(-4);
+      for (const ev of pickedEv) {
+        const evText = sanitizeHandoffText(ev.summary || ev.command || '', { maxChars: 140, repoRoots });
+        if (!evText) continue;
+        let outcome = '';
+        if (ev.counts && Number.isInteger(ev.counts.passed)) {
+          const total = Number.isInteger(ev.counts.total)
+            ? ev.counts.total
+            : (ev.counts.passed + (Number.isInteger(ev.counts.failed) ? ev.counts.failed : 0));
+          outcome = `${ev.counts.passed}/${total} ${ev.status || ''}`.trim();
+        } else if (typeof ev.exitCode === 'number' && Number.isFinite(ev.exitCode)) {
+          outcome = `exit ${ev.exitCode}`;
+        } else if (ev.status) {
+          outcome = String(ev.status);
+        }
+        checks.push(outcome ? `${evText} (${outcome})` : evText);
+      }
+      if (rec.lastCommit && (rec.lastCommit.subject || rec.lastCommit.sha)) {
+        const subj = sanitizeHandoffText(rec.lastCommit.subject || '', { maxChars: 100, repoRoots });
+        if (subj) checks.push(`commit: ${subj}`);
+      }
+
+      // 5. Open todos (!done, up to 5) and deduplicated active project agreements/decisions (up to 8).
+      const todosRaw = Array.isArray(state?.todos) && state.todos.length > 0
+        ? state.todos
+        : (Array.isArray(snap?.todos) ? snap.todos : []);
+      const todos = todosRaw
+        .filter((td) => td && !td.done && typeof td.text === 'string' && td.text.trim())
+        .slice(-5)
+        .map((td) => sanitizeHandoffText(stripInlineMarkdown(td.text), { maxChars: 120, repoRoots }))
+        .filter(Boolean);
+
+      const effectiveRules = snap?.docsDetected && Array.isArray(snap?.rules)
+        ? snap.rules
+        : (Array.isArray(state?.rules) ? state.rules : []);
+      const effectiveDoc = snap?.docsDetected && snap?.doc
+        ? snap.doc
+        : (state?.doc || { spec: [], decision: [], context: [], progress: [] });
+      const memories = [];
+      const seenMemories = new Set();
+      const pushMemory = (rawText) => {
+        if (memories.length >= 8) return;
+        const clean = scrubPrivateNames(
+          sanitizeHandoffText(stripInlineMarkdown(redactSecrets(rawText)), { maxChars: 160, repoRoots }),
+          otherPrivateNames,
+        );
+        if (!clean) return;
+        const key = clean.toLowerCase();
+        if (seenMemories.has(key)) return;
+        seenMemories.add(key);
+        memories.push(clean);
+      };
+      for (const r of [...uniqueActiveMemories(effectiveRules)].reverse()) {
+        pushMemory(r.text);
+      }
+      for (const sec of ['decision', 'spec', 'context']) {
+        const list = Array.isArray(effectiveDoc?.[sec]) ? effectiveDoc[sec] : [];
+        for (const it of [...list].reverse()) {
+          if (!it || it.status === 'superseded' || !it.text) continue;
+          pushMemory(it.text);
+        }
+      }
+
+      const activeProg = (Array.isArray(effectiveDoc?.progress) ? effectiveDoc.progress : [])
+        .filter((p) => p && p.status !== 'superseded');
+      const latestProg = activeProg[activeProg.length - 1] || null;
+      const latestTurnText = recentTurns.length > 0
+        ? (recentTurns[recentTurns.length - 1].assistant || recentTurns[recentTurns.length - 1].user || '')
+        : '';
+      const recapNow = sanitizeHandoffText(
+        stripInlineMarkdown(
+          (sessionFolds[0] && (sessionFolds[0].summary || sessionFolds[0].topic))
+          || latestProg?.text
+          || rec.progress
+          || latestTurnText
+          || '',
+        ),
+        { maxChars: 240, repoRoots },
+      );
+      const recapNext = todos[0] || '';
+      const recap = (recapNow || recapNext) ? { now: recapNow, next: recapNext } : null;
+
+      const fromTitle = sanitizeHandoffText(
+        stripInlineMarkdown(redactSecrets(rec.eventTitle || rec.listTitle || rec.firstUserText || '')),
+        { maxChars: 48, repoRoots },
+      ) || (body.locale === 'en' ? 'previous chat' : '上一个对话');
+
+      const settings = engine.getSettings ? engine.getSettings() : DEFAULT_SETTINGS;
+      const modelSummary = await summarizeRelayWithModel({
+        ctx: engine.ctx,
+        settings,
+        sourceTitle: fromTitle,
+        folds: sessionFolds,
+        recentTurns,
+        files,
+        checks,
+        todos,
+        memories,
+        locale: body.locale,
+        repoRoots,
+      });
+
       const pack = buildRelayPack({
         fromSessionId: rec.id,
         fromTitle,
         projectId,
         at: now(),
         strataOn,
-        fold,
-        recap: ledger.progressRecap || null,
-        memories: Array.isArray(ledger.memories) ? ledger.memories : [],
-        todos: Array.isArray(ledger.todos) ? ledger.todos : [],
+        folds: sessionFolds,
+        recap,
+        recentTurns,
+        files,
+        checks,
+        memories,
+        todos,
+        modelSummary,
+        repoRoots,
+        locale: body.locale,
       });
       const title = body.locale === 'en' ? `New chat · continuing "${fromTitle}"` : `新对话 · 接着「${fromTitle}」`;
       const created = await d.triggerRelaySession(engine.ctx, { workspacePath, sessionId: rec.id, title });
@@ -3500,6 +3788,7 @@ export function createEngineEndpoints(engine) {
         // There is progress, and quitting DSH now would lose it.
         unsaved: Boolean(kept && !persisted),
         stageKind: pack.stageKind,
+        summaryBy: pack.summaryBy || 'deterministic',
         memoryCount: pack.memories.length,
         todoCount: pack.todos.length,
       };

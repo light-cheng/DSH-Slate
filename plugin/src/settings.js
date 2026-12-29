@@ -61,7 +61,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   dockDetails: false,
   offerSaveToMemory: true,
   autonomyLevel: 'default',
-  handoffEnabled: true,
+  handoffEnabled: false,
   otherSessionAction: 'send',
   awaySummary: true,
 });

@@ -40,17 +40,17 @@ function makeFakeRepo(baseDir) {
 test('settings defaults: no learn or reminder-model keys; autonomyLevel and handoff kept', () => {
   assert.equal('learnEnabled' in DEFAULT_SETTINGS, false);
   assert.equal(DEFAULT_SETTINGS.autonomyLevel, 'default');
-  assert.equal(DEFAULT_SETTINGS.handoffEnabled, true);
+  assert.equal(DEFAULT_SETTINGS.handoffEnabled, false);
   for (const key of LEGACY_REMIND_KEYS) assert.equal(key in DEFAULT_SETTINGS, false, key);
 
   const legacy = resolveSettings({
     learnEnabled: true,
     autonomyLevel: 'confirm',
-    handoffEnabled: false,
+    handoffEnabled: true,
   });
   assert.equal('learnEnabled' in legacy, false, 'old learnEnabled is ignored on read');
   assert.equal(legacy.autonomyLevel, 'confirm');
-  assert.equal(legacy.handoffEnabled, false);
+  assert.equal(legacy.handoffEnabled, true);
 });
 
 test('old stored reminder-model keys (0.3.1 and earlier) are ignored on read, never echoed back, and dropped on the next save', () => {
@@ -318,7 +318,7 @@ test('handoff: silent first-turn brief, >24h automatic backfill, single pre-step
     const planner = createHandoffPlanner({
       managedStore,
       index,
-      getSettings: () => ({ ...DEFAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_SETTINGS, handoffEnabled: true }),
       now: () => nowMs,
       onHandoff: (brief) => recordedHandoffs.push(brief),
     });
@@ -1002,7 +1002,7 @@ test('round-2 regressions P1-5/P1-6/P1-7/P2-1/P2-4: alias migration settings, ti
       managedStore: freshStore,
       index: idxPure,
       projects: projectsCommit,
-      getSettings: () => ({ ...DEFAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_SETTINGS, handoffEnabled: true }),
       now: () => nowMs + 3000,
     });
     mountStepHooks(
@@ -1324,7 +1324,7 @@ test('round-3 regressions P0-1/P1-1..P1-9/P2-2..P2-5: tx recovery, evidence trut
       managedStore: isoStoreFresh,
       index: isoIdx,
       projects: isoProjects,
-      getSettings: () => ({ ...DEFAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_SETTINGS, handoffEnabled: true }),
       isReady: () => isPreloaded,
       now: () => nowMs,
     });
@@ -1429,7 +1429,7 @@ test('round-4 regressions P1-1..P1-7/P2-2..P2-4: preload recovery failure, unifi
     const failPlanner = createHandoffPlanner({
       managedStore: storeFailPreload,
       index: failIdx,
-      getSettings: () => ({ ...DEFAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_SETTINGS, handoffEnabled: true }),
       now: () => nowMs,
     });
     assert.equal(failPlanner('s-pf', { deriveMessages: () => [{ role: 'user', content: 'Continue' }] }, []), null);
@@ -1520,7 +1520,7 @@ test('round-4 regressions P1-1..P1-7/P2-2..P2-4: preload recovery failure, unifi
     const retryPlanner = createHandoffPlanner({
       managedStore: uniStore,
       index: uniIdx,
-      getSettings: () => ({ ...DEFAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_SETTINGS, handoffEnabled: true }),
       now: () => nowMs,
     });
     const sRetry = uniIdx.ensure('s-retry-hist');
@@ -1710,7 +1710,7 @@ test('round-5 regressions P1-1/P1-2/P1-4/P1-5/P2-2/P2-4: preload lock resilience
     const samePlanner = createHandoffPlanner({
       managedStore: preloadStore,
       index: retryIdx,
-      getSettings: () => ({ ...DEFAULT_SETTINGS }),
+      getSettings: () => ({ ...DEFAULT_SETTINGS, handoffEnabled: true }),
       now: () => nowMs,
     });
     assert.equal(samePlanner('s-retry-rec', { deriveMessages: () => [{ role: 'user', content: 'Go' }] }, []), null, 'skips during load failure without settling');
@@ -2182,8 +2182,9 @@ test('round-5 regressions P1-1/P1-2/P1-4/P1-5/P2-2/P2-4: preload lock resilience
       nowMs: nowMs + 1000,
     });
     assert.ok(handoffWithSpecAndProg);
-    assert.equal(handoffWithSpecAndProg.text.includes('doc.progress'), true, 'handoff preserves latest progress');
-    assert.equal(handoffWithSpecAndProg.text.includes('doc.spec'), true, 'handoff preserves active SPEC');
+    assert.equal(handoffWithSpecAndProg.items.some((i) => i.sourceTag === 'doc.progress'), true, 'handoff preserves latest progress');
+    assert.equal(handoffWithSpecAndProg.items.some((i) => i.sourceTag === 'doc.spec'), true, 'handoff preserves active SPEC');
+    assert.equal(handoffWithSpecAndProg.text.includes('Completed refactor'), true, 'handoff contains saved progress text');
     assert.equal(handoffWithSpecAndProg.text.includes('stay integers'), true, 'handoff contains saved SPEC content');
 
     // (3) decision supersede summary shows old -> new transition
