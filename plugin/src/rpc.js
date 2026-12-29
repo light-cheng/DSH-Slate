@@ -2868,12 +2868,18 @@ export function createEngineEndpoints(engine) {
 
     // ---- 0.3.2 settings page: 决策模型 (the model 边聊边记 uses) ----
 
-    async detectDecisionModels() {
+    async detectDecisionModels(payload) {
       if (!engine.decisionModel) throw rpcError('slate/unavailable', 'Decision model is not available');
-      const modelEnv = await engine.decisionModel.refreshModelEnv();
+      const modelEnv = await engine.decisionModel.refreshModelEnv({ probeLocal: payload?.probeLocal !== false });
       engine.hub.markDirty();
       engine.hub.flushNow?.();
       return { modelEnv };
+    },
+
+    async listDecisionModels(payload) {
+      if (!engine.decisionModel) throw rpcError('slate/unavailable', 'Decision model is not available');
+      const { baseUrl, apiKey } = payload || {};
+      return engine.decisionModel.listDecisionModels({ baseUrl, apiKey });
     },
 
     async testDecisionModel(payload) {

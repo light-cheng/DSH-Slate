@@ -50,7 +50,7 @@ test('0.2.x / 0.3.2 i18n keys exist in both zh and en with exact placeholder par
 
 test('client.js exposes the kept rule and 决策模型 RPC helpers, and none of the removed learn ones', async () => {
   const clientSrc = await readFile(join(root, 'src', 'client.js'), 'utf8');
-  const kept = ['setProjectMode', 'getRules', 'revokeRule', 'restoreRule', 'revertRules', 'detectDecisionModels', 'testDecisionModel'];
+  const kept = ['setProjectMode', 'getRules', 'revokeRule', 'restoreRule', 'revertRules', 'detectDecisionModels', 'listDecisionModels', 'testDecisionModel'];
   for (const ep of kept) {
     assert.ok(clientSrc.includes(`${ep}:`), `client.js missing helper ${ep}`);
     assert.ok(clientSrc.includes(`'${ep}'`), `client.js missing RPC endpoint '${ep}'`);

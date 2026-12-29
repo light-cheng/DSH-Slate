@@ -13,6 +13,7 @@ import {
   snapshotSettings,
 } from '../src/settings.js';
 import {
+  completeWithDecisionModel,
   createDecisionModelService,
   detectDecisionModels,
   extractLogprobDistribution,
@@ -25,6 +26,13 @@ import {
   resolveRuleLearningTarget,
   testDecisionEndpoint,
 } from '../src/learn/llm.js';
+import {
+  isLikelyEmbeddingModel,
+  listEndpointChatModels,
+  localServiceCandidates,
+  probeCandidatesFromEnv,
+  probeLocalDecisionServices,
+} from '../src/learn/local-probe.js';
 
 describe('决策模型 settings & sanitization', () => {
   it('keeps the custom decision model, never leaks the raw apiKey into snapshotSettings', () => {
@@ -416,5 +424,312 @@ describe('custom decision pause & learnDecisionEnabled', () => {
     assert.equal(env.activeSource, 'custom-decision');
     assert.equal(resolveRuleLearningTarget(servicesWithHost, resolved).kind, 'custom');
     assert.ok(settingsResetOps().some((op) => op.op === 'unset' && op.path.join('.') === 'learnDecisionEnabled'));
+  });
+});
+
+describe('local-probe: localServiceCandidates, env overrides, probeLocalDecisionServices & listEndpointChatModels', () => {
+  it('differentiates macOS (with oMLX 8000) vs Linux candidates and uses /api/tags probe with /v1 baseUrl for Ollama', () => {
+    const mac = localServiceCandidates('darwin');
+    assert.deepEqual(mac.map((c) => [c.id, c.port, c.baseUrl, c.probeUrl]), [
+      ['ollama', 11434, 'http://127.0.0.1:11434/v1', 'http://127.0.0.1:11434/api/tags'],
+      ['ollama-15434', 15434, 'http://127.0.0.1:15434/v1', 'http://127.0.0.1:15434/api/tags'],
+      ['lmstudio', 1234, 'http://127.0.0.1:1234/v1', 'http://127.0.0.1:1234/v1/models'],
+      ['omlx', 8000, 'http://127.0.0.1:8000/v1', 'http://127.0.0.1:8000/v1/models'],
+    ]);
+    const linux = localServiceCandidates('linux');
+    assert.equal(linux.some((c) => c.port === 8000 || c.kind === 'omlx'), false);
+    assert.equal(linux.length, 3);
+  });
+
+  it('validates DSH_SLATE_PROBE_CANDIDATES strictly (loopback plain http only, no credentials/query/hash/extra paths)', () => {
+    const { candidates, rejected } = probeCandidatesFromEnv([
+      'openai=http://127.0.0.1:49152/v1',
+      'ollama=http://localhost:49153',
+      'bad=http://127.0.0.1:49154',
+      'openai=https://127.0.0.1:49155/v1',
+      'openai=http://192.168.1.2:49156/v1',
+      'openai=http://user:pass@127.0.0.1:49157/v1',
+      'openai=http://127.0.0.1:49158/v1?x=1',
+      'openai=http://127.0.0.1:49159/v1#frag',
+      'openai=http://127.0.0.1:49160/other',
+      'openai=http://127.0.0.1/v1',
+    ].join(', '));
+    assert.equal(candidates.length, 2);
+    assert.equal(candidates[0].baseUrl, 'http://127.0.0.1:49152/v1');
+    assert.equal(candidates[0].probeUrl, 'http://127.0.0.1:49152/v1/models');
+    assert.equal(candidates[1].baseUrl, 'http://localhost:49153/v1');
+    assert.equal(candidates[1].probeUrl, 'http://localhost:49153/api/tags');
+    assert.equal(rejected.length, 8);
+  });
+
+  it('probes Ollama /api/tags and OpenAI /v1/models, filters embedding models, detects 401/403 needsKey, and handles timeout/refusal', async () => {
+    assert.equal(isLikelyEmbeddingModel('bge-m3'), true);
+    assert.equal(isLikelyEmbeddingModel('nomic-embed-text'), true);
+    assert.equal(isLikelyEmbeddingModel('e5-large-v2'), true);
+    assert.equal(isLikelyEmbeddingModel('qwen3:8b'), false);
+
+    const seenInits = [];
+    const fetchImpl = async (url, init) => {
+      seenInits.push({ url: String(url), redirect: init?.redirect, hasSignal: Boolean(init?.signal) });
+      if (String(url) === 'http://127.0.0.1:11434/api/tags') {
+        return new Response(JSON.stringify({
+          models: [
+            { name: 'qwen2.5:7b' },
+            { model: 'bge-m3:latest' },
+            { name: 'llama3.2:3b' },
+            { name: 'nomic-embed-text' },
+          ],
+        }), { status: 200, headers: { 'content-type': 'application/json', 'x-secret': 'never-leak' } });
+      }
+      if (String(url) === 'http://127.0.0.1:15434/api/tags') {
+        const err = new Error('connect ECONNREFUSED');
+        err.code = 'ECONNREFUSED';
+        throw err;
+      }
+      if (String(url) === 'http://127.0.0.1:1234/v1/models') {
+        return new Response(JSON.stringify({
+          data: [
+            { id: 'local-chat-7b' },
+            { id: 'text-embedding-gte-large' },
+            { id: 'mxbai-embed-large' },
+          ],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (String(url) === 'http://127.0.0.1:8000/v1/models') {
+        return new Response(JSON.stringify({ error: 'unauthorized' }), {
+          status: 401,
+          headers: { 'www-authenticate': 'Bearer secret-realm' },
+        });
+      }
+      throw new Error('timeout');
+    };
+
+    const res = await probeLocalDecisionServices({ platform: 'darwin', fetchImpl, env: {} });
+    assert.equal(seenInits.every((item) => item.redirect === 'error' && item.hasSignal), true);
+    assert.equal(res.length, 4);
+
+    const ollama = res.find((s) => s.id === 'ollama');
+    assert.deepEqual(ollama, {
+      id: 'ollama',
+      kind: 'ollama',
+      label: 'Ollama',
+      port: 11434,
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      ok: true,
+      running: true,
+      needsKey: false,
+      models: ['qwen2.5:7b', 'llama3.2:3b'],
+    });
+
+    const ollamaAlt = res.find((s) => s.id === 'ollama-15434');
+    assert.equal(ollamaAlt.ok, false);
+    assert.equal(ollamaAlt.running, false);
+    assert.equal(ollamaAlt.needsKey, false);
+
+    const lm = res.find((s) => s.id === 'lmstudio');
+    assert.equal(lm.ok, true);
+    assert.deepEqual(lm.models, ['local-chat-7b']);
+
+    const omlx = res.find((s) => s.id === 'omlx');
+    assert.equal(omlx.ok, false);
+    assert.equal(omlx.running, true);
+    assert.equal(omlx.needsKey, true);
+    assert.equal(JSON.stringify(res).includes('never-leak'), false);
+    assert.equal(JSON.stringify(res).includes('secret-realm'), false);
+  });
+
+  it('caps models per probed service at 100 and respects DSH_SLATE_NO_DEFAULT_PROBE', async () => {
+    const visited = [];
+    const many = Array.from({ length: 120 }, (_, i) => ({ id: `chat-model-${i}` }));
+    const fetchImpl = async (url) => {
+      visited.push(String(url));
+      return new Response(JSON.stringify({ data: [{ id: 'bge-small' }, ...many] }), { status: 200 });
+    };
+    const res = await probeLocalDecisionServices({
+      platform: 'darwin',
+      fetchImpl,
+      env: {
+        DSH_SLATE_NO_DEFAULT_PROBE: '1',
+        DSH_SLATE_PROBE_CANDIDATES: 'openai=http://127.0.0.1:51234/v1',
+      },
+    });
+    assert.deepEqual(visited, ['http://127.0.0.1:51234/v1/models']);
+    assert.equal(res.length, 1);
+    assert.equal(res[0].ok, true);
+    assert.equal(res[0].models.length, 100);
+    assert.equal(res[0].models[0], 'chat-model-0');
+  });
+
+  it('listEndpointChatModels enforces HTTPS/loopback, sends auth, filters embeddings, and supports Ollama /api/tags fallback with /v1 hint', async () => {
+    let called = 0;
+    const insecure = await listEndpointChatModels({
+      baseUrl: 'http://remote.example.com/v1',
+      fetchImpl: async () => {
+        called += 1;
+        return new Response('{}');
+      },
+    });
+    assert.equal(insecure.ok, false);
+    assert.equal(insecure.errorCode, 'INSECURE_URL');
+    assert.equal(called, 0);
+
+    const requests = [];
+    const fetchImpl = async (url, init) => {
+      requests.push({ url: String(url), auth: init?.headers?.authorization, redirect: init?.redirect });
+      if (String(url) === 'https://api.example.com/v1/models') {
+        return new Response(JSON.stringify({
+          data: [{ id: 'decision-fast' }, { id: 'jina-embeddings-v3' }, { id: 'chat-mini' }],
+        }), { status: 200 });
+      }
+      if (String(url) === 'http://127.0.0.1:11434/api/tags') {
+        return new Response(JSON.stringify({
+          models: [{ name: 'qwen2.5:7b' }, { name: 'snowflake-arctic-embed' }],
+        }), { status: 200 });
+      }
+      return new Response('nope', { status: 403 });
+    };
+
+    const cloud = await listEndpointChatModels({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'DECISION_LIST_KEY',
+      env: { DECISION_LIST_KEY: 'tok-list-secret' },
+      fetchImpl,
+    });
+    assert.equal(cloud.ok, true);
+    assert.deepEqual(cloud.models, ['decision-fast', 'chat-mini']);
+    assert.equal(requests[0].auth, 'Bearer tok-list-secret');
+    assert.equal(requests[0].redirect, 'error');
+
+    const ollamaRoot = await listEndpointChatModels({
+      baseUrl: 'http://127.0.0.1:11434',
+      fetchImpl,
+    });
+    assert.equal(ollamaRoot.ok, true);
+    assert.deepEqual(ollamaRoot.models, ['qwen2.5:7b']);
+    assert.equal(ollamaRoot.suggestedBaseUrl, 'http://127.0.0.1:11434/v1');
+  });
+
+  it('zero startup/idle probe: createDecisionModelService keeps localServices=[] until refreshModelEnv({ probeLocal: true })', async () => {
+    let probeCalls = 0;
+    const saved = { learnDecisionBaseUrl: 'https://saved.example.com/v1', learnDecisionApiKey: 'saved-secret' };
+    const authSeen = [];
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('/models') && String(url).startsWith('http://127.0.0.1:')) {
+        probeCalls += 1;
+        return new Response(JSON.stringify({ data: [{ id: 'mock-local-chat' }] }), { status: 200 });
+      }
+      authSeen.push({ url: String(url), auth: init?.headers?.authorization ?? null });
+      return new Response(JSON.stringify({ data: [{ id: 'remote-chat' }] }), { status: 200 });
+    };
+    const svc = createDecisionModelService({
+      services: {
+        llm: { stream() {}, listModels: () => [{ provider: 'p', id: 'chat' }] },
+        agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'chat' }) },
+      },
+      getSettings: () => saved,
+      env: { DSH_SLATE_NO_DEFAULT_PROBE: '1', DSH_SLATE_PROBE_CANDIDATES: 'openai=http://127.0.0.1:51235/v1' },
+      fetchImpl,
+    });
+
+    assert.deepEqual(svc.getModelEnv().localServices, []);
+    const noProbe = await svc.refreshModelEnv();
+    assert.equal(probeCalls, 0);
+    assert.deepEqual(noProbe.localServices, []);
+
+    const probed = await svc.refreshModelEnv({ probeLocal: true });
+    assert.equal(probeCalls, 1);
+    assert.equal(probed.localServices.length, 1);
+    assert.deepEqual(probed.localServices[0].models, ['mock-local-chat']);
+    assert.deepEqual(svc.getModelEnv().localServices[0].models, ['mock-local-chat']);
+
+    await svc.listDecisionModels({});
+    await svc.listDecisionModels({ baseUrl: 'https://other.example.com/v1' });
+    await svc.listDecisionModels({ baseUrl: saved.learnDecisionBaseUrl, apiKey: '' });
+    assert.deepEqual(authSeen, [
+      { url: 'https://saved.example.com/v1/models', auth: 'Bearer saved-secret' },
+      { url: 'https://other.example.com/v1/models', auth: null },
+      { url: 'https://saved.example.com/v1/models', auth: null },
+    ]);
+  });
+});
+
+describe('learnDecisionHostModel priority, routing & settings', () => {
+  it('resolves priority custom-decision > selected-host > host-decision > host-default and exposes registeredModels', async () => {
+    const streamCalls = [];
+    const llm = {
+      listProviders: () => [
+        {
+          id: 'deepseek',
+          models: [
+            { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+            { id: 'deepseek-decision', name: 'DeepSeek Decision' },
+          ],
+        },
+        {
+          id: 'local',
+          models: [{ id: 'qwen-fast', name: 'Qwen Fast' }],
+        },
+      ],
+      async *stream(opts) {
+        streamCalls.push(opts);
+        yield { type: 'text-delta', text: '{"ok":true}' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    };
+    const agentDefaultModel = { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) };
+    const services = { llm, agentDefaultModel };
+
+    const envSelected = inspectLearnModelEnvironment(services, { learnDecisionHostModel: 'local::qwen-fast' });
+    assert.equal(envSelected.activeSource, 'selected-host');
+    assert.deepEqual(envSelected.selectedHostModel, {
+      provider: 'local',
+      model: 'qwen-fast',
+      name: 'Qwen Fast',
+      value: 'local::qwen-fast',
+    });
+    assert.equal(envSelected.registeredModels.length, 3);
+    assert.deepEqual(resolveRuleLearningTarget(services, { learnDecisionHostModel: 'local::qwen-fast' }), {
+      kind: 'selected-host',
+      provider: 'local',
+      model: 'qwen-fast',
+    });
+
+    // Custom enabled wins over selected-host
+    const customWins = inspectLearnModelEnvironment(services, {
+      learnDecisionHostModel: 'local::qwen-fast',
+      learnDecisionBaseUrl: 'https://api.example.com/v1',
+      learnDecisionModel: 'custom-cls',
+      learnDecisionEnabled: true,
+    });
+    assert.equal(customWins.activeSource, 'custom-decision');
+
+    // Missing/unknown registered model falls back to host-decision
+    const missingHost = inspectLearnModelEnvironment(services, { learnDecisionHostModel: 'removed::gone' });
+    assert.equal(missingHost.selectedHostModel, null);
+    assert.equal(missingHost.activeSource, 'host-decision');
+
+    // completeWithDecisionModel routes selected-host through completeLearningJson with selection
+    const ctx = {
+      get(name) {
+        if (name === 'llm') return llm;
+        if (name === 'agentDefaultModel') return agentDefaultModel;
+        return null;
+      },
+    };
+    const result = await completeWithDecisionModel({
+      ctx,
+      settings: { learnDecisionHostModel: 'local::qwen-fast' },
+      prompt: 'test',
+    });
+    assert.deepEqual(result.json, { ok: true });
+    assert.equal(streamCalls.length, 1);
+    assert.equal(streamCalls[0].provider, 'local');
+    assert.equal(streamCalls[0].model, 'qwen-fast');
+    assert.equal('sessionId' in streamCalls[0], false);
+
+    // Settings resolve & reset
+    assert.equal('learnDecisionHostModel' in DEFAULT_SETTINGS, false);
+    assert.equal(resolveSettings({ learnDecisionHostModel: '  local::qwen-fast  ' }).learnDecisionHostModel, 'local::qwen-fast');
+    assert.ok(settingsResetOps().some((op) => op.op === 'unset' && op.path[0] === 'learnDecisionHostModel'));
   });
 });

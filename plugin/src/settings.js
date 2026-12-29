@@ -116,6 +116,9 @@ function pickCustomDecision(input) {
   if (typeof input.learnDecisionApiKey === 'string' && input.learnDecisionApiKey.trim()) {
     out.learnDecisionApiKey = input.learnDecisionApiKey.trim().slice(0, 500);
   }
+  if (typeof input.learnDecisionHostModel === 'string' && input.learnDecisionHostModel.trim()) {
+    out.learnDecisionHostModel = input.learnDecisionHostModel.trim().slice(0, 260);
+  }
   if (input.learnDecisionEnabled === true) out.learnDecisionEnabled = true;
   else if (input.learnDecisionEnabled === false) out.learnDecisionEnabled = false;
   return out;
@@ -196,8 +199,8 @@ export function snapshotSettings(settings) {
   };
 }
 
-/** The custom 决策模型 (address, model ID, API key or env var name); empty means not set. */
-export const DECISION_MODEL_KEYS = Object.freeze(['learnDecisionBaseUrl', 'learnDecisionModel', 'learnDecisionApiKey']);
+/** The custom 决策模型 (address, model ID, API key or env var name) and selected DSH host model; empty means not set. */
+export const DECISION_MODEL_KEYS = Object.freeze(['learnDecisionBaseUrl', 'learnDecisionModel', 'learnDecisionApiKey', 'learnDecisionHostModel']);
 
 /** Keys the settings page edits, in page order (SPEC §4.9.2); the 决策模型 keys are separate. */
 export const SETTINGS_KEYS = Object.freeze(['dockEnabled', 'dockDetails', 'handoffEnabled', 'offerSaveToMemory']);

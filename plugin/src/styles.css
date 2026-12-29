@@ -134,6 +134,66 @@
   background: var(--dsw-alias-bg-layer-2, #f5f5f5);
 }
 
+.slate-decision-select {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+  font: inherit;
+  font-size: 12px;
+}
+
+.slate-decision-needs-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, #dcdcdc);
+  background: var(--dsw-alias-bg-layer-2, #f5f5f5);
+}
+
+.slate-decision-needs-key > .slate-hint {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.slate-decision-probe-msg {
+  margin: 0;
+}
+
+.slate-decision-models {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slate-decision-model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slate-decision-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.slate-decision-chip[data-active="true"] {
+  border-color: var(--dsw-alias-label-primary, #1f1f1f);
+  background: var(--dsw-alias-bg-layer-3, #eaeaea);
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+  font-weight: 600;
+}
+
 /* Settings page: dot of the floating save bar (layout in dock.css), colours as DSH-Mem0's .mem0-dot. */
 .slate-savebar-dot {
   width: 8px;

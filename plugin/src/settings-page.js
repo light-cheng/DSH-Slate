@@ -58,14 +58,40 @@ function settingsDedupeOps(ops) {
   return [...map.values()];
 }
 
-/** "现在用：…" line of 决策模型 from the Host's model environment (custom → DSH decision → default). */
+/** "现在用：…" line of 决策模型 from the Host's model environment (custom → selected DSH → DSH decision → default). */
 function settingsDecisionUsing(modelEnv, t) {
   const source = modelEnv?.activeSource;
   const model = modelEnv?.activeModel?.name || modelEnv?.activeModel?.model || '';
   if (source === 'custom-decision' && model) return { kind: 'custom', text: t('settings.decision.using.custom', { model }) };
+  if (source === 'selected-host' && model) return { kind: 'selected-host', text: t('settings.decision.using.selectedHost', { model }) };
   if (source === 'host-decision' && model) return { kind: 'host', text: t('settings.decision.using.host', { model }) };
   if (source === 'host-default' && model) return { kind: 'default', text: t('settings.decision.using.default', { model }) };
   return { kind: 'none', text: t('settings.decision.using.none') };
+}
+
+function normalizeDecisionUrlDraft(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return '';
+  return sanitizeDecisionBaseUrl(text) || text.replace(/\/+$/, '');
+}
+
+function encodeLocalDecisionOption(baseUrl, model) {
+  return `local:${encodeURIComponent(baseUrl)}::${model}`;
+}
+
+function decodeLocalDecisionOption(value) {
+  if (typeof value !== 'string' || !value.startsWith('local:')) return null;
+  const rest = value.slice('local:'.length);
+  const sep = rest.indexOf('::');
+  if (sep < 0) return null;
+  try {
+    return {
+      baseUrl: decodeURIComponent(rest.slice(0, sep)),
+      model: rest.slice(sep + 2),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -98,11 +124,17 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
   const [switchError, setSwitchError] = React.useState(false);
   const [scannedEnv, setScannedEnv] = React.useState(null);
   const [rescanning, setRescanning] = React.useState(false);
+  const [probeFeedback, setProbeFeedback] = React.useState(null);
+  const [pickerForceCustom, setPickerForceCustom] = React.useState(false);
   // One connection test: `draft` is what it tested, so its state only shows beside those values.
   const [testRun, setTestRun] = React.useState({ id: 0, draft: '', pending: false, tone: '', text: '' });
+  const [fetchRun, setFetchRun] = React.useState({ id: 0, endpointKey: '', pending: false, tone: '', text: '', models: [], suggestedBaseUrl: '' });
   const draftKey = JSON.stringify(SETTINGS_DECISION_KEYS.map((key) => (ddraft[key] || '').trim()));
+  const endpointKey = JSON.stringify([(ddraft.learnDecisionBaseUrl || '').trim(), (ddraft.learnDecisionApiKey || '').trim()]);
   const shownRun = testRun.draft === draftKey ? testRun : null;
+  const shownFetch = fetchRun.endpointKey === endpointKey ? fetchRun : null;
   const testing = Boolean(shownRun?.pending);
+  const fetchingModels = Boolean(shownFetch?.pending);
 
   React.useEffect(() => {
     if (!switchBusy) setEnabled(autoLedger?.enabled !== false);
@@ -110,6 +142,11 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
   React.useEffect(() => {
     setScannedEnv(null);
   }, [decisionModel?.modelEnv]);
+  React.useEffect(() => {
+    if (ddraft.learnDecisionBaseUrl || ddraft.learnDecisionModel || ddraft.learnDecisionHostModel) {
+      setPickerForceCustom(false);
+    }
+  }, [ddraft.learnDecisionBaseUrl, ddraft.learnDecisionModel, ddraft.learnDecisionHostModel]);
 
   const toggle = async (next) => {
     if (switchBusy) return;
@@ -131,12 +168,70 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
     if (rescanning) return;
     setRescanning(true);
     try {
-      const res = await callRpc('detectDecisionModels', {});
-      if (res?.modelEnv) setScannedEnv(res.modelEnv);
+      const res = await callRpc('detectDecisionModels', { probeLocal: true });
+      if (res?.modelEnv) {
+        setScannedEnv(res.modelEnv);
+        const services = Array.isArray(res.modelEnv.localServices) ? res.modelEnv.localServices : [];
+        const readyServices = services.filter((svc) => svc?.ok && Array.isArray(svc.models) && svc.models.length > 0);
+        const modelCount = readyServices.reduce((sum, svc) => sum + svc.models.length, 0);
+        const needsKeyCount = services.filter((svc) => svc?.running && svc?.needsKey).length;
+        if (modelCount > 0) {
+          setProbeFeedback({ tone: 'ok', text: t('settings.decision.probeFound', { count: modelCount, services: readyServices.length }) });
+        } else if (needsKeyCount > 0) {
+          setProbeFeedback({ tone: 'hint', text: t('settings.decision.probeNeedsKey') });
+        } else {
+          setProbeFeedback({ tone: 'hint', text: t('settings.decision.probeEmpty') });
+        }
+      } else {
+        setProbeFeedback({ tone: 'error', text: t('settings.decision.probeFailed') });
+      }
     } catch {
-      // Keep the last known state.
+      setProbeFeedback({ tone: 'error', text: t('settings.decision.probeFailed') });
     } finally {
       setRescanning(false);
+    }
+  };
+
+  const fetchModels = async () => {
+    if (fetchingModels) return;
+    const id = fetchRun.id + 1;
+    setFetchRun({ id, endpointKey, pending: true, tone: '', text: t('settings.decision.fetchingModels'), models: [], suggestedBaseUrl: '' });
+    const finish = (patch) => setFetchRun((run) => (run.id === id ? { ...run, pending: false, ...patch } : run));
+    try {
+      const res = await callRpc('listDecisionModels', {
+        baseUrl: ddraft.learnDecisionBaseUrl || '',
+        apiKey: ddraft.learnDecisionApiKey || '',
+      });
+      if (res?.ok) {
+        const models = Array.isArray(res.models) ? res.models : [];
+        finish({
+          tone: models.length > 0 ? 'ok' : 'hint',
+          text: models.length > 0 ? t('settings.decision.fetchOk', { count: models.length }) : t('settings.decision.fetchEmpty'),
+          models,
+          suggestedBaseUrl: typeof res.suggestedBaseUrl === 'string' ? res.suggestedBaseUrl : '',
+        });
+      } else {
+        const message = res?.errorCode === 'INSECURE_URL'
+          ? t('settings.decision.err.insecure')
+          : res?.errorCode === 'INVALID_CONFIG'
+            ? t('settings.decision.err.missingUrl')
+            : res?.errorCode === 'AUTH'
+              ? t('settings.decision.err.auth')
+              : (res?.error || t('settings.decision.err.failed'));
+        finish({
+          tone: 'error',
+          text: t('settings.decision.fetchFail', { message }),
+          models: [],
+          suggestedBaseUrl: typeof res?.suggestedBaseUrl === 'string' ? res.suggestedBaseUrl : '',
+        });
+      }
+    } catch (err) {
+      finish({
+        tone: 'error',
+        text: t('settings.decision.fetchFail', { message: err?.message || t('settings.decision.err.failed') }),
+        models: [],
+        suggestedBaseUrl: '',
+      });
     }
   };
 
@@ -170,6 +265,86 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
   const modelEnv = scannedEnv || decisionModel?.modelEnv || null;
   const using = settingsDecisionUsing(modelEnv, t);
   const paused = Boolean(!customResumed && modelEnv?.customDecision?.paused && (ddraft.learnDecisionBaseUrl || '').trim() && (ddraft.learnDecisionModel || '').trim());
+  const localServices = Array.isArray(modelEnv?.localServices) ? modelEnv.localServices : [];
+  const readyLocalServices = localServices.filter((svc) => svc?.ok && Array.isArray(svc.models) && svc.models.length > 0);
+  const needsKeyServices = localServices.filter((svc) => svc?.running && svc?.needsKey);
+  const registeredModels = Array.isArray(modelEnv?.registeredModels) ? modelEnv.registeredModels : [];
+
+  const cleanUrl = normalizeDecisionUrlDraft(ddraft.learnDecisionBaseUrl);
+  const cleanModel = (ddraft.learnDecisionModel || '').trim();
+  const cleanHostModel = (ddraft.learnDecisionHostModel || '').trim();
+  const matchedLocal = (cleanUrl && cleanModel && !pickerForceCustom)
+    ? readyLocalServices.find((svc) => normalizeDecisionUrlDraft(svc.baseUrl) === cleanUrl && svc.models.includes(cleanModel))
+    : null;
+  const selectValue = matchedLocal
+    ? encodeLocalDecisionOption(matchedLocal.baseUrl, cleanModel)
+    : (cleanUrl || cleanModel)
+      ? 'custom'
+      : cleanHostModel
+        ? `host:${cleanHostModel}`
+        : pickerForceCustom
+          ? 'custom'
+          : 'auto';
+  const savedHostNotListed = Boolean(cleanHostModel && !registeredModels.some((item) => item.value === cleanHostModel));
+
+  const onSelectModel = (val) => {
+    if (val === 'auto') {
+      setPickerForceCustom(false);
+      setD({
+        ...ddraft,
+        learnDecisionBaseUrl: '',
+        learnDecisionModel: '',
+        learnDecisionApiKey: '',
+        learnDecisionHostModel: '',
+      });
+      return;
+    }
+    if (val === 'custom') {
+      setPickerForceCustom(true);
+      if (cleanHostModel) {
+        setD({ ...ddraft, learnDecisionHostModel: '' });
+      }
+      return;
+    }
+    if (val.startsWith('host:')) {
+      setPickerForceCustom(false);
+      setD({
+        ...ddraft,
+        learnDecisionHostModel: val.slice('host:'.length),
+        learnDecisionBaseUrl: '',
+        learnDecisionModel: '',
+        learnDecisionApiKey: '',
+      });
+      return;
+    }
+    const localPick = decodeLocalDecisionOption(val);
+    if (localPick) {
+      setPickerForceCustom(false);
+      const sameEndpoint = Boolean(cleanUrl && normalizeDecisionUrlDraft(localPick.baseUrl) === cleanUrl);
+      setD({
+        ...ddraft,
+        learnDecisionBaseUrl: localPick.baseUrl,
+        learnDecisionModel: localPick.model,
+        learnDecisionApiKey: sameEndpoint ? (ddraft.learnDecisionApiKey || '') : '',
+        learnDecisionHostModel: '',
+      });
+    }
+  };
+
+  const fillNeedsKeyAddress = (svc) => {
+    const nextUrl = svc.baseUrl;
+    const prevClean = normalizeDecisionUrlDraft(ddraft.learnDecisionBaseUrl);
+    const keepKey = !prevClean || prevClean === normalizeDecisionUrlDraft(nextUrl);
+    setPickerForceCustom(true);
+    setD({
+      ...ddraft,
+      learnDecisionBaseUrl: nextUrl,
+      learnDecisionModel: keepKey ? (ddraft.learnDecisionModel || '') : '',
+      learnDecisionApiKey: keepKey ? (ddraft.learnDecisionApiKey || '') : '',
+      learnDecisionHostModel: '',
+    });
+  };
+
   const field = (key, label, extra = {}) =>
     h(
       'label',
@@ -184,7 +359,11 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
         spellCheck: false,
         disabled: !writable,
         'data-slate-decision-input': key,
-        onChange: (e) => setD({ ...ddraft, [key]: e.target.value }),
+        onChange: (e) => setD({
+          ...ddraft,
+          [key]: e.target.value,
+          ...(ddraft.learnDecisionHostModel ? { learnDecisionHostModel: '' } : {}),
+        }),
       })
     );
 
@@ -217,6 +396,75 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
           'button',
           { type: 'button', className: 'slate-text-button', 'data-slate-decision-rescan': 'true', disabled: rescanning, onClick: () => void rescan() },
           rescanning ? t('settings.decision.rescanning') : t('settings.decision.rescan')
+        )
+      ),
+      probeFeedback
+        ? h(
+            'p',
+            {
+              className: `${probeFeedback.tone === 'error' ? 'slate-error' : 'slate-hint'} slate-decision-probe-msg`,
+              role: probeFeedback.tone === 'error' ? 'alert' : 'status',
+              'data-slate-decision-probe-msg': 'true',
+            },
+            probeFeedback.text
+          )
+        : null,
+      h(
+        'select',
+        {
+          className: 'slate-decision-select',
+          'data-slate-decision-select': 'true',
+          'aria-label': t('settings.decision.selectLabel'),
+          value: selectValue,
+          disabled: !writable,
+          onChange: (e) => onSelectModel(e.target.value),
+        },
+        h('option', { value: 'auto' }, t('settings.decision.optionAuto')),
+        readyLocalServices.length > 0
+          ? h(
+              'optgroup',
+              { label: t('settings.decision.groupLocal') },
+              readyLocalServices.flatMap((svc) =>
+                svc.models.map((m) =>
+                  h('option', { key: `${svc.id}:${m}`, value: encodeLocalDecisionOption(svc.baseUrl, m) }, `${svc.label} (${svc.port}) · ${m}`)
+                )
+              )
+            )
+          : null,
+        (registeredModels.length > 0 || savedHostNotListed)
+          ? h(
+              'optgroup',
+              { label: t('settings.decision.groupHost') },
+              savedHostNotListed
+                ? h('option', { key: `saved:${cleanHostModel}`, value: `host:${cleanHostModel}` }, cleanHostModel.replace('::', ' / '))
+                : null,
+              registeredModels.map((item) =>
+                h(
+                  'option',
+                  { key: item.value, value: `host:${item.value}` },
+                  item.name && item.name !== item.model ? `${item.provider} / ${item.name} (${item.model})` : `${item.provider} / ${item.model}`
+                )
+              )
+            )
+          : null,
+        h('option', { value: 'custom' }, t('settings.decision.optionCustom'))
+      ),
+      needsKeyServices.map((svc) =>
+        h(
+          'div',
+          { key: svc.id, className: 'slate-decision-needs-key', 'data-slate-decision-needs-key': svc.id },
+          h('span', { className: 'slate-hint' }, t('settings.decision.needsKeyHint', { label: svc.label, port: svc.port })),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'slate-secondary slate-decision-btn',
+              'data-slate-decision-fill-url': svc.id,
+              disabled: !writable,
+              onClick: () => fillNeedsKeyAddress(svc),
+            },
+            t('settings.decision.fillAddress')
+          )
         )
       ),
       paused
@@ -258,10 +506,69 @@ function SlateLedgerCard({ t, ddraft, setD, writable, autoLedger, decisionModel,
           },
           testing ? t('settings.decision.testing') : t('settings.decision.test')
         ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'slate-secondary slate-decision-btn',
+            'data-slate-decision-fetch-models': 'true',
+            disabled: fetchingModels || !(ddraft.learnDecisionBaseUrl || '').trim(),
+            onClick: () => void fetchModels(),
+          },
+          fetchingModels ? t('settings.decision.fetchingModels') : t('settings.decision.fetchModels')
+        ),
         shownRun?.text
           ? h('span', { className: shownRun.tone === 'error' ? 'slate-error' : shownRun.tone === 'ok' ? 'slate-ok' : 'slate-hint', role: shownRun.tone === 'error' ? 'alert' : 'status', 'data-slate-decision-test-msg': 'true' }, shownRun.text)
           : null
-      )
+      ),
+      shownFetch?.text || shownFetch?.models?.length > 0 || shownFetch?.suggestedBaseUrl
+        ? h(
+            'div',
+            { className: 'slate-decision-models', 'data-slate-decision-models': 'true' },
+            shownFetch?.text
+              ? h('span', { className: shownFetch.tone === 'error' ? 'slate-error' : shownFetch.tone === 'ok' ? 'slate-ok' : 'slate-hint', role: shownFetch.tone === 'error' ? 'alert' : 'status', 'data-slate-decision-fetch-msg': 'true' }, shownFetch.text)
+              : null,
+            shownFetch?.models?.length > 0
+              ? h(
+                  'div',
+                  { className: 'slate-decision-model-list', 'data-slate-decision-model-list': 'true' },
+                  shownFetch.models.map((m) =>
+                    h(
+                      'button',
+                      {
+                        key: m,
+                        type: 'button',
+                        className: 'slate-secondary slate-decision-chip',
+                        'data-slate-decision-model-chip': m,
+                        'data-active': cleanModel === m ? 'true' : 'false',
+                        disabled: !writable,
+                        onClick: () => setD({ ...ddraft, learnDecisionModel: m, learnDecisionHostModel: '' }),
+                      },
+                      m
+                    )
+                  )
+                )
+              : null,
+            shownFetch?.suggestedBaseUrl
+              ? h(
+                  'div',
+                  { className: 'slate-decision-row', 'data-slate-decision-suggested-url': shownFetch.suggestedBaseUrl },
+                  h('span', { className: 'slate-hint' }, t('settings.decision.suggestedUrlHint', { url: shownFetch.suggestedBaseUrl })),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'slate-secondary slate-decision-btn',
+                      'data-slate-decision-use-suggested-url': 'true',
+                      disabled: !writable,
+                      onClick: () => setD({ ...ddraft, learnDecisionBaseUrl: shownFetch.suggestedBaseUrl, learnDecisionHostModel: '' }),
+                    },
+                    t('settings.decision.useSuggestedUrl')
+                  )
+                )
+              : null
+          )
+        : null
     )
   );
 }

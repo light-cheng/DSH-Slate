@@ -12,6 +12,13 @@
  */
 
 import { isInsecureDecisionBaseUrl, sanitizeDecisionBaseUrl } from '../settings.js';
+import {
+  listEndpointChatModels,
+  probeLocalDecisionServices,
+  resolveDecisionApiKey,
+} from './local-probe.js';
+
+export { resolveDecisionApiKey };
 
 export const LEARN_PURPOSE = 'dsh-slate/rule-learning';
 export const DEFAULT_LEARN_TIMEOUT_MS = 120_000;
@@ -19,7 +26,6 @@ export const DEFAULT_DECISION_TIMEOUT_MS = 20_000;
 
 const DISABLE_REASONING_EFFORT_SET = new Set(['none', 'off', 'disabled', 'false', '0']);
 const DECISION_MODEL_NAME_RE = /(?:^|[-_/.:\s])(?:decision|[a-z]*decider|jev)(?:$|[-_/.:\s0-9])/i;
-const ENV_VAR_NAME_RE = /^\$?([A-Z][A-Z0-9_]{1,63})$/;
 
 function isAbortError(error) {
   if (!error || typeof error !== 'object') return false;
@@ -316,35 +322,53 @@ export function inspectDefaultModelReasoning(services) {
   };
 }
 
-/**
- * Resolve a custom API key string: either an environment variable reference
- * (`DECISION_API_KEY` or `$DECISION_API_KEY`) or a literal secret. Never log the token.
- * @param {unknown} rawKey
- * @param {Record<string, string | undefined>} [env]
- * @returns {{ token: string, kind: 'env' | 'inline' | 'none', envName?: string }}
- */
-export function resolveDecisionApiKey(rawKey, env = process.env) {
-  const raw = typeof rawKey === 'string' ? rawKey.trim() : '';
-  if (!raw) return { token: '', kind: 'none' };
-  const m = raw.match(ENV_VAR_NAME_RE);
-  if (m) {
-    const envName = m[1];
-    const fromEnv = typeof env?.[envName] === 'string' ? env[envName].trim() : '';
-    if (fromEnv) return { token: fromEnv, kind: 'env', envName };
-    if (raw.startsWith('$')) return { token: '', kind: 'env', envName };
+function parseSelectedHostModel(raw, registeredModels, llm) {
+  const value = typeof raw === 'string' ? raw.trim().slice(0, 260) : '';
+  if (!value) return null;
+  const sep = value.indexOf('::');
+  if (sep < 0) return null;
+  const provider = value.slice(0, sep).trim();
+  const model = value.slice(sep + 2).trim();
+  if (!provider || !model) return null;
+
+  const exactValue = `${provider}::${model}`;
+  if (Array.isArray(registeredModels) && registeredModels.length > 0) {
+    const matched = registeredModels.find((item) => item.value === exactValue);
+    if (matched) return { ...matched };
+    if (typeof llm?.getModel === 'function') {
+      try {
+        const direct = llm.getModel(provider, model);
+        if (!swallowPromise(direct) && direct && typeof direct === 'object') {
+          const name = typeof direct.name === 'string' && direct.name.trim()
+            ? direct.name.trim()
+            : (typeof direct.displayName === 'string' && direct.displayName.trim() ? direct.displayName.trim() : model);
+          return { provider, model, name, value: exactValue };
+        }
+      } catch {
+        // Ignore lookup error.
+      }
+    }
+    return null;
   }
-  return { token: raw, kind: 'inline' };
+
+  return { provider, model, name: model, value: exactValue };
 }
 
 /**
  * The decision-model environment for the settings page and the model choice. The order is fixed:
- * a custom decision model when its address and ID are filled in, else a decision model registered
- * in the Host, else the Host default model. Never returns raw API keys.
+ * custom decision model → selected DSH host model → auto-detected DSH decision model → Host default model.
+ * Never returns raw API keys.
  * @param {object | null | undefined} services
  * @param {object | null | undefined} settings
  * @param {Record<string, string | undefined>} [env]
  */
 export function inspectLearnModelEnvironment(services, settings = {}, env = process.env) {
+  const registeredModels = collectRegisteredModels(services?.llm).map((item) => ({
+    provider: item.provider,
+    model: item.model,
+    name: item.name,
+    value: `${item.provider}::${item.model}`,
+  }));
   const detected = detectDecisionModels(services?.llm);
   const defaultInfo = inspectDefaultModelReasoning(services);
   const customBaseUrl = sanitizeDecisionBaseUrl(settings?.learnDecisionBaseUrl);
@@ -353,6 +377,12 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
   const customConfigured = Boolean(customBaseUrl && customModel);
   const customPaused = customConfigured && settings?.learnDecisionEnabled !== true;
   const customActive = customConfigured && !customPaused;
+  const hasHostLlm = Boolean(
+    services?.llm && (typeof services.llm.stream === 'function' || registeredModels.length > 0),
+  );
+  const selectedHostModel = hasHostLlm
+    ? parseSelectedHostModel(settings?.learnDecisionHostModel, registeredModels, services?.llm)
+    : null;
   const mode = customActive ? 'custom' : 'auto';
 
   const detectedDecision = detected.primary
@@ -364,6 +394,13 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
   if (customActive) {
     activeSource = 'custom-decision';
     activeModel = { provider: 'custom', model: customModel, name: customModel };
+  } else if (selectedHostModel) {
+    activeSource = 'selected-host';
+    activeModel = {
+      provider: selectedHostModel.provider,
+      model: selectedHostModel.model,
+      name: selectedHostModel.name,
+    };
   } else if (detectedDecision) {
     activeSource = 'host-decision';
     activeModel = detectedDecision;
@@ -373,7 +410,7 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
   }
 
   let envState = 'none';
-  if (detectedDecision || customActive) {
+  if (detectedDecision || customActive || selectedHostModel) {
     envState = 'detected';
   } else if (defaultInfo?.forcedThinking) {
     envState = 'forced_thinking';
@@ -384,6 +421,8 @@ export function inspectLearnModelEnvironment(services, settings = {}, env = proc
     envState,
     activeSource,
     activeModel,
+    selectedHostModel,
+    registeredModels,
     detectedDecision,
     detectedModels: detected.models,
     defaultModel: defaultInfo,
@@ -1317,8 +1356,9 @@ export async function completeCustomLearningJson({
 }
 
 /**
- * Which model 边聊边记 and the correction extractor call, in the fixed order custom decision
- * model → Host decision model → Host default model. `null` when none can be reached.
+ * Which model 边聊边记 and the correction extractor call, in the fixed order:
+ * custom decision model → selected DSH host model → Host decision model → Host default model.
+ * `null` when none can be reached.
  */
 export function resolveRuleLearningTarget(services, settings = {}, env) {
   const modelEnv = inspectLearnModelEnvironment(services, settings, env);
@@ -1333,7 +1373,14 @@ export function resolveRuleLearningTarget(services, settings = {}, env) {
       apiKey: settings.learnDecisionApiKey,
     };
   }
-  if (modelEnv.activeSource === 'host-decision' && canUseHostLlm && modelEnv.detectedDecision) {
+  if (modelEnv.activeSource === 'selected-host' && canUseHostLlm && modelEnv.selectedHostModel) {
+    return {
+      kind: 'selected-host',
+      provider: modelEnv.selectedHostModel.provider,
+      model: modelEnv.selectedHostModel.model,
+    };
+  }
+  if (canUseHostLlm && modelEnv.detectedDecision) {
     return {
       kind: 'host',
       provider: modelEnv.detectedDecision.provider,
@@ -1351,10 +1398,12 @@ export function resolveRuleLearningTarget(services, settings = {}, env) {
 }
 
 /**
- * The settings page's 决策模型 item: what is in use now, a rescan of registered models and a
- * connection test of a custom endpoint. `services` is `{ llm, agentDefaultModel }` or a getter.
+ * The settings page's 决策模型 item: what is in use now, a rescan of registered models (and local
+ * services when requested), listing models on a custom endpoint, and connection testing.
+ * `services` is `{ llm, agentDefaultModel }` or a getter.
  */
 export function createDecisionModelService({ ctx = null, services = null, getSettings = () => ({}), env, fetchImpl } = {}) {
+  let localServices = [];
   const resolve = () => {
     if (typeof services === 'function') {
       try {
@@ -1373,16 +1422,39 @@ export function createDecisionModelService({ ctx = null, services = null, getSet
       return {};
     }
   };
+  const withLocalServices = (modelEnv) => ({
+    ...modelEnv,
+    localServices: localServices.map((item) => ({ ...item, models: Array.isArray(item.models) ? [...item.models] : [] })),
+  });
   return {
-    getModelEnv: () => inspectLearnModelEnvironment(resolve(), settingsNow(), env),
-    async refreshModelEnv() {
+    getModelEnv: () => withLocalServices(inspectLearnModelEnvironment(resolve(), settingsNow(), env)),
+    async refreshModelEnv({ probeLocal = false } = {}) {
       const svc = resolve();
       await refreshRegisteredModels(svc?.llm).catch(() => {});
-      return inspectLearnModelEnvironment(svc, settingsNow(), env);
+      if (probeLocal) {
+        try {
+          localServices = await probeLocalDecisionServices({ fetchImpl, env });
+        } catch {
+          localServices = [];
+        }
+      }
+      return withLocalServices(inspectLearnModelEnvironment(svc, settingsNow(), env));
     },
     hasLlm() {
       const svc = resolve();
       return Boolean(resolveRuleLearningTarget(svc, settingsNow(), env));
+    },
+    async listDecisionModels(config = {}) {
+      const s = settingsNow();
+      const pick = (key, saved) => (typeof config[key] === 'string' ? config[key].trim() : saved);
+      const baseUrl = pick('baseUrl', s.learnDecisionBaseUrl);
+      const savedKey = sanitizeDecisionBaseUrl(baseUrl) === sanitizeDecisionBaseUrl(s.learnDecisionBaseUrl) ? s.learnDecisionApiKey : '';
+      return listEndpointChatModels({
+        baseUrl,
+        apiKey: pick('apiKey', savedKey),
+        env,
+        fetchImpl,
+      });
     },
     async testDecisionModel(config = {}) {
       const s = settingsNow();
@@ -1401,9 +1473,9 @@ export function createDecisionModelService({ ctx = null, services = null, getSet
 }
 
 /**
- * One out-of-session JSON call to the decision model, in the order custom decision model → Host
- * decision model → Host default model. Resolves to `null` when no model can be reached (nothing was
- * called); a failed call throws.
+ * One out-of-session JSON call to the decision model, in the order custom decision model → selected
+ * DSH host model → Host decision model → Host default model. Resolves to `null` when no model can
+ * be reached (nothing was called); a failed call throws.
  */
 export async function completeWithDecisionModel({ ctx = null, settings = {}, system, prompt, maxTokens = 360, timeoutMs = DEFAULT_DECISION_TIMEOUT_MS, env, fetchImpl } = {}) {
   let target = null;
@@ -1433,7 +1505,9 @@ export async function completeWithDecisionModel({ ctx = null, settings = {}, sys
         maxTokens,
         temperature: 0,
         timeoutMs,
-        selection: target.kind === 'host' ? { provider: target.provider, model: target.model } : undefined,
+        selection: (target.kind === 'host' || target.kind === 'selected-host')
+          ? { provider: target.provider, model: target.model }
+          : undefined,
         providerWaitMs: 250,
       });
 }
