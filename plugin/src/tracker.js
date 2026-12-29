@@ -322,6 +322,11 @@ export function createTracker(ctx, deps) {
       const rec = index.get(parsed.sessionId);
       if (!rec) return;
       rec.folds = [...rec.folds.filter((f) => f.foldId !== parsed.fold.foldId), parsed.fold].slice(-3);
+      if (rec.live) {
+        const liveSession = get('sessions')?.get?.(parsed.sessionId);
+        const sample = samplePressure(ctx, liveSession, now());
+        if (sample) rec.ratio = sample;
+      }
       onChange(rec, { type: 'strata/fold-landed', at: parsed.fold.at });
     } catch {
       // ignore

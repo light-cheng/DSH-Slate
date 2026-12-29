@@ -26,12 +26,14 @@ test('strataBudget: missing, wrong version, throwing or bad shapes count as abse
   assert.equal(interopCapabilities(ctxWith({})).strata, false);
 });
 
-// S1 (Strata master 2026-12-03): hand-off line = max(0, autoFoldPct − 0.05).
+// S1 (Strata master 2026-12-03) + proportional lead for low fold lines: hand-off line = v - min(0.05, 0.1 * v).
 const LINES = { autoFoldPct: 0.5, autoFoldForcePct: 0.6, forcePct: 0.75, nudgeStage: true, clamped: false };
-test('S1 relay line: autoFoldPct − 0.05, floored at 0; nudgeStage false is fine; bad shapes → null', () => {
+test('S1 relay line: proportional lead keeps low fold lines above 0; nudgeStage false is fine; bad shapes → null', () => {
   assert.equal(RELAY_LEAD, 0.05);
   assert.equal(relayLineOf(LINES), 0.45);
-  assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.03, autoFoldForcePct: 0.03, clamped: true }), 0, 'lowered by a small window → 0');
+  assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.25, autoFoldForcePct: 0.35 }), 0.225);
+  assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.18, autoFoldForcePct: 0.216, clamped: false }), 0.162);
+  assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.03, autoFoldForcePct: 0.03, clamped: true }), 0.027, 'lowered by a small window → 0.027 (> 0)');
   assert.equal(relayLineOf({ ...LINES, autoFoldPct: 0.6, autoFoldForcePct: 0.6, nudgeStage: false }), 0.55, 'no nudge stage: same rule');
   for (const bad of [null, undefined, 'x', {}, { autoFoldPct: '0.5' }, { autoFoldPct: 0 }, { autoFoldPct: -0.1 }, { autoFoldPct: 1.2 }, { autoFoldPct: NaN }, { autoFoldPct: Infinity }]) {
     assert.equal(relayLineOf(bad), null, JSON.stringify(bad));
@@ -47,7 +49,7 @@ test('S1 relay line: autoFoldPct − 0.05, floored at 0; nudgeStage false is fin
 // S5 (§4.6): with v2 the pressure sample also carries this session's board thresholds.
 test('S5 board thresholds: lines() → { showMin, redMin }; v1, throwing or bad lines() keep the ratio without them', () => {
   assert.deepEqual(ratioLinesOf(LINES), { showMin: 0.45, redMin: 0.6 });
-  assert.deepEqual(ratioLinesOf({ ...LINES, autoFoldPct: 0.03, autoFoldForcePct: 0.04, clamped: true }), { showMin: 0, redMin: 0.04 }, 'small window');
+  assert.deepEqual(ratioLinesOf({ ...LINES, autoFoldPct: 0.03, autoFoldForcePct: 0.04, clamped: true }), { showMin: 0.027, redMin: 0.04 }, 'small window');
   assert.deepEqual(ratioLinesOf({ ...LINES, autoFoldPct: 0.6, autoFoldForcePct: 0.6, nudgeStage: false }), { showMin: 0.55, redMin: 0.6 });
   for (const bad of [null, {}, { autoFoldPct: 0.5 }, { autoFoldPct: 0.5, autoFoldForcePct: 'x' }, { autoFoldPct: 0.5, autoFoldForcePct: 1.5 }, { autoFoldPct: 0.9, autoFoldForcePct: 0.3 }]) {
     assert.equal(ratioLinesOf(bad), null, JSON.stringify(bad));
@@ -96,6 +98,38 @@ test('fold-landed: bad payloads rejected; only foldId, tier, redacted topic ≤6
   assert.equal(folds.length, 3);
   assert.equal(folds.at(-1).topic, 't4');
   assert.equal(JSON.stringify(folds).includes('nope'), false);
+  tracker.dispose();
+});
+
+test('handleFoldLanded immediately resamples pressure for live sessions before firing onChange', () => {
+  let ratio = 0.22;
+  const liveSession = { id: 'session-fold' };
+  const changes = [];
+  const index = createSessionIndex();
+  const tracker = createTracker(
+    ctxWith({
+      sessions: new Map([['session-fold', liveSession]]),
+      strataBudget: {
+        version: 2,
+        pressure: () => ({ ratio }),
+        lines: () => ({ autoFoldPct: 0.18, autoFoldForcePct: 0.216 }),
+      },
+    }),
+    {
+      index,
+      now: () => 1000,
+      onChange: (rec, info) => changes.push({ ratio: rec?.ratio?.ratio, type: info.type }),
+    },
+  );
+  tracker.handleEvent(liveSession, { type: 'turn/start', seq: 1, data: { turn: 1 } });
+  tracker.handleEvent(liveSession, { type: 'turn/end', seq: 2, data: { turn: 1, reason: { kind: 'completed' } } });
+  assert.equal(index.get('session-fold').ratio.ratio, 0.22);
+
+  // Fold drops ratio from 0.22 to 0.09 -> handleFoldLanded must resample before onChange.
+  ratio = 0.09;
+  tracker.handleFoldLanded({ sessionId: 'session-fold', foldId: 'f-after', topic: 'folded' });
+  assert.equal(index.get('session-fold').ratio.ratio, 0.09);
+  assert.deepEqual(changes.at(-1), { ratio: 0.09, type: 'strata/fold-landed' });
   tracker.dispose();
 });
 

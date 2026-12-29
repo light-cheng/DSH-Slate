@@ -21,6 +21,8 @@ import { ovDisambiguateProjectEntries, ovResolveSafeLabelParts, ovSanitizeProjec
 export const SNAPSHOT_MAX_BYTES = 64 * 1024;
 export const PUSH_COALESCE_MS = 250;
 export const DONE_KEEP_ON_TRIM = 30;
+/** Below this shown line (from Strata `lines()`), warnings say "nearing fold line" rather than "context getting full". */
+export const CONTEXT_FOLD_LINE_THRESHOLD = 0.35;
 
 const iso = (ms) => (typeof ms === 'number' && ms > 0 ? new Date(ms).toISOString() : null);
 
@@ -168,7 +170,7 @@ export function buildSnapshotBody(input) {
     // §4.6 thresholds: this session's Strata v2 lines when the sample carried them, else the
     // fixed 0.65 / 0.75 (Strata v1, `lines()` failed, or a record without them).
     const th = ratioThresholds(rec.ratio);
-    if (capabilities.strata && rec.live && typeof ratio === 'number' && ratio >= th.showMin) {
+    if (capabilities.strata && rec.live && typeof ratio === 'number' && ratio > 0 && ratio >= th.showMin) {
       entry.ratio = Math.round(ratio * 100) / 100;
       // When the ratio was sampled (turn end or reconcile): the client shows it as "read {time}".
       if (rec.ratio.at) entry.ratioAt = iso(rec.ratio.at);

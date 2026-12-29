@@ -364,16 +364,17 @@ export function dockView(t, { snapshot, currentSessionId = null, failures = 0, n
 }
 
 /** Native button tooltip for the dock: lists needing-attention sessions across projects. */
-export function dockTooltip(t, { view, contextHigh = false } = {}) {
+export function dockTooltip(t, { view, contextHigh = false, contextReason = null } = {}) {
+  const reasonKey = contextReason === 'fold-line' ? 'dock.nearFoldLine' : 'dock.contextHigh';
   const rows = Array.isArray(view?.attentionRows) ? view.attentionRows : [];
   if (rows.length > 0) {
     const lines = rows.map((row) => row?.text).filter(Boolean);
     const extra = dockAttentionTotal(view?.counts) - rows.length;
     if (extra > 0) lines.push(t('dock.tooltip.more', { n: extra }));
-    if (contextHigh) lines.push(t('dock.contextHigh'));
+    if (contextHigh) lines.push(t(reasonKey));
     return lines.join('\n');
   }
-  if (contextHigh) return t('dock.contextHigh');
+  if (contextHigh) return t(reasonKey);
   return view?.full || '';
 }
 
@@ -493,6 +494,9 @@ export function dockMotionFrame(kind, elapsed, rest, { pop = false } = {}) {
 }
 
 /** ④ 边聊边记: ledger sequence of the current session's project (null when unknown). */
+/** Must stay equal to snapshot.js `CONTEXT_FOLD_LINE_THRESHOLD`. */
+export const DOCK_FOLD_LINE_THRESHOLD = 0.35;
+
 /**
  * 0.3.2 ① 带着进度开新对话: the current chat's context is high (Strata only). The snapshot
  * carries `ratio` on a session only when Strata is present, the session is live and the ratio
@@ -503,6 +507,20 @@ export function dockContextHigh(snapshot, currentSessionId) {
   const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
   const cur = sessions.find((s) => s && s.id === currentSessionId);
   return Boolean(cur && typeof cur.ratio === 'number' && Number.isFinite(cur.ratio));
+}
+
+/**
+ * Whether the current chat's context alert comes from a low Strata fold line (`'fold-line'`)
+ * or general context fullness (`'full'`), or `null` when no context alert is active.
+ */
+export function dockContextReason(snapshot, currentSessionId) {
+  if (!dockContextHigh(snapshot, currentSessionId)) return null;
+  const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+  const cur = sessions.find((s) => s && s.id === currentSessionId);
+  if (typeof cur?.ratioShowMin === 'number' && Number.isFinite(cur.ratioShowMin) && cur.ratioShowMin < DOCK_FOLD_LINE_THRESHOLD) {
+    return 'fold-line';
+  }
+  return 'full';
 }
 
 export function dockLedgerSeq(snapshot, currentSessionId) {

@@ -112,7 +112,7 @@ test('With connection: RPC + SSE routes, 3 static doc tools, and single pre-step
   assert.equal(calls.on.includes('system-prompt/assemble'), false);
   // Settings hot reload, the optional Strata fold event (SPEC §3.2) and the step hooks
   // (§2.4.1): pre-step is prepended (outermost, sees Strata's decision first).
-  assert.deepEqual(calls.on, ['loader/volatile-update', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute']);
+  assert.deepEqual(calls.on, ['loader/volatile-update:global', 'strata/fold-landed', 'agent/pre-step:prepend', 'tools/post-execute']);
   assert.equal(calls.on.some((n) => n.startsWith('approval/request')), false, 'X18: no Host approval responder');
 
   // Execute a real managed-project first-turn handoff through pre-step: still 0 llm.stream / llm.prepareCall / prompt calls.

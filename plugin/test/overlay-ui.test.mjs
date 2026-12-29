@@ -258,7 +258,7 @@ test('0.3.2 bundle & UI hygiene: retired right sidebar, v3 single-layer ledger &
   assert.equal(builtClient.includes('sidebar.right.pane.tab'), false, 'sidebar.right.pane.tab retired from bundle');
   assert.equal(builtClient.includes('今天做完了'), false, 'old activity board string retired from bundle');
   assert.equal(dockSrc.includes('slate-dock-card'), false, 'retired hover card removed from dock.js');
-  assert.ok(dockSrc.includes('dockTooltip(t, { view, contextHigh })'), 'dock.js sets unconditional tooltip via dockTooltip');
+  assert.ok(dockSrc.includes('dockTooltip(t, { view, contextHigh, contextReason })'), 'dock.js sets unconditional tooltip via dockTooltip');
   assert.ok(overlaySrc.includes('data-slate-attention-list'), 'overlay.js renders cross-project attention list');
   assert.ok(overlaySrc.includes('data-slate-attention-jump'), 'overlay.js renders jump buttons for attention sessions');
   assert.ok(overlaySrc.includes('data-slate-fold-bullet-toggle'), 'overlay.js renders inline fold bullet toggle');

@@ -25,7 +25,7 @@ import { detectVetoText, keptMem0Event, sanitizeExternalEdits } from './docs/man
 import { resolveWorkspaceRepoRoot } from './docs/repo-docs.js';
 import { emitDecisionSuperseded, sanitizeExportText } from './slate-context.js';
 import { decisionsAddedByEdit, decisionsRemovedByUndo, decisionsRestoredByUndo } from './docs/undo.js';
-import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0 } from './interop.js';
+import { interopContracts, mem0CanRecordDecision, parseArchiveRef, promoteRuleToMem0, readStrataArchive, recordDecisionToMem0, samplePressure } from './interop.js';
 import { redactSecrets } from './redact.js';
 import { ovDisambiguateProjectEntries, ovExtractFolderInfo, ovResolveSafeLabelParts, ovSanitizeProjectLabel, ovTextDigest } from './ui/overlay-model.js';
 import { detectParallelFileConflicts, isConflictDismissed } from './handoff/brief.js';
@@ -34,7 +34,7 @@ import { prefilterLedgerText, applyLedgerOps, ledgerMemoryId, planLedgerOps, und
 import { extractProjectRulesFromText } from './learn/project-rules.js';
 import { SEARCH_QUERY_MAX, searchLedgerItems } from './ledger/search.js';
 import { buildRelayPack } from './handoff/relay.js';
-import { ratioThresholds } from './snapshot.js';
+import { CONTEXT_FOLD_LINE_THRESHOLD, ratioThresholds } from './snapshot.js';
 import { DOCK_ATTENTION_STATES, DOCK_RANK } from './dock-model.js';
 import { autoDigestTopic, cleanArchiveText, cleanFoldFields, stripFoldMarkers, stripFoldPathPlaceholders } from './ledger/fold-text.js';
 import { summarizeDigestWithModel } from './ledger/fold-digest.js';
@@ -1905,10 +1905,27 @@ export function createEngineEndpoints(engine) {
       || (trioContracts?.strataArchive?.state && trioContracts.strataArchive.state !== 'off')
     );
     const curRec = currentSessionId && activeRec && activeRec.id === currentSessionId ? activeRec : null;
+    if (currentSessionId && curRec?.live) {
+      const liveSession = engine.ctx?.get?.('sessions')?.get?.(currentSessionId);
+      const sample = liveSession ? samplePressure(engine.ctx, liveSession, now()) : null;
+      if (sample) {
+        const prev = curRec.ratio;
+        const changed = !prev
+          || prev.ratio !== sample.ratio
+          || prev.showMin !== sample.showMin
+          || prev.redMin !== sample.redMin;
+        curRec.ratio = sample;
+        if (changed) engine.hub?.markDirty?.();
+      }
+    }
     const curRatio = curRec?.ratio?.ratio;
+    const th = ratioThresholds(curRec?.ratio);
     const contextHigh = Boolean(
-      strataOn && curRec?.live && typeof curRatio === 'number' && curRatio >= ratioThresholds(curRec.ratio).showMin
+      strataOn && curRec?.live && typeof curRatio === 'number' && curRatio > 0 && curRatio >= th.showMin
     );
+    const contextReason = contextHigh
+      ? (th.fromLines && th.showMin < CONTEXT_FOLD_LINE_THRESHOLD ? 'fold-line' : 'full')
+      : null;
     const relayState = (currentSessionId && engine.relayStateOf?.(currentSessionId)) || null;
     const incomingPack = relayState?.pack || null;
     const goneNotice = relayState?.gone || null;
@@ -1919,6 +1936,7 @@ export function createEngineEndpoints(engine) {
       strataOn,
       canStart: Boolean(curRec && typeof engine.dispatch?.triggerRelaySession === 'function'),
       contextHigh,
+      contextReason,
       turns: Number(curRec?.turn) || 0,
       incoming: incomingPack && incomingPack.projectId === projectId
         ? {

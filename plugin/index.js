@@ -4,7 +4,7 @@ import { resolveSettings } from './src/settings.js';
 import { createSlateStore, resolveStorageRoot } from './src/store.js';
 import { createColdLog } from './src/coldlog.js';
 import { createIdentityResolver, UNASSIGNED_ID } from './src/identity.js';
-import { interopCapabilities, mem0ProjectOf, mem0RecallCapabilities, normalizeFoldLandedFull } from './src/interop.js';
+import { interopCapabilities, mem0ProjectOf, mem0RecallCapabilities, normalizeFoldLandedFull, samplePressure } from './src/interop.js';
 import { hostVersion } from './src/host-version.js';
 import { createPresence, createReconciler, createScheduler } from './src/reconcile.js';
 import { redactBlock, redactSecrets, stripHostTempPaths } from './src/redact.js';
@@ -975,6 +975,42 @@ export function createSlateEngine(ctx, options = {}) {
   };
 
   let sseSeq = 0;
+  let pressureRecheckTimer = null;
+
+  function refreshLivePressures() {
+    const sessions = get('sessions');
+    if (!sessions || typeof sessions.get !== 'function') return false;
+    const t = now();
+    let changed = false;
+    for (const rec of index.values()) {
+      if (!rec || !rec.live) continue;
+      const liveSession = sessions.get(rec.id);
+      if (!liveSession) continue;
+      const sample = samplePressure(ctx, liveSession, t);
+      if (!sample) continue;
+      const prev = rec.ratio;
+      if (!prev || prev.ratio !== sample.ratio || prev.showMin !== sample.showMin || prev.redMin !== sample.redMin) {
+        changed = true;
+      }
+      rec.ratio = sample;
+    }
+    if (changed) hub.markDirty();
+    return changed;
+  }
+
+  function schedulePressureRecheck() {
+    // Re-sample after the current tick and 50 ms in case Strata's volatile-update runs after Slate's.
+    queueMicrotask(() => {
+      if (!disposed) refreshLivePressures();
+    });
+    if (pressureRecheckTimer) clearTimeout(pressureRecheckTimer);
+    pressureRecheckTimer = setTimeout(() => {
+      pressureRecheckTimer = null;
+      if (!disposed) refreshLivePressures();
+    }, 50);
+    pressureRecheckTimer.unref?.();
+  }
+
   return {
     index,
     tracker,
@@ -1142,8 +1178,11 @@ export function createSlateEngine(ctx, options = {}) {
     },
     onSettings() {
       scheduler.reschedule();
+      refreshLivePressures();
       hub.markDirty();
+      schedulePressureRecheck();
     },
+    refreshLivePressures,
     start() {
       preloadPromise = managedStore.preloadAll().catch(() => {}).finally(() => {
         preloaded = true;
@@ -1156,6 +1195,10 @@ export function createSlateEngine(ctx, options = {}) {
     whenReady: () => preloadPromise,
     dispose() {
       disposed = true;
+      if (pressureRecheckTimer) {
+        clearTimeout(pressureRecheckTimer);
+        pressureRecheckTimer = null;
+      }
       for (const timer of checklistTimers.values()) clearTimeout(timer);
       checklistTimers.clear();
       tracker.dispose();
@@ -1210,11 +1253,11 @@ export default class DshSlate {
         this.settings = host.settings;
         engine.onSettings();
       };
-      // Hot settings (M4, verified on DSH 0.2.2-rc.5): the loader emits
-      // `loader/volatile-update` on the plugin's own fiber, and `config.get()` already
-      // holds the saved values by then. A listener on this inject child never fires, so
-      // listen on the root ctx and tie the listener's lifetime to this child.
-      const listen = () => (typeof ctx.on === 'function' ? ctx : connCtx).on('loader/volatile-update', reloadSettings);
+      // Hot settings (M4, verified on DSH 0.2.2-rc.5; cross-plugin volatile updates verified on
+      // DSH 0.4.0-rc.1): the loader emits `loader/volatile-update` on the updated plugin's own
+      // fiber, so `{ global: true }` lets Slate also refresh Strata pressure lines when Strata's
+      // settings change without waiting for the next turn or overlay open.
+      const listen = () => (typeof ctx.on === 'function' ? ctx : connCtx).on('loader/volatile-update', reloadSettings, { global: true });
       try {
         if (typeof connCtx.effect === 'function') connCtx.effect(listen, 'dsh-slate: hot settings');
         else listen();

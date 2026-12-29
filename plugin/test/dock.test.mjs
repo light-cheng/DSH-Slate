@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createTranslator, zh, en } from '../src/i18n/index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { CONTEXT_FOLD_LINE_THRESHOLD } from '../src/snapshot.js';
 import * as M from '../src/dock-model.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -441,4 +442,32 @@ test('Issue #89 dockTooltip: single error, multi across projects + extra count, 
 
   const runningView = M.dockView(te, { snapshot: snap([ses('r1', 'running')]), now: T0 });
   assert.equal(M.dockTooltip(te, { view: runningView, contextHigh: false }), 'Slate · 1 session running');
+});
+
+test('dockContextReason and dockTooltip distinguish low Strata fold-line from full context', () => {
+  assert.equal(M.DOCK_FOLD_LINE_THRESHOLD, CONTEXT_FOLD_LINE_THRESHOLD);
+
+  const foldLineSnap = { sessions: [{ id: 's-fold', ratio: 0.18, ratioShowMin: 0.16, ratioRedMin: 0.22 }] };
+  const fullSnap = { sessions: [{ id: 's-full', ratio: 0.5, ratioShowMin: 0.45, ratioRedMin: 0.6 }] };
+  const v1Snap = { sessions: [{ id: 's-v1', ratio: 0.7 }] };
+  const boundarySnap = { sessions: [{ id: 's-edge', ratio: 0.36, ratioShowMin: 0.35, ratioRedMin: 0.45 }] };
+  const clearSnap = { sessions: [{ id: 's-ok' }] };
+
+  assert.equal(M.dockContextReason(foldLineSnap, 's-fold'), 'fold-line');
+  assert.equal(M.dockContextReason(fullSnap, 's-full'), 'full');
+  assert.equal(M.dockContextReason(v1Snap, 's-v1'), 'full');
+  assert.equal(M.dockContextReason(boundarySnap, 's-edge'), 'full');
+  assert.equal(M.dockContextReason(clearSnap, 's-ok'), null);
+
+  const readyView = M.dockView(tz, { snapshot: snap([]), now: T0 });
+  assert.equal(M.dockTooltip(tz, { view: readyView, contextHigh: true, contextReason: 'fold-line' }), zh['dock.nearFoldLine']);
+  assert.equal(M.dockTooltip(te, { view: readyView, contextHigh: true, contextReason: 'fold-line' }), en['dock.nearFoldLine']);
+  assert.equal(M.dockTooltip(tz, { view: readyView, contextHigh: true, contextReason: 'full' }), zh['dock.contextHigh']);
+  assert.equal(M.dockTooltip(te, { view: readyView, contextHigh: true, contextReason: 'full' }), en['dock.contextHigh']);
+
+  const errView = M.dockView(tz, { snapshot: snap([ses('e1', 'error', T0, { title: '报错' })]), now: T0 });
+  assert.deepEqual(
+    M.dockTooltip(tz, { view: errView, contextHigh: true, contextReason: 'fold-line' }).split('\n'),
+    ['报错 · dsh-slate · 报错', zh['dock.nearFoldLine']],
+  );
 });
