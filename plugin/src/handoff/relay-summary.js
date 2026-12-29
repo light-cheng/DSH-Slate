@@ -183,7 +183,6 @@ function withHardTimeout(promise, timeoutMs) {
   let timer = null;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
-    timer.unref?.();
   });
   return Promise.race([
     promise.then((res) => ({ timedOut: false, res }), () => ({ timedOut: false, res: null })),
