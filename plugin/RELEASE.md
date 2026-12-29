@@ -8,6 +8,21 @@ A short version. The complete notes are in the repository root [RELEASE.md](http
 
 Creating a GitHub release in `light-cheng/DSH-Slate` publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically via `.github/workflows/release.yml` (npm OIDC trusted publishing, no npm token). Tag the release `vX.Y.Z`, matching `version` in `package.json`.
 
+### v0.3.9 — 2026-12-29
+
+Bugfix release (PR #92) fixing low Strata fold-line context alerts. Uses a proportional lead with a `0%` guard, refreshes context usage immediately on overlay open, fold completion, and cross-plugin `loader/volatile-update` settings changes (clearing alerts right away when Strata's `180K` cap is turned off), and shows **"nearing Strata's fold line"** instead of **"context is getting full"** for fold lines `< 35%`, verified in an isolated DSH `0.4.0-rc.1` environment. No manual steps from 0.3.8.
+
+#### What changes for you
+
+- **Proportional lead & `0%` guard (PR #92).** `relayLineOf(lines)` scales its lead below low fold lines (`min(0.05, autoFoldPct × 0.1)`) instead of collapsing near `0%`, and `ratio > 0` prevents `0%` false alerts on fresh chats.
+- **Immediate ratio refresh (PR #92).** Re-samples context usage on overlay open, `handleFoldLanded`, and global `loader/volatile-update` (with a short delayed re-sample), so disabling Strata's `180K` cap clears alerts immediately without another turn.
+- **Separate low fold-line wording (`< 35%`, PR #92).** Overlay and dock tooltips show **"nearing Strata's fold line"** rather than **"context is getting full"** when the active Strata threshold is below `35%`.
+- **Checked by** `NODE_TEST_CONCURRENCY=3 npm run verify` (`812/824` pass, `12` skipped, `0` failed across `74` suites, `488` i18n keys), `npm pack --dry-run`, `leak-scan.sh` (`0` hits), and isolated DSH `0.4.0-rc.1` Slate + Strata verification (`0` console/page errors).
+
+#### Included PRs
+
+#92 distinguish low Strata fold-line alerts and refresh ratio immediately on settings update and overlay open
+
 ### v0.3.8 — 2026-12-28
 
 Bugfix release (PR #90, fixes #89; thank you `@svs27` for reporting on DSH `0.4.0-rc.1` Windows). Shows affected sessions directly in the dock tooltip and overlay jump list, and cleans Strata fold summaries while preserving line breaks, real project names, and full long bullets, verified in an isolated DSH `0.4.0-rc.1` environment. No manual steps from 0.3.7.
@@ -388,6 +403,21 @@ A rewrite: Slate watches sessions from the host side. Nothing is added to any re
 ### 如何发布
 
 在 `light-cheng/DSH-Slate` 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 `plugin/`（`@lightcheng/dsh-slate`）发布到 npm（npm OIDC Trusted Publishing，不用 npm token）。Release tag 写成 `vX.Y.Z`，和 `package.json` 的 `version` 一致。
+
+### v0.3.9 — 2026-12-29
+
+问题修复版本（PR #92）。优化低 Strata 折叠线下的上下文提示：改用比例式提前量并加上 `0%` 保护，打开浮窗、折叠完成及跨插件修改 Strata 设置时立即重采水位，并把低于 `35%` 的折叠线提示改为「已接近 Strata 折叠线」，已在隔离 DSH `0.4.0-rc.1` 实测通过。从 0.3.8 升级无需手动操作。
+
+#### 你能看到的变化
+
+- **比例式折叠提前量与 `0%` 保护（PR #92）。** 低 Strata 折叠线不再贴近 `0%`，新对话 `0%` 水位不会误报。
+- **即时刷新上下文水位（PR #92）。** 打开浮窗、折叠完成、以及在 Strata 设置页改配置（跨插件全局监听 `loader/volatile-update` 并配合短延迟复采）时立即重采，关掉 `180K` 上限后无需开新一轮对话即可立刻清除提醒。
+- **区分低 Strata 折叠线（`< 35%`）与真正上下文偏满的提示（PR #92）。** 浮窗与状态栏悬停改为「已接近 Strata 折叠线」，避免 `18%` 用量却提示「上下文偏满」。
+- **验证：** `NODE_TEST_CONCURRENCY=3 npm run verify`（812 通过 / 0 失败，12 跳过，74 组测试，488 个 i18n 键）、`npm pack --dry-run`、泄漏扫描（0 命中）与隔离 DSH `0.4.0-rc.1`（Slate + Strata）实测（控制台 `0` 报错）通过。
+
+#### 包含的 PR
+
+#92 区分接近低 Strata 折叠线与上下文偏满，并在热更新与打开浮窗时立即刷新水位
 
 ### v0.3.8 — 2026-12-28
 
