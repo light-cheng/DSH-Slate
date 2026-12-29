@@ -145,8 +145,9 @@ export function strataLines(ctx) {
 }
 
 /**
- * Hand-off line from a `lines()` result: `max(0, autoFoldPct − 0.05)`, decided by the Strata
- * master on 2026-12-03 (S1). `autoFoldPct` is already lowered for small windows by Strata and
+ * Hand-off line from a `lines()` result: `autoFoldPct − min(0.05, autoFoldPct × 0.1)`,
+ * keeping a 10% proportional lead below low fold lines so it never collapses to 0%.
+ * `autoFoldPct` is already lowered for small windows or token caps by Strata and
  * shares its denominator with `pressure(session).ratio`. Returns null on a bad shape.
  */
 export const RELAY_LEAD = 0.05;
@@ -155,7 +156,7 @@ function fraction(v) {
 }
 export function relayLineOf(lines) {
   const v = fraction(lines?.autoFoldPct);
-  return v === null ? null : Math.max(0, Math.round((v - RELAY_LEAD) * 1e6) / 1e6);
+  return v === null ? null : Math.round((v - Math.min(RELAY_LEAD, v * 0.1)) * 1e6) / 1e6;
 }
 
 /** Board fallback thresholds (§4.6, user 2026-12-01) when a session carries no `lines()`. */

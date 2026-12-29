@@ -491,6 +491,8 @@ test('subagents (AC-06): live events make no record, never reach the reminder en
       r('session-v2-shown', 0.46, { showMin: 0.45, redMin: 0.6 }),
       r('session-v2-hidden', 0.44, { showMin: 0.45, redMin: 0.6 }),
       r('session-small', 0.031, { showMin: 0, redMin: 0.0312 }),
+      rec('session-zero', { ratio: { ratio: 0, at: now, showMin: 0, redMin: 0.04 } }),
+      r('session-180k', 0.184, { showMin: 0.162, redMin: 0.216 }),
       r('session-v1', 0.5),
       r('session-v1-high', 0.7),
       r('session-bad', 0.7, { showMin: 0.8, redMin: 0.5 }),
@@ -501,6 +503,10 @@ test('subagents (AC-06): live events make no record, never reach the reminder en
     assert.equal(s['session-v2-shown'].ratioRedMin, 0.6);
     assert.equal('ratio' in s['session-v2-hidden'], false);
     assert.deepEqual([s['session-small'].ratioShowMin, s['session-small'].ratioRedMin], [0, 0.03], 'thresholds rounded like ratio');
+    assert.equal('ratio' in s['session-zero'], false, '0% ratio never triggers');
+    assert.equal(s['session-180k'].ratio, 0.18);
+    assert.equal(s['session-180k'].ratioShowMin, 0.16);
+    assert.equal(s['session-180k'].ratioRedMin, 0.22);
     assert.equal('ratio' in s['session-v1'], false, 'no lines: fixed 0.65');
     assert.equal(s['session-v1-high'].ratio, 0.7);
     assert.equal('ratioShowMin' in s['session-v1-high'], false, 'no threshold fields without lines');

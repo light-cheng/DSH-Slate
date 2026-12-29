@@ -1637,7 +1637,7 @@ function SlateStatusOverlay({
                     'span',
                     { className: `sl-v3-relay-hint${relayInfo.contextHigh ? ' is-accent' : ''}` },
                     relayInfo.contextHigh
-                      ? t('ledger.relay.hintHigh', { n: relayInfo.turns })
+                      ? t(relayInfo.contextReason === 'fold-line' ? 'ledger.relay.hintNearFold' : 'ledger.relay.hintHigh', { n: relayInfo.turns })
                       : (relayInfo.strataOn ? t('ledger.relay.hintTrio') : t('ledger.relay.hintSolo'))
                   ),
                   h(

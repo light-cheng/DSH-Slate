@@ -394,6 +394,7 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
   // ④ 边聊边记: the ledger of this session's project changed in the background -> brief "+1" on the icon.
   const ledgerSeqNow = dockLedgerSeq(feedState.snapshot, sessionId || null);
   const contextHigh = dockContextHigh(feedState.snapshot, sessionId || null);
+  const contextReason = dockContextReason(feedState.snapshot, sessionId || null);
   React.useEffect(() => {
     const prev = ledgerSeqRef.current;
     ledgerSeqRef.current = ledgerSeqNow;
@@ -512,7 +513,8 @@ function SlateDock({ ctx, feed, api, openSession, getLocale, subscribeLocale, re
         'data-dwell': view.dwelling ? 'true' : undefined,
         'data-details': view.details ? 'true' : undefined,
         'data-context-high': contextHigh ? 'true' : undefined,
-        title: dockTooltip(t, { view, contextHigh }),
+        'data-context-reason': contextReason || undefined,
+        title: dockTooltip(t, { view, contextHigh, contextReason }),
       },
       h(SlateDockGlyph, { tone: view.tone, hollow: view.hollow, sweep: view.sweep, motion, reduced }),
       // Keyed by the text so the swap back to the short line fades in (not under reduce-motion).

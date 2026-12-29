@@ -8,11 +8,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSlateEngine } from '../index.js';
+import DshSlate, { createSlateEngine } from '../index.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { buildRelayPack, createRelayPackStore, RELAY_PACK_TTL_MS } from '../src/handoff/relay.js';
 import { buildHandoffBrief, createHandoffPlanner } from '../src/handoff/brief.js';
-import { dockContextHigh } from '../src/dock-model.js';
+import { dockContextHigh, dockContextReason } from '../src/dock-model.js';
 
 test('relay pack: fold summary with Strata, Slate recap without; open todos only; TTL', () => {
   const base = {
@@ -176,6 +176,122 @@ test('handoff brief without a relay pack is unchanged (no relay purpose)', async
   }
 });
 
+test('getOverlayState resamples pressure at open time, distinguishes fold-line vs full, and avoids 0% false positives', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-context-reason-'));
+  let ratio = 0.184;
+  let lines = { autoFoldPct: 0.18, autoFoldForcePct: 0.216 };
+  const liveSession = { id: 'sess-1' };
+  const services = {
+    workspaceRegistry: { list: () => [] },
+    sessions: new Map([['sess-1', liveSession]]),
+    strataBudget: {
+      version: 2,
+      pressure: () => ({ ratio }),
+      lines: () => lines,
+    },
+    typertGateway: { async invoke() { return {}; } },
+  };
+  const ctx = { get: (n) => services[n], on: () => () => {}, emit: () => {} };
+  const engine = createSlateEngine(ctx, {
+    dshHome: join(dir, 'dsh-home'),
+    getSettings: () => ({ ...DEFAULT_SETTINGS }),
+    now: () => 1_800_000_000_000,
+    setTimer: () => null,
+  });
+  try {
+    const { pid } = await seed(engine, dir);
+    // 1. 0% ratio never triggers even if showMin is 0.
+    ratio = 0;
+    engine.index.get('sess-1').ratio = { ratio: 0, at: 1_799_999_000_000, showMin: 0, redMin: 0.04 };
+    const ovZero = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovZero.v3Ledger.relay.contextHigh, false);
+    assert.equal(ovZero.v3Ledger.relay.contextReason, null);
+
+    // 2. 18.4% under Strata 180K cap (1M window -> autoFoldPct 0.18, showMin 0.162 < 0.35) -> fold-line.
+    ratio = 0.184;
+    const ovFold = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovFold.v3Ledger.relay.contextHigh, true);
+    assert.equal(ovFold.v3Ledger.relay.contextReason, 'fold-line');
+
+    // 3. Turn off 180K cap (autoFoldPct 0.50 -> showMin 0.45): getOverlayState resamples immediately and clears it.
+    lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
+    const ovCleared = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovCleared.v3Ledger.relay.contextHigh, false);
+    assert.equal(ovCleared.v3Ledger.relay.contextReason, null);
+    assert.equal(engine.index.get('sess-1').ratio.showMin, 0.45);
+    assert.equal(dockContextHigh(engine.hub.current(), 'sess-1'), false);
+
+    // 4. Context >= 45% under 50% fold line -> full.
+    ratio = 0.5;
+    const ovFull = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovFull.v3Ledger.relay.contextHigh, true);
+    assert.equal(ovFull.v3Ledger.relay.contextReason, 'full');
+    assert.equal(dockContextReason(engine.hub.current(), 'sess-1'), 'full');
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loader/volatile-update refreshes live session pressures immediately and after delayed Strata config publish', async () => {
+  const prevHome = process.env.DSH_HOME;
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-volatile-'));
+  process.env.DSH_HOME = join(dir, 'dsh-home');
+  let lines = { autoFoldPct: 0.18, autoFoldForcePct: 0.216 };
+  const liveSession = { id: 'sess-v' };
+  const handlers = new Map();
+  const services = {
+    workspaceRegistry: { list: () => [] },
+    sessions: new Map([['sess-v', liveSession]]),
+    strataBudget: {
+      version: 2,
+      pressure: () => ({ ratio: 0.184 }),
+      lines: () => lines,
+    },
+  };
+  const connCtx = {
+    get: (n) => services[n],
+    on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    effect(fn) { return fn(); },
+    connection: { fetch: { register() { return () => {}; } } },
+  };
+  const rootCtx = {
+    on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    inject: (_deps, cb) => cb(connCtx),
+  };
+  const plugin = new DshSlate(rootCtx, { get: () => ({ ...DEFAULT_SETTINGS }) });
+  try {
+    const repo = join(dir, 'repo-v');
+    mkdirSync(repo, { recursive: true });
+    const id = await plugin.engine.identity.resolveCwd(repo, { sessionId: 'sess-v' });
+    Object.assign(plugin.engine.index.ensure('sess-v'), {
+      projectId: id.projectId,
+      cwd: repo,
+      live: true,
+      ratio: { ratio: 0.184, at: Date.now(), showMin: 0.162, redMin: 0.216 },
+    });
+    assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), true);
+    assert.equal(dockContextReason(plugin.engine.hub.current(), 'sess-v'), 'fold-line');
+
+    // Simulate Slate's volatile-update running BEFORE Strata updates its page config (20 ms later).
+    setTimeout(() => {
+      lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
+    }, 20);
+    handlers.get('loader/volatile-update')();
+    // Wait for the 50 ms secondary resample to land.
+    await new Promise((r) => setTimeout(r, 90));
+
+    assert.equal(plugin.engine.index.get('sess-v').ratio.showMin, 0.45);
+    assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), false);
+    assert.equal(dockContextReason(plugin.engine.hub.current(), 'sess-v'), null);
+  } finally {
+    plugin.engine?.dispose();
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('relay pack goes out even with the automatic handoff switched off', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-relay-off-'));
   const { engine } = makeHarness(dir, { strata: false });
@@ -199,6 +315,122 @@ test('relay pack goes out even with the automatic handoff switched off', async (
     assert.equal(planner('sess-3', { id: 'sess-3', cwd: repo }, [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]), null);
   } finally {
     engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('getOverlayState resamples pressure at open time, distinguishes fold-line vs full, and avoids 0% false positives', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-context-reason-'));
+  let ratio = 0.184;
+  let lines = { autoFoldPct: 0.18, autoFoldForcePct: 0.216 };
+  const liveSession = { id: 'sess-1' };
+  const services = {
+    workspaceRegistry: { list: () => [] },
+    sessions: new Map([['sess-1', liveSession]]),
+    strataBudget: {
+      version: 2,
+      pressure: () => ({ ratio }),
+      lines: () => lines,
+    },
+    typertGateway: { async invoke() { return {}; } },
+  };
+  const ctx = { get: (n) => services[n], on: () => () => {}, emit: () => {} };
+  const engine = createSlateEngine(ctx, {
+    dshHome: join(dir, 'dsh-home'),
+    getSettings: () => ({ ...DEFAULT_SETTINGS }),
+    now: () => 1_800_000_000_000,
+    setTimer: () => null,
+  });
+  try {
+    const { pid } = await seed(engine, dir);
+    // 1. 0% ratio never triggers even if showMin is 0.
+    ratio = 0;
+    engine.index.get('sess-1').ratio = { ratio: 0, at: 1_799_999_000_000, showMin: 0, redMin: 0.04 };
+    const ovZero = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovZero.v3Ledger.relay.contextHigh, false);
+    assert.equal(ovZero.v3Ledger.relay.contextReason, null);
+
+    // 2. 18.4% under Strata 180K cap (1M window -> autoFoldPct 0.18, showMin 0.162 < 0.35) -> fold-line.
+    ratio = 0.184;
+    const ovFold = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovFold.v3Ledger.relay.contextHigh, true);
+    assert.equal(ovFold.v3Ledger.relay.contextReason, 'fold-line');
+
+    // 3. Turn off 180K cap (autoFoldPct 0.50 -> showMin 0.45): getOverlayState resamples immediately and clears it.
+    lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
+    const ovCleared = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovCleared.v3Ledger.relay.contextHigh, false);
+    assert.equal(ovCleared.v3Ledger.relay.contextReason, null);
+    assert.equal(engine.index.get('sess-1').ratio.showMin, 0.45);
+    assert.equal(dockContextHigh(engine.hub.current(), 'sess-1'), false);
+
+    // 4. Context >= 45% under 50% fold line -> full.
+    ratio = 0.5;
+    const ovFull = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovFull.v3Ledger.relay.contextHigh, true);
+    assert.equal(ovFull.v3Ledger.relay.contextReason, 'full');
+    assert.equal(dockContextReason(engine.hub.current(), 'sess-1'), 'full');
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loader/volatile-update refreshes live session pressures immediately and after delayed Strata config publish', async () => {
+  const prevHome = process.env.DSH_HOME;
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-volatile-'));
+  process.env.DSH_HOME = join(dir, 'dsh-home');
+  let lines = { autoFoldPct: 0.18, autoFoldForcePct: 0.216 };
+  const liveSession = { id: 'sess-v' };
+  const handlers = new Map();
+  const services = {
+    workspaceRegistry: { list: () => [] },
+    sessions: new Map([['sess-v', liveSession]]),
+    strataBudget: {
+      version: 2,
+      pressure: () => ({ ratio: 0.184 }),
+      lines: () => lines,
+    },
+  };
+  const connCtx = {
+    get: (n) => services[n],
+    on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    effect(fn) { return fn(); },
+    connection: { fetch: { register() { return () => {}; } } },
+  };
+  const rootCtx = {
+    on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    inject: (_deps, cb) => cb(connCtx),
+  };
+  const plugin = new DshSlate(rootCtx, { get: () => ({ ...DEFAULT_SETTINGS }) });
+  try {
+    const repo = join(dir, 'repo-v');
+    mkdirSync(repo, { recursive: true });
+    const id = await plugin.engine.identity.resolveCwd(repo, { sessionId: 'sess-v' });
+    Object.assign(plugin.engine.index.ensure('sess-v'), {
+      projectId: id.projectId,
+      cwd: repo,
+      live: true,
+      ratio: { ratio: 0.184, at: Date.now(), showMin: 0.162, redMin: 0.216 },
+    });
+    assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), true);
+    assert.equal(dockContextReason(plugin.engine.hub.current(), 'sess-v'), 'fold-line');
+
+    // Simulate Slate's volatile-update running BEFORE Strata updates its page config (20 ms later).
+    setTimeout(() => {
+      lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
+    }, 20);
+    handlers.get('loader/volatile-update')();
+    // Wait for the 50 ms secondary resample to land.
+    await new Promise((r) => setTimeout(r, 90));
+
+    assert.equal(plugin.engine.index.get('sess-v').ratio.showMin, 0.45);
+    assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), false);
+    assert.equal(dockContextReason(plugin.engine.hub.current(), 'sess-v'), null);
+  } finally {
+    plugin.engine?.dispose();
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -236,6 +468,122 @@ test('startRelaySession never carries another chat\'s fold summary', async () =>
     assert.equal(engine.relayPacks.pending('sess-new').stageKind, 'recap');
   } finally {
     engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('getOverlayState resamples pressure at open time, distinguishes fold-line vs full, and avoids 0% false positives', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-context-reason-'));
+  let ratio = 0.184;
+  let lines = { autoFoldPct: 0.18, autoFoldForcePct: 0.216 };
+  const liveSession = { id: 'sess-1' };
+  const services = {
+    workspaceRegistry: { list: () => [] },
+    sessions: new Map([['sess-1', liveSession]]),
+    strataBudget: {
+      version: 2,
+      pressure: () => ({ ratio }),
+      lines: () => lines,
+    },
+    typertGateway: { async invoke() { return {}; } },
+  };
+  const ctx = { get: (n) => services[n], on: () => () => {}, emit: () => {} };
+  const engine = createSlateEngine(ctx, {
+    dshHome: join(dir, 'dsh-home'),
+    getSettings: () => ({ ...DEFAULT_SETTINGS }),
+    now: () => 1_800_000_000_000,
+    setTimer: () => null,
+  });
+  try {
+    const { pid } = await seed(engine, dir);
+    // 1. 0% ratio never triggers even if showMin is 0.
+    ratio = 0;
+    engine.index.get('sess-1').ratio = { ratio: 0, at: 1_799_999_000_000, showMin: 0, redMin: 0.04 };
+    const ovZero = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovZero.v3Ledger.relay.contextHigh, false);
+    assert.equal(ovZero.v3Ledger.relay.contextReason, null);
+
+    // 2. 18.4% under Strata 180K cap (1M window -> autoFoldPct 0.18, showMin 0.162 < 0.35) -> fold-line.
+    ratio = 0.184;
+    const ovFold = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovFold.v3Ledger.relay.contextHigh, true);
+    assert.equal(ovFold.v3Ledger.relay.contextReason, 'fold-line');
+
+    // 3. Turn off 180K cap (autoFoldPct 0.50 -> showMin 0.45): getOverlayState resamples immediately and clears it.
+    lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
+    const ovCleared = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovCleared.v3Ledger.relay.contextHigh, false);
+    assert.equal(ovCleared.v3Ledger.relay.contextReason, null);
+    assert.equal(engine.index.get('sess-1').ratio.showMin, 0.45);
+    assert.equal(dockContextHigh(engine.hub.current(), 'sess-1'), false);
+
+    // 4. Context >= 45% under 50% fold line -> full.
+    ratio = 0.5;
+    const ovFull = await engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-1' });
+    assert.equal(ovFull.v3Ledger.relay.contextHigh, true);
+    assert.equal(ovFull.v3Ledger.relay.contextReason, 'full');
+    assert.equal(dockContextReason(engine.hub.current(), 'sess-1'), 'full');
+  } finally {
+    engine.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loader/volatile-update refreshes live session pressures immediately and after delayed Strata config publish', async () => {
+  const prevHome = process.env.DSH_HOME;
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-volatile-'));
+  process.env.DSH_HOME = join(dir, 'dsh-home');
+  let lines = { autoFoldPct: 0.18, autoFoldForcePct: 0.216 };
+  const liveSession = { id: 'sess-v' };
+  const handlers = new Map();
+  const services = {
+    workspaceRegistry: { list: () => [] },
+    sessions: new Map([['sess-v', liveSession]]),
+    strataBudget: {
+      version: 2,
+      pressure: () => ({ ratio: 0.184 }),
+      lines: () => lines,
+    },
+  };
+  const connCtx = {
+    get: (n) => services[n],
+    on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    effect(fn) { return fn(); },
+    connection: { fetch: { register() { return () => {}; } } },
+  };
+  const rootCtx = {
+    on(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    inject: (_deps, cb) => cb(connCtx),
+  };
+  const plugin = new DshSlate(rootCtx, { get: () => ({ ...DEFAULT_SETTINGS }) });
+  try {
+    const repo = join(dir, 'repo-v');
+    mkdirSync(repo, { recursive: true });
+    const id = await plugin.engine.identity.resolveCwd(repo, { sessionId: 'sess-v' });
+    Object.assign(plugin.engine.index.ensure('sess-v'), {
+      projectId: id.projectId,
+      cwd: repo,
+      live: true,
+      ratio: { ratio: 0.184, at: Date.now(), showMin: 0.162, redMin: 0.216 },
+    });
+    assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), true);
+    assert.equal(dockContextReason(plugin.engine.hub.current(), 'sess-v'), 'fold-line');
+
+    // Simulate Slate's volatile-update running BEFORE Strata updates its page config (20 ms later).
+    setTimeout(() => {
+      lines = { autoFoldPct: 0.5, autoFoldForcePct: 0.6 };
+    }, 20);
+    handlers.get('loader/volatile-update')();
+    // Wait for the 50 ms secondary resample to land.
+    await new Promise((r) => setTimeout(r, 90));
+
+    assert.equal(plugin.engine.index.get('sess-v').ratio.showMin, 0.45);
+    assert.equal(dockContextHigh(plugin.engine.hub.current(), 'sess-v'), false);
+    assert.equal(dockContextReason(plugin.engine.hub.current(), 'sess-v'), null);
+  } finally {
+    plugin.engine?.dispose();
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });
   }
 });
