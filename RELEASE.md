@@ -8,6 +8,21 @@ English is the default; the Chinese version follows below ([简体中文](#zh)).
 
 Creating a GitHub release publishes `plugin/` (`@lightcheng/dsh-slate`) to npm automatically (`.github/workflows/release.yml`, npm trusted publishing via OIDC, no npm token or secret). Tag the release `vX.Y.Z`, matching `plugin/package.json`'s `version`; a mismatch fails the workflow before anything is published. A release marked **pre-release** is published to the `next` dist-tag; a stable release goes to `latest`.
 
+### v0.3.10 — 2026-12-29
+
+Feature and quality release combining PR #94 and PR #95. Ordinary new chats no longer inject automatic handoffs by default, **New chat with progress** produces cleaner structured handoffs using the decision model when available, and the settings page makes choosing a local, DSH-registered, or custom decision model straightforward without background probing. Verified together in an isolated DSH `0.4.0-rc.1` environment (`0` console/page errors). Upgrading from 0.3.9 needs no manual steps; if you still want automatic first-turn handoffs on ordinary new chats, turn **Quiet first-turn handoff** back on in settings.
+
+#### What changes for you
+
+- **Clean ordinary new chats & upgraded "New chat with progress" (PR #94).** `handoffEnabled` now defaults to off (`false`), so plain `+ New chat` sessions start with `0` Slate handoff messages. Clicking **New chat with progress** stays active, collects the session's Strata folds, post-fold turns, modified files, check/commit summaries, open todos, and project agreements, prefers the decision model (`4.5s` timeout) with deterministic fallback to write structured sections, uses project-relative paths, keeps the current project's real name instead of `[project]`, and strips `@[path]:` prefixes and internal source tags (`(rules)`, `(recent-capture)`, etc.).
+- **Local model probe & DSH registered model picker (PR #95).** The **Decision model** section in settings adds **Check again** to probe local OpenAI-compatible and Ollama services on demand (never at startup or idle, filtering out embedding models, with a **Fill address** button if a service requires an API key), lists **DSH registered models** in the dropdown alongside **Auto** and **Custom**, and adds **Fetch model list** for custom endpoints.
+
+#### How it was checked
+
+- `cd plugin && NODE_TEST_CONCURRENCY=3 npm run verify` (isolated temp `HOME` / `DSH_HOME`): `824/836` tests passed (`12` skipped, `0` failed) across `75` suites and `512` i18n keys.
+- `npm pack --dry-run` and `leak-scan.sh`: clean package contents, `0` hits.
+- Isolated DSH `0.4.0-rc.1` combined verification with Slate + Strata (PR #94 + PR #95, mock OpenAI server via `DSH_SLATE_NO_DEFAULT_PROBE=1` + `DSH_SLATE_PROBE_CANDIDATES`): confirmed `handoffEnabled` defaults off, **Check again** detects the local chat model while filtering embedding models and listing DSH registered models, selecting it auto-fills and passes **Test connection** and saves, ordinary `+ New chat` injects `0` Slate handoffs, **New chat with progress** calls the configured mock decision model after a Strata fold + post-fold file edit and injects structured relative-path handoff content with no `@[path]:` / same-project `[project]` / `(rules)` / `(recent-capture)` tails, with `0` console/page errors.
+
 ### v0.3.9 — 2026-12-29
 
 A bugfix release (PR #92) improving context-line warnings when pairing Slate with low Strata fold caps (such as `180K` on a `1M` window). Fixes proportional lead calculation and `0%` false alerts, refreshes context ratios immediately when opening the overlay, finishing a fold, or updating Strata settings, and distinguishes nearing a low Strata fold line from a genuinely full context. Verified in an isolated DSH `0.4.0-rc.1` environment (`0` console/page errors). Upgrading from 0.3.8 needs no manual steps.
@@ -546,6 +561,21 @@ A rewrite. Slate no longer asks the model to report progress; it watches session
 ### 如何发布
 
 发布 GitHub Release 会通过 `.github/workflows/release.yml` 自动把 [plugin/](plugin/)（包名 `@lightcheng/dsh-slate`）发布到 npm（采用 npm OIDC Trusted Publishing，无需长期 `NPM_TOKEN`）。Release tag 需为 `vX.Y.Z`，且与 `plugin/package.json` 的 `version` 一致；勾选 **pre-release** 会发布到 `next` 标签，正式 Release 发布到 `latest`。
+
+### v0.3.10 — 2026-12-29
+
+功能与体验更新版本，合入 PR #94 与 PR #95。现在普通新对话默认不再自动注入交接内容，「带着进度开新对话」会生成结构更清晰、使用相对路径的交接摘要，设置页的「决策模型」也支持按需探测本机模型与直选 DSH 已注册模型。已在隔离 DSH `0.4.0-rc.1` 环境完成合流实测（控制台 `0` 报错）。从 0.3.9 升级无需其他手动操作；如需恢复普通新对话首轮自动交接，可在设置页重新打开「新对话首轮静默交接」。
+
+#### 你能看到的变化
+
+- **普通新对话保持干净，并升级「带着进度开新对话」（PR #94）。** 设置项 `handoffEnabled` 默认改为关闭，普通「+ 新对话」首轮不再自动注入 Slate 交接；点「带着进度开新对话」时会收集本会话的 Strata 折叠摘要、折叠后最近对话、修改文件、验证与提交摘要、未完成待办和项目约定，优先调用决策模型（`4.5` 秒超时，失败或未配置时自动回退为确定性提取）生成分节清晰的交接内容，保留项目内相对路径和本项目真实名称（不再把当前项目替换成 `[project]`），并去掉 `@[path]:` 前缀和 `(rules)`、`(recent-capture)` 等内部来源尾巴。
+- **决策模型支持本机探测与 DSH 已注册模型直选（PR #95）。** 设置页「边聊边记 → 决策模型」新增「重新检测」按钮，仅在点击时按需探测本机模型服务（过滤 embedding 模型，启动或空闲时不主动探测；遇到需要密钥的服务提供「填入地址」快捷按钮），下拉列表可直接选择探测到的本机模型、DSH 已注册模型或自定义接口，并为自定义地址新增「拉取模型列表」按钮。
+
+#### 怎么验证的
+
+- `cd plugin && NODE_TEST_CONCURRENCY=3 npm run verify`（独立临时 `HOME` / `DSH_HOME`）：`836` 项测试中 `824` 项通过（`12` 项跳过，`0` 失败），覆盖 `75` 组测试与 `512` 个 i18n 键。
+- `npm pack --dry-run` 与 `leak-scan.sh`：包内文件干净，`0` 命中。
+- 隔离 DSH `0.4.0-rc.1`（Slate + Strata）合流实测（PR #94 + PR #95，独立随机端口 mock OpenAI 服务，配置 `DSH_SLATE_NO_DEFAULT_PROBE=1` + `DSH_SLATE_PROBE_CANDIDATES`）：确认 `handoffEnabled` 默认关闭；点「重新检测」能探出 mock 本机对话模型（过滤 embedding 模型）并列出 DSH 已注册模型，选中后自动填入地址与模型名、「测试连接」返回通过且可保存；已管理项目普通「+ 新对话」首轮 `0` 条 Slate 交接注入；多轮会话（含 Strata 折叠 + 折叠后对话 + 修改文件 + 待办 + 项目约定）点「带着进度开新对话」后调到配好的 mock 决策模型，新会话注入结构清晰、使用相对路径、无 `@[path]:` / 同项目 `[project]` / `(rules)` / `(recent-capture)` 尾巴的交接内容，全程控制台与页面 `0` 报错。
 
 ### v0.3.9 — 2026-12-29
 

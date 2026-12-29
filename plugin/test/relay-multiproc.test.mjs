@@ -366,7 +366,9 @@ test('#18 the deletion is remembered for 7 days, without any content, then swept
   await withDir(async ({ dir, open }) => {
     const b = open();
     await b.remove('new-1');
-    await open().put('new-1', packOf());
+    const c = open();
+    await c.put('new-1', packOf());
+    await c.flush();
     assert.equal(packFiles(dir).length, 0);
     assert.equal(rawOf(dir), '');
     const [note] = readdirSync(dir).filter((f) => f.endsWith('.json.removed'));
