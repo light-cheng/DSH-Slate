@@ -393,6 +393,7 @@ function createSlateApi(callRpc) {
     restoreRule: (payload) => callRpc('restoreRule', payload),
     revertRules: (payload) => callRpc('revertRules', payload),
     detectDecisionModels: (payload) => callRpc('detectDecisionModels', payload || {}),
+    listDecisionModels: (payload) => callRpc('listDecisionModels', payload || {}),
     testDecisionModel: (payload) => callRpc('testDecisionModel', payload || {}),
     getOverlayState: (payload) => callRpc('getOverlayState', payload || {}),
     undoDocEdit: (payload) => callRpc('undoDocEdit', payload),

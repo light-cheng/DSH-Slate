@@ -111,8 +111,24 @@ function mount({ locale = 'en', value = {}, writable = true, mutate = async () =
       const node = part('SlateLedgerCard');
       const tree = node.type(node.props);
       const byAttr = (attr, value = 'true') => find(tree, (n) => n.props?.[attr] === value);
+      const findAll = (node, match, out = []) => {
+        if (!node || typeof node !== 'object') return out;
+        if (match(node)) out.push(node);
+        for (const child of node.children || []) findAll(child, match, out);
+        return out;
+      };
       return {
         input: (key, value) => byAttr('data-slate-decision-input', key).props.onChange({ target: { value } }),
+        select: () => byAttr('data-slate-decision-select'),
+        rescanButton: () => byAttr('data-slate-decision-rescan'),
+        probeMessage: () => text(byAttr('data-slate-decision-probe-msg')),
+        needsKeyBanner: (id) => (id ? byAttr('data-slate-decision-needs-key', id) : find(tree, (n) => Boolean(n.props?.['data-slate-decision-needs-key']))),
+        fillUrlButton: (id) => (id ? byAttr('data-slate-decision-fill-url', id) : find(tree, (n) => Boolean(n.props?.['data-slate-decision-fill-url']))),
+        fetchModelsButton: () => byAttr('data-slate-decision-fetch-models'),
+        fetchMessage: () => text(byAttr('data-slate-decision-fetch-msg')),
+        modelChips: () => findAll(tree, (n) => Boolean(n.props?.['data-slate-decision-model-chip'])),
+        usingText: () => text(find(tree, (n) => Boolean(n.props?.['data-slate-decision-using']))),
+        usingKind: () => find(tree, (n) => Boolean(n.props?.['data-slate-decision-using']))?.props?.['data-slate-decision-using'],
         testButton: () => byAttr('data-slate-decision-test'),
         message: () => text(byAttr('data-slate-decision-test-msg')),
         pausedBanner: () => byAttr('data-slate-decision-paused'),
@@ -478,4 +494,108 @@ test('custom decision model: saving sets learnDecisionEnabled, clearing unsets i
     assert.equal(paused.ledger().resumeButton(), null, 'paused prompt hides once resumed');
     paused.unmount();
   }
+});
+
+test('decision model picker: local probe, DSH registered models, needsKey fill-address, fetch models, and 5 using states', async () => {
+  // 1. All 5 settingsDecisionUsing states
+  for (const [activeSource, model, expectedKind, expectedText] of [
+    ['custom-decision', 'custom-m', 'custom', '现在用：custom-m（下面填的模型）'],
+    ['selected-host', 'qwen-fast', 'selected-host', '现在用：qwen-fast（已选 DSH 模型）'],
+    ['host-decision', 'decision-1', 'host', '现在用：decision-1（DSH 的决策模型）'],
+    ['host-default', 'chat-1', 'default', '现在用：chat-1（默认模型）'],
+    ['none', '', 'none', '现在没有可用的模型，边聊边记只按关键词判断'],
+  ]) {
+    const p = mount({
+      locale: 'zh',
+      snapshot: { decisionModel: { modelEnv: { activeSource, activeModel: model ? { model, name: model } : null } } },
+    });
+    assert.equal(p.ledger().usingKind(), expectedKind);
+    assert.equal(p.ledger().usingText(), expectedText);
+    p.unmount();
+  }
+
+  // 2. Rescan probes local services, shows feedback, populates dropdown + needsKey banner, and fetch models fills input
+  const rpcCalls = [];
+  const callRpc = async (name, payload) => {
+    rpcCalls.push({ name, payload });
+    if (name === 'detectDecisionModels') {
+      return {
+        modelEnv: {
+          activeSource: 'host-default',
+          activeModel: { provider: 'deepseek', model: 'deepseek-chat', name: 'deepseek-chat' },
+          registeredModels: [
+            { provider: 'deepseek', model: 'deepseek-chat', name: 'DeepSeek Chat', value: 'deepseek::deepseek-chat' },
+          ],
+          localServices: [
+            {
+              id: 'ollama',
+              kind: 'ollama',
+              label: 'Ollama',
+              port: 11434,
+              baseUrl: 'http://127.0.0.1:11434/v1',
+              ok: true,
+              running: true,
+              needsKey: false,
+              models: ['qwen2.5:7b'],
+            },
+            {
+              id: 'omlx',
+              kind: 'omlx',
+              label: 'oMLX',
+              port: 8000,
+              baseUrl: 'http://127.0.0.1:8000/v1',
+              ok: false,
+              running: true,
+              needsKey: true,
+              models: [],
+            },
+          ],
+        },
+      };
+    }
+    if (name === 'listDecisionModels') {
+      return { ok: true, models: ['mlx-qwen-7b', 'mlx-llama-8b'] };
+    }
+    return {};
+  };
+
+  const p = mount({ locale: 'zh', callRpc });
+  assert.equal(p.ledger().select().props.value, 'auto');
+
+  await p.ledger().rescanButton().props.onClick();
+  await tick();
+  assert.deepEqual(rpcCalls[0], { name: 'detectDecisionModels', payload: { probeLocal: true } });
+  assert.match(p.ledger().probeMessage(), /1 个对话模型/);
+
+  // Selecting local probed model fills URL + model and clears host model
+  const localValue = `local:${encodeURIComponent('http://127.0.0.1:11434/v1')}::qwen2.5:7b`;
+  p.ledger().select().props.onChange({ target: { value: localValue } });
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionBaseUrl, 'http://127.0.0.1:11434/v1');
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionModel, 'qwen2.5:7b');
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionHostModel, '');
+  assert.equal(p.bar()?.props['data-slate-savebar'], 'warn');
+
+  // Selecting registered DSH model sets learnDecisionHostModel and clears custom fields
+  p.ledger().select().props.onChange({ target: { value: 'host:deepseek::deepseek-chat' } });
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionHostModel, 'deepseek::deepseek-chat');
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionBaseUrl, '');
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionModel, '');
+  p.inBar('data-slate-save').props.onClick();
+  await tick();
+  assert.deepEqual(p.calls[0].ops, [{ op: 'set', path: ['learnDecisionHostModel'], value: 'deepseek::deepseek-chat' }]);
+
+  // needsKey fill address + fetch models chip click
+  assert.ok(p.ledger().needsKeyBanner('omlx'));
+  p.ledger().fillUrlButton('omlx').props.onClick();
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionBaseUrl, 'http://127.0.0.1:8000/v1');
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionHostModel, '');
+
+  await p.ledger().fetchModelsButton().props.onClick();
+  await tick();
+  assert.equal(rpcCalls.some((c) => c.name === 'listDecisionModels' && c.payload.baseUrl === 'http://127.0.0.1:8000/v1'), true);
+  const chips = p.ledger().modelChips();
+  assert.equal(chips.length, 2);
+  chips[0].props.onClick();
+  assert.equal(p.part('SlateLedgerCard').props.ddraft.learnDecisionModel, 'mlx-qwen-7b');
+  p.unmount();
 });
