@@ -6,7 +6,7 @@ This document is the release & DSH Marketplace submission checklist for **DSH-Sl
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
 - Publishable root: `plugin/` (`private: false`)
-- Latest version target: `0.3.9` (published npm baseline `0.3.8`, see `plugin/package.json`)
+- Latest version target: `0.3.10` (published npm baseline `0.3.9`, see `plugin/package.json`)
 - License: `MIT` ([LICENSE](LICENSE))
 - Keywords include `dsh-plugin`
 - `dsh.bundle.patch` points to `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)

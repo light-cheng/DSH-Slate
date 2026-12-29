@@ -3,7 +3,7 @@
 Package metadata for DSH Marketplace & npm publishing:
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
-- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.9`; latest published `0.3.8`)
+- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.10`; latest published `0.3.9`)
 - Marketplace submission PR: <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162> (entry `light-cheng/DSH-Slate`; updated `0.2.5` description in the repository root `MARKETPLACE.md`)
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -12,6 +12,7 @@ Package metadata for DSH Marketplace & npm publishing:
 
 ## Recent versions
 
+- **0.3.10:** Defaults automatic first-turn handoffs (`handoffEnabled`) off so ordinary new chats stay clean, upgrades **New chat with progress** to build structured, project-relative relay summaries using the decision model (`4.5s` timeout with deterministic fallback, stripping `@[path]:` / source tails and keeping same-project names, PR #94), and adds on-demand local model probing (filtering embedding models, with quick address fill when auth is needed), DSH registered model selection, and a **Fetch model list** button for the decision model in settings (PR #95), verified together in an isolated DSH `0.4.0-rc.1` environment.
 - **0.3.9:** Improves low Strata fold-line handling (PR #92): uses a proportional hand-off lead with a `0%` guard so fresh chats do not false-alert, refreshes context ratio immediately on overlay open, fold completion, and cross-plugin `loader/volatile-update` settings changes (removing Strata's `180K` cap clears alerts right away without another turn), and distinguishes low Strata fold lines (`< 35%`) as **nearing Strata's fold line** instead of **context getting full**, verified in an isolated DSH `0.4.0-rc.1` environment.
 
 - **0.3.8:** Fixes Issue #89 (thank you `@svs27`, PR #90): shows affected cross-project sessions in the status-bar tooltip and a one-click **Open** list at the top of the overlay, cleans leaked Strata fold headers/markers and preserves line breaks, real project names, and longer bullet limits (`12` × `1200` chars) with an inline **Show more / Show less** toggle on long bullets, verified in an isolated DSH `0.4.0-rc.1` environment.
