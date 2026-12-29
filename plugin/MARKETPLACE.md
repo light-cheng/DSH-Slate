@@ -3,7 +3,7 @@
 Package metadata for DSH Marketplace & npm publishing:
 
 - npm package name: `@lightcheng/dsh-slate` (<https://www.npmjs.com/package/@lightcheng/dsh-slate>)
-- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.8`; latest published `0.3.7`)
+- Version: see [package.json](https://github.com/light-cheng/DSH-Slate/blob/main/plugin/package.json) (release target `0.3.9`; latest published `0.3.8`)
 - Marketplace submission PR: <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/21162> (entry `light-cheng/DSH-Slate`; updated `0.2.5` description in the repository root `MARKETPLACE.md`)
 - `private: false`, `license: "MIT"`, `publishConfig.access: "public"`
 - `dsh.bundle.patch`: `./cordis.patch.yml` (`name: '@lightcheng/dsh-slate'`)
@@ -11,6 +11,8 @@ Package metadata for DSH Marketplace & npm publishing:
 - `screenshots.json`: 5 PNG screenshots under `assets/screenshots/` (refreshed for 0.3.0 from neutral test fixtures; English UI: 4-tab overlay Overview in light and dark, Docs tab with diff/quote & `docs/` setup entry, status-bar icon states, and the Note as you chat settings card)
 
 ## Recent versions
+
+- **0.3.9:** Improves low Strata fold-line handling (PR #92): uses a proportional hand-off lead with a `0%` guard so fresh chats do not false-alert, refreshes context ratio immediately on overlay open, fold completion, and cross-plugin `loader/volatile-update` settings changes (removing Strata's `180K` cap clears alerts right away without another turn), and distinguishes low Strata fold lines (`< 35%`) as **nearing Strata's fold line** instead of **context getting full**, verified in an isolated DSH `0.4.0-rc.1` environment.
 
 - **0.3.8:** Fixes Issue #89 (thank you `@svs27`, PR #90): shows affected cross-project sessions in the status-bar tooltip and a one-click **Open** list at the top of the overlay, cleans leaked Strata fold headers/markers and preserves line breaks, real project names, and longer bullet limits (`12` × `1200` chars) with an inline **Show more / Show less** toggle on long bullets, verified in an isolated DSH `0.4.0-rc.1` environment.
 - **0.3.7:** Removes the `<0.4.0-0` upper bound from `engines.dsh` (`>=0.2.1-rc.5`, PR #87) so DSH `0.4.0-rc.1` and newer versions install and run cleanly, verified in an isolated DSH `0.4.0-rc.1` setup. Recommend upgrading alongside DSH-Mem0 0.6.7 and DSH-Strata 0.5.7.
