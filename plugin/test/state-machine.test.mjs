@@ -247,3 +247,19 @@ test('host temp path in a turn/end error message: the error line carries the pla
   assert.equal(rec.state, 'error');
   assert.equal(rec.error.message, 'Tool failed (Omitted 9 bytes. Full formatted result stored at: [host temp file]) see [temp path]');
 });
+
+test('replayEvents & applyEvent ignore notices, non-user messages, and Slate handoff/relay noise for firstUserText & progress', () => {
+  const rec = replayEvents('s-noise', [
+    { type: 'user/message', seq: 1, time: T, data: { source: { kind: 'dsh-slate', form: 'notice' }, content: '【Slate 项目交接】\n- [当前阶段] x' } },
+    { type: 'user/message', seq: 2, time: T + 1, data: { source: { kind: 'user', form: 'notice' }, content: 'notice marked user' } },
+    { type: 'user/message', seq: 3, time: T + 2, data: { source: { kind: 'user' }, content: '【上个对话进度：「Orders」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。' } },
+    { type: 'user/message', seq: 4, time: T + 3, data: { source: { kind: 'user' }, content: '[Slate auto-handoff, not from the user] - [Current stage] old' } },
+    { type: 'assistant/message', seq: 5, time: T + 4, data: { message: { content: '【Slate 自动交接，不是用户发的】 - [当前阶段] echo' } } },
+    { type: 'user/message', seq: 6, time: T + 5, data: { source: { kind: 'user' }, content: '真实用户问题：修复分页' } },
+    { type: 'assistant/message', seq: 7, time: T + 6, data: { message: { content: '已修复分页逻辑。' } } },
+  ]);
+  assert.equal(rec.firstUserText, '真实用户问题：修复分页');
+  assert.equal(rec.progress, '已修复分页逻辑。');
+  assert.equal(rec.recentUserMessages.length, 1);
+  assert.equal(rec.recentUserMessages[0].text, '真实用户问题：修复分页');
+});

@@ -142,7 +142,8 @@ for (const strata of [true, false]) {
       const notice = planner('sess-new', { id: 'sess-new', cwd: repo }, [{ role: 'user', content: [{ type: 'text', text: '继续' }] }]);
       assert.ok(notice, 'first turn carries the pack');
       const text = notice.content[0].text;
-      assert.match(text, /【接力自上一个对话：「Orders paging」（背景交接，非当前用户输入）】/);
+      assert.match(text, /^【上个对话进度：「Orders paging」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。/);
+      assert.doesNotMatch(text, /不是用户发的|非当前用户输入|not from the user/i);
       assert.match(text, /## 本项目约定/);
       assert.doesNotMatch(text, /\((?:strata-fold|slate-recap|rules|todos|recent-capture|doc\.decision)\)/);
       if (strata) assert.match(text, /决定用 cursor/);

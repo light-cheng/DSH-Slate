@@ -41,8 +41,8 @@ function collectRepoRoots({ cwd = '', projectId = '', identity = null, snap = nu
 }
 
 export const HANDOFF_DECLARATION = Object.freeze({
-  zh: '【Slate 自动交接，不是用户发的】',
-  en: '[Slate auto-handoff, not from the user]',
+  zh: '【Slate 项目交接】',
+  en: '[Slate project handoff]',
 });
 
 function hasCjk(text) {
@@ -302,8 +302,8 @@ function buildRelayBriefText({ relay, relayTitle, zh, effectiveMax, repoRoots })
 
   const titleDisplay = relayTitle || (zh ? '上一个对话' : 'previous chat');
   const header = zh
-    ? `【接力自上一个对话：「${titleDisplay}」（背景交接，非当前用户输入）】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。`
-    : `[Handoff from previous chat: "${titleDisplay}" (background context, not from the user)]\nContinue from this progress based on the user's new request; no need to repeat this handoff.`;
+    ? `【上个对话进度：「${titleDisplay}」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。`
+    : `[Previous chat progress: "${titleDisplay}"]\nContinue from this progress based on the user's new request; no need to repeat this handoff.`;
 
   const headings = zh
     ? {

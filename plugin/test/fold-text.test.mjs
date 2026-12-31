@@ -318,3 +318,72 @@ test('Issue #89 fold-text: T2 nested fold metadata stripped, empty segments & ([
   const boundaryOut = cleanFoldFields({ topic: '边界测试', summary: boundarySrc });
   assert.ok(boundaryOut.bullets[0].endsWith('。…'), `clips at sentence boundary: ${boundaryOut.bullets[0].slice(-10)}`);
 });
+
+test('fold-text: drops legacy and current Slate reminder, handoff, and relay headers completely', async () => {
+  const { isFoldNoise } = await import('../src/ledger/fold-text.js');
+  const headers = [
+    '【Slate 自动交接，不是用户发的】 - [当前阶段] 完成了分页改造 - [定死约定] 用 TS',
+    '【Slate 自动提醒，不是用户发的】请跑一次测试',
+    '[Slate auto-handoff, not from the user] - [Current stage] finished API',
+    '[Slate auto-reminder, not from the user] tests have not run yet',
+    '【Slate 项目交接】\n- [当前阶段] 完成列表接口',
+    '[Slate project handoff]\n- [Current stage] finished list endpoint',
+    '【接力自上一个对话：「Orders paging」（背景交接，非当前用户输入）】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。',
+    '【上个对话进度：「Orders paging」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。',
+    '[Handoff from previous chat: "Orders paging" (background context, not from the user)]\nContinue from this progress based on the user\'s new request; no need to repeat this handoff.',
+    '[Previous chat progress: "Orders paging"]\nContinue from this progress based on the user\'s new request; no need to repeat this handoff.',
+  ];
+  for (const h of headers) {
+    assert.equal(isFoldNoise(h), true, `isFoldNoise matches: ${h.slice(0, 40)}`);
+  }
+
+  // 1. Legacy single-line stored handoff summary & topic
+  const legacyFold = cleanFoldFields({
+    topic: '【Slate 自动交接，不是用户发的】 - [当前阶段] 完成分页',
+    summary: '【Slate 自动交接，不是用户发的】 - [当前阶段] 完成了分页改造 - [定死约定] 用 TS',
+    bullets: ['【Slate 自动交接，不是用户发的】 - [当前阶段] 完成了分页改造'],
+  });
+  assert.equal(legacyFold.topic, '');
+  assert.equal(legacyFold.summary, '');
+  assert.deepEqual(legacyFold.bullets, []);
+
+  // 2. Automatic digest containing handoff/relay user messages alongside real user messages
+  const mixedDigest = [
+    '- [user s00001] 【Slate 项目交接】\n- [当前阶段] 旧阶段内容\n- [定死约定] 别漏掉测试',
+    '- [user s00002] 【上个对话进度：「Orders paging」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。\n\n## 上个对话做到哪了\n- 决定用 cursor',
+    '- [user s00003] [Previous chat progress: "Alpha"]\nContinue from this progress based on the user\'s new request; no need to repeat this handoff.\n\n## Where the previous chat left off\n- Old work',
+    '- [user s00004] [Slate project handoff]\n- [Current stage] old stage',
+    '- [user s00005] 这次只改分页接口的入参校验',
+    '- [assistant s00006] 已补上入参校验并跑通单测。',
+  ].join('\n');
+  const utterances = foldUtterances(mixedDigest);
+  assert.deepEqual(utterances, [
+    { role: 'user', text: '这次只改分页接口的入参校验' },
+    { role: 'assistant', text: '已补上入参校验并跑通单测。' },
+  ]);
+
+  const cleanedMixed = cleanFoldFields({
+    topic: 's00001–s00006 automatic digest (6 messages)',
+    summary: mixedDigest,
+  });
+  assert.equal(cleanedMixed.topic, '这次只改分页接口的入参校验');
+  assert.doesNotMatch(cleanedMixed.summary, /Slate|项目交接|上个对话进度|Previous chat progress|旧阶段内容|决定用 cursor/);
+  assert.match(cleanedMixed.summary, /已补上入参校验并跑通单测/);
+
+  // 3. Expanded original archive drops multi-line handoff/relay nodes & noisy Topic lines
+  const archive = [
+    'Topic: 【Slate 自动交接，不是用户发的】 - [当前阶段] 完成了分页改造',
+    '',
+    '[s00001 m1] 【上个对话进度：「Orders paging」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。\n\n## 上个对话做到哪了\n- 决定用 cursor',
+    '',
+    '[s00002 m2] [Slate project handoff]\n- [Current stage] old work',
+    '',
+    '[user m3] 请帮我查一下订单接口边界情况',
+    '',
+    '[assistant m4] 已补充边界用例并验证通过。',
+  ].join('\n');
+  const cleanedArchive = cleanArchiveText(archive, { user: '用户', assistant: '助手', topic: '主题' });
+  assert.doesNotMatch(cleanedArchive, /Slate|自动交接|上个对话进度|决定用 cursor|project handoff|old work/);
+  assert.match(cleanedArchive, /用户: 请帮我查一下订单接口边界情况/);
+  assert.match(cleanedArchive, /助手: 已补充边界用例并验证通过/);
+});

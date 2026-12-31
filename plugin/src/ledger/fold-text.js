@@ -53,13 +53,15 @@ const MARKER_RES = [
   /Elapsed since the preceding [^:\n]{1,40}:[^\n]*?\./gi,
 ];
 // Text other plugins or the host put into a user message: never the user's own words.
+const SLATE_NOTICE_RE = /【Slate (?:自动提醒|自动交接|项目交接)|\[Slate (?:auto-reminder|auto-handoff|project handoff)|【(?:接力自上一个对话|上个对话进度)|\[(?:Handoff from previous chat|Previous chat progress)/i;
+const RELAY_BOILERPLATE_RE = /^\s*(?:请直接基于以下进度配合用户的新指示，无需复述这段交接内容[。.]?|Continue from this progress based on the user's new request; no need to repeat this handoff[。.]?)\s*$/i;
 const NOISE_RES = [
   /\[mem0:[0-9a-f]{4,}/i,
   /\bmem0_(?:update|add|search|delete|get)\b/i,
   /\bUpdated memory [0-9a-f]{4,}/i,
   /`[a-z0-9][a-z0-9_.:-]{0,60}`\s*:\s*Use (?:when|this|for)\b/i,
   /^\s*(?:available skills|skill catalog|skills? you can use)\s*:/i,
-  /【Slate 自动提醒|\[Slate auto-reminder/,
+  SLATE_NOTICE_RE,
 ];
 // Tool output (`= …`) or a tool call (`→ …`) on its own line: noise in a digest or archive only;
 // a written summary may start a line with an arrow.
@@ -155,15 +157,18 @@ export function foldUtterances(raw, { strict = false } = {}) {
     const toolAt = strictish ? cleanedBody.search(TOOL_START_RE) : -1;
     const words = toolAt >= 0 ? cleanedBody.slice(0, toolAt) : cleanedBody;
     let lines = words.split(/\n+/).filter((line) => line.trim());
-    // A message carrying the skill catalog or Mem0 results was injected, not written: drop it
-    // whole. A written summary only loses the offending lines.
+    // A message carrying the skill catalog, Mem0 results, or a Slate notice was injected,
+    // not written: drop it whole. A written summary only loses the offending lines.
     if (strictish && lines.some((line) => isFoldNoise(line))) return;
-    lines = lines.filter((line) => !isFoldNoise(line) && !(strictish && TOOL_LINE_RE.test(line)));
+    const hadSlateHeader = lines.some((line) => SLATE_NOTICE_RE.test(line));
+    lines = lines.filter((line) => !isFoldNoise(line) && !(hadSlateHeader && RELAY_BOILERPLATE_RE.test(line)) && !(strictish && TOOL_LINE_RE.test(line)));
     const clean = stripFoldMarkers(lines.join(' '));
     if (clean && /[\p{L}\p{N}]/u.test(clean)) out.push({ role, text: clean });
   };
   if (marks.length === 0) {
-    for (const seg of splitWrittenSegments(stripStrataFoldMeta(text))) {
+    const stripped = stripStrataFoldMeta(text);
+    if (strict && stripped.split(/\n+/).some((line) => isFoldNoise(line))) return out;
+    for (const seg of splitWrittenSegments(stripped)) {
       push('', seg, false);
     }
     return out;
@@ -316,7 +321,7 @@ export function cleanArchiveText(raw, { user = 'User', assistant = 'Assistant', 
   if (firstLine) {
     const auto = autoDigestTopic(firstLine[1]);
     const t = auto ? '' : stripFoldMarkers(firstLine[1].replace(RANGE_PREFIX_RE, ''));
-    if (t) head.push(`${topic}: ${t}`);
+    if (t && !isFoldNoise(t)) head.push(`${topic}: ${t}`);
   }
   const body = firstLine ? text.slice(firstLine[0].length) : text;
   // Archived messages follow the summary as `[s00008 id] text` (tool output: `[tool id] …`);

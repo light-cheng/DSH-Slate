@@ -43,6 +43,7 @@ import {
 import { collectGitSnapshot } from './dispatch.js';
 import { migrateProjects } from './legacy.js';
 import { finalizeCold, isMachineSession, isSubagentSession, replayEvents, summarizeTodos, firstSentence } from './state-machine.js';
+import { isFoldNoise } from './ledger/fold-text.js';
 import { samplePressure } from './interop.js';
 import { redactLine } from './redact.js';
 import { UNASSIGNED_ID } from './identity.js';
@@ -250,6 +251,8 @@ export function createReconciler(deps) {
         const rec = index.ensure(id);
         // A `cwd` written by an older build is ignored (CACHE_FIELDS has none).
         for (const f of CACHE_FIELDS) if (f in saved) rec[f] = saved[f];
+        if (typeof rec.firstUserText === 'string' && isFoldNoise(rec.firstUserText)) rec.firstUserText = null;
+        if (typeof rec.progress === 'string' && isFoldNoise(rec.progress)) rec.progress = '';
         rec.evidence = Array.isArray(rec.evidence) ? rec.evidence : [];
         rec.source = 'log';
       }
@@ -286,7 +289,8 @@ export function createReconciler(deps) {
 
   function mergeReplay(rec, fresh) {
     for (const f of STATE_FIELDS) rec[f] = fresh[f];
-    if (fresh.firstUserText !== null) rec.firstUserText = fresh.firstUserText;
+    if (typeof rec.progress === 'string' && isFoldNoise(rec.progress)) rec.progress = '';
+    if (fresh.firstUserText !== null && !isFoldNoise(fresh.firstUserText)) rec.firstUserText = fresh.firstUserText;
     if (Array.isArray(fresh.recentUserMessages) && fresh.recentUserMessages.length > 0) {
       rec.recentUserMessages = fresh.recentUserMessages;
       if (typeof deps.onUserMessages === 'function') deps.onUserMessages(rec.id, fresh.recentUserMessages);
@@ -369,9 +373,12 @@ export function createReconciler(deps) {
       if (!rec.todo && Array.isArray(pc.todos)) rec.todo = summarizeTodos(pc.todos);
       const turns = Array.isArray(pc.turnOutline?.turns) ? pc.turnOutline.turns : [];
       const response = turns[turns.length - 1]?.response;
-      if (typeof response === 'string' && response.trim() && rec.progressSource !== 'outline') {
-        rec.progress = redactLine(firstSentence(response) || response, 120);
-        rec.progressSource = 'outline';
+      if (typeof response === 'string' && response.trim() && rec.progressSource !== 'outline' && !isFoldNoise(response)) {
+        const nextProgress = redactLine(firstSentence(response) || response, 120);
+        if (nextProgress && !isFoldNoise(nextProgress)) {
+          rec.progress = nextProgress;
+          rec.progressSource = 'outline';
+        }
       }
     }
     if (!coldlog.available && !rec.live) {
