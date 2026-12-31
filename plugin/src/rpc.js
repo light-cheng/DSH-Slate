@@ -1938,15 +1938,21 @@ export function createEngineEndpoints(engine) {
     const selfNameSet = new Set(privateNames);
     const otherProjectPrivateNames = allRulePrivateList.filter((n) => !selfNameSet.has(n));
     const activeRec = (currentSessionId && projSessions.find((s) => s.id === currentSessionId)) || projSessions[0] || null;
-    if (activeRec?.progress) {
+    if (activeRec?.progress && !isFoldNoise(activeRec.progress)) {
       sessionBestNow = cleanOverlayText(activeRec.progress, 200, [], repoRoots);
     }
 
+    const recapFold = strataFolds.find((f) => f && (f.summary || f.topic)) || null;
+    const recapProgText = latestProg?.text && !isFoldNoise(latestProg.text) ? latestProg.text : '';
+    const recapSessionText = sessionBestNow && !isFoldNoise(sessionBestNow) ? sessionBestNow : '';
+    const recapHandoffText = latestHandoff?.items?.[0]?.text && !isFoldNoise(latestHandoff.items[0].text)
+      ? latestHandoff.items[0].text
+      : '';
     const recapNow = cleanOverlayText(
-      (latestFold && (latestFold.summary || latestFold.topic))
-      || (latestProg && latestProg.text)
-      || sessionBestNow
-      || (latestHandoff?.items?.[0]?.text)
+      (recapFold && (recapFold.summary || recapFold.topic))
+      || recapProgText
+      || recapSessionText
+      || recapHandoffText
       || '',
       240,
       [],
@@ -2118,9 +2124,9 @@ export function createEngineEndpoints(engine) {
       progressRecap: {
         now: recapNow,
         next: recapNext,
-        strataRef: latestFold?.foldId || null,
-        archiveRef: latestFold?.archiveRef || null,
-        updatedAt: Math.max(latestFold?.at || 0, state?.meta?.progressUpdatedAt || 0, activeRec?.lastEventAt || 0),
+        strataRef: (recapFold || latestFold)?.foldId || null,
+        archiveRef: (recapFold || latestFold)?.archiveRef || null,
+        updatedAt: Math.max((recapFold || latestFold)?.at || 0, state?.meta?.progressUpdatedAt || 0, activeRec?.lastEventAt || 0),
       },
       memories,
       todos,
@@ -3731,12 +3737,15 @@ export function createEngineEndpoints(engine) {
       const latestTurnText = recentTurns.length > 0
         ? (recentTurns[recentTurns.length - 1].assistant || recentTurns[recentTurns.length - 1].user || '')
         : '';
+      const safeProgText = latestProg?.text && !isFoldNoise(latestProg.text) ? latestProg.text : '';
+      const safeRecProg = rec.progress && !isFoldNoise(rec.progress) ? rec.progress : '';
+      const safeTurnText = latestTurnText && !isFoldNoise(latestTurnText) ? latestTurnText : '';
       const recapNow = sanitizeHandoffText(
         stripInlineMarkdown(
           (sessionFolds[0] && (sessionFolds[0].summary || sessionFolds[0].topic))
-          || latestProg?.text
-          || rec.progress
-          || latestTurnText
+          || safeProgText
+          || safeRecProg
+          || safeTurnText
           || '',
         ),
         { maxChars: 240, repoRoots },
@@ -3744,8 +3753,9 @@ export function createEngineEndpoints(engine) {
       const recapNext = todos[0] || '';
       const recap = (recapNow || recapNext) ? { now: recapNow, next: recapNext } : null;
 
+      const safeFirstUser = rec.firstUserText && !isFoldNoise(rec.firstUserText) ? rec.firstUserText : '';
       const fromTitle = sanitizeHandoffText(
-        stripInlineMarkdown(redactSecrets(rec.eventTitle || rec.listTitle || rec.firstUserText || '')),
+        stripInlineMarkdown(redactSecrets(rec.eventTitle || rec.listTitle || safeFirstUser || '')),
         { maxChars: 48, repoRoots },
       ) || (body.locale === 'en' ? 'previous chat' : '上一个对话');
 

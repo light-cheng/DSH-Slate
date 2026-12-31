@@ -12,6 +12,7 @@ import { classifyCheckKind, countsAsCheck, createShellPairer, runnerSigOf, shell
 import { redactLine, redactSecrets } from './redact.js';
 import { stripInlineMarkdown } from './plain-text.js';
 import { sanitizeUserMessageText, USER_MESSAGE_CACHE_LIMIT, USER_MESSAGE_MAX_CHARS } from './docs/user-messages.js';
+import { isFoldNoise } from './ledger/fold-text.js';
 
 export const STATES = Object.freeze(['error', 'approval', 'question', 'failing', 'interrupted', 'running', 'done', 'idle']);
 export const STATE_PRIORITY = Object.freeze(Object.fromEntries(STATES.map((s, i) => [s, i + 1])));
@@ -186,8 +187,8 @@ export function applyEvent(rec, event, env = {}) {
   const now = env.now ?? Date.now();
   const at = eventTime(event, now);
   const data = event.data || {};
-  // runtime-context snapshots (and every non-user message) are not activity (§2.7.3 rule 4)
-  if (type === 'user/message' && data.source?.kind !== 'user') return false;
+  // runtime-context snapshots (and every non-user / notice message) are not activity (§2.7.3 rule 4)
+  if (type === 'user/message' && (data.source?.kind !== 'user' || data.source?.form === 'notice')) return false;
   if (typeof event.seq === 'number' && event.seq > rec.seq) rec.seq = event.seq;
   if (at > rec.lastEventAt) rec.lastEventAt = at;
 
@@ -303,16 +304,19 @@ export function applyEvent(rec, event, env = {}) {
     }
     case 'assistant/message': {
       const text = textOf(data.message?.content);
-      if (!text.trim()) return false;
+      if (!text.trim() || isFoldNoise(text)) return false;
       if (rec.progressSource === 'outline' && rec.progressAt >= at) return false;
-      rec.progress = redactLine(firstSentence(text), 120);
+      const nextProgress = redactLine(firstSentence(text), 120);
+      if (!nextProgress || isFoldNoise(nextProgress)) return false;
+      rec.progress = nextProgress;
       rec.progressSource = 'assistant';
       rec.progressAt = at;
       return true;
     }
     case 'user/message': {
-      if (data.source?.kind !== 'user') return false;
+      if (data.source?.kind !== 'user' || data.source?.form === 'notice') return false;
       const rawText = textOf(data.content);
+      if (isFoldNoise(rawText)) return false;
       let changed = false;
       if (!MACHINE_SESSION_RE.test(rawText.trim())) {
         const entryText = sanitizeUserMessageText(rawText, USER_MESSAGE_MAX_CHARS);

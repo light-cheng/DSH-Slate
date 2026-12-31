@@ -247,3 +247,55 @@ test('restart: fix in a new session and fix in place use the same workspace for 
     second.dispose();
   });
 });
+
+test('reconcile ignores notice/non-user/isFoldNoise in cold logs, turnOutline, and legacy sessions-cache', async () => {
+  await withHome(async (home) => {
+    const { writeFile, mkdir: mkDir } = await import('node:fs/promises');
+    const cwd = join(home, 'repos', 'RecFilter');
+    await mkDir(cwd, { recursive: true });
+    await writeSessionLog(home, cwd, 'session-noise', [
+      { type: 'user/message', seq: 1, time: T, data: { source: { kind: 'dsh-slate', form: 'notice' }, content: '【Slate 项目交接】\n- [当前阶段] x' } },
+      { type: 'user/message', seq: 2, time: T + 1, data: { source: { kind: 'user', form: 'notice' }, content: '【Slate 自动提醒，不是用户发的】' } },
+      { type: 'user/message', seq: 3, time: T + 2, data: { source: { kind: 'user' }, content: '【上个对话进度：「Old」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。' } },
+      ev.turnStart(1, T + 3),
+      ev.assistant('【Slate 自动交接，不是用户发的】 - [当前阶段] echo', T + 4),
+      ev.turnEnd({ kind: 'completed' }, T + 5),
+    ]);
+    await writeProjcache(home, 'session-noise', {
+      cwd,
+      title: 'Clean title',
+      turnOutline: { turns: [{ response: '[Previous chat progress: "Old"] Continue from this progress' }] },
+    });
+    const host = fakeHost({
+      list: [{ sessionId: 'session-noise', updatedAt: T + 10, projections: { values: { title: null } } }],
+    });
+    const engine = open(home, host);
+    await engine.reconciler.run();
+    const rec = engine.index.get('session-noise');
+    assert.equal(rec.firstUserText, null);
+    assert.equal(rec.progress, '');
+    engine.dispose();
+
+    // Also verify legacy sessions-cache entries containing handoff noise are scrubbed on loadCache
+    const cacheDir = join(home, 'cache');
+    await mkDir(cacheDir, { recursive: true });
+    await writeFile(join(cacheDir, 'sessions.json'), JSON.stringify({
+      cacheVersion: 2,
+      sessions: {
+        'session-cached-noise': {
+          state: 'done',
+          lastEventAt: T,
+          firstUserText: '【Slate 自动交接，不是用户发的】 - [当前阶段] 旧首条',
+          progress: '【上个对话进度：「Old」】旧进度',
+          fp: 'cached',
+        },
+      },
+    }), 'utf8');
+    const engine2 = open(home, fakeHost({ list: [{ sessionId: 'session-cached-noise', updatedAt: T, cwd, projections: { values: { title: null } } }] }));
+    await engine2.reconciler.run();
+    const cachedRec = engine2.index.get('session-cached-noise');
+    assert.equal(cachedRec.firstUserText, null);
+    assert.equal(cachedRec.progress, '');
+    engine2.dispose();
+  });
+});

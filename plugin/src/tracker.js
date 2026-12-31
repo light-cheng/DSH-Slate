@@ -19,6 +19,7 @@ import { applyEvent, applyPending, createRecord, firstSentence, isSubagentSessio
 import { createShellPairer } from './observer.js';
 import { samplePressure, normalizeFoldLanded } from './interop.js';
 import { redactBlock, redactLine } from './redact.js';
+import { isFoldNoise } from './ledger/fold-text.js';
 import { archivedSessionIds, isArchivedSession, registrySessions } from './discovery.js';
 
 /** POSIX `/…`, Windows `C:\\…` / `C:/…`, UNC `\\\\host\\…`, or a home-relative `~` path. */
@@ -168,7 +169,9 @@ export function createTracker(ctx, deps) {
       const turns = Array.isArray(outline?.turns) ? outline.turns : [];
       const last = turns[turns.length - 1];
       const response = typeof last?.response === 'string' ? last.response : '';
-      return response.trim() ? redactLine(firstSentence(response) || response, 120) : '';
+      if (!response.trim() || isFoldNoise(response)) return '';
+      const nextProgress = redactLine(firstSentence(response) || response, 120);
+      return nextProgress && !isFoldNoise(nextProgress) ? nextProgress : '';
     } catch {
       return '';
     }

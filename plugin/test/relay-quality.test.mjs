@@ -279,7 +279,8 @@ test('startRelaySession collects folds + post-fold turns + files + checks + todo
       );
     })();
     const modelText = preStepResult.messages[1].content[0].text;
-    assert.match(modelText, /【接力自上一个对话：「AlphaProject 调试」（背景交接，非当前用户输入）】/);
+    assert.match(modelText, /^【上个对话进度：「AlphaProject 调试」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。/);
+    assert.doesNotMatch(modelText, /不是用户发的|非当前用户输入|not from the user/i);
     assert.match(modelText, /## 上个对话做到哪了/);
     assert.match(modelText, /## 刚改过的文件与检查结果/);
     assert.match(modelText, /## 未完成待办与下一步/);
@@ -383,7 +384,8 @@ test('deliver.js preserves >800..2400 char relay notices while keeping ordinary 
     const relayMsg = step1.messages[1];
     const relayChars = Array.from(relayMsg.content[0].text).length;
     assert.ok(relayChars > HANDOFF_MAX_CHARS && relayChars <= RELAY_MAX_CHARS, `expected 800 < ${relayChars} <= 2400`);
-    assert.match(relayMsg.content[0].text, /^\[Handoff from previous chat: "MyApp Refactor" \(background context, not from the user\)\]/);
+    assert.match(relayMsg.content[0].text, /^\[Previous chat progress: "MyApp Refactor"\]\nContinue from this progress based on the user's new request; no need to repeat this handoff\./);
+    assert.doesNotMatch(relayMsg.content[0].text, /不是用户发的|非当前用户输入|not from the user/i);
     assert.match(relayMsg.content[0].text, /## Where the previous chat left off/);
     assert.match(relayMsg.content[0].text, /## Files changed & recent checks/);
     assert.match(relayMsg.content[0].text, /## Open todos & next steps/);
@@ -416,6 +418,8 @@ test('deliver.js preserves >800..2400 char relay notices while keeping ordinary 
       index: engine.index,
     });
     assert.ok(ordinaryBrief);
+    assert.match(ordinaryBrief.text, /^\[Slate project handoff\]/);
+    assert.doesNotMatch(ordinaryBrief.text, /不是用户发的|非当前用户输入|not from the user/i);
     assert.ok(Array.from(ordinaryBrief.text).length <= HANDOFF_MAX_CHARS);
     assert.doesNotMatch(ordinaryBrief.text, /\((?:rules|todos|doc\.decision|recent-capture)\)/);
     assert.equal(ordinaryBrief.text.includes('[project]'), false);

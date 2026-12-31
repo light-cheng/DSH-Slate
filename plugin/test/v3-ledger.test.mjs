@@ -424,3 +424,100 @@ test('Issue #89: cross-project attentionSessions in v3Ledger and un-scrubbed rea
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('progressRecap.now filters handoff/relay noise and falls back to earlier real fold or clean progress', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-slate-recap-filter-'));
+  try {
+    const repo = join(dir, 'RecapApp');
+    mkdirSync(repo, { recursive: true });
+    const h = makeHarness(dir, {
+      workspaces: [{ id: 'ws-r', path: repo, sessionIds: ['sess-r1'] }],
+    });
+    try {
+      await h.engine.managedStore.preloadAll();
+      const { projectId: pid } = await h.engine.identity.resolveCwd(repo, { sessionId: 'sess-r1' });
+      await h.engine.managedStore.ensureProject(pid, { name: 'RecapApp', repoRoot: repo });
+      const rec = h.engine.index.ensure('sess-r1');
+      Object.assign(rec, {
+        projectId: pid,
+        cwd: repo,
+        listTitle: 'Recap chat',
+        firstUserText: '优化进度弹窗',
+        progress: '【Slate 自动交接，不是用户发的】 - [当前阶段] 泄漏到 progress',
+        turn: 2,
+        live: true,
+        lastEventAt: 1_800_000_050_000,
+      });
+
+      // Earlier clean fold + newer polluted-only fold -> progressRecap.now falls back to earlier real fold
+      await h.engine.handleFoldLandedM3({
+        projectId: pid,
+        sessionId: 'sess-r1',
+        foldId: 'fold-real',
+        tier: 1,
+        auto: false,
+        topic: '真实折叠进度',
+        summary: '已完成订单列表游标分页改造并通过测试',
+        at: 1_800_000_010_000,
+      });
+      await h.engine.handleFoldLandedM3({
+        projectId: pid,
+        sessionId: 'sess-r1',
+        foldId: 'fold-polluted',
+        tier: 1,
+        auto: true,
+        topic: 's00001–s00002 automatic digest (2 messages)',
+        summary: '- [user s00001] 【上个对话进度：「Recap chat」】\n请直接基于以下进度配合用户的新指示，无需复述这段交接内容。\n- [user s00002] 【Slate 项目交接】 - [当前阶段] 污染数据',
+        at: 1_800_000_020_000,
+      });
+
+      const ov1 = await h.engine.endpoints.getOverlayState({ projectId: pid, sessionId: 'sess-r1' });
+      assert.match(ov1.v3Ledger.progressRecap.now, /已完成订单列表游标分页改造并通过测试/);
+      assert.doesNotMatch(ov1.v3Ledger.progressRecap.now, /Slate|上个对话进度|自动交接|项目交接/);
+      assert.equal(ov1.v3Ledger.progressRecap.strataRef, 'fold-real');
+
+      // Also verify legacy polluted latestProg / session.progress / latestHandoff.items[0] cannot leak when no clean fold exists
+      const pid2 = (await h.engine.identity.resolveCwd(join(dir, 'CleanFallback'), { sessionId: 'sess-r2' })).projectId;
+      mkdirSync(join(dir, 'CleanFallback'), { recursive: true });
+      await h.engine.managedStore.ensureProject(pid2, { name: 'CleanFallback', repoRoot: join(dir, 'CleanFallback') });
+      await h.engine.managedStore.mutateDoc(pid2, (doc) => {
+        doc.progress.push({ id: 'pg-noise', text: '【Slate 自动交接，不是用户发的】 - [当前阶段] 旧进度', status: 'active', createdAt: 1000, updatedAt: 1000 });
+      });
+      await h.engine.managedStore.appendHandoff(pid2, {
+        id: 'ho-noise',
+        at: 1000,
+        items: [{ section: 'stage', text: '[Previous chat progress: "Old"] Continue from this progress' }],
+      });
+      const rec2 = h.engine.index.ensure('sess-r2');
+      Object.assign(rec2, {
+        projectId: pid2,
+        cwd: join(dir, 'CleanFallback'),
+        progress: '[Slate project handoff] polluted session progress',
+        turn: 1,
+        live: true,
+        lastEventAt: 1_800_000_060_000,
+      });
+
+      const ov2 = await h.engine.endpoints.getOverlayState({ projectId: pid2, sessionId: 'sess-r2' });
+      assert.equal(ov2.v3Ledger.progressRecap.now, '');
+
+      // New handoff brief itself must not include old phrases
+      await h.engine.managedStore.addRule(pid2, { id: 'rule-zh', text: '接口返回必须带错误码', source: 'manual', active: true });
+      const newBrief = buildHandoffBrief({
+        sessionId: 'sess-r3',
+        projectId: pid2,
+        cwd: join(dir, 'CleanFallback'),
+        managedStore: h.engine.managedStore,
+        identity: h.engine.identity,
+        index: h.engine.index,
+      });
+      assert.ok(newBrief);
+      assert.match(newBrief.text, /^【Slate 项目交接】/);
+      assert.doesNotMatch(newBrief.text, /不是用户发的|非当前用户输入|not from the user/i);
+    } finally {
+      h.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
